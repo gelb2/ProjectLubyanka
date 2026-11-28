@@ -16,13 +16,23 @@
 
 ## 원장 실행과 재개
 
-기능 브랜치에서 관리 계층이 원문으로 `begin`, `plan`, `verify plan`을 통과한다. 고스플란은 같은 원문 바이트, 브랜치, 기준 커밋과 계획 시험 지문을 첫 배차에 고정한다. 단일 비번호 지시는 원문 앞에 `1. `만 붙여 지시 폴더에 보관할 수 있다. 관리 계층이 원문·규격·범위·독립 검측을 지시 폴더에 준비하고 `lubyanka execute <Git 루트> <지시 폴더>`를 실행한다. 이후 같은 루트에서 `lubyanka execute <Git 루트>`로 재개한다. 각 태스크는 두 서명과 병합 직전 기계 재검측을 거친다. 서명·승인·트리가 일치할 때 관리형 Git 훅이 해당 병합만 허용한다. 반환 코드 0은 전체 완료, 2는 고위험 승인·예약·격리 대기, 1은 실행 오류다.
+기능 브랜치에서 관리 계층이 `begin`에 원문을 제출한다. 새 개발 지시는 원장 발행 전에 예심과 승인, `plan`, `verify plan`을 거친다. 고스플란은 같은 원문 바이트, 브랜치, 기준 커밋과 계획 시험 지문을 첫 배차에 고정한다. 단일 비번호 지시는 원문 앞에 `1. `만 붙여 지시 폴더에 보관할 수 있다. 관리 계층이 원문·규격·범위·독립 검측을 지시 폴더에 준비하고 `lubyanka execute <Git 루트> <지시 폴더>`를 실행한다. 이후 같은 루트에서 `lubyanka execute <Git 루트>`로 재개한다. 각 태스크는 두 서명과 병합 직전 기계 재검측을 거친다. 서명·승인·트리가 일치할 때 관리형 Git 훅이 해당 병합만 허용한다. 반환 코드 0은 전체 완료, 2는 고위험 승인·예약·격리 대기, 1은 실행 오류다.
 
-다음 태스크에도 유지할 제약은 원문에서 인용해 `intentional_constraints`에 둔다. `checks.json`의 선택 필드 `promote`에 `{"quote":"인용한 원문","metric":"oracle의 관측 키"}`를 등록하면 통과·병합 후 다음 배차의 GOST에 한 번 편입한다. 원래 지시 파일은 보존한다. 격리 후에는 관리자가 고친 지시 폴더를 `gosplan <Git 루트> replace <지시 폴더>`로 재발령한다. 완료된 작업, 대상 밖 원문, 이전 판정은 유지한다.
+다음 태스크에도 유지할 제약은 원문에서 인용해 `intentional_constraints`에 둔다. `checks.json`의 선택 필드 `promote`에 `{"quote":"인용한 원문","metric":"oracle의 관측 키"}`를 등록하면 통과·병합 후 다음 배차의 GOST에 한 번 편입한다. 원래 지시 파일은 보존한다. 격리 후에는 관리자가 고친 지시 폴더를 `gosplan <Git 루트> replace <지시 폴더>`로 재발령한다. 이전 판정과 대상 밖 원문을 보존하고, 변경된 조건의 영향을 받는 작업을 다시 검증한다.
+
+### 예심과 원본
+
+입력 폴더에는 지시·규격·태스크별 범위·기준 자료를 둔다. 선택 파일 `intake.json`의 `kind`는 `feature` 또는 `change`다. 종류 미지정, 두 파일 이상 쓰기 또는 새 경로 생성은 확대 검사한다. 원문에 번호가 없는 복합 과업은 `parts`에 원문을 순서대로 나눈 문자열을 제공한다. 모든 구간을 합친 바이트가 원문과 일치해야 한다. 워커에게는 현재 과업과 연관된 결정만 전달한다.
+
+`intake scan`은 기준 커밋의 범위 파일, 바인딩 문서와 GOST를 정찰한다. 기본 제공자는 도구가 차단된 새 세션이다. 통합 브랜치에 `intakeScout` 명령 배열을 등록하면 고정한 프로젝트 이미지 안의 독립 정찰기를 실행한다. 이 명령은 마운트·네트워크 없이 표준 입력으로 자료를 받고 표준 출력에 다섯 축과 질문을 기록한다. 전체 빈 가정이 확대 검사에 걸리면 두 번째 정찰 후 `LAZY_INTAKE`로 중단한다. `approve` 이후에도 독립 계획 시험이 통과해야 고스플란이 원장을 생성한다.
 
 ## 샤라시카 실행
 
 `lubyanka worker <Git 루트> run`이 배차된 태스크에서 Codex를 일회용 작업자로 호출한다. 서비스·인증·할당량·호출 시간 초과로 사용할 수 없으면 Claude를 새로 호출하고 실제 배정과 이유를 기록한다. 잘못된 응답과 반려는 다른 모델의 승인으로 바꿀 수 없다. 임시 빈 디렉터리에서 실행하며 모델은 허용한 파일의 전체 변경 제안만 제출한다. 관리자가 별도 인덱스에서 후보를 만든다. 선택 사항인 범위 필드 `candidates: 2`는 같은 태스크의 독립 후보를 두 번 생산한다. 각 프로세스는 고유 작업공간을 사용한다.
+
+새 예심으로 발령한 워커는 제어기가 제공하는 파일 도구만 사용한다. `read`는 기준 Git 트리의 일반 파일을 읽고 `write`는 승인 경로의 후보에만 쓴다. 미등록 문서, 독립 시험, 원장, 호스트 인증은 작업 공간에서 보이지 않는다. 공용 타입·설정은 읽기 전용이다. 기준 브랜치의 `lubyanka.json.workerTools`에 이름 `build` 또는 `lint`와 명령 배열을 등록할 수 있다. 등록 명령은 별도 Docker의 읽기 전용 후보 마운트에서 실행한다. 임시 출력은 `/tmp`를 사용한다. 워커가 받은 결과로 보옌프레드 서명을 대체할 수 없다.
+
+예심 원장의 워커는 한 번의 작업 예약에 턴 수와 절대 시간을 봉인한다. `scope.json`의 `difficulty`는 `simple`, `standard`(기본), `complex`다. 기본 한도는 각각 4턴·180초, 8턴·300초, 16턴·600초다. 호스트는 통합 기준의 `workerLimits`에 난이도별 `max_turns`와 밀리초 단위 `wall_clock_timeout`을 지정한다. 제한을 넘는 다음 모델 호출은 시작하지 않는다. 확정된 파일 변경만 검측에 넘기며, 절대 시간 만료는 후보 없이 실패한다. 제공자 전환에도 사용한 턴과 시간은 유지한다.
 
 같은 명령 끝에 격리 시험용 JSON 경로를 붙이면 관리자가 지정한 로컬 Docker 이미지와 명령을 실행한다. 이 결과에는 `provider: fixture`가 기록된다. 공급자 실행 방식은 [Codex 비대화형 실행](https://developers.openai.com/codex/noninteractive/)과 [Claude CLI](https://code.claude.com/docs/en/cli-reference)를 따른다.
 
@@ -50,8 +60,56 @@
 
 정본이 있는 프로젝트는 `basis.json`에 `{"contract":"docs/contract.md"}`를 지정한다. 브라운필드는 `{"image":"이미지 ID","command":["node","characterize.mjs"]}`와 같이 검토한 관측기를 지정한다. 관측기는 기준 커밋의 격리 환경에서 표준 입력으로 기준 커밋·범위를 받고, 실제 `cases`(input·output)와 공개 `signatures`를 JSON으로 반환한다.
 
-`lubyanka gosplan <Git 루트> dispatch`가 첫 미완료 태스크의 배차권을 한 번 발급한다. `status`는 현재 원장을 읽는다. 각 판본의 `ledger.json`과 배차 시점의 `lock/<TASK-ID>/`는 Git 공용 관리 디렉터리의 `lubyanka/gosplan/<판본>/`에 있다. CLI가 출력한 lock 경로는 관리자가 읽는다. 워커 입력은 그중 허용된 부분으로 구성한다.
+`lubyanka gosplan <Git 루트> dispatch`가 선행 조건을 충족한 첫 태스크의 배차권을 한 번 발급한다. `status`는 현재 원장을 읽는다. 각 판본의 `ledger.json`과 배차 시점의 `lock/<TASK-ID>/`는 Git 공용 관리 디렉터리의 `lubyanka/gosplan/<판본>/`에 있다. CLI가 출력한 lock 경로는 관리자가 읽는다. 워커 입력은 그중 허용된 부분으로 구성한다.
 
 PENDING → IN_PROGRESS → VOENPRED_PASS → POLITRUK_PASS → DONE 순서로 진행한다. 원장이 두 판정과 같은 후보의 병합을 확인한 뒤 다음 태스크를 연다. 재시도는 PURGED, 사용자 개입이 필요한 중단은 QUARANTINED로 기록한다. 관리 계층이 원문과 기획 정본을 읽고 필수 시험과 종료 보고를 담당한다. 작업자와 감찰관에는 해당 계약과 필요한 근거만 전달한다.
 
 0.5.2 이전에 배차한 작업은 새 계획에 옛 서명을 사용할 수 없다. 최신 기준에서 `begin`과 독립 계획 시험을 거치고, 미완료 원장에는 `gosplan <루트> replace <지시 폴더>`로 재발령한다. 원래 기록은 이전 판본에 보관한다.
+
+## 라즈보르 사후 감사와 GOST v2
+
+0.6.0 후보부터 고스플란은 v1을 그대로 읽는다. v2는 기존 필드에 `ssot_docs: [{ "doc_id": "range", "path": "docs/range.md" }]`를 더한다. 문서 첫 줄과 담당 섹션의 예시는 다음과 같다.
+
+```md
+<!-- lubyanka-ssot {"doc_id":"range","governs":["src/**/*.js"],"verified_by":["range"],"section":"Range"} -->
+# Range
+값은 0 이상의 정수다.
+```
+
+관할은 Git 경로 glob 또는 `{"path":"src/range.js","symbol":"Range"}`로 지정한다. 단일 최상위 제목은 section을 생략할 수 있다. 태스크의 `checks.json`에 `bindings: {"range":["node","verify-range.cjs"]}`를 넣고 검증 파일을 GOST 보호 경로로 등록한다. 독립 검사기는 성공 시 `{"id":"range","pass":true}`를 출력한다. 심볼을 관할할 때에는 독립 분석으로 확인한 `symbols: [{"path":"src/range.js","symbol":"Range"}]`도 출력한다. 고스플란은 기준 트리에서 먼저 실행하고 보옌프레드는 관할 변경 후보에서 다시 실행한다. 기준 또는 참조가 깨지면 배차를 중단하고, 후보가 깨지면 DOC_DRIFT로 반려한다.
+
+워커 후보·ABORT 이견과 판정 항목은 생성한 원장 판본에 봉인한다. 관리자는 완료·격리 판본에서 감사 사건을 발행한다. 격리, 폐기 후 완료, 이견, 관할 변경은 단발성 감사를 깨운다. 단순 완료는 모델 호출을 생략한다. 정기 감사 횟수는 완료한 태스크만 센다. `razbor <root> status`의 사건 ID로 발동·생략·오류·ECN을 확인한다. 격리 보고에도 같은 ID가 나온다.
+
+### 운영 설정과 감사 실행
+
+1. 호스트 관리자가 패키지에 포함된 `razbor-provider.Dockerfile`로 이미지를 준비한다. `docker build -t lubyanka-razbor-providers:local - < razbor-provider.Dockerfile`로 빌드할 수 있다. 등록할 때 확인한 로컬 이미지 SHA-256을 사용한다. 감사마다 임시 전용 디렉터리와 새 컨테이너를 만들고 종료 시 회수한다. 모델 CLI에는 도구가 없다. 컨테이너는 프로젝트·Git·홈을 마운트하지 않는다. 제공자 접속에는 해당 제공자 인증만 전달한다. Claude 인증은 전용 OAuth/API 환경 변수, Codex는 자체 로그인 파일 또는 API 인증을 사용할 수 있다. 장애 시 다른 제공자의 새 세션으로 시도한다.
+2. 사용자가 Ed25519 공개키를 등록한다. 설정은 `{image,provider,recent,batch,publicKey,targets}`다. recent와 batch는 각각 최근 요약 개수와 배치 주기다. targets 예시는 `{"layer":"SSOT_DOC","path":"docs/range.md","section":"Range","ref":"refs/heads/develop"}`다. 공용 실행 소스는 소유 저장소의 절대경로 `owner`와 변경 가능한 `symbols`를 지정한다. 대상 경로는 등록된 소유 저장소의 통합 브랜치에 존재해야 한다. 설정을 `lubyanka razbor <root> configure <설정.json>`으로 등록한다. 개인키는 사용자 제어 영역에 둔다.
+3. 등록 뒤 발생한 종료 사건은 백그라운드에서 처리한다. 장애 복구와 이미 쌓인 사건 처리는 `lubyanka razbor <root> drain`으로 실행한다. 호스트의 기존 작업 스케줄러도 같은 명령을 독립 호출할 수 있다. 설정 전 사건도 디스크에 남는다. 인증·증거 오류나 INVALID_RAZBOR는 해당 사건의 진단에 남는다. 다음 drain은 새 세션에서 실패 사건을 재처리한다. 같은 종료가 여러 번 관측되어도 이미 유효한 결과를 중복 기록하지 않는다.
+4. `status`의 pending 항목에서 ID·패치·소유 저장소·기준 커밋을 확인한다. 사용자 제어 프로그램은 UTF-8 `JSON.stringify(["razbor/1",id,fingerprint,owner,ref,base,blob,action,reason])`를 서명한다. action은 ratify 또는 reject다. `{id,reason,signature}`에 Base64 서명을 담아 `lubyanka razbor <root> ratify <서명.json>` 또는 `reject <서명.json>`으로 제출한다. 다른 키나 다른 내용의 서명은 거부한다. 기각에는 사유를 요구한다.
+5. RATIFIED는 해당 소유 저장소의 전용 `razbor/<ECN-ID>` 브랜치와 작업 트리에 정확한 변경분을 준비한다. CLI가 반환한 worktree에서 소유 세션이 정상 시험·커밋·병합 절차를 수행한다. 기준 이동은 STALE로 기록한다. 현재 제품 브랜치에 자동 반영하지 않는다.
+
+### 변경안 검증과 저장
+
+감사 응답은 `{task_id,status,ecn_items}`다. NO_DEFECT는 빈 목록을, ECN_ISSUED는 실제 변경을 요구한다. 근거는 해당 시도 또는 커밋에 봉인된 코드 줄, 문서 섹션과 줄, 보고 항목 ID로 확인한다. 연산별로 JSON 키 사전조건, 섹션 안의 유일한 원문 치환, 등록한 소스 선언의 교체·구문 검사, 검측 규칙의 정상·위반 표본을 확인한다. 한 항목이라도 무효면 전체를 폐기한다. 모델이 만든 셸 명령은 실행하지 않는다.
+
+호스트가 승격 규칙을 사용할 때는 태스크의 `checks.json`에 `gate_rules`로 추적 중인 JSON 배열 파일을 지정하고 GOST 보호 경로에 등록한다. 규칙 한 건은 `{"id":"no-stub","contains":"DUMMY_VALUE","good":"return value","bad":"return DUMMY_VALUE"}`처럼 선언한다. contains 대신 pattern을 사용하면 길이 256자 이하인 정규식을 시간 제한 안에 검사한다. ECN 검증기는 규칙을 봉인한 실패 후보의 실제 추가 코드에도 실행해 해당 결함을 잡는지 확인한다. 보옌프레드는 승인·반영된 규칙을 다음 배차에서 봉인하고 추가된 코드에 적용한다. 같은 결함이 세 번 누적되면 규칙 승격이 필요하다. 최근 주입 건수 밖의 사건도 센다.
+
+저장 위치는 Git 공용 디렉터리의 `lubyanka/razbor/`다. 관리자는 사건별 확정 기록으로 `razbor-ledger.jsonl`의 불완전한 마지막 기록과 `pending_ecn.json`을 복구한다. 두 처리기가 경쟁할 때 한 프로세스만 쓰며, 종료된 프로세스의 예약은 Git 비교·교체로 회수한다. 기각 사유와 같은 제안의 지문도 보존한다.
+
+### 구조화한 항명
+
+새 원장의 워커는 `status: "ABORT"`, `abort_reason`(TYPE_IMPOSSIBLE, MISSING_DEPENDENCY, AXIOM_CONFLICT, UNDER_SCOPED), `blocking_coord`와 한 줄 `minimal_proof`를 제출한다. `retry`는 UTC 시각이나 대화 기록에 의존하지 않고 현재 시도·잠금·기준 트리의 증거를 결합한다. 직접 import이고 독립 빌드의 해당 좌표 또는 기준 브랜치의 `analysisTools.scopeProof`가 정의 변경 필요성을 입증하면 한 경로를 한 번 확장한다. 원본 범위는 보존한다. JavaScript의 정적 import와 CommonJS require는 포함한 Acorn 8.17.0으로 판독한다. 다른 언어·별칭은 기준 브랜치의 `analysisTools.imports`가 `{complete,edges:[{to,line}]}`을 반환할 수 있다.
+
+그 밖의 항명은 새 교차 감찰 세션이 좌표와 근거를 심사한다. `VALID_ABORT`는 격리, `FAKE_ABORT`는 폐기와 금지 공리 누적, 감찰 장애는 재시도 가능한 미확정이다. 납품 후보의 보옌프레드·폴리트루크 서명은 별도로 검증한다.
+
+### 완료 태스크의 인터페이스 인계
+
+다음 배차의 `interface-handoff.json`은 최신 채택 커밋과 그 부모 사이의 변경 경로, 공개 선언과 제거된 심볼을 고정한다. 첫 태스크는 빈 인계를 받는다. 함수 본문, 주석, 기본값 식과 실패 후보는 워커에 인계하지 않는다. 내장 JavaScript 분석기가 지원하지 않는 언어에는 호스트의 기준 이미지와 `analysisTools.interfaces` 명령을 등록한다. 표준 입력의 `{tree,path,text}`에 대해 `{symbols:[{name,kind,parameters,returns}]}`를 반환한다. 부가 필드 또는 해석 실패는 배차 오류다.
+
+### 독립 태스크 배차와 재발령
+
+고스플란은 `scope.json`의 태스크별 `depends_on` 배열 또는 원문의 `@depends(TASK-01,TASK-02)`와 실제 파일 접근을 대조한다. 쓰기 범위가 다른 태스크의 읽기·쓰기 범위 또는 추적한 import와 겹치면 선행 관계를 기록한다. 분석할 수 없는 소스에서 명시적인 의존 선언도 없으면 앞선 태스크를 기다린다. 모르는 ID와 순환은 원장 생성 전에 거부한다. 활성 태스크는 한 건이다.
+
+`execute`는 격리 뒤에도 선행 조건을 충족한 작업을 번호순으로 진행한다. 진행 가능한 건이 소진되면 종료 코드 2와 함께 각 작업의 DONE, QUARANTINED, BLOCKED를 보고한다. 격리 건에는 라즈보르 사건·감사·ECN을, 차단 건에는 미완료 선행 ID를 붙인다. 이 상태에서는 전체 기능·병합 검증과 성공 보고를 발급할 수 없다.
+
+수정 지시로 예심과 계획을 승인한 뒤 `gosplan <root> replace <control>`을 실행한다. 변경된 조건과 그 조건에 의존하는 작업을 다시 배차한다. 독립적으로 채택한 작업은 이전 원장의 서명, 채택 순서와 실제 커밋을 대조한 뒤 승계한다.

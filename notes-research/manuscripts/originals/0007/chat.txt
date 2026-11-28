@@ -1,0 +1,116 @@
+5. 라즈보르(Razbor) 방법론 — 사후 원인 해체, 문서-코드 정합성 환류, 시스템 취약점 보강
+
+5.1 정의와 계층 위치
+라즈보르는 루비얀카 파이프라인의 5계층(사후 감사 계층)이다.
+기존 1~4계층(고스플란, 샤라시카, 보옌프레드, 폴리트루크)이 단일 태스크의 코드를 통과시키거나 폐기하는 전술 루프라면, 라즈보르는 태스크가 종료(DONE 또는 QUARANTINED)된 직후 실행되어 파이프라인 자체의 취약점을 찾아내고 보강 패치를 제안하는 전략 환류 루프다.
+
+라즈보르는 애자일 회고(Retrospective)나 심리적 안전감 기반 디브리핑(Blameless Post-mortem)이 아니다.
+라즈보르는 현재 태스크의 코드를 수정하지 않으며, 작업 에이전트(샤라시카)를 훈계하거나 평가하지도 않는다.
+
+5.2 4대 이론 원칙
+
+원칙 1. 피고인은 워커가 아니라 시스템이다 (Worker-Agnostic Indictment)
+- 샤라시카 워커 세션은 무상태(Stateless) 일회용 프로세스이며 작업 종료 즉시 파기된다. 이미 사라진 워커를 비난하거나 교훈을 남기는 행위는 다음 세션에 영속되지 않으므로 가치가 0이다.
+- 라즈보르의 공격 대상(피고인)은 오직 영속하는 시스템 구성요소 5가지뿐이다:
+  1) GOST (gost.json 및 바인딩된 호스트 프로젝트 SSOT 문서)
+  2) 고스플란 (orders.md 분해 규칙, scope.json 산정 로직)
+  3) 샤라시카 (컨텍스트 격리 경계, 작업 프롬프트 제약)
+  4) 보옌프레드 (정적 스캔, 해시 검증, 테스트·수치 게이트)
+  5) 폴리트루크 (감찰 기준, 오탐·미탐 편향)
+- 모든 결함은 "워커가 실수했다"가 아니라 "위 5개 계층 중 어느 부품의 구멍이 해당 오류·꼼수·반려를 허용했는가"로 환원해 기소한다.
+
+원칙 2. 물리 좌표 기반 해체와 노이즈 배제 (Coordinate-Locked Disassembly)
+- 추상적 요약 대신 시간순·시도순·커밋순으로 사건을 분해하며, 모든 지적은 반드시 물리적 좌표를 포함해야 한다.
+  필수 좌표: 커밋 해시 또는 시도 번호(attempt), 코드 경로와 줄 번호(file:line), 관련 문서 경로와 섹션/줄 번호(doc#section:line), 실패 게이트 로그 ID.
+- 노이즈 과적합 방지: 워커가 작업 도중 스스로 발견해 즉시 고친 사소한 임시 수정(게이트에 걸리지 않은 중간 삽질)은 해체 대상에서 제외한다.
+- 해체 대상은 아래 4가지로 엄격히 한정한다:
+  1) 보옌프레드 또는 폴리트루크에서 실제 REJECT/PURGED를 유발한 실패 이벤트
+  2) 최종 산출물과 바인딩된 SSOT 문서 사이에 발생한 정합성 괴리(DOC_DRIFT)
+  3) 샤라시카가 기록한 기술적 반론(dissent_log)
+  4) 서킷 브레이커로 QUARANTINED 처리된 미해결 태스크
+
+원칙 3. 메타카피·컴플라이언스 피드백 금지 (Zero Meta-Copy Invariant)
+- "향후 주의가 필요하다", "코드 품질을 개선해야 한다", "충분한 검토를 권장한다", "문서를 최신 상태로 유지하라"와 같은 일반론적·권고형·면피성 문장(메타카피 컴플라이언스 피드백)이 출력되면, 이는 대상 시스템의 문제가 아니라 라즈보르 자체의 오작동(INVALID_RAZBOR)으로 판정한다.
+- 모든 강평 항목은 반드시 [물리 좌표 + 결함이 발생한 대상 계층 + 즉시 적용 가능한 구체적 패치 초안(규칙 1줄, 린트 패턴, 문서 diff 등)] 3요소를 동시에 갖춰야 유효하다.
+
+원칙 4. 감찰기구 자체 감사 (Auditor Oversight / Anti-Drift)
+- 보옌프레드와 폴리트루크 역시 무오류하지 않으며, 장기 운용 시 과잉 반려(오탐) 또는 꼼수 통과(미탐)로 표류(Drift)한다.
+- 라즈보르는 샤라시카의 실패뿐 아니라 아래의 시스템 측 오작동도 동일하게 기소한다:
+  - 고스플란 과소 범위 산정(UNDER_SCOPED): 정상 구현에 필수적인 공용 타입·인덱스 파일이 scope.json에서 누락되어 TAMPER로 억울하게 숙청된 경우.
+  - 폴리트루크 직권 남용(AUDITOR_OVERREACH): SSOT에 없는 주관적 스타일·네이밍 취향으로 정상 diff를 반려한 경우.
+  - 보옌프레드 누락(GATE_GAP): 명백한 금지 패턴이나 성능·아키텍처 위반이 보옌프레드를 통과해 폴리트루크나 런타임에서 뒤늦게 적발된 경우.
+
+5.3 호스트 프로젝트 SSOT 확장 및 코드-문서 정합성 (GOST 바인딩 규약)
+루비얀카 npm 패키지를 도입한 호스트 프로젝트는 단일 gost.json 외에 아키텍처·도메인·API 스펙 등 추가 SSOT 문서를 운영한다. 문서 부패(Doc Rot)를 막고 코드와 문서의 정합성을 확보하기 위해 아래 규약을 적용한다.
+
+1) 규범 문서(Normative SSOT)와 비규범 문서(Informative)의 물리적 분리
+- gost.json의 ssot_docs 레지스트리에 명시적으로 등록되고, 문서 상단 메타데이터에 관할 코드와 검증 수단이 바인딩된 문서만 공리(Axiom) 자격을 얻는다.
+  필수 바인딩 필드:
+  - doc_id: 고유 문서 식별자
+  - governs: 이 문서가 통제하는 코드 경로 glob 또는 공개 심볼 목록
+  - verified_by: 이 문서의 불변식을 기계적으로 검증하는 테스트 ID 또는 정적 규칙 ID
+- 바인딩이 없는 일반 문서(README, 회의록, 기획 메모 등)는 기존 원칙대로 샤라시카와 폴리트루크 입력에서 영구 차단한다.
+
+2) 2단 정합성 검증 (사전 봉인 + 사후 드리프트 감사)
+- 고스플란 사전 검증 (Pre-flight): 바인딩된 SSOT 문서의 governs 경로가 실제 레포지토리에 존재하지 않거나 깨진 참조를 포함하면, 썩은 문서를 공리로 주입하지 않도록 태스크 발령 전 Fail-Closed(exit 1)로 중단한다.
+- 보옌프레드 1단 검증 (DOC_DRIFT): 이번 diff가 governs 대상 파일의 공개 인터페이스나 핵심 계약을 변경했는데 연결된 verified_by가 실패하면 즉시 REJECT한다.
+- 라즈보르 사후 검증: 테스트는 통과했으나 최종 diff의 동작 변화로 인해 바인딩된 SSOT 문서의 특정 섹션이 현실 코드와 모순되게 된 경우, 또는 dissent_log의 반론이 타당해 기존 SSOT가 틀렸음이 드러난 경우, 해당 문서의 정확한 라인 범위를 지정한 문서 수정 패치(ECN)를 발행한다.
+
+5.4 세션 생명주기, 발동 조건, 입출력 경계
+
+1) 세션 정책: 일회용 원샷 세션 (Spawn -> Emit ECN -> Kill)
+- 라즈보르는 상주(Persistent) 세션을 금지한다. 발동 시 신규 프로세스로 생성되어 구조화된 JSON(ECN)을 출력한 즉시 프로세스와 대화 컨텍스트를 파기한다.
+- 실행 에이전트(샤라시카) 및 감찰 에이전트(폴리트루크)와 대화 메모리를 1바이트도 공유하지 않는다.
+- 파일 시스템 권한: 완전 읽기 전용(코드, gost.json, 보옌프레드 스크립트 직접 수정 권한 0).
+
+2) 외부화된 장기 기억 (razbor-ledger.jsonl)
+- 일회용 세션의 단기 기억 한계를 보완하기 위해, 모든 라즈보르 결과 요약은 디스크의 Append-only JSONL 파일(razbor-ledger.jsonl)에 1줄씩 누적한다.
+- 라즈보르 스폰 시 직전 N건의 원장 요약만 읽기 전용으로 주입한다.
+- 반복 승격 규칙(Ratchet Promotion): 동일 유형의 결함 태그가 원장에 3회 이상 누적되면, 라즈보르는 이를 자연어 SSOT 규칙 추가에 그치지 않고 보옌프레드의 결정론적 정적 스캔·테스트 게이트로 격상(Promote)하는 ECN을 의무 발행한다.
+
+3) 발동 조건 (Trigger Tiers)
+- 강제 발동: 태스크가 QUARANTINED에 도달한 경우 / PURGED 1회 이상 겪은 뒤 DONE 된 경우 / dissent_log가 비어 있지 않은 경우 / governs 대상 파일이 수정된 경우.
+- 정기 배치 발동: 태스크 N회 완료마다 razbor-ledger.jsonl 전체를 스캔해 중복·사문화된 SSOT 규칙을 삭제(다이어트)하는 정리 ECN 발행.
+- 생략 조건: PURGED 0회, dissent_log 없음, governs 경계 외의 단순 국소 변경은 라즈보르를 호출하지 않는다.
+
+4) 입력 블랙박스 (Read-Only)
+- 필수 주입: raw_order.txt, scope.json, anti_priors.json, dissent_log, 해당 태스크의 모든 voenpred_report.json 및 politruk_verdict.json, 최종 git diff(또는 폐기 직전 실패 diff 요약), 관련 gost.json 및 바인딩된 SSOT 문서 섹션, razbor-ledger.jsonl 최근 N건.
+- 차단 대상: 샤라시카의 전체 대화 전문, 장황한 원시 빌드 스택트레이스 전체 덤프.
+
+5.5 출력 계약 (ECN: Engineering Change Notice) 및 0%-LLM 자체 검증
+
+라즈보르는 자유 서술을 금지하고 아래 JSON 배열(ecn_items)만 출력한다.
+{
+  "task_id": "TASK-ID",
+  "status": "NO_DEFECT | ECN_ISSUED",
+  "ecn_items": [
+    {
+      "target_layer": "GOST | SSOT_DOC | GOSPLAN | SHARASHKA | VOENPRED | POLITRUK",
+      "defect_code": "MISSING_INVARIANT | DOC_DRIFT | GATE_GAP | UNDER_SCOPED | AUDITOR_OVERREACH | REPEATED_ANTI_PATTERN | SSOT_BLOAT",
+      "evidence": {
+        "attempt_or_commit": "시도 번호 또는 커밋 해시",
+        "code_coord": "파일경로:라인번호 (해당 시)",
+        "doc_coord": "문서경로#섹션:라인번호 (해당 시)",
+        "gate_log_ref": "보옌프레드/폴리트루크 리포트 항목 ID"
+      },
+      "root_cause": "구체적 시스템 결함 원인 1줄 (추상적 권고 금지)",
+      "action": "ADD | MODIFY | DELETE | PROMOTE_TO_VOENPRED",
+      "target_path": "수정 대상 파일 경로 (예: gost.json, docs/arch.md, gates/anti_cheat.ts)",
+      "concrete_patch": "즉시 적용 가능한 규칙 1줄, 정규식/AST 조건, 또는 문서 변경 전후 스니펫",
+      "recurrence_count": 1
+    }
+  ]
+}
+
+0%-LLM 자체 검증기 (Fail-Closed):
+라즈보르 출력 직후 결정론적 스크립트가 아래 조건을 검사하며, 1건이라도 위반 시 출력을 INVALID_RAZBOR로 폐기한다.
+1) JSON 스키마 파싱 실패 또는 필수 필드 누락.
+2) evidence 내 code_coord, doc_coord, gate_log_ref 중 최소 1개 이상의 실존하는 물리 좌표가 확인되지 않음 (실제 파일 경로 존재 여부 체크 포함).
+3) concrete_patch가 비어 있거나 실행·적용 가능한 변경 단위(규칙/패턴/스니펫)가 아닌 추상적 문장으로 채워짐.
+
+5.6 비준(Ratification)과 자기 변조 차단
+- 라즈보르는 gost.json, SSOT 문서, 보옌프레드 게이트, 폴리트루크 프롬프트를 절대로 자동 덮어쓰기(Auto-Apply)하지 않는다. AI가 자신의 법전과 검증기를 무단 개정하는 자기 변조 루프를 차단하기 위함이다.
+- 검증을 통과한 ECN은 비동기 대기열(pending_ecn.json)에 적재되며, 후속 태스크 진행을 강제로 막지 않는다(Non-blocking). 단, QUARANTINED로 멈춘 태스크의 ECN은 사용자 에스컬레이션 리포트에 함께 출력한다.
+- 오직 제어 계층(사용자)이 pending_ecn.json 항목을 승인(Ratify)할 때만 해당 패치가 GOST·문서·게이트에 반영되며, 기각된 항목은 사유와 함께 razbor-ledger.jsonl에 기록해 동일 제안을 반복하지 않도록 차단한다.
+ /  5.5절의 "메타카피 컴플라이언스 피드백 금지"를 코덱스에게 맡기면, 코덱스는 십중팔구 "주의가 필요합니다", "권장합니다" 같은 금지어 블랙리스트 배열을 하드코딩해서 통과시키려 듭니다. 그런 문자열 필터는 LLM이 표현만 살짝 바꿔도 바로 뚫립니다. 대신 구조적 강제로 풀어야 합니다—target_path가 레포지토리에 실제 존재하는 파일인지 검증하고, action에 따라 concrete_patch가 단순 자연어 문장이 아니라 실제 적용 가능한 형태(gost.json 키-값 diff, 문서의 old_text -> new_text 치환 블록, 또는 린트 패턴 객체)를 만족하지 못하면 무조건 INVALID_RAZBOR로 떨어뜨리는 방식이 훨씬 단단합니다.
+/ 라즈보르 방법론에 추가 넘버를 먹이고 기록하고 커밋해

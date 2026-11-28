@@ -1,3 +1,4 @@
+import { registry } from './ssot.mjs';
 import { hasText } from './project.mjs';
 
 function requireFields(object, required, optional = []) {
@@ -29,8 +30,11 @@ export function pathsOverlap(left, right) {
 }
 
 export function validateGost(policy) {
-  requireFields(policy, ['version', 'method_locks', 'forbidden_shortcuts', 'protected_paths', 'visual_tokens']);
-  if (policy.version !== 1) throw new Error('지원하는 GOST 버전은 1입니다.');
+  const fields = ['version', 'method_locks', 'forbidden_shortcuts', 'protected_paths', 'visual_tokens'];
+  if (policy?.version === 2) fields.push('ssot_docs');
+  requireFields(policy, fields);
+  if (![1,2].includes(policy.version)) throw new Error('지원하지 않는 GOST 버전');
+  if (policy.version === 2) registry(policy.ssot_docs);
   for (const key of ['method_locks', 'forbidden_shortcuts']) list(policy[key], key, hasText);
   list(policy.protected_paths, 'protected_paths', repoPath);
   if (!policy.visual_tokens || typeof policy.visual_tokens !== 'object' || Array.isArray(policy.visual_tokens)) {
@@ -40,7 +44,9 @@ export function validateGost(policy) {
 }
 
 export function validateScope(scope, policy) {
-  requireFields(scope, ['write', 'read', 'snapshots', 'intentional_constraints'], ['candidates', 'visual']);
+  requireFields(scope, ['write', 'read', 'snapshots', 'intentional_constraints'], ['candidates', 'visual', 'difficulty', 'depends_on']);
+  if ('depends_on' in scope) list(scope.depends_on,'depends_on',id=>typeof id==='string' && /^TASK-[0-9]+$/u.test(id));
+  if ('difficulty' in scope && !['simple','standard','complex'].includes(scope.difficulty)) throw Error('워커 난이도가 올바르지 않습니다.');
   if ('visual' in scope && typeof scope.visual !== 'boolean') throw new Error('visual은 불리언입니다.');
   if ('candidates' in scope && ![1, 2].includes(scope.candidates)) throw new Error('허용 후보 수는 1 또는 2입니다.');
   for (const key of ['write', 'read', 'snapshots']) list(scope[key], key, repoPath);

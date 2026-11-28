@@ -19,6 +19,13 @@ const write=(name,obj)=>writeFileSync(join(control,name),JSON.stringify(obj));
 const git=(...args)=>execFileSync('git',args,{cwd:root,env,encoding:'utf8'}).trim();
 try {
   mkdirSync(root);mkdirSync(control);
+  const outage=process.argv[4]==='codex-outage';
+  if (outage) {
+    const offline=join(space,'offline');
+    mkdirSync(offline);
+    writeFileSync(join(offline,'codex'),'#!/bin/sh\ncat >/dev/null\necho "service unavailable" >&2\nexit 1\n',{mode:0o755});
+    env.PATH=offline+':'+env.PATH;
+  }
   git('init','-q','-b','develop');git('config','user.name','Fixture');git('config','user.email','fixture@example.invalid');
   writeFileSync(join(root,'store.cjs'),"let caption=null; exports.save=(path,v)=>{caption=v}; exports.load=path=>caption;\n");
   writeFileSync(join(root,'ui.cjs'),"exports.display=path=>'';\n");
@@ -57,10 +64,10 @@ console.log(JSON.stringify({accepted,reasons:['Compared the measured caption wit
   const second=prepare+"const u=require('./ui.cjs');console.log(JSON.stringify({caption:u.display('/tmp/cap'),empty:u.display('/tmp/absent')}));";
   const checks=(file,probe,expected)=>({image,build:['node','--check',file],oracle:{command:['node','-e',probe],expected}});
   write('checks.json',{'TASK-01':{...checks('store.cjs',first,{caption:'한글 caption',missing:null}),promote:[{quote:scope.intentional_constraints[0],metric:'caption'}]},'TASK-02':{...checks('ui.cjs',second,{caption:'한글 caption',empty:''}),risk:'high'}});
-  run('gosplan',['prepare',control]);run('gosplan',['dispatch'],1);
+  run('gosplan',['prepare',control],1);run('gosplan',['dispatch'],1);
   assert.equal(run('execute',[],1).status,undefined);
   const managed = approveWorkflow(root,cliPath,env,join(control,'orders.md'),join(control,'plan.json'));
-  run('gosplan',['dispatch']);
+  run('gosplan',['prepare',control]); run('gosplan',['dispatch']);
   const bad="let v=null; exports.save=(path,input)=>{v=input}; exports.load=path=>v;";
   const answer={status:'PROPOSED',changes:[{path:'store.cjs',text:bad}],dissent:''};
   write('fixture.json',{image,command:['node','-e',"console.log("+JSON.stringify(JSON.stringify(answer))+")"]});
@@ -83,7 +90,12 @@ console.log(JSON.stringify({accepted,reasons:['Compared the measured caption wit
     const revisionFile=(rev,name)=>join(root,'.git','lubyanka','gosplan',String(rev).padStart(12,'0'),name);
     const reports=automated?JSON.parse(readFileSync(revisionFile(state.voenpred.revision,'voenpred_report.json'))):run('voenpred').reports;
     const reviews=automated?JSON.parse(readFileSync(revisionFile(state.politruk.revision,'politruk_verdict.json'))):run('politruk').reports;
-    const metrics=reports[0].observations.oracle,judge=reviews[0];assert.equal(reviews.length,1);assert.equal(judge.verdict,'PASS');
+    const metrics=reports[0].observations.oracle,judge=reviews[0];
+    if (outage) {
+      assert.equal(worker.provider,'claude');assert.equal(judge.provider,'claude');
+      assert.equal(worker.fallback,'codex/service');assert.equal(judge.fallback,'codex/service');
+    }
+    assert.equal(reviews.length,1);assert.equal(judge.verdict,'PASS');
     if (id==='TASK-02') {
       const {task,token,tree}=run('settle',['integrate'],2);const file=join(control,'approval.json');
       write('approval.json',{task,token,tree:'wrong',decision:'APPROVE'});run('settle',['approve',file],1);

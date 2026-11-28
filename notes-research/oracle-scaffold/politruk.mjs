@@ -1,3 +1,4 @@
+import { selectTask } from './dispatch.mjs';
 import { requireDispatchPlan } from './plan-authority.mjs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -57,8 +58,8 @@ export function reviewPacket(root, task, candidate, locked, row) {
       t.id !== task.id || t.attempt !== task.attempt || t.lockHash !== task.lockHash ||
       gitText(root,['rev-parse','refs/lubyanka/candidates/' + candidate.id]) !== candidate.tree) throw new Error('검측과 감찰 후보가 다릅니다.');
   const packet = sourcePacket(root,task,locked);
+  packet.adjacent = Object.fromEntries(packet.scope.read.map(path=>[path,packet.files[path].text ?? packet.files[path]]));
   delete packet.files;
-  packet.adjacent = Object.fromEntries(packet.scope.read.map(path=>[path,baseFile(root,task.head,path).toString('utf8')]));
   packet.diff = git(root,['diff','--no-ext-diff','--no-textconv','--no-renames',task.head,candidate.tree,'--']).toString();
   packet.measurements = row.observations;
   const images = screenshots(root,candidate,locked);
@@ -99,7 +100,7 @@ export function auditCandidate(root,candidate,packet,images = []) {
 
 export async function politruk(root) {
   const ledger = await latest(root);
-  const task = ledger?.tasks.find(t=>t.state !== 'DONE');
+  const task = selectTask(ledger);
   if (task?.state !== 'VOENPRED_PASS' || task.politruk) throw new Error('독립 감찰을 허용한 새 후보가 없습니다.');
   if (gitText(root,['rev-parse',ledger.ref]) !== task.head) throw new Error('기준 커밋이 이동했습니다.');
   await requireDispatchPlan(root, ledger);
