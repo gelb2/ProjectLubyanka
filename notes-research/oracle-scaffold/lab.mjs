@@ -68,7 +68,7 @@ export function imageId(root, image) {
   return id;
 }
 
-export function runLab(root, tree, image, args, planInput, { reportInput } = {}) {
+export function runLab(root, tree, image, args, planInput, { reportInput, timeout } = {}) {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9./:@_-]{0,255}$/.test(image) ||
       !Array.isArray(args) || args.length === 0 ||
       !args.every(arg => typeof arg === 'string' && arg.length > 0 && !arg.includes('\0')) ||
@@ -94,7 +94,7 @@ export function runLab(root, tree, image, args, planInput, { reportInput } = {})
       '--entrypoint=/bin/sh', image,
       '-c', setup, 'lubyanka', ...args,
     ], root, {
-      stdio: [archive, 'pipe', 'pipe'], maxBuffer: 2 * 1024 * 1024,
+      ...(timeout ? {timeout,killSignal:'SIGKILL'} : {}), stdio: [archive, 'pipe', 'pipe'], maxBuffer: 2 * 1024 * 1024,
       env: planInput ? { ...process.env, LUBYANKA_PLAN_JSON: JSON.stringify(planInput) } : process.env,
     });
     return {

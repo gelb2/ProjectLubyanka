@@ -306,6 +306,21 @@
         "공개 선언과 실제 호출, A 격리·B/D 완료·C 차단, 재발령 후 이전 서명 대조"
       ],
       "unresolved": []
+    },
+    {
+      "requirementId": "ADR-001-PORTABILITY",
+      "source": "개발자 원고 0009 ADR-001 1~6절",
+      "scope": "코어, 기존 npm 진입점, 호스트 주입 정책과 설치본",
+      "inputs": "네 호스트의 GOST, 검증 명령, 후보와 보호 파일, 코어 전용 분기 반례",
+      "comparator": "invariant",
+      "expectedOrRule": "동일 코어가 호스트별 정책을 호출한다. 명령 실패·시간 초과·무결성 위반과 코어에 유입된 플랫폼 분기는 반려한다.",
+      "requiredEvidence": [
+        "원문 바이트와 Git blob 일치",
+        "네 합성 호스트의 배차, 후보별 exit code와 판정, macOS iOS SDK 타입 검사",
+        "기존 설치의 생성 지침과 사용자 편집 지침, 비브라우저의 모드·언어 대조",
+        "패키지 진입점과 전체 코어 정적 검사 및 위반 반례"
+      ],
+      "unresolved": []
     }
   ]
 }

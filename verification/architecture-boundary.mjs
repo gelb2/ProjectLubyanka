@@ -1,0 +1,56 @@
+import {existsSync,readdirSync,readFileSync} from 'node:fs';
+import {extname,join,relative,resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {parse} from '../notes-research/oracle-scaffold/vendor/acorn/acorn.mjs';
+
+const root=fileURLToPath(new URL('../',import.meta.url));
+const pkg=join(root,'notes-research/oracle-scaffold');
+// Producer-owned policy for the runtime. Fixtures, manuscripts and explicit adapters have separate owners.
+const prohibited=/(?:react[-_ ]?native|(?:^|[^a-z])react(?:$|[^a-z])|next\.?js|xcode(?:build)?|ui(?:kit|view)|swift(?:ui|c)?|prisma|android|(?:^|[^a-z])ios(?:$|[^a-z])|(?:^|[^a-z])metro(?:$|[^a-z])|vasari|바사리|eslint-disable|ts2307|acorn|테스트용 복제본)/iu;
+export function violations(source,file) {
+  const found=[];
+  let ast;
+  try { ast=parse(source,{ecmaVersion:'latest',sourceType:'module',locations:true,allowHashBang:true}); }
+  catch (error) {return [file+':'+(error.loc?.line ?? 1)+' · parse'];}
+  function walk(node) {
+    if (!node || typeof node!=='object') return;
+    let text;
+    if (node.type==='Identifier') text=node.name;
+    else if (node.type==='Literal') text=node.regex?.pattern ?? (typeof node.value==='string'?node.value:'');
+    else if (node.type==='TemplateElement') text=node.value.cooked;
+    const spec=node.source?.value ?? (node.callee?.name==='require'?node.arguments?.[0]?.value:undefined);
+    if (typeof spec==='string' && /^(?:next|react|react-native|@prisma\/client)(?:\/|$)/u.test(spec)) found.push(file+':'+node.loc.start.line);
+    if (text && (prohibited.test(text) || /(?:^|\/)adapters\/[^/'"+]+\/|(?:^|\/)vendor\//u.test(text))) found.push(file+':'+node.loc.start.line);
+    for (const [key,child] of Object.entries(node)) if (key!=='loc') {
+      if (Array.isArray(child)) child.forEach(walk); else walk(child);
+    }
+  }
+  walk(ast);
+  return [...new Set(found)];
+}
+function files(directory) {
+  return readdirSync(directory,{withFileTypes:true}).flatMap(entry=>{
+    const path=join(directory,entry.name);
+    if (entry.isDirectory() && ['node_modules','.git'].includes(entry.name)) return [];
+    if (entry.isSymbolicLink()) throw Error('런타임 검사 경로에 심볼릭 링크 · '+path);
+    return entry.isDirectory()?files(path):[path];
+  });
+}
+export function scan() {
+  const meta=JSON.parse(readFileSync(join(pkg,'package.json')));
+  const entries=[...Object.values(meta.bin),meta.exports].map(p=>resolve(pkg,p));
+  const runtime=files(pkg).filter(path=>{
+    const local=relative(pkg,path);
+    return !/^(?:adapters|vendor)\//u.test(local) && /\.[cm]?js$/u.test(local) && !/\.test\.mjs$/u.test(local);
+  });
+  const targets=[...new Set([...entries,...runtime,...files(join(pkg,'src/core')),...(existsSync(join(root,'src/core'))?files(join(root,'src/core')):[])])];
+  return targets.flatMap(path=>{
+    if (!['.js','.mjs','.cjs'].includes(extname(path))) return [relative(root,path)+':1 · unregistered source format'];
+    return violations(readFileSync(path,'utf8'),relative(root,path));
+  });
+}
+if (process.argv[1] && fileURLToPath(import.meta.url)===resolve(process.argv[1])) {
+  const result=scan();
+  console.log(JSON.stringify({verdict:result.length?'REJECT':'PASS',category:result.length?'ARCHITECTURE_VIOLATION':'NONE',evidence:result}));
+  if (result.length) process.exitCode=1;
+}

@@ -10,7 +10,7 @@ const git=(...args)=>execFileSync('git',args,{cwd:space,encoding:'utf8',env:{...
 try {
   git('init','--template=','-q','-b','develop');
   git('config','user.name','Fixture'); git('config','user.email','f@example.invalid');
-  writeFileSync(join(space,'lubyanka.json'),'{}');
+  writeFileSync(join(space,'lubyanka.json'),'{"analysisAdapter":"javascript"}');
   git('add','.'); git('commit','-qm','base');
   const head=git('rev-parse','HEAD');
   const build=(body,args='job')=>{
