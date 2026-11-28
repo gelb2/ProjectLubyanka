@@ -1,7 +1,9 @@
+import { dependencyGraph, selectTask } from './dispatch.mjs';
 import { assessAbort } from './abort-review.mjs';
+import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
 
-import { latest, publish } from './gosplan.mjs';
+import { latest, publish, recordDir } from './gosplan.mjs';
 import { approvedPlan } from './plan-authority.mjs';
 import { git, gitText } from './lab.mjs';
 import { hash } from './project.mjs';
@@ -45,7 +47,7 @@ function clearRun(task) {
 
 export async function retry(root) {
   const ledger = await latest(root);
-  const task = ledger?.tasks.find(t=>t.state !== 'DONE');
+  const task = selectTask(ledger);
   if (!task || !['IN_PROGRESS','VOENPRED_PASS'].includes(task.state)) throw new Error('반려 처리할 시도가 없습니다.');
   if (task.worker?.status==='ABORT_REVIEW') {
     await approvedPlan(root,ledger);
@@ -76,6 +78,12 @@ export async function retry(root) {
     if (expansion) {
       const bytes=JSON.stringify({...expansion,task:task.id,originHead:ledger.originHead,lockHash:task.lockHash});
       task.expandedScope={path:expansion.path,revision:reserved.revision+1,digest:hash(bytes)};
+      const state=await approvedPlan(root,reserved);
+      const input=recordDir(root,reserved.inputRevision);
+      const scopes=JSON.parse(await readFile(join(input,'scope.json')));
+      const raw=await readFile(join(input,'original.txt'));
+      reserved.dependencies=dependencyGraph(root,reserved.head,state.binding.head,reserved.tasks,scopes,
+        reserved.tasks.map(t=>raw.subarray(t.rawStart,t.rawEnd).toString()));
       clearRun(task);
       task.state='PENDING';
       await publish(root,reserved,{...audit,'scope-expansion.json':bytes});
@@ -140,7 +148,7 @@ function currentRef(root) {
 export async function settle(root,action,approvalFile) {
   const ledger = await latest(root);
   if (!ledger) throw new Error('원장이 없습니다.');
-  const task = ledger.tasks.find(t=>t.state !== 'DONE');
+  const task = selectTask(ledger);
   if (action === 'integrate' && (!task || task.state === 'PENDING')) {
     if (!ledger.plan) throw new Error('현재 지시로 승인된 계획과 원장이 필요합니다.');
     await approvedPlan(root,ledger);
@@ -179,6 +187,7 @@ export async function settle(root,action,approvalFile) {
     ledger.head = head;
     task.state = 'DONE';
     task.merged = head;
+    if (ledger.settlements) ledger.settlements.push(task.id);
     await publish(root,ledger);
     for (const c of task.worker.candidates) git(root,['update-ref','-d','refs/lubyanka/candidates/'+c.id]);
     if (task.patchRef) git(root,['update-ref','-d','refs/lubyanka/candidates/'+task.patchRef]);
@@ -240,7 +249,7 @@ async function checkedCandidate(root,task,final = false) {
 
 export async function sealedPromotion(root,ref,old,next) {
   const ledger = await latest(root);
-  const task = ledger?.tasks.find(t=>t.state !== 'DONE');
+  const task = selectTask(ledger);
   if (!ledger?.plan || ledger.ref !== ref || ref === 'refs/heads/main' ||
       task?.state !== 'POLITRUK_PASS' || task.head !== old || task.offer?.merge !== next) return false;
   const {integrationRef} = await approvedPlan(root,ledger);
@@ -254,21 +263,50 @@ export async function completedCampaign(root,state,tree,source) {
   if (!ledger?.plan || ledger.plan.task !== state.task || ledger.tasks.some(t=>t.state !== 'DONE') ||
       (source && source !== ledger.head)) throw new Error('현재 지시의 네 단계 원장 완료 기록이 필요합니다.');
   const {integrationRef} = await approvedPlan(root,ledger);
-  let head = state.head;
-  for (const task of ledger.tasks) {
+  const head=await verifySettlements(root,ledger,integrationRef,state.head);
+  if (gitText(root,['rev-parse',head + '^{tree}']) !== tree) throw new Error('완료한 원장과 제품 시험 후보가 다릅니다.');
+  return {campaign:ledger.campaign,head,task:ledger.plan.task,revision:ledger.revision};
+}
+
+// A replacement starts on the last accepted commit. Its carried rows still belong
+// to their original, immutable revision and retain both independent signatures.
+export async function verifySettlements(root,ledger,integrationRef,base) {
+  let head=base;
+  const done=ledger.tasks.filter(t=>t.state==='DONE');
+  const carried=ledger.carry?.ids ?? [];
+  if (ledger.carry) {
+    const {revision,digest}=ledger.carry;
+    if (!Number.isSafeInteger(revision) || revision<1 || revision>=ledger.inputRevision) throw Error('재발령 원장 판본 오류');
+    const bytes=await readFile(join(recordDir(root,revision),'ledger.json'));
+    if (hash(bytes)!==digest) throw Error('재발령 원장 지문 오류');
+    const prior=JSON.parse(bytes);
+    if (prior.ref!==ledger.ref || prior.head!==base || prior.revision!==revision) throw Error('재발령 기준 커밋 오류');
+    await verifySettlements(root,prior,integrationRef,prior.originHead ?? prior.plan.head);
+    for (const id of carried) {
+      const before=prior.tasks.find(t=>t.id===id && t.state==='DONE');
+      const after=done.find(t=>t.id===id);
+      if (!before || !after || ['merged','winner','token','lockHash','rawHash','head'].some(k=>before[k]!==after[k])) throw Error('이전 채택 서명이 다릅니다.');
+      await checkedCandidate(root,after,true);
+    }
+  }
+  const ids=ledger.settlements ?? done.map(t=>t.id);
+  const all=[...carried,...ids];
+  if (new Set(all).size!==all.length || all.length!==done.length || done.some(t=>!all.includes(t.id))) throw Error('채택 순서의 태스크가 다릅니다.');
+  for (const id of ids) {
+    const task=done.find(t=>t.id===id);
     const candidate = await checkedCandidate(root,task,true);
     if (task.head !== head || task.merged !== task.offer.merge ||
         !offerParents(root,task,task.merged,ledger.ref === integrationRef) ||
         gitText(root,['rev-parse',task.merged + '^{tree}']) !== candidate.tree) throw new Error('완료 후보 이력이 일치하지 않습니다.');
     head = task.merged;
   }
-  if (head !== ledger.head || gitText(root,['rev-parse',head + '^{tree}']) !== tree) throw new Error('완료한 원장과 제품 시험 후보가 다릅니다.');
-  return {campaign:ledger.campaign,head,task:ledger.plan.task,revision:ledger.revision};
+  if (head!==ledger.head) throw Error('채택 이력과 최종 커밋이 다릅니다.');
+  return head;
 }
 
 export async function recover(root) {
   const ledger = await latest(root);
-  const task = ledger?.tasks.find(t=>t.state !== 'DONE');
+  const task = selectTask(ledger);
   if (task?.worker?.status==='CHECKING_ABORT') {
     task.worker.status='ABORT_REVIEW';
     await publish(root,ledger);

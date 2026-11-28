@@ -18,7 +18,7 @@
 
 기능 브랜치에서 관리 계층이 `begin`에 원문을 제출한다. 새 개발 지시는 원장 발행 전에 예심과 승인, `plan`, `verify plan`을 거친다. 고스플란은 같은 원문 바이트, 브랜치, 기준 커밋과 계획 시험 지문을 첫 배차에 고정한다. 단일 비번호 지시는 원문 앞에 `1. `만 붙여 지시 폴더에 보관할 수 있다. 관리 계층이 원문·규격·범위·독립 검측을 지시 폴더에 준비하고 `lubyanka execute <Git 루트> <지시 폴더>`를 실행한다. 이후 같은 루트에서 `lubyanka execute <Git 루트>`로 재개한다. 각 태스크는 두 서명과 병합 직전 기계 재검측을 거친다. 서명·승인·트리가 일치할 때 관리형 Git 훅이 해당 병합만 허용한다. 반환 코드 0은 전체 완료, 2는 고위험 승인·예약·격리 대기, 1은 실행 오류다.
 
-다음 태스크에도 유지할 제약은 원문에서 인용해 `intentional_constraints`에 둔다. `checks.json`의 선택 필드 `promote`에 `{"quote":"인용한 원문","metric":"oracle의 관측 키"}`를 등록하면 통과·병합 후 다음 배차의 GOST에 한 번 편입한다. 원래 지시 파일은 보존한다. 격리 후에는 관리자가 고친 지시 폴더를 `gosplan <Git 루트> replace <지시 폴더>`로 재발령한다. 완료된 작업, 대상 밖 원문, 이전 판정은 유지한다.
+다음 태스크에도 유지할 제약은 원문에서 인용해 `intentional_constraints`에 둔다. `checks.json`의 선택 필드 `promote`에 `{"quote":"인용한 원문","metric":"oracle의 관측 키"}`를 등록하면 통과·병합 후 다음 배차의 GOST에 한 번 편입한다. 원래 지시 파일은 보존한다. 격리 후에는 관리자가 고친 지시 폴더를 `gosplan <Git 루트> replace <지시 폴더>`로 재발령한다. 이전 판정과 대상 밖 원문을 보존하고, 변경된 조건의 영향을 받는 작업을 다시 검증한다.
 
 ### 예심과 원본
 
@@ -60,7 +60,7 @@
 
 정본이 있는 프로젝트는 `basis.json`에 `{"contract":"docs/contract.md"}`를 지정한다. 브라운필드는 `{"image":"이미지 ID","command":["node","characterize.mjs"]}`와 같이 검토한 관측기를 지정한다. 관측기는 기준 커밋의 격리 환경에서 표준 입력으로 기준 커밋·범위를 받고, 실제 `cases`(input·output)와 공개 `signatures`를 JSON으로 반환한다.
 
-`lubyanka gosplan <Git 루트> dispatch`가 첫 미완료 태스크의 배차권을 한 번 발급한다. `status`는 현재 원장을 읽는다. 각 판본의 `ledger.json`과 배차 시점의 `lock/<TASK-ID>/`는 Git 공용 관리 디렉터리의 `lubyanka/gosplan/<판본>/`에 있다. CLI가 출력한 lock 경로는 관리자가 읽는다. 워커 입력은 그중 허용된 부분으로 구성한다.
+`lubyanka gosplan <Git 루트> dispatch`가 선행 조건을 충족한 첫 태스크의 배차권을 한 번 발급한다. `status`는 현재 원장을 읽는다. 각 판본의 `ledger.json`과 배차 시점의 `lock/<TASK-ID>/`는 Git 공용 관리 디렉터리의 `lubyanka/gosplan/<판본>/`에 있다. CLI가 출력한 lock 경로는 관리자가 읽는다. 워커 입력은 그중 허용된 부분으로 구성한다.
 
 PENDING → IN_PROGRESS → VOENPRED_PASS → POLITRUK_PASS → DONE 순서로 진행한다. 원장이 두 판정과 같은 후보의 병합을 확인한 뒤 다음 태스크를 연다. 재시도는 PURGED, 사용자 개입이 필요한 중단은 QUARANTINED로 기록한다. 관리 계층이 원문과 기획 정본을 읽고 필수 시험과 종료 보고를 담당한다. 작업자와 감찰관에는 해당 계약과 필요한 근거만 전달한다.
 
@@ -105,3 +105,11 @@ PENDING → IN_PROGRESS → VOENPRED_PASS → POLITRUK_PASS → DONE 순서로 �
 ### 완료 태스크의 인터페이스 인계
 
 다음 배차의 `interface-handoff.json`은 최신 채택 커밋과 그 부모 사이의 변경 경로, 공개 선언과 제거된 심볼을 고정한다. 첫 태스크는 빈 인계를 받는다. 함수 본문, 주석, 기본값 식과 실패 후보는 워커에 인계하지 않는다. 내장 JavaScript 분석기가 지원하지 않는 언어에는 호스트의 기준 이미지와 `analysisTools.interfaces` 명령을 등록한다. 표준 입력의 `{tree,path,text}`에 대해 `{symbols:[{name,kind,parameters,returns}]}`를 반환한다. 부가 필드 또는 해석 실패는 배차 오류다.
+
+### 독립 태스크 배차와 재발령
+
+고스플란은 `scope.json`의 태스크별 `depends_on` 배열 또는 원문의 `@depends(TASK-01,TASK-02)`와 실제 파일 접근을 대조한다. 쓰기 범위가 다른 태스크의 읽기·쓰기 범위 또는 추적한 import와 겹치면 선행 관계를 기록한다. 분석할 수 없는 소스에서 명시적인 의존 선언도 없으면 앞선 태스크를 기다린다. 모르는 ID와 순환은 원장 생성 전에 거부한다. 활성 태스크는 한 건이다.
+
+`execute`는 격리 뒤에도 선행 조건을 충족한 작업을 번호순으로 진행한다. 진행 가능한 건이 소진되면 종료 코드 2와 함께 각 작업의 DONE, QUARANTINED, BLOCKED를 보고한다. 격리 건에는 라즈보르 사건·감사·ECN을, 차단 건에는 미완료 선행 ID를 붙인다. 이 상태에서는 전체 기능·병합 검증과 성공 보고를 발급할 수 없다.
+
+수정 지시로 예심과 계획을 승인한 뒤 `gosplan <root> replace <control>`을 실행한다. 변경된 조건과 그 조건에 의존하는 작업을 다시 배차한다. 독립적으로 채택한 작업은 이전 원장의 서명, 채택 순서와 실제 커밋을 대조한 뒤 승계한다.

@@ -1,6 +1,6 @@
 {
   "name": "lubyanka-oracle-scaffold",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/gelb2/ProjectLubyanka.git",
@@ -29,6 +29,7 @@
     "gate.mjs",
     "plan-authority.mjs",
     "gosplan.mjs",
+    "dispatch.mjs",
     "intake.mjs",
     "interface-handoff.mjs",
     "ssot.mjs",
@@ -59,7 +60,7 @@
     "*.test.mjs"
   ],
   "scripts": {
-    "test": "node --test --test-reporter=tap engine.test.mjs method-audit.test.mjs oracle.test.mjs pipeline-contract.test.mjs intake.test.mjs provider.test.mjs razbor.test.mjs"
+    "test": "node --test --test-reporter=tap engine.test.mjs method-audit.test.mjs oracle.test.mjs pipeline-contract.test.mjs intake.test.mjs dispatch.test.mjs provider.test.mjs razbor.test.mjs"
   },
   "exports": "./engine.mjs",
   "engines": {

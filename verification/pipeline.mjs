@@ -105,7 +105,7 @@ async function testPipeline() {
     ].join('\n');
     await jsonFile('fixture.json', {image,command:['node','-e',code]});
     const result = JSON.parse((await execute(process.execPath, [binary,'worker',root,'run',join(input,'fixture.json')],{env})).stdout);
-    assert.equal(result.candidates.length, 2);
+    assert.equal(result.candidates.length, 2,JSON.stringify(result.failures));
     assert.equal(new Set(result.candidates.map(c=>c.id)).size, 2);
     for (const candidate of result.candidates) {
       assert.equal(git('show',candidate.tree + ':app.js'), 'exports.run = n => n + 2;');

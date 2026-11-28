@@ -1,3 +1,4 @@
+import {latest as latestLedger} from './gosplan.mjs';
 import { approvedIntake } from './intake.mjs';
 import { randomUUID } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
@@ -197,6 +198,8 @@ async function candidate(root, directory, phase, state, docs, source) {
   }
   if (state.kind === 'answer') throw new Error('질문 응답은 계획 단계에서 실측을 검증하세요.');
   await receiptFor(directory, state, 'plan');
+  const issued=await latestLedger(root);
+  if (issued?.plan?.task===state.task && issued.tasks.some(t=>t.state==='QUARANTINED')) throw Error('격리된 태스크가 남아 있습니다.');
   if (phase === 'feature') {
     const commit = head(root);
     if (commit !== state.head) {

@@ -44,7 +44,8 @@ export function validateGost(policy) {
 }
 
 export function validateScope(scope, policy) {
-  requireFields(scope, ['write', 'read', 'snapshots', 'intentional_constraints'], ['candidates', 'visual', 'difficulty']);
+  requireFields(scope, ['write', 'read', 'snapshots', 'intentional_constraints'], ['candidates', 'visual', 'difficulty', 'depends_on']);
+  if ('depends_on' in scope) list(scope.depends_on,'depends_on',id=>typeof id==='string' && /^TASK-[0-9]+$/u.test(id));
   if ('difficulty' in scope && !['simple','standard','complex'].includes(scope.difficulty)) throw Error('워커 난이도가 올바르지 않습니다.');
   if ('visual' in scope && typeof scope.visual !== 'boolean') throw new Error('visual은 불리언입니다.');
   if ('candidates' in scope && ![1, 2].includes(scope.candidates)) throw new Error('허용 후보 수는 1 또는 2입니다.');

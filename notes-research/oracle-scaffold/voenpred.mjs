@@ -1,3 +1,4 @@
+import { selectTask } from './dispatch.mjs';
 import { matchesRule } from './ecn.mjs';
 import { governs, runBinding } from './ssot.mjs';
 import { isDeepStrictEqual } from 'node:util';
@@ -122,7 +123,7 @@ export function inspect(root, task, candidate, locked) {
 
 export async function voenpred(root) {
   const ledger = await latest(root);
-  const task = ledger?.tasks.find(t=>t.state !== 'DONE');
+  const task = selectTask(ledger);
   if (task?.state !== 'IN_PROGRESS' || task.worker?.status !== 'PROPOSED' || task.voenpred) throw new Error('검측할 신규 후보가 없습니다.');
   if (gitText(root,['rev-parse',ledger.ref]) !== task.head) throw new Error('기준 커밋이 이동했습니다.');
   const locked = await lockedPacket(root,task);

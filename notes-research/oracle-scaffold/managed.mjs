@@ -129,7 +129,7 @@ async function main() {
 
 function report(value) {
   console.log(JSON.stringify(value, null, 2));
-  return value.status === 'fail' ? 1 : value.status === 'pending' ? 2 : 0;
+  return value.status === 'fail' ? 1 : ['partial','pending'].includes(value.status) ? 2 : 0;
 }
 
 try {

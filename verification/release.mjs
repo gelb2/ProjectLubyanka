@@ -46,6 +46,7 @@ try {
   const amendment=fileURLToPath(new URL('./amendment-v11-installed.mjs',import.meta.url));
   for (const mode of ['normal','turn','timeout','abort']) process.stdout.write(run(process.execPath,[amendment,bin,image,mode],install).stdout);
   process.stdout.write(run(process.execPath,[fileURLToPath(new URL('./interface-installed.mjs',import.meta.url)),bin],install).stdout);
+  process.stdout.write(run(process.execPath,[fileURLToPath(new URL('./partial-installed.mjs',import.meta.url)),bin,image],install).stdout);
   const pipeline = fileURLToPath(new URL('./pipeline.mjs', import.meta.url));
   process.stdout.write(run(process.execPath, [pipeline, bin, image], install).stdout);
   const producer = fileURLToPath(new URL('./producer-smoke.mjs', import.meta.url));

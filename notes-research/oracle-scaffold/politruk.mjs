@@ -1,3 +1,4 @@
+import { selectTask } from './dispatch.mjs';
 import { requireDispatchPlan } from './plan-authority.mjs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -99,7 +100,7 @@ export function auditCandidate(root,candidate,packet,images = []) {
 
 export async function politruk(root) {
   const ledger = await latest(root);
-  const task = ledger?.tasks.find(t=>t.state !== 'DONE');
+  const task = selectTask(ledger);
   if (task?.state !== 'VOENPRED_PASS' || task.politruk) throw new Error('독립 감찰을 허용한 새 후보가 없습니다.');
   if (gitText(root,['rev-parse',ledger.ref]) !== task.head) throw new Error('기준 커밋이 이동했습니다.');
   await requireDispatchPlan(root, ledger);

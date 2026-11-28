@@ -1,3 +1,4 @@
+import { selectTask } from './dispatch.mjs';
 import { abortClaim } from './abort-review.mjs';
 import { performance } from 'node:perf_hooks';
 import { supervised, requestTurn } from './leash.mjs';
@@ -177,6 +178,8 @@ function isolatedCall(input) {
 
 if (parentPort && workerData?.kind === 'sharashka') parentPort.postMessage(await produce(workerData));
 if (process.argv[2]==='--worker-session' && process.send) {
+  // Keep the process group leader alive until its supervisor consumes the reply.
+  process.once('disconnect',()=>process.exit(1));
   process.once('message',async message=>{
     try { process.send({kind:'result',value:await produce(message.input)}); }
     catch (error) { process.send({kind:'error',reason:error.message}); }
@@ -185,7 +188,7 @@ if (process.argv[2]==='--worker-session' && process.send) {
 
 export async function worker(root, fixturePath) {
   const ledger = await latest(root);
-  const task = ledger?.tasks.find(t => t.state !== 'DONE');
+  const task = selectTask(ledger);
   if (task?.state !== 'IN_PROGRESS' || task.worker) throw new Error('새 워커를 실행할 배차가 없습니다.');
   if (gitText(root,['rev-parse',ledger.ref]) !== task.head) throw new Error('기준 커밋이 이동했습니다.');
   await requireDispatchPlan(root, ledger);
@@ -235,6 +238,7 @@ export async function worker(root, fixturePath) {
         task.worker.candidates.push({ id, tree, head:task.head, lockHash:task.lockHash, attempt:task.attempt, ...assignment, dissent:response.dissent });
       } catch (error) { errors.push(error); }
     }
+    if (errors.length) task.worker.failures=errors.map(error=>error.message);
     if (errors.length && !task.worker.candidates.length && !task.worker.abortClaims.length) {
       if (invalidAbort) task.worker.invalidAbort=true;
       throw errors[0];

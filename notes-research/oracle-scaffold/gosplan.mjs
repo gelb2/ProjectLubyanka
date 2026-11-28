@@ -1,3 +1,4 @@
+import { dependencyGraph, selectTask } from './dispatch.mjs';
 import { projectInterface } from './interface-handoff.mjs';
 import { workerLimits } from './leash.mjs';
 import { isDeepStrictEqual } from 'node:util';
@@ -217,16 +218,50 @@ export async function prepare(root, control, replace = false) {
     if (basis.contract && scope.write.some(path => pathsOverlap(path, basis.contract))) throw new Error('태스크가 기준 정본을 변경할 수 없습니다.');
     Object.assign(task, { state: 'PENDING', attempt: 0, rawHash: hash(raw) });
   }
+  const dependencies=dependencyGraph(root,head,originHead,tasks,scopes,intake.record.mapped.parts);
+  let carry;
   if (replace) {
-    if (tasks.length !== previous.tasks.length || previous.head !== head) throw new Error('격리 작업 재발령의 기준과 전체 태스크 수를 확인하세요.');
+    if (tasks.length !== previous.tasks.length) throw new Error('격리 작업 재발령의 전체 태스크 수를 확인하세요.');
+    const changed=new Set();
+    const priorInput=recordDir(root,previous.inputRevision);
+    const oldScopes=json(await controlFile(priorInput,'scope.json'),'이전 범위');
+    const oldChecks=previous.digests['checks.json'] ? json(await controlFile(priorInput,'checks.json'),'이전 검사') : {};
+    const checks=files['checks.json'] ? json(files['checks.json'],'검사') : {};
+    const semantics=(record,task,raw)=>{
+      const {axes,decisions}=taskAxioms(record,task,raw);
+      return {axes,decisions};
+    };
+    const oldAxioms=previous.intakeSeal && json(await controlFile(priorInput,'clarified_axioms.json'),'이전 공리');
+    const oldRaw=previous.intakeSeal && await controlFile(priorInput,'original.txt');
+    const newAxioms=json(files['clarified_axioms.json'],'확정 공리');
     for (const [i,task] of tasks.entries()) {
-      const prior = previous.tasks[i];
-      if (prior.id !== held.id && prior.rawHash !== task.rawHash) throw new Error('재발령 대상 밖 원문이 변경되었습니다.');
-      // Keep prior signatures in their original immutable campaign. A new plan must earn its own.
+      const prior=previous.tasks[i];
+      if (prior.id!==task.id) throw Error('재발령 원장 ID가 다릅니다.');
+      if (prior.rawHash!==task.rawHash && prior.state!=='QUARANTINED' && prior.id!==held.id) throw Error('재발령 대상 밖 원문이 변경되었습니다.');
+      if (prior.state!=='DONE' || !oldAxioms ||
+          !isDeepStrictEqual(semantics(oldAxioms,prior,oldRaw),semantics(newAxioms,task,files['original.txt'])) ||
+          !isDeepStrictEqual(oldScopes[task.id],scopes[task.id]) ||
+          !isDeepStrictEqual(oldChecks[task.id],checks[task.id]) ||
+          ['basis.json','gost.json'].some(k=>previous.digests[k]!==digests[k])) changed.add(task.id);
+    }
+    // A changed prerequisite invalidates its downstream acceptance, even if it was previously signed.
+    for (let size=-1; size!==changed.size;) {
+      size=changed.size;
+      for (const task of tasks) if (dependencies[task.id].some(id=>changed.has(id))) changed.add(task.id);
+    }
+    const ids=tasks.filter(t=>!changed.has(t.id)).map(t=>t.id);
+    if (ids.length) {
+      const {verifySettlements}=await import('./fallback.mjs');
+      await verifySettlements(root,previous,approved.integrationRef,previous.originHead ?? previous.plan.head);
+      const bytes=await controlFile(recordDir(root,previous.revision),'ledger.json');
+      carry={revision:previous.revision,digest:hash(bytes),ids};
+      for (const [i,task] of tasks.entries()) if (ids.includes(task.id)) {
+        tasks[i]={...previous.tasks[i],start:task.start,end:task.end,rawStart:task.rawStart,rawEnd:task.rawEnd};
+      }
     }
   }
   const revision = previous?.revision ?? 0;
-  return publish(root, { version: 1, revision, inputRevision: revision + 1, campaign, ref, head, originHead, plan:approved.binding, intakeSeal:intake.seal, digests, tasks,
+  return publish(root, { version: 1, revision, inputRevision: revision + 1, campaign, ref, head, originHead, dependencies,settlements:[],carry,plan:approved.binding, intakeSeal:intake.seal, digests, tasks,
     invariants:previous?.invariants ?? [], supersedes:replace ? previous.campaign : undefined }, files);
 }
 
@@ -251,11 +286,12 @@ export function observe(root, head, basis, scope) {
 export async function dispatch(root) {
   const ledger = await latest(root);
   if (!ledger) throw new Error('먼저 고스플란 원장을 준비하세요.');
-  const task = ledger.tasks.find(t => t.state !== 'DONE');
+  const task = selectTask(ledger);
   if (!task || !['PENDING','PURGED'].includes(task.state)) throw new Error('새 배차를 허용할 선두 태스크가 없습니다.');
   if (gitText(root, ['rev-parse', ledger.ref]) !== ledger.head) throw new Error('승인한 기준 커밋이 이동했습니다.');
   if (ledger.ref === 'refs/heads/main') throw new Error('main에서는 생산을 배차할 수 없습니다. 기능 브랜치에서 시작하세요.');
   if (gitText(root,['symbolic-ref','HEAD']) !== ledger.ref) throw new Error('배차할 작업 브랜치가 다릅니다.');
+  if (ledger.dependencies) ledger.active=task.id;
   ledger.plan = (await approvedPlan(root, ledger)).binding;
   const source = recordDir(root, ledger.inputRevision);
   const inputs = {};

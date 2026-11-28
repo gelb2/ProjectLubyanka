@@ -1,3 +1,4 @@
+import { isBuiltin } from 'node:module';
 import { posix } from 'node:path';
 import { parse } from './vendor/acorn/acorn.mjs';
 import { baseFile } from './gosplan.mjs';
@@ -43,7 +44,13 @@ export function sourceImports(root,tree,path,origin) {
     return adapted;
   }
   if (!js.test(path)) return {complete:false,edges:[]};
-  const ast=astFor(path,text), edges=[];
+  let ast;
+  try { ast=astFor(path,text); }
+  catch (error) {
+    if (error instanceof SyntaxError) return {complete:false,edges:[]};
+    throw error;
+  }
+  const edges=[];
   let complete=true, shadow=false;
   visit(ast,node=>{
     if ((node.id?.name==='require') || node.params?.some(p=>p.name==='require')) shadow=true;
@@ -55,7 +62,7 @@ export function sourceImports(root,tree,path,origin) {
     const spec=common ? node.arguments[0] : node.source;
     if (!spec && !common) return;
     if (typeof spec?.value!=='string') {complete=false;return;}
-    if (spec.value.startsWith('node:')) return;
+    if (isBuiltin(spec.value)) return;
     if (!spec.value.startsWith('.')) {complete=false;return;}
     const base=posix.normalize(posix.join(posix.dirname(path),spec.value));
     const paths=[base];

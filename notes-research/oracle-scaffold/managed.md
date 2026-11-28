@@ -33,7 +33,7 @@
 
 1. 사용자 원문을 파일로 보관하고 `lubyanka begin <Git 루트> <지시 파일>`을 실행한다. 출력한 자아비판문 전문, 정본문서와 정답지를 실제 작업 문맥에 넣는다. 질문이나 비개발 검증은 `--kind answer`를 사용한다.
 2. 계획 JSON에는 사용자 원문 `instruction`과 `decisions`를 적는다. 결정마다 요구 ID `id`, 자아비판문 `path`와 원문 `quote`, 바뀐 `decision`, `reason`, 결과가 계획을 뒤집는 조건 `falsifier`를 쓴다. `lubyanka plan <루트> <계획.json>`으로 문서·계획 연결을 확인하고 개발 지시의 기준 커밋과 같은 트리에서 `lubyanka verify <루트> plan`을 실행한다. 호스트는 `lubyanka permit <루트> <작업 ID>`의 허용 응답을 확인한 뒤 본 작업 도구를 연다.
-3. 계획이 통과한 기능 브랜치에서 `lubyanka execute <루트> <지시 폴더>`로 각 항목의 후보를 만들고 독립 검측·감찰을 거쳐 반영한다. `lubyanka verify <루트> feature`로 마지막 후보의 제품 시나리오를 실행한다. `lubyanka verify <루트> merge <기능 브랜치>`로 통합 후보를 검사한 뒤 병합한다. 완료 보고에는 계획과 같은 지시의 네 단계 원장과 실제 제품 증거가 필요하다. [지시 폴더 형식](pipeline.md)
+3. 계획이 통과한 기능 브랜치에서 `lubyanka execute <루트> <지시 폴더>`로 각 항목의 후보를 만들고 독립 검측·감찰을 거쳐 반영한다. 종료 코드 2와 `partial`이 나오면 결과에서 격리된 작업, 차단된 선행 ID, 독립적으로 완료한 커밋을 확인한다. `lubyanka verify <루트> feature`로 마지막 후보의 제품 시나리오를 실행한다. `lubyanka verify <루트> merge <기능 브랜치>`로 통합 후보를 검사한 뒤 병합한다. 완료 보고에는 계획과 같은 지시의 네 단계 원장과 실제 제품 증거가 필요하다. [지시 폴더 형식](pipeline.md)
 4. 두 문서의 변경·유지와 근거를 `begin`이 출력한 `reviewPath`에 적는다. 정본을 갱신한 경우 같은 지시로 `begin --resume`을 실행하면 기존 문서 변경의 비교 지점이 보존된다. 최신 전문을 읽고 계획과 시험을 다시 거친다. `lubyanka finish <루트> <plan|feature|merge>`는 보고 범위의 시험과 변경 기록을 함께 확인한다.
 5. 필수 시험이 실패하거나 미판정이면 그 시도의 통과 기록을 폐기한다. 원본 관측을 남기고 같은 사용자 지시로 `begin --resume`부터 다시 시작한다. 실제로 실행한 이전 실패를 보고해야 하면 최신 전문을 읽고 검토 파일을 작성한 뒤 `lubyanka finish <루트> failure`를 실행한다.
 
