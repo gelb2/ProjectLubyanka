@@ -101,3 +101,7 @@ PENDING → IN_PROGRESS → VOENPRED_PASS → POLITRUK_PASS → DONE 순서로 �
 새 원장의 워커는 `status: "ABORT"`, `abort_reason`(TYPE_IMPOSSIBLE, MISSING_DEPENDENCY, AXIOM_CONFLICT, UNDER_SCOPED), `blocking_coord`와 한 줄 `minimal_proof`를 제출한다. `retry`는 UTC 시각이나 대화 기록에 의존하지 않고 현재 시도·잠금·기준 트리의 증거를 결합한다. 직접 import이고 독립 빌드의 해당 좌표 또는 기준 브랜치의 `analysisTools.scopeProof`가 정의 변경 필요성을 입증하면 한 경로를 한 번 확장한다. 원본 범위는 보존한다. JavaScript의 정적 import와 CommonJS require는 포함한 Acorn 8.17.0으로 판독한다. 다른 언어·별칭은 기준 브랜치의 `analysisTools.imports`가 `{complete,edges:[{to,line}]}`을 반환할 수 있다.
 
 그 밖의 항명은 새 교차 감찰 세션이 좌표와 근거를 심사한다. `VALID_ABORT`는 격리, `FAKE_ABORT`는 폐기와 금지 공리 누적, 감찰 장애는 재시도 가능한 미확정이다. 납품 후보의 보옌프레드·폴리트루크 서명은 별도로 검증한다.
+
+### 완료 태스크의 인터페이스 인계
+
+다음 배차의 `interface-handoff.json`은 최신 채택 커밋과 그 부모 사이의 변경 경로, 공개 선언과 제거된 심볼을 고정한다. 첫 태스크는 빈 인계를 받는다. 함수 본문, 주석, 기본값 식과 실패 후보는 워커에 인계하지 않는다. 내장 JavaScript 분석기가 지원하지 않는 언어에는 호스트의 기준 이미지와 `analysisTools.interfaces` 명령을 등록한다. 표준 입력의 `{tree,path,text}`에 대해 `{symbols:[{name,kind,parameters,returns}]}`를 반환한다. 부가 필드 또는 해석 실패는 배차 오류다.

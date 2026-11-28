@@ -30,6 +30,7 @@
     "plan-authority.mjs",
     "gosplan.mjs",
     "intake.mjs",
+    "interface-handoff.mjs",
     "ssot.mjs",
     "razbor-evidence.mjs",
     "provider.mjs",

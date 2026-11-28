@@ -200,6 +200,7 @@ export async function worker(root, fixturePath) {
   const reserved = await publish(root, ledger);
   try {
     const packet = sourcePacket(root, task, locked, task.patchTree ?? task.head);
+    if (locked['interface-handoff.json']) packet.interface_handoff=locked['interface-handoff.json'];
     if (locked['anti_priors.json']) packet.anti_priors = locked['anti_priors.json'];
     if (task.patchReason) packet.build_failure = task.patchReason;
     const workspace=ledger.intakeSeal ? {tree:task.patchTree ?? task.head,origin:ledger.originHead,locked,

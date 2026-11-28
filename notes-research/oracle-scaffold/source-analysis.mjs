@@ -14,7 +14,7 @@ export function astFor(path,text) {
     return parse(text,{...options,sourceType:'commonjs'});
   }
 }
-function visit(node,fn) {
+export function visit(node,fn) {
   if (!node || typeof node!=='object') return;
   if (node.type) fn(node);
   for (const [key,value] of Object.entries(node)) {
