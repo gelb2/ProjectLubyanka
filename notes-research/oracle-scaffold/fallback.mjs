@@ -10,6 +10,7 @@ import { otherProvider } from './provider.mjs';
 import { inspect } from './voenpred.mjs';
 
 const bans = {
+  DOC_DRIFT:'바인딩된 SSOT 검사를 충족한다.',
   BUILD:'앞서 실패한 빌드 경로를 그대로 제출하지 않는다.', ORACLE:'등록한 실제 동작 검사를 빠뜨리지 않는다.',
   TAMPER:'보호 파일과 허용 범위 밖 경로를 수정하지 않는다.', ANTI_CHEAT:'시험을 약화하거나 금지 패턴을 추가하지 않는다.',
   METRICS:'등록한 런타임 수치 범위를 지킨다.', SCOPE_SHRINK:'원문에서 지정한 동작을 축소하지 않는다.',
@@ -30,11 +31,11 @@ export function antiPrior(attempt,row) {
   return {attempt,rejected_prior:prior,refutation_evidence:coordinate,hard_ban:ban};
 }
 
-async function quarantine(root,ledger,task,reason) {
+async function quarantine(root,ledger,task,reason,files) {
   task.state = 'QUARANTINED';
   task.hold = reason;
-  await publish(root,ledger);
-  return {status:'pending',state:task.state,id:task.id,reason};
+  await publish(root,ledger,files);
+  return {status:'pending',state:task.state,id:task.id,reason,razbor:task.razborTerminal?.id};
 }
 
 function clearRun(task) {
@@ -79,7 +80,7 @@ export async function retry(root) {
   }
   task.state = priors.length >= 3 ? 'QUARANTINED' : 'PURGED';
   await publish(root,updated);
-  return {status:task.state === 'QUARANTINED' ? 'pending' : 'purged',state:task.state,id:task.id,priors};
+  return {status:task.state === 'QUARANTINED' ? 'pending' : 'purged',state:task.state,id:task.id,priors,razbor:task.razborTerminal?.id};
 }
 
 function currentRef(root) {
@@ -137,9 +138,9 @@ export async function settle(root,action,approvalFile) {
   if (head !== task.head) throw new Error('기준 브랜치가 이동했습니다.');
   if (!task.offer) {
     const final = inspect(root,task,candidate,locked);
-    if (final.verdict !== 'PASS') return quarantine(root,ledger,task,'병합 후보 재검측 실패 · ' + final.stage);
     const body = JSON.stringify(final);
     task.mergeCheck = {revision:ledger.revision+1,digest:hash(body)};
+    if (final.verdict !== 'PASS') return quarantine(root,ledger,task,'병합 후보 재검측 실패 · ' + final.stage,{'merge_check.json':body});
     const proposal = gitText(root,['commit-tree',candidate.tree,'-p',head,'-m','Verified proposal ' + task.id]);
     const merge = ledger.ref === integrationRef
       ? gitText(root,['commit-tree',candidate.tree,'-p',head,'-p',proposal,'-m','Integrate verified ' + task.id])

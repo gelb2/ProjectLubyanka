@@ -1,3 +1,6 @@
+import { ruleSet } from './ecn.mjs';
+import { sealRevision, wakeDrain } from './razbor-evidence.mjs';
+import { sealDocuments } from './ssot.mjs';
 import { approvedPlan } from './plan-authority.mjs';
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -72,7 +75,9 @@ export async function publish(root, ledger, files = {}) {
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const temp = await mkdtemp(join(dir, '.prepare-'));
   const next = { ...ledger, revision: ledger.revision + 1 };
+  let wake;
   try {
+    wake = await sealRevision(root,ledger,files);
     for (const [name, bytes] of Object.entries(files)) {
       const path = join(temp, name);
       await mkdir(dirname(path), { recursive: true, mode: 0o700 });
@@ -88,6 +93,7 @@ export async function publish(root, ledger, files = {}) {
   } finally {
     await rm(temp, { recursive: true, force: true });
   }
+  if (wake) wakeDrain(root,true);
   return next;
 }
 
@@ -265,7 +271,15 @@ export async function dispatch(root) {
       scope.intentional_constraints.includes(item?.quote) && typeof item?.metric === 'string' && Object.hasOwn(checks.oracle?.expected ?? {}, item.metric)))) {
       throw new Error('승격 규칙은 원문 제약과 등록된 독립 관측을 지정해야 합니다.');
     }
+    if (checks.gate_rules) {
+      if (!policy.protected_paths.includes(checks.gate_rules)) throw Error('검측 규칙 파일을 보호하세요.');
+      files['gate-rules.json'] = JSON.stringify(ruleSet(JSON.parse(baseFile(root,ledger.head,checks.gate_rules))));
+    }
     files['checks.json'] = JSON.stringify({ ...checks, image:imageId(root, checks.image) });
+  }
+  if (policy.version === 2) {
+    const checks = JSON.parse(files['checks.json'] ?? '{}');
+    files['ssot.json'] = JSON.stringify(sealDocuments(root,ledger.head,policy,scope,checks));
   }
   if (!basis.contract) files['characterize.json'] = JSON.stringify({ ...basis, image:imageId(root, basis.image) });
   const lockHashes = Object.fromEntries(Object.entries(files).map(([name, data]) => [name, hash(data)]));

@@ -19,7 +19,7 @@ export async function execute(root, control) {
       return {status:'done',head,tasks:ledger.tasks.map(t=>({id:t.id,head:t.merged}))};
     }
     if (['QUARANTINED','PURGING'].includes(task.state) || task.worker?.status === 'RUNNING' || task.politruk?.status === 'RUNNING') {
-      return {status:'pending',id:task.id,state:task.state,reason:task.hold ?? '기존 실행 예약을 확인하세요.'};
+      return {status:'pending',id:task.id,state:task.state,razbor:task.razborTerminal?.id,reason:task.hold ?? '기존 실행 예약을 확인하세요.'};
     }
     if (task.worker?.status === 'FAILED') return retry(root);
     if (['PENDING','PURGED'].includes(task.state)) await dispatch(root);

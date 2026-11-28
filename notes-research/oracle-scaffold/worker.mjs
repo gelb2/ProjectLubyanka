@@ -1,3 +1,4 @@
+import { governs } from './ssot.mjs';
 import { requireDispatchPlan } from './plan-authority.mjs';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -33,9 +34,19 @@ function contents(root, tree, path, allowMissing) {
 export function sourcePacket(root, task, locked, tree = task.head) {
   const scope = locked['scope.json'];
   const baseline = locked['baseline.json'].baseline;
-  const contract = baseline.contract ? contents(root, task.head, baseline.contract, false) : baseline;
+  const docs = locked['ssot.json'];
+  const documentContent = path => {
+    const doc = docs?.find(d=>d.path===path);
+    if (doc) return {text:doc.text};
+    if (docs && /(?:^|\/)(?:README(?:\.|$)|[^/]+\.(?:md|mdx|rst)$)/iu.test(path) && path!==baseline.contract) {
+      throw Error('미등록 문서 입력 · '+path);
+    }
+    return contents(root,tree,path,scope.write.includes(path));
+  };
+  const contract = baseline.contract ? documentContent(baseline.contract) : baseline;
   return { id: task.id, raw_order: locked['raw_order.txt'], gost: locked['gost.json'], scope, contract,
-    files: Object.fromEntries([...scope.read, ...scope.write].map(path => [path, contents(root, tree, path, scope.write.includes(path))])) };
+    ...(docs ? {ssot:docs.filter(doc=>[...scope.read,...scope.write].some(path=>governs(doc,path)))} : {}),
+    files: Object.fromEntries([...scope.read, ...scope.write].map(path => [path, documentContent(path)])) };
 }
 
 export function candidateTree(root, base, scope, changes) {
@@ -131,18 +142,26 @@ export async function worker(root, fixturePath) {
     if (task.patchReason) packet.build_failure = task.patchReason;
     const input = { kind:'sharashka', root, fixture, packet, preferred:task.preferred ?? 'codex' };
     const results = await Promise.allSettled(Array.from({length:count}, () => isolatedCall(input)));
+    task.worker.aborts = results.flatMap(result => {
+      const value = result.status === 'fulfilled' && result.value.response;
+      return value?.status === 'ABORT' && typeof value.dissent === 'string' && !/[\r\n]/u.test(value.dissent) && value.dissent.length <= 500 ? [value.dissent] : [];
+    });
+    const errors=[];
     for (const result of results) {
-      if (result.status === 'rejected') throw result.reason;
-      const answer = result.value;
-      const { response, ...assignment } = answer;
-      if (typeof response?.dissent !== 'string' || /[\r\n]/u.test(response.dissent) || response.dissent.length > 500) throw new Error('이견은 한 줄로 기록하세요.');
-      if (response.status === 'ABORT' && Object.keys(response).sort().join(',') === 'dissent,status') throw new Error('워커가 실행 불가를 반환했습니다.');
-      if (response.status !== 'PROPOSED' || Object.keys(response).sort().join(',') !== 'changes,dissent,status') throw new Error('후보 응답 형식 오류');
-      const tree = candidateTree(root, task.patchTree ?? task.head, locked['scope.json'], response.changes);
-      const id = randomUUID();
-      git(root, ['update-ref','refs/lubyanka/candidates/' + id,tree,'']);
-      task.worker.candidates.push({ id, tree, head:task.head, lockHash:task.lockHash, attempt:task.attempt, ...assignment, dissent:response.dissent });
+      try {
+        if (result.status === 'rejected') throw result.reason;
+        const answer = result.value;
+        const { response, ...assignment } = answer;
+        if (typeof response?.dissent !== 'string' || /[\r\n]/u.test(response.dissent) || response.dissent.length > 500) throw new Error('이견은 한 줄로 기록하세요.');
+        if (response.status === 'ABORT' && Object.keys(response).sort().join(',') === 'dissent,status') throw new Error('워커가 실행 불가를 반환했습니다.');
+        if (response.status !== 'PROPOSED' || Object.keys(response).sort().join(',') !== 'changes,dissent,status') throw new Error('후보 응답 형식 오류');
+        const tree = candidateTree(root, task.patchTree ?? task.head, locked['scope.json'], response.changes);
+        const id = randomUUID();
+        git(root, ['update-ref','refs/lubyanka/candidates/' + id,tree,'']);
+        task.worker.candidates.push({ id, tree, head:task.head, lockHash:task.lockHash, attempt:task.attempt, ...assignment, dissent:response.dissent });
+      } catch (error) { errors.push(error); }
     }
+    if (errors.length) throw errors[0];
     task.worker.status = 'PROPOSED';
   } catch (error) {
     task.worker.status = 'FAILED';

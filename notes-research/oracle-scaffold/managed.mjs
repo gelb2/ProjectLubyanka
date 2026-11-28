@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { wakeDrain } from './razbor-evidence.mjs';
+import { razbor, status as auditStatus } from './razbor.mjs';
 import { readFileSync } from 'node:fs';
 import { mkdtemp, open, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -18,6 +20,15 @@ import { recover, retry, settle } from './fallback.mjs';
 import { execute } from './execute.mjs';
 
 async function main() {
+  if (process.argv[2] === '_razbor_drain' && process.argv.length===4) {
+    const root=await realpath(process.argv[3]);
+    let result;
+    do {
+      result=await razbor(root,'drain');
+      if (result.status==='busy') await new Promise(resolve=>setTimeout(resolve,1000));
+    } while (result.status==='busy');
+    return report(result);
+  }
   if (process.argv[2] === '_hook') {
     const [, , , root, hook, branch, prior, ...args] = process.argv;
     const input = hook === 'reference-transaction' ? readFileSync(0) : undefined;
@@ -65,14 +76,24 @@ async function main() {
     return report({ status: 'valid', version: policy.version });
   }
   const root = await realpath(path);
-  if (action === 'execute' && !source) return report(await execute(root,arg));
+  if (action === 'razbor') return report(await razbor(root,arg,source));
+  async function reportTask(value) {
+    if (value.state==='QUARANTINED' && value.razbor) {
+      const state=await auditStatus(root);
+      const event=state.events.find(e=>e.id===value.razbor);
+      value.audit={event:value.razbor,configured:state.configured,reports:event?.audits ?? [],ecn:state.pending.filter(p=>p.event===value.razbor).map(p=>p.id)};
+    }
+    return report(value);
+  }
+  if (['execute','gosplan','worker','voenpred','politruk','retry','recover','settle'].includes(action)) wakeDrain(root);
+  if (action === 'execute' && !source) return reportTask(await execute(root,arg));
   if (action === 'gosplan') return report(await gosplan(root, arg, source));
   if (action === 'worker' && arg === 'run') return report(await worker(root, source));
   if (action === 'voenpred' && !arg) return report(await voenpred(root));
   if (action === 'politruk' && !arg) return report(await politruk(root));
-  if (action === 'retry' && !arg) return report(await retry(root));
-  if (action === 'recover' && !arg) return report(await recover(root));
-  if (action === 'settle' && (['offer','integrate'].includes(arg) && !source || arg === 'approve' && source)) return report(await settle(root,arg,source));
+  if (action === 'retry' && !arg) return reportTask(await retry(root));
+  if (action === 'recover' && !arg) return reportTask(await recover(root));
+  if (action === 'settle' && (['offer','integrate'].includes(arg) && !source || arg === 'approve' && source)) return reportTask(await settle(root,arg,source));
   if (action === 'adopt' && !arg) return report(await adopt(root));
   if (action === 'audit' && !arg) return report(await audit(root));
   if (action === 'install-hooks' && !arg) return report(await installHooks(root));
@@ -87,6 +108,7 @@ async function main() {
   throw new Error([
     'lubyanka <adopt|audit|install-hooks> <Git 루트>',
     'lubyanka contract <gost.json> [scope.json]',
+    'lubyanka razbor <Git 루트> <configure 설정|status|drain|ratify 서명|reject 서명>',
     'lubyanka execute <Git 루트> [지시 폴더]',
     'lubyanka gosplan <Git 루트> <prepare 지시폴더|replace 지시폴더|dispatch|status>',
     'lubyanka worker <Git 루트> run [격리 시험 설정]',

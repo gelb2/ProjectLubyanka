@@ -33,9 +33,9 @@ try {
     'pack', '--offline', '--ignore-scripts', '--json', '--pack-destination', workspace,
   ], source, 0).stdout)[0];
   assert.deepEqual(tarball.files.map(entry => entry.path).sort(), [
-    'README.md', 'engine.mjs', 'engine.test.mjs', 'execute.mjs', 'fallback.mjs', 'gate.mjs', 'gosplan.mjs', 'hooks.mjs', 'lab.mjs', 'lifecycle.mjs', 'managed.md',
+    'README.md', 'ecn.mjs', 'engine.mjs', 'engine.test.mjs', 'execute.mjs', 'fallback.mjs', 'gate.mjs', 'gosplan.mjs', 'hooks.mjs', 'lab.mjs', 'lifecycle.mjs', 'managed.md',
     'managed.mjs', 'method-audit.mjs', 'method-audit.test.mjs', 'oracle.mjs', 'oracle.test.mjs', 'package.json', 'pipeline-contract.mjs', 'pipeline-contract.test.mjs', 'pipeline.md', 'plan-authority.mjs', 'politruk.mjs', 'procedure.md', 'project.mjs',
-    'provider.mjs', 'provider.test.mjs', 'report.mjs', 'self-critique.md', 'sharashka.mjs', 'voenpred.mjs', 'worker.mjs',
+    'provider.mjs', 'provider.test.mjs', 'razbor-evidence.mjs', 'razbor-provider.Dockerfile', 'razbor-sandbox.mjs', 'razbor-store.mjs', 'razbor.mjs', 'razbor.test.mjs', 'report.mjs', 'self-critique.md', 'sharashka.mjs', 'ssot.mjs', 'voenpred.mjs', 'worker.mjs',
   ]);
   run('npm', [
     'install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', join(workspace, tarball.filename),

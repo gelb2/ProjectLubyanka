@@ -58,6 +58,19 @@
   },
   "requirements": [
     {
+      "requirementId": "RAZBOR-RUNTIME-01",
+      "source": "개발자 원고 0007과 다섯 단계 구현·검증 지시",
+      "scope": "설치한 공용 패키지의 v1 및 v2 합성 호스트",
+      "inputs": "정상 완료, DOC_DRIFT 폐기 후 완료, 이견 후 격리, 서로 다른 세 사건, 사용자 서명과 근거 오류",
+      "comparator": "invariant",
+      "expectedOrRule": "태스크별 올바른 시점에 새 감사 세션을 열고 구체적인 변경만 접수한다. 승인한 정확한 변경만 별도 작업 트리에 전달한다.",
+      "requiredEvidence": [
+        "설치 후보와 실모델의 종료 사건·ECN·사용자 비준 기록",
+        "반복 승격·손상 복구·재실행과 정상 생략 반례"
+      ],
+      "unresolved": []
+    },
+    {
       "requirementId": "RAZBOR-PLAN-01",
       "source": "개발자 원고 0007 5.1~5.6, 115행 보충 및 실제 시스템 개발 계획 재검증 지시",
       "scope": "라즈보르 구현 계획 및 0.5.3 기준선 재현",

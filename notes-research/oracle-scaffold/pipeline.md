@@ -55,3 +55,33 @@
 PENDING → IN_PROGRESS → VOENPRED_PASS → POLITRUK_PASS → DONE 순서로 진행한다. 원장이 두 판정과 같은 후보의 병합을 확인한 뒤 다음 태스크를 연다. 재시도는 PURGED, 사용자 개입이 필요한 중단은 QUARANTINED로 기록한다. 관리 계층이 원문과 기획 정본을 읽고 필수 시험과 종료 보고를 담당한다. 작업자와 감찰관에는 해당 계약과 필요한 근거만 전달한다.
 
 0.5.2 이전에 배차한 작업은 새 계획에 옛 서명을 사용할 수 없다. 최신 기준에서 `begin`과 독립 계획 시험을 거치고, 미완료 원장에는 `gosplan <루트> replace <지시 폴더>`로 재발령한다. 원래 기록은 이전 판본에 보관한다.
+
+## 라즈보르 사후 감사와 GOST v2
+
+0.6.0 후보부터 고스플란은 v1을 그대로 읽는다. v2는 기존 필드에 `ssot_docs: [{ "doc_id": "range", "path": "docs/range.md" }]`를 더한다. 문서 첫 줄과 담당 섹션의 예시는 다음과 같다.
+
+```md
+<!-- lubyanka-ssot {"doc_id":"range","governs":["src/**/*.js"],"verified_by":["range"],"section":"Range"} -->
+# Range
+값은 0 이상의 정수다.
+```
+
+관할은 Git 경로 glob 또는 `{"path":"src/range.js","symbol":"Range"}`로 지정한다. 단일 최상위 제목은 section을 생략할 수 있다. 태스크의 `checks.json`에 `bindings: {"range":["node","verify-range.cjs"]}`를 넣고 검증 파일을 GOST 보호 경로로 등록한다. 독립 검사기는 성공 시 `{"id":"range","pass":true}`를 출력한다. 심볼을 관할할 때에는 독립 분석으로 확인한 `symbols: [{"path":"src/range.js","symbol":"Range"}]`도 출력한다. 고스플란은 기준 트리에서 먼저 실행하고 보옌프레드는 관할 변경 후보에서 다시 실행한다. 기준 또는 참조가 깨지면 배차를 중단하고, 후보가 깨지면 DOC_DRIFT로 반려한다.
+
+워커 후보·ABORT 이견과 판정 항목은 생성한 원장 판본에 봉인한다. 관리자는 완료·격리 판본에서 감사 사건을 발행한다. 격리, 폐기 후 완료, 이견, 관할 변경은 단발성 감사를 깨운다. 단순 완료는 모델 호출을 생략한다. 정기 감사 횟수는 완료한 태스크만 센다. `razbor <root> status`의 사건 ID로 발동·생략·오류·ECN을 확인한다. 격리 보고에도 같은 ID가 나온다.
+
+### 운영 설정과 감사 실행
+
+1. 호스트 관리자가 패키지에 포함된 `razbor-provider.Dockerfile`로 이미지를 준비한다. `docker build -t lubyanka-razbor-providers:local - < razbor-provider.Dockerfile`로 빌드할 수 있다. 등록할 때 확인한 로컬 이미지 SHA-256을 사용한다. 감사마다 임시 전용 디렉터리와 새 컨테이너를 만들고 종료 시 회수한다. 모델 CLI에는 도구가 없다. 컨테이너는 프로젝트·Git·홈을 마운트하지 않는다. 제공자 접속에는 해당 제공자 인증만 전달한다. Claude 인증은 전용 OAuth/API 환경 변수, Codex는 자체 로그인 파일 또는 API 인증을 사용할 수 있다. 장애 시 다른 제공자의 새 세션으로 시도한다.
+2. 사용자가 Ed25519 공개키를 등록한다. 설정은 `{image,provider,recent,batch,publicKey,targets}`다. recent와 batch는 각각 최근 요약 개수와 배치 주기다. targets 예시는 `{"layer":"SSOT_DOC","path":"docs/range.md","section":"Range","ref":"refs/heads/develop"}`다. 공용 실행 소스는 소유 저장소의 절대경로 `owner`와 변경 가능한 `symbols`를 지정한다. 대상 경로는 등록된 소유 저장소의 통합 브랜치에 존재해야 한다. 설정을 `lubyanka razbor <root> configure <설정.json>`으로 등록한다. 개인키는 사용자 제어 영역에 둔다.
+3. 등록 뒤 발생한 종료 사건은 백그라운드에서 처리한다. 장애 복구와 이미 쌓인 사건 처리는 `lubyanka razbor <root> drain`으로 실행한다. 호스트의 기존 작업 스케줄러도 같은 명령을 독립 호출할 수 있다. 설정 전 사건도 디스크에 남는다. 인증·증거 오류나 INVALID_RAZBOR는 해당 사건의 진단에 남는다. 다음 drain은 새 세션에서 실패 사건을 재처리한다. 같은 종료가 여러 번 관측되어도 이미 유효한 결과를 중복 기록하지 않는다.
+4. `status`의 pending 항목에서 ID·패치·소유 저장소·기준 커밋을 확인한다. 사용자 제어 프로그램은 UTF-8 `JSON.stringify(["razbor/1",id,fingerprint,owner,ref,base,blob,action,reason])`를 서명한다. action은 ratify 또는 reject다. `{id,reason,signature}`에 Base64 서명을 담아 `lubyanka razbor <root> ratify <서명.json>` 또는 `reject <서명.json>`으로 제출한다. 다른 키나 다른 내용의 서명은 거부한다. 기각에는 사유를 요구한다.
+5. RATIFIED는 해당 소유 저장소의 전용 `razbor/<ECN-ID>` 브랜치와 작업 트리에 정확한 변경분을 준비한다. CLI가 반환한 worktree에서 소유 세션이 정상 시험·커밋·병합 절차를 수행한다. 기준 이동은 STALE로 기록한다. 현재 제품 브랜치에 자동 반영하지 않는다.
+
+### 변경안 검증과 저장
+
+감사 응답은 `{task_id,status,ecn_items}`다. NO_DEFECT는 빈 목록을, ECN_ISSUED는 실제 변경을 요구한다. 근거는 해당 시도 또는 커밋에 봉인된 코드 줄, 문서 섹션과 줄, 보고 항목 ID로 확인한다. 연산별로 JSON 키 사전조건, 섹션 안의 유일한 원문 치환, 등록한 소스 선언의 교체·구문 검사, 검측 규칙의 정상·위반 표본을 확인한다. 한 항목이라도 무효면 전체를 폐기한다. 모델이 만든 셸 명령은 실행하지 않는다.
+
+호스트가 승격 규칙을 사용할 때는 태스크의 `checks.json`에 `gate_rules`로 추적 중인 JSON 배열 파일을 지정하고 GOST 보호 경로에 등록한다. 규칙 한 건은 `{"id":"no-stub","contains":"DUMMY_VALUE","good":"return value","bad":"return DUMMY_VALUE"}`처럼 선언한다. contains 대신 pattern을 사용하면 길이 256자 이하인 정규식을 시간 제한 안에 검사한다. ECN 검증기는 규칙을 봉인한 실패 후보의 실제 추가 코드에도 실행해 해당 결함을 잡는지 확인한다. 보옌프레드는 승인·반영된 규칙을 다음 배차에서 봉인하고 추가된 코드에 적용한다. 같은 결함이 세 번 누적되면 규칙 승격이 필요하다. 최근 주입 건수 밖의 사건도 센다.
+
+저장 위치는 Git 공용 디렉터리의 `lubyanka/razbor/`다. 관리자는 사건별 확정 기록으로 `razbor-ledger.jsonl`의 불완전한 마지막 기록과 `pending_ecn.json`을 복구한다. 두 처리기가 경쟁할 때 한 프로세스만 쓰며, 종료된 프로세스의 예약은 Git 비교·교체로 회수한다. 기각 사유와 같은 제안의 지문도 보존한다.

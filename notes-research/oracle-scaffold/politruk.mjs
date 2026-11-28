@@ -57,8 +57,8 @@ export function reviewPacket(root, task, candidate, locked, row) {
       t.id !== task.id || t.attempt !== task.attempt || t.lockHash !== task.lockHash ||
       gitText(root,['rev-parse','refs/lubyanka/candidates/' + candidate.id]) !== candidate.tree) throw new Error('검측과 감찰 후보가 다릅니다.');
   const packet = sourcePacket(root,task,locked);
+  packet.adjacent = Object.fromEntries(packet.scope.read.map(path=>[path,packet.files[path].text ?? packet.files[path]]));
   delete packet.files;
-  packet.adjacent = Object.fromEntries(packet.scope.read.map(path=>[path,baseFile(root,task.head,path).toString('utf8')]));
   packet.diff = git(root,['diff','--no-ext-diff','--no-textconv','--no-renames',task.head,candidate.tree,'--']).toString();
   packet.measurements = row.observations;
   const images = screenshots(root,candidate,locked);

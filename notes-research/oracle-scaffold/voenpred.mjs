@@ -1,3 +1,5 @@
+import { matchesRule } from './ecn.mjs';
+import { governs, runBinding } from './ssot.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { baseFile, latest, observe, publish } from './gosplan.mjs';
 import { git, gitText, runLab } from './lab.mjs';
@@ -29,13 +31,13 @@ function checkTamper(root, task, candidate, locked) {
   return rows;
 }
 
-function checkPatterns(root, head, tree, rows, policy) {
+function checkPatterns(root, head, tree, rows, policy, gates) {
   const forbidden = /(?:catch\s*(?:\([^)]*\))?\s*\{\s*\}|@ts-(?:ignore|nocheck)|eslint-disable|#\s*noqa\b|\b(?:test|it|describe)\.skip\b|\b(?:xit|xtest|xdescribe)\s*\()/u;
   for (const {path} of rows) {
     const diff = git(root,['--literal-pathspecs','diff','--no-ext-diff','--no-textconv','--no-renames','-U0',head,tree,'--',path]).toString('utf8');
     let line = 0, inHunk = false, added = '';
     const flush = () => {
-      if (forbidden.test(added) || policy.forbidden_shortcuts.some(shortcut => added.includes(shortcut))) throw new Error(path + ':' + Math.max(1,line) + ' 금지 패턴');
+      if (added && (forbidden.test(added) || policy.forbidden_shortcuts.some(shortcut => added.includes(shortcut)) || gates.some(rule=>matchesRule(rule,added)))) throw new Error(path + ':' + Math.max(1,line) + ' 금지 패턴');
       added = '';
     };
     for (const row of diff.split('\n')) {
@@ -91,7 +93,11 @@ export function inspect(root, task, candidate, locked) {
     const rows = checkTamper(root, task, candidate, locked);
     observations.paths = rows.map(row=>row.path);
     stage = 'ANTI_CHEAT';
-    checkPatterns(root,task.head,candidate.tree,rows,locked['gost.json']);
+    checkPatterns(root,task.head,candidate.tree,rows,locked['gost.json'],locked['gate-rules.json'] ?? []);
+    stage = 'DOC_DRIFT';
+    for (const doc of locked['ssot.json'] ?? []) {
+      if (rows.some(row=>governs(doc,row.path))) runBinding(root,candidate.tree,doc,checks);
+    }
     stage = 'BUILD';
     if (!checks?.image || !Array.isArray(checks.build) || !checks.build.length) throw new Error('등록한 독립 빌드 명령이 없습니다.');
     const build = runLab(root,candidate.tree,checks.image,checks.build);

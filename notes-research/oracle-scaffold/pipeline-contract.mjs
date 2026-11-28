@@ -1,3 +1,4 @@
+import { registry } from './ssot.mjs';
 import { hasText } from './project.mjs';
 
 function requireFields(object, required, optional = []) {
@@ -29,8 +30,11 @@ export function pathsOverlap(left, right) {
 }
 
 export function validateGost(policy) {
-  requireFields(policy, ['version', 'method_locks', 'forbidden_shortcuts', 'protected_paths', 'visual_tokens']);
-  if (policy.version !== 1) throw new Error('지원하는 GOST 버전은 1입니다.');
+  const fields = ['version', 'method_locks', 'forbidden_shortcuts', 'protected_paths', 'visual_tokens'];
+  if (policy?.version === 2) fields.push('ssot_docs');
+  requireFields(policy, fields);
+  if (![1,2].includes(policy.version)) throw new Error('지원하지 않는 GOST 버전');
+  if (policy.version === 2) registry(policy.ssot_docs);
   for (const key of ['method_locks', 'forbidden_shortcuts']) list(policy[key], key, hasText);
   list(policy.protected_paths, 'protected_paths', repoPath);
   if (!policy.visual_tokens || typeof policy.visual_tokens !== 'object' || Array.isArray(policy.visual_tokens)) {
