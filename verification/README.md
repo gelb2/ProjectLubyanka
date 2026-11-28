@@ -84,3 +84,17 @@ bash verification/main-release.sh --publish
 유지관리자가 위 명령을 실행하면 설치본의 실모델 시험을 마친 뒤 같은 main 커밋에 `release/installed-candidate` 상태와 tarball SHA-512를 등록한다. GitHub의 `npm-publish.yml`은 같은 커밋에서 다시 패킹하고, 유지관리자 계정이 남긴 최신 성공 상태와 바이트가 일치할 때만 공식 npm에 게시한다. 공개 직후에는 npm 출처 증명, `latest`, 빈 프로젝트의 설치 파일과 공개 API를 확인한다. 기존 버전으로 다시 실행하면 같은 파일의 공개 결과를 검증한다.
 
 npm 패키지의 GitHub 신뢰 게시자는 `gelb2/ProjectLubyanka`, `npm-publish.yml`, `npm-public` 환경으로 등록한다. GitHub 환경에서 허용할 브랜치는 `main` 하나다. 최초 권한 등록은 npm 계정의 패스키로 승인한다. 이후 게시에는 GitHub 호스팅 러너가 받은 단기 OIDC 자격증명을 쓴다. 실행 전제는 유지관리자의 GitHub CLI 로그인과 로컬 실모델·Docker 시험 환경이다. [npm 신뢰 게시자](https://docs.npmjs.com/trusted-publishers/) · [GitHub 커밋 상태](https://docs.github.com/en/rest/commits/statuses)
+
+## 바사리 작업 전환 점검
+
+[테스트베드 점검 정본](../governance/PROJECT-CHARTER.md#테스트베드-점검)에 따라 기존 전담 대화로 통지를 받는다. 바사리 인계의 ‘독립 점검용 작업 상태 전환’ 표 첫 칸에 있는 이벤트 ID를 사용한다. 확인 원본과 판정은 루비얀카의 비공개 점검부에 둔다. 현재 작업 환경의 대조 명령은 다음과 같다.
+
+```sh
+node verification/vasari-events.mjs \
+  ~/Git/vasariArtwork/analysis/docs/SESSION-HANDOFF.md \
+  ~/.local/state/ProjectLubyanka/audits/vasari-events/reviews.md
+```
+
+- 새 통지를 받거나 세션에 진입·재개하면 두 기록을 대조한다. 종료 코드 2는 미점검 ID, 원본에서 사라진 ID 또는 빠진 순번을 뜻한다. 1은 파일·표 읽기나 ID 식별 오류다. 불연속·불일치는 바사리 원본에서 확인한다. 0은 기록 대조가 맞았다는 뜻이다.
+- 미점검 건은 알림과 원장에서 버전, 상태, 후보·시도와 실측을 대조한다. 중단 이유, 반례, 불명확한 점도 기록한다. 의심을 지지하거나 뒤집을 다음 확인 방법과 담당을 남긴다. 근거가 부족한 건은 미점검 목록에 두고 바사리 인계에서 근거를 요청한다. 갑작스러운 종료 후에는 재개 시 마지막 기록 이후를 확인한다.
+- 대조를 마친 전환은 점검부에 `## 이벤트ID · 확인 시각 · 전환` 제목과 판정·근거를 남기고 바사리에 같은 ID로 회신한다. 같은 통지를 다시 받으면 기존 점검과 비교한다. 근거 정정은 기존 항목에 이력을 더한다. 이 대조 명령은 두 파일을 읽고 차이만 출력한다. 세션 사이의 호출은 바사리의 전환 통지가 맡는다.
