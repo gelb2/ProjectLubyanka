@@ -1,0 +1,143 @@
+그 호스트 독립성 대응 하기 전에, 내 원문 이론 원고들과 같이 보관하고, 독립성 대응 진행 해라 / ADR-001: 루비얀카(Lubyanka) 코어 아키텍처 경계 및 플랫폼 중립 규약
+문서 성격: 아키텍처 경계 명세서 (Architecture Boundary Specification)
+적용 범위: lubyanka 코어 엔진 전체 (src/core/** 및 패키지 엔트리포인트)
+
+============================================================
+1. 목적 및 아키텍처 정체성
+============================================================
+루비얀카는 특정 언어·프레임워크·앱에 종속된 도구가 아니다.
+웹(Next.js/React), 백엔드 서버, iOS 네이티브(Swift), 크로스플랫폼(React Native),
+또는 4개 플랫폼을 아우르는 종합 라이브러리 등 대상 프로젝트의 종류와 무관하게,
+AI 에이전트의 우회·기만·월권을 동일한 추상 절차로 통제하는 범용 제어 커널(Control Kernel)이다.
+
+따라서 루비얀카 코어는 호스트 프로젝트의 언어, 프레임워크, 도메인 로직을
+단 1바이트도 알아서는 안 된다.
+
+============================================================
+2. 4대 핵심 소프트웨어 공학 원칙 (강제 적용)
+============================================================
+
+원칙 1. 메커니즘과 정책의 분리 (Separation of Mechanism and Policy)
+- 메커니즘 (Mechanism = How, 루비얀카 코어 책임):
+  어떻게 격리하고, 어떻게 세션을 생성/파기하며, 어떻게 파일 변조를 감지하고,
+  어떻게 종료 코드(exit code)로 합격/불합격을 판정하며, 어떻게 폴백·강평을 순환할 것인가.
+- 정책 (Policy = What, 호스트 프로젝트 책임):
+  무엇이 금지 패턴인가(예: UIKit 도트 금지, 게임 루프 내 DB 쓰기 금지, 면책 div 금지),
+  어떤 빌드·테스트 명령을 실행해 통과 여부를 판정할 것인가(예: tsc, jest, xcodebuild).
+- 코어는 메커니즘만 구현하며, 정책은 호스트 프로젝트가 설정 파일과 스크립트로 주입한다.
+
+원칙 2. 제어의 역전 (IoC: Inversion of Control)
+- 루비얀카는 호스트 앱이 필요할 때 호출하는 유틸리티 라이브러리(예: Alamofire)가 아니다.
+- 실행 루프의 주도권은 루비얀카 오케스트레이터가 쥔다.
+- 루비얀카 파이프라인이 정해진 시점(사전 예심 -> 실행 -> 보옌프레드 -> 폴리트루크 -> 라즈보르)에
+  호스트 프로젝트가 등록한 정책(gost.json)과 검증 커맨드를 역으로 호출한다.
+
+원칙 3. 마이크로커널 및 포트와 어댑터 (Microkernel / Hexagonal Architecture)
+- 중심부의 루비얀카 코어는 최소한의 플랫폼 중립 파이프라인만 유지한다.
+- 외부 플랫폼(React Native, Swift, Next.js 등)과의 접점은 오직 규격화된
+  추상 포트(Port: JSON 스키마, 파일 경로, POSIX exit code)로만 열어 둔다.
+- 특정 플랫폼에 종속된 검사기, 빌드 래퍼, 런타임 메트릭 수집기는 모두 코어 바깥의
+  호스트 프로젝트 또는 외부 어댑터(Adapter/Plugin)로 분리한다.
+
+원칙 4. 의존성 역전 원칙 (DIP: Dependency Inversion Principle)
+- 상위 모듈(루비얀카 코어)은 하위 구체 모듈(특정 언어·프레임워크·호스트 앱)에 의존하지 않는다.
+- 코어와 호스트 프로젝트 모두 중간의 추상 계약(Port Schema)에만 의존한다.
+- 특정 호스트 프로젝트의 오류를 회피하기 위해 코어에 조건 분기나 예외 처리를 추가하는 행위를 금지한다.
+
+============================================================
+3. 아키텍처 경계 도식 (ASCII)
+============================================================
+
++-----------------------------------------------------------------------+
+|              LUBYANKA CORE (Mechanism / Microkernel)                  |
+|                     [ 플랫폼·언어·도메인 지식 0% ]                     |
+|                                                                       |
+|  [1. Gosplan] -> [2. Sharashka] -> [3. Voenpred] -> [4. Politruk]     |
+|        ^                                                  |           |
+|        +------------- [5. Razbor / Fallback] <------------+           |
+|                                                                       |
+|  알고 있는 것: 파일 경로, Glob, SHA-256, git diff, JSON, exit code,    |
+|               프로세스 Spawn/Kill, Timeout, 3단 접근 권한(Tier 0/1/2)  |
++-----------------------------------+-----------------------------------+
+                                    |
+                                    |  IoC 호출 (Core가 Host를 호출)
+                                    v
++=======================================================================+
+|                    ABSTRACT PORT CONTRACT (DIP 경계)                   |
+|  1) Config Port      : gost.json / lubyanka.manifest.json 스키마       |
+|  2) Verify Port      : 셸 커맨드 실행 -> POSIX exit code (0=PASS, !0=FAIL) |
+|  3) Containment Port : Tier 0(불가시) / Tier 1(읽기전용) / Tier 2(쓰기) |
+|  4) Evidence Port    : voenpred_report / politruk_verdict / ECN JSON  |
++=======================================================================+
+        ^                           ^                           ^
+        | (Adapter)                 | (Adapter)                 | (Adapter)
++-------+------------+    +---------+----------+    +-----------+--------+
+| Host A: ReactNative|    | Host B: Swift iOS  |    | Host C: Next.js Web|
+| - gost.json (RN)   |    | - gost.json (iOS)  |    | - gost.json (Web)  |
+| - tsc && jest      |    | - xcodebuild test  |    | - lint && e2e      |
+| - 바인딩 SSOT 문서  |    | - Metal/Canvas 규칙 |    | - 면책 div 금지 규칙|
++--------------------+    +--------------------+    +--------------------+
+                  [ Policy & Adapters (호스트 프로젝트 영역) ]
+
+============================================================
+4. 코어 허용 범위 vs 코어 절대 금지 사항
+============================================================
+
+4.1 코어가 다루는 허용 추상화 (Allowed in Core)
+- 파일시스템 및 Git 추상화: git worktree, git diff, 파일 경로 화이트리스트, SHA-256 해시 대조.
+- 프로세스 통제 추상화: 자식 프로세스 스폰, SIGKILL 강제 종료, max_turns, wall_clock_timeout.
+- 계약 및 판정 추상화: JSON Schema 검증, Fail-Closed exit code 판정(0 외 모든 값은 REJECT),
+  정규식 기반 정적 패턴 스캔(패턴 문자열 자체는 호스트 gost.json에서 주입).
+- 상태 머신 및 원장: ledger.json, anti_priors.json, razbor-ledger.jsonl, pending_ecn.json.
+
+4.2 코어 절대 금지 사항 (Forbidden in Core — ARCHITECTURE_VIOLATION)
+- 언어·프레임워크 특정 분기 금지:
+  코어 내부에 react-native, metro, swift, xcode, uikit, nextjs, prisma, android, ios 등
+  특정 생태계 이름에 의존하는 if/switch 분기나 전용 파서를 하드코딩하지 않는다.
+- 호스트 도메인 규칙 내장 금지:
+  특정 앱의 비즈니스 로직, UI 규칙, 렌더링 제약, DB 규칙을 코어 기본값으로 박지 않는다.
+  (모든 도메인 금지 규칙은 호스트의 gost.json에서 정규식/커맨드/공리로 주입받는다.)
+- 호스트 맞춤형 게이트 완화 금지:
+  특정 호스트 프로젝트의 태스크가 통과하지 못한다는 이유로 코어의 Fail-Closed 판정,
+  Tier 0/1/2 격리, 해시 무결성 검사를 우회하거나 경고(WARN)로 강등하지 않는다.
+
+============================================================
+5. 4대 추상 포트 계약 (Port Contracts)
+============================================================
+
+1) Config Port (정책 주입구)
+- 코어는 호스트 루트의 gost.json(또는 manifest)을 읽어 아래 항목만 추상 계약으로 소비한다:
+  - method_locks: 문자열 배열 (프롬프트·공리 주입용)
+  - forbidden_patterns: { id, regex, scope_glob, reason } 배열 (보옌프레드 정적 스캔용)
+  - protected_paths: 수정 금지 파일 glob 배열 (SHA-256 해시 봉인용)
+  - ssot_docs: { doc_id, path, governs[], verified_by[] } 배열
+  - verify_commands: { id, cmd, timeout_ms, required } 배열
+
+2) Verify Port (실사용 쇠저울 주입구)
+- 보옌프레드 3·4단 게이트는 언어별 테스트 러너를 직접 구현하지 않는다.
+- 코어는 gost.json의 verify_commands를 순차 실행하고 오직 다음 3가지만 판정한다:
+  - exit_code === 0 -> PASS
+  - exit_code !== 0 또는 timeout 또는 실행 불가 -> REJECT (Fail-Closed)
+  - stdout/stderr 요약 -> 실패 좌표(evidence)로 기록
+
+3) Containment Port (물리 격리 경계)
+- 코어는 호스트가 지정한 scope.json과 protected_paths를 입력받아
+  Tier 0(불가시) / Tier 1(읽기 전용) / Tier 2(쓰기 허용)를 OS/샌드박스/래퍼 레벨에 적용한다.
+
+4) Evidence & Feedback Port (감사·강평 규약)
+- 폴리트루크와 라즈보르의 입출력은 플랫폼과 무관한 고정 JSON 스키마만 사용한다.
+
+============================================================
+6. 코덱스 구현 시 자가 검증 리트머스 기준 (Portability Litmus Test)
+============================================================
+코덱스가 lubyanka 코어를 수정하거나 패치를 작성할 때, 모든 변경분은 아래 2가지 기준을 통과해야 한다.
+
+1) 4-플랫폼 범용성 검증:
+   "이 코어 변경분이 React Native 앱, Swift iOS 네이티브 앱, Next.js 웹 앱,
+    백엔드 API 서버에 그대로 임포트되어도 코드 수정 없이 100% 동일하게 유효한가?"
+   -> '아니오'라면 해당 로직은 코어가 아니라 호스트 프로젝트의 gost.json 또는 외부 어댑터로 이동해야 한다.
+
+2) 코어 오염 정적 차단:
+   lubyanka 레포지토리 자체의 보옌프레드 게이트는 src/core/** 내부에
+   특정 호스트 프로젝트명이나 특정 UI/OS 프레임워크 전용 분기가 유입될 경우
+   ARCHITECTURE_VIOLATION으로 즉시 REJECT 처리한다.
