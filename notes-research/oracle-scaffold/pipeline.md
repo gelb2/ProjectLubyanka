@@ -52,7 +52,7 @@
 
 `lubyanka retry <Git 루트>`가 저장된 REJECT를 읽는다. 등록된 단일 국소 BUILD 오류에는 태스크당 최대 한 번 같은 후보에서 새 워커를 허용한다. 나머지 구조적 실패에서는 후보 참조를 폐기하고 금지 조건을 고정한다. 다음 `gosplan dispatch`는 원래 기준 커밋에서 다시 배차한다. 세 번 폐기하거나 판정 불능이면 QUARANTINED와 종료 코드 2를 반환한다. 실행 중 관리 프로세스가 끊기면 `lubyanka recover <Git 루트>`로 해당 예약을 격리한다.
 
-`lubyanka settle <Git 루트> offer`는 두 판정이 가리키는 트리로 기능 브랜치에는 한 부모의 제안 커밋을, main 이외의 통합 브랜치에는 두 부모의 병합 커밋을 준비한다. `integrate`는 깨끗한 작업 브랜치에서 그 커밋을 반영한다. 부모·트리를 다시 읽은 뒤 DONE을 기록하고 직렬 배차를 연다. 중단 후 같은 명령을 다시 실행할 수 있다. `checks.json`의 `risk: "high"`와 인증·결제·마이그레이션 등 위험 경로는 별도 승인을 기다린다. 관리자는 응답의 task·token·tree와 `decision: "APPROVE"`를 파일에 기록해 `settle <Git 루트> approve <파일>`로 승인한다. main은 저장소의 정식 배포 절차를 거친다.
+`lubyanka settle <Git 루트> offer`는 두 판정이 가리키는 트리로 기능 브랜치에는 한 부모의 제안 커밋을, main 이외의 통합 브랜치에는 두 부모의 병합 커밋을 준비한다. `integrate`는 깨끗한 작업 브랜치에서 그 커밋을 반영한다. 부모·트리를 다시 읽은 뒤 DONE을 기록하고 직렬 배차를 연다. 중단 후 같은 명령을 다시 실행할 수 있다. `checks.json`의 `risk: "high"`와 GOST의 `approval_paths`에 지정한 위험 경로는 별도 승인을 기다린다. 관리자는 응답의 task·token·tree와 `decision: "APPROVE"`를 파일에 기록해 `settle <Git 루트> approve <파일>`로 승인한다. main은 저장소의 정식 배포 절차를 거친다.
 
 ## 고스플란 실행
 
@@ -98,13 +98,13 @@ PENDING → IN_PROGRESS → VOENPRED_PASS → POLITRUK_PASS → DONE 순서로 �
 
 ### 구조화한 항명
 
-새 원장의 워커는 `status: "ABORT"`, `abort_reason`(TYPE_IMPOSSIBLE, MISSING_DEPENDENCY, AXIOM_CONFLICT, UNDER_SCOPED), `blocking_coord`와 한 줄 `minimal_proof`를 제출한다. `retry`는 UTC 시각이나 대화 기록에 의존하지 않고 현재 시도·잠금·기준 트리의 증거를 결합한다. 직접 import이고 독립 빌드의 해당 좌표 또는 기준 브랜치의 `analysisTools.scopeProof`가 정의 변경 필요성을 입증하면 한 경로를 한 번 확장한다. 원본 범위는 보존한다. JavaScript의 정적 import와 CommonJS require는 포함한 Acorn 8.17.0으로 판독한다. 다른 언어·별칭은 기준 브랜치의 `analysisTools.imports`가 `{complete,edges:[{to,line}]}`을 반환할 수 있다.
+새 원장의 워커는 `status: "ABORT"`, `abort_reason`(TYPE_IMPOSSIBLE, MISSING_DEPENDENCY, AXIOM_CONFLICT, UNDER_SCOPED), `blocking_coord`와 한 줄 `minimal_proof`를 제출한다. `retry`는 UTC 시각이나 대화 기록에 의존하지 않고 현재 시도·잠금·기준 트리의 증거를 결합한다. 직접 import이고 독립 빌드의 해당 좌표 또는 기준 브랜치의 `analysisTools.scopeProof`가 정의 변경 필요성을 입증하면 한 경로를 한 번 확장한다. 원본 범위는 보존한다. 호스트가 JavaScript 어댑터를 선택하면 그 어댑터가 정적 import와 CommonJS require를 해석한다. 다른 언어·별칭은 기준 브랜치의 `analysisTools.imports`가 `{complete,edges:[{to,line}]}`을 반환할 수 있다.
 
 그 밖의 항명은 새 교차 감찰 세션이 좌표와 근거를 심사한다. `VALID_ABORT`는 격리, `FAKE_ABORT`는 폐기와 금지 공리 누적, 감찰 장애는 재시도 가능한 미확정이다. 납품 후보의 보옌프레드·폴리트루크 서명은 별도로 검증한다.
 
 ### 완료 태스크의 인터페이스 인계
 
-다음 배차의 `interface-handoff.json`은 최신 채택 커밋과 그 부모 사이의 변경 경로, 공개 선언과 제거된 심볼을 고정한다. 첫 태스크는 빈 인계를 받는다. 함수 본문, 주석, 기본값 식과 실패 후보는 워커에 인계하지 않는다. 내장 JavaScript 분석기가 지원하지 않는 언어에는 호스트의 기준 이미지와 `analysisTools.interfaces` 명령을 등록한다. 표준 입력의 `{tree,path,text}`에 대해 `{symbols:[{name,kind,parameters,returns}]}`를 반환한다. 부가 필드 또는 해석 실패는 배차 오류다.
+다음 배차의 `interface-handoff.json`은 최신 채택 커밋과 그 부모 사이의 변경 경로, 공개 선언과 제거된 심볼을 고정한다. 첫 태스크는 빈 인계를 받는다. 함수 본문, 주석, 기본값 식과 실패 후보는 워커에 인계하지 않는다. 호스트 전용 분석을 쓸 때는 호스트의 기준 이미지와 `analysisTools.interfaces` 명령을 등록한다. 표준 입력의 `{tree,path,text}`에 대해 `{symbols:[{name,kind,parameters,returns}]}`를 반환한다. 부가 필드 또는 해석 실패는 배차 오류다.
 
 ### 독립 태스크 배차와 재발령
 
@@ -113,3 +113,33 @@ PENDING → IN_PROGRESS → VOENPRED_PASS → POLITRUK_PASS → DONE 순서로 �
 `execute`는 격리 뒤에도 선행 조건을 충족한 작업을 번호순으로 진행한다. 진행 가능한 건이 소진되면 종료 코드 2와 함께 각 작업의 DONE, QUARANTINED, BLOCKED를 보고한다. 격리 건에는 라즈보르 사건·감사·ECN을, 차단 건에는 미완료 선행 ID를 붙인다. 이 상태에서는 전체 기능·병합 검증과 성공 보고를 발급할 수 없다.
 
 수정 지시로 예심과 계획을 승인한 뒤 `gosplan <root> replace <control>`을 실행한다. 변경된 조건과 그 조건에 의존하는 작업을 다시 배차한다. 독립적으로 채택한 작업은 이전 원장의 서명, 채택 순서와 실제 커밋을 대조한 뒤 승계한다.
+
+## 호스트 정책 포트
+
+호스트 루트의 추적된 `gost.json`을 예심과 배차에 쓴다. 지시 폴더에도 같은 이름의 파일을 두면 바이트가 일치해야 한다. 루트에 없는 기존 호스트는 지시 폴더에서 정책을 제출할 수 있다. 아래 예시는 버전 3이다. `검증/계약검사`는 호스트가 소유하는 실행 파일이다.
+
+~~~json
+{
+  "version": 3,
+  "method_locks": [],
+  "forbidden_patterns": [
+    {"id":"no-placeholder","regex":"TEMP_RESULT","scope_glob":"src/**","reason":"제품 코드에서 임시 반환을 금지한다."}
+  ],
+  "protected_paths": ["검증/**"],
+  "ssot_docs": [],
+  "verify_commands": [
+    {"id":"contract","cmd":["./검증/계약검사"],"timeout_ms":30000,"required":true}
+  ]
+}
+~~~
+
+- 고스플란은 파일 glob과 독립 검사 파일의 지문을 봉인한다. `ssot_docs`의 각 항목에 `doc_id`, `path`, `governs`, `verified_by`를 기입한다. 문서 상단의 같은 바인딩과 실제 코드 경로를 대조한다. `verified_by`에는 호스트가 등록한 검증 ID를 쓴다.
+- 보옌프레드는 허용된 파일·보호 지문을 먼저 검사한다. 각 금지 패턴을 지정한 파일의 추가 줄에 적용한 뒤 검증 명령을 등록 순서로 실행한다. 명령을 하나 이상 필수로 등록한다. 실행한 명령이 실패하거나 시간 초과·실행 불가이면 즉시 반려한다. 판정에는 명령 ID, 종료 코드, 출력 요약을 남긴다. 명령 문자열은 POSIX 셸로 실행하고 인자 배열은 그대로 전달한다.
+- 실행기는 봉인한 후보에서 검사한다. 기본 실행기는 호스트가 지정한 로컬 Docker 이미지를 쓴다. 통합 기준의 `lubyanka.json`에서 `verifyAdapter: "macos"`를 선택하면 같은 명령을 macOS 샌드박스에서 실행한다. 후보 파일은 읽기 전용이고 임시 결과는 `$TMPDIR`에 쓴다. 버전 3은 호스트의 `containment.hidden_paths`, `containment.readable_paths`로 추가 경계를 지정할 수 있다. 독립 검증 스크립트와 그 의존 파일은 보호 경로에 등록한다.
+- 호스트가 공개 선언·의존성을 인계할 때는 기준 커밋의 `analysisTools.imports`, `analysisTools.interfaces`를 등록한다. JavaScript 분석을 사용할 때만 `analysisAdapter: "javascript"`를 선택한다. 소스 ECN의 선언·구문 검사는 `analysisTools.sourcePatch` 또는 선택한 어댑터가 담당한다. 감찰관과 라즈보르는 기존 증거 및 판정 JSON을 사용한다.
+
+### 0.7에서 옮길 때
+
+기존 정책에서 계속 쓸 코드 패턴은 `forbidden_patterns`로, 사용자 승인이 필요한 경로는 `approval_paths`로 등록한다. 과거 단일 빌드 오류의 국소 수정을 유지하려면 해당 태스크의 `checks.json`에 호스트 컴파일러의 `local_build_pattern`을 지정한다. 호스트 정답지가 시나리오 모드와 증거 종류를 정한다. 보고 문구 검사가 필요한 프로젝트는 `lubyanka.json`의 `reconsiderPhrases`, `recoveryPhrases`에 직접 지정한다.
+
+이미 발령된 0.7 원장은 기존 패키지에서 마치거나, 새 예심과 독립 계획을 승인한 후 `gosplan replace`로 재발령한다. 구버전의 암묵적 판정 조건이 새 코드로 조용히 바뀌지 않도록 진행 중인 구형 배차를 식별한다. 기존 호스트에서 `adopt`를 다시 실행하면 패키지가 그대로 생성했던 브라우저 지침 블록만 제거한다. 사용자가 편집한 블록은 보존한다.

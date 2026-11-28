@@ -28,7 +28,7 @@ export function configureWorkflow(root, bin, env, image, branch, instructions) {
   const config = JSON.parse(readFileSync(join(root,'lubyanka.json')));
   const command = ['node','workflow-check.cjs'];
   const checks = Object.fromEntries(['plan','feature','merge'].map(phase=>[phase,[[...command,'measure']]]));
-  Object.assign(config,{integrationBranch:branch,image,intakeScout:scoutCommand,reviewPlan:[...command,'plan'],reportReview:[...command,'report'],
+  Object.assign(config,{integrationBranch:branch,image,analysisAdapter:'javascript',intakeScout:scoutCommand,reviewPlan:[...command,'plan'],reportReview:[...command,'report'],
     checks,checkSources:['workflow-check.cjs','accepted-orders.json']});
   write('lubyanka.json',config);
   write('accepted-orders.json',instructions);

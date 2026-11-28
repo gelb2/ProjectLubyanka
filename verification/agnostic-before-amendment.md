@@ -26,3 +26,16 @@
 0.7.0 후보 `06bedfd`를 같은 비브라우저 큐 서비스에 설치해 다시 실행했다. 복제본 2개 한도가 AGENTS.md에 기록됐다. `recovery`에서 정상 1회는 통과하고 중복 2회는 실패했다. 호스트가 지정한 `redelivery` 모드는 계약 오류였다. 같은 보고 철회의 영어 예시는 통과하고 한국어 예시는 실패했다. 이 네 관측은 보강 전 0.6.0 설치본과 일치한다. 브라우저 한도가 생긴 최초 판본과 나머지 제약의 도입 시점은 위에 기록했다. 원고 0009의 이론과 대조할 때 이 결과를 사용한다.
 
 재현 명령은 `node verification/agnostic-baseline.mjs 06bedfd`다. 비교 후보 tarball의 지문은 `sha512-go0OeJFSLGfubI9NOr1k7WMJWRQkcFOaNdy1a66ZXWv/Hanje5eAogVrdwdy2iW290+SjlVxMJUyFIqqic/qZg==`다.
+
+## ADR-001 적용 후
+
+원고 0009는 개발자가 채팅으로 보낸 ADR-001이다. 원고 커밋은 `0bfa230`이다. 같은 큐 서비스에 0.8.0 후보 `c671f9e`를 설치해 비교했다.
+
+| 관측 항목 | 0.7.0 | 0.8.0 |
+| --- | --- | --- |
+| 새 비브라우저 호스트에 브라우저 복제본 한도 기록 | 기록 | 생성 0건 |
+| 별도 문구 정책이 없는 호스트의 철회 보고 예문 | 한국어 실패, 영어 통과 | 두 예문 통과 |
+| 호스트가 등록한 `redelivery` 시나리오 | 계약 오류 | 전달 1회 통과, 중복 2회 실패 |
+| 기존 `recovery` 시나리오 | 전달 1회 통과, 중복 2회 실패 | 같은 결과 |
+
+재현 명령은 `node verification/agnostic-baseline.mjs c671f9e`다. 네 종류의 합성 호스트에서 동일 설치본으로 배차와 검측을 실행했다. 실제 iOS 시뮬레이터 SDK로 UIKit 소스의 타입 검사를 실행했다. React Native나 Next.js 앱의 실행 화면을 확인하는 시험은 이 측정에 포함하지 않았다. [네 호스트 설치 시험](portability-installed.mjs) · [코어 분기 주입 시험](producer-boundary.mjs)

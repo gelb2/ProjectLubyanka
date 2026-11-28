@@ -5,10 +5,7 @@ import { command, git, gitText, runLab } from './lab.mjs';
 import { readRegularFile, resolveDocument } from './lifecycle.mjs';
 import { configName, hasText, hash, json, projectOracle } from './project.mjs';
 
-const kinds = new Set([
-  'source', 'reference-source', 'screenshot', 'motion', 'interaction', 'delivery',
-  'skill-run', 'inventory', 'artifact', 'recovery', 'measurement',
-]);
+
 const namePattern = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/;
 const maxAttachments = 14 * 1024 * 1024;
 
@@ -17,7 +14,7 @@ function reportCases(manifest, phase) {
     const entries = Object.entries(rule.reportCases ?? {});
     if (!entries.length || Array.isArray(rule.reportCases) ||
         entries.some(([name, required]) => !namePattern.test(name) || !Array.isArray(required) ||
-          !required.length || new Set(required).size !== required.length || !required.every(kind => kinds.has(kind)))) {
+          !required.length || new Set(required).size !== required.length || !required.every(kind => hasText(kind)))) {
       throw new Error(`${rule.requirementId}의 reportCases에 반드시 검사할 동선·조건과 증거 종류를 지정하세요.`);
     }
     return entries.map(([name, required]) => ({ id: rule.requirementId, name, required }));
@@ -89,8 +86,8 @@ export async function checkFinishExtension(root, directory, docs, state, review,
 }
 
 async function attachment(root, tree, item) {
-  if (!kinds.has(item?.kind) || !/^[a-f0-9]{64}$/.test(item?.sha256 ?? '') ||
-      !hasText(item.path) || item.path.split('/').some(part => ['.git', 'node_modules'].includes(part))) {
+  if (!hasText(item?.kind) || !/^[a-f0-9]{64}$/.test(item?.sha256 ?? '') ||
+      !hasText(item.path) || item.path.split('/').some(part => part.toLowerCase()==='.git')) {
     throw new Error('근거마다 종류, 저장소 내부 경로와 기록 당시 SHA-256이 필요합니다.');
   }
   const file = await resolveDocument(root, item.path);

@@ -40,7 +40,7 @@ async function testPipeline() {
   const original = git('rev-parse', 'HEAD');
   const scope = { write: ['app.js'], read: [], snapshots: [], intentional_constraints: ['한글'], candidates: 2 };
   const scopes = { 'TASK-01': scope, 'TASK-02': { ...scope, intentional_constraints: [] } };
-  await jsonFile('gost.json', { version: 1, method_locks: ['기준 보존'], forbidden_shortcuts: ['test.skip'], protected_paths: ['reference.txt'], visual_tokens: {} });
+  await jsonFile('gost.json', { version: 1, method_locks: ['기준 보존'], forbidden_shortcuts: ['test.skip'], forbidden_patterns:[{id:'empty-catch',regex:'catch\\s*\\{\\s*\\}',scope_glob:'**/*.js',reason:'Fixture disallows swallowed errors.'}], protected_paths: ['reference.txt'], visual_tokens: {} });
   await jsonFile('scope.json', scopes);
   const observation = "const {run}=require('./app.js'); console.log(JSON.stringify({cases:[{input:2,output:run(2)}], signatures:['run(number)']}))";
   await jsonFile('basis.json', image ? { image, command: ['node', '-e', observation] } : { contract: 'contract.md' });

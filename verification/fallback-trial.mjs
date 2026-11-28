@@ -38,7 +38,7 @@ try {
   const scope={read:[],write:['calc.js'],snapshots:[],intentional_constraints:[]};
   file('scope.json',{'TASK-01':scope,'TASK-02':scope});
   file('basis.json',{contract:'contract.md'});
-  const checks={image,build:['node','--check','calc.js'],oracle:{command:['node','-e',"console.log(JSON.stringify({value:require('./calc.js').value}))"],expected:{value:2}}};
+  const checks={image,local_build_pattern:'SyntaxError',build:['node','--check','calc.js'],oracle:{command:['node','-e',"console.log(JSON.stringify({value:require('./calc.js').value}))"],expected:{value:2}}};
   file('checks.json',{'TASK-01':checks,'TASK-02':checks});
   cli('install-hooks');
   approveWorkflow(root,binary,env,join(control,'orders.md'),join(control,'plan.json'));

@@ -25,3 +25,4 @@
 | 0006 | [6번 원고](originals/0006/chat.txt) | 개발자 채팅 메시지 | 1~5번 원고의 적용 범위에 대한 추가 설명 | `893eaf1a7fdda4b5feeeb58968d3d75b108312a1bce2d4b78f5e216c0fd02b23` |
 | 0007 | [7번 원고 · 라즈보르(Razbor)](originals/0007/chat.txt) | 개발자 채팅 메시지 | 최초 원문 · 사후 감사 계층의 이론적 토대와 5.5절 보충 설명 | `cf0d9dc00ffa4d001e4345e0dbbc910cbda4097376cc6ceadfd6d2d997a7727a` |
 | 0008 | [보강 전문 Amendment v1.1](originals/0008/chat.txt) | 개발자 채팅 메시지 | 기존 5계층의 고스플란 예심, 샤라시카 격리·항명 검증, 태스크 인계·부분 격리 보강 메모 | `78a165cd9700763bd27b81d4ce834cfb9963e0e92c5fadaf0534e7f9b4f50704` |
+| 0009 | [ADR-001 · 코어 아키텍처 경계 및 플랫폼 중립 규약](originals/0009/chat.txt) | 개발자 채팅 메시지 | 최초 원문 | `bb24a8b21d35a0724601bd1544397d08be9101cc8caf5f4865d66b9b8db2506f` |

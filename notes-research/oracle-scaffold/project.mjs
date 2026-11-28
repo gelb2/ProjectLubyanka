@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -68,6 +68,9 @@ async function configFor(root) {
       !hasText(config.contract) || !hasText(config.selfCritique)) {
     throw new Error(`${configName}의 구조 또는 문서 경로가 유효하지 않습니다.`);
   }
+  for (const key of ['reconsiderPhrases','recoveryPhrases']) {
+    if (config[key]!==undefined && (!Array.isArray(config[key]) || !config[key].every(hasText))) throw Error('호스트 문구 목록 오류 · '+key);
+  }
   gitText(root, ['check-ref-format', `refs/heads/${config.integrationBranch}`]);
   return { file, config };
 }
@@ -76,8 +79,11 @@ async function agents(root) {
   const file = join(root, 'AGENTS.md');
   await create(file, '# 프로젝트 지침\n');
   const { content } = await readRegularFile(file, 'AGENTS.md');
-  const text = content.toString('utf8');
-  const browserMarker = '<!-- lubyanka-browser-lifecycle -->';
+  const original=content.toString('utf8');
+  const prior=await readFile(new URL('./migrations/agents-0.5.2.txt',import.meta.url),'utf8');
+  const pos=original.indexOf(prior);
+  const text=pos>=0 && (pos===0 || original[pos-1]==='\n') && original.indexOf(prior,pos+prior.length)<0
+    ? original.slice(0,pos)+original.slice(pos+prior.length) : original;
   const additions = [];
   if (!text.includes(managedMarker)) {
     additions.push('', managedMarker, '## 루비얀카와 샤라시카',
@@ -85,17 +91,19 @@ async function agents(root) {
       '`plan`과 `verify plan`을 통과한 뒤 `execute`로 감찰된 후보를 반영한다. `verify feature`, 병합 전 `verify merge`를 실행한다.',
       '보고 전에 직접 수정·재검증한다. `finish`에서 현재 후보의 주장·원본 증거·독립 판정을 확인한다.');
   }
-  if (!text.includes(browserMarker)) {
-    additions.push('', browserMarker, '## 검증 브라우저',
-      '기존 브라우저를 재사용하고 성공·실패·취소 때 실행 소유 자원을 정리한다. 원본 앱·사용자 프로필·사용 중인 항목을 보존한다.',
-      '테스트용 복제본은 2개 이하로 유지한다. 초과 시 담당자가 오래된 미사용 복제본 한 개를 정리하고 다시 센다. 안전한 정리 대상이 없어 한도를 지킬 수 없으면 새 실행을 차단한다.');
-  }
-  if (!additions.length) return;
-  const handle = await open(file, constants.O_APPEND | constants.O_WRONLY | constants.O_NOFOLLOW);
+  if (!additions.length && text===original) return;
+  const proposed=text+(additions.length ? additions.join('\n')+'\n' : '');
+  const temp=join(root,'.lubyanka-agents-'+randomUUID());
+  const handle=await open(file,constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
-    await handle.writeFile(additions.join('\n') + '\n');
+    const stat=await handle.stat();
+    await writeFile(temp,proposed,{flag:'wx',mode:stat.mode & 0o777});
+    const before=await readRegularFile(file,'AGENTS.md');
+    if (!before.content.equals(content)) throw Error('도입 중 AGENTS.md가 변경됐습니다.');
+    await rename(temp,file);
   } finally {
     await handle.close();
+    await rm(temp,{force:true});
   }
 }
 

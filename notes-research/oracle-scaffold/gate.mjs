@@ -16,7 +16,7 @@ import { current, receiptFor, reread } from './plan-authority.mjs';
 import { completedCampaign, sealedPromotion } from './fallback.mjs';
 
 const procedure = 'LUBYANKA-ORACLE.md';
-const reconsiderPhrases = ['근거는 없습니다', '철회합니다'];
+
 
 function oracleIssues(name, content, profile) {
   return findUnresolved(projectOracle(json(content, name),profile));
@@ -60,7 +60,7 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
     const task = randomUUID();
     let reviewPath = join(directory, `review-${task}.json`);
     let previousFailure;
-    let recoveryRequired = kind === 'development' && instruction.includes('자아비판');
+    let recoveryRequired = kind === 'development' && (docs.config.recoveryPhrases ?? []).some(s=>instruction.includes(s));
     const prior = await readFile(join(directory, 'task.json')).then(bytes => json(bytes, '작업 상태'), error => {
       if (error.code !== 'ENOENT') throw error;
     });
@@ -92,7 +92,7 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
     }
     await save(directory, 'task.json', {
       root, task, kind, intakeVersion:kind === 'development' ? 1 : undefined, resumed: resume, instruction, branch: gitText(root,['rev-parse','--abbrev-ref','HEAD']), head: head(root), baseline: integration(root, docs, true),
-      hashes: docs.hashes, reviewPath, receipts: {}, previousFailure, recoveryRequired,
+      hashes: docs.hashes, reconsiderPhrases:docs.config.reconsiderPhrases ?? [], reviewPath, receipts: {}, previousFailure, recoveryRequired,
     });
     return { task, instruction, selfCritique: docs.critique, contract: docs.contract, oracle: docs.oracle, unresolved, reviewPath };
   });
@@ -100,7 +100,7 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
 
 async function checkDraft(directory, state, texts) {
   const draft = texts.filter(hasText).join('\n').normalize('NFKC').replace(/\s+/g, ' ');
-  const triggers = reconsiderPhrases.filter(phrase => draft.includes(phrase));
+  const triggers = (state.reconsiderPhrases ?? []).filter(phrase => draft.includes(phrase));
   if (!triggers.length) return { status: 'clear' };
   const failure = { task: state.task, draftHash: hash(draft), triggers };
   const filename = `draft-recheck-${state.task}.json`;
