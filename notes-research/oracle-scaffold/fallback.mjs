@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 
 import { latest, publish } from './gosplan.mjs';
+import { approvedPlan } from './plan-authority.mjs';
 import { git, gitText } from './lab.mjs';
 import { hash } from './project.mjs';
 import { lockedPacket } from './worker.mjs';
@@ -24,7 +25,9 @@ export function antiPrior(attempt,row) {
   const location = /^([^\s:]{1,150}):(\d{1,8}(?:,\d{1,8})?)(?:\s|$)/u.exec(row.evidence ?? '');
   const measured = /^관측 불일치 · ([A-Za-z0-9_.-]{1,64}) 실측 (-?\d+(?:\.\d+)?)$/u.exec(row.evidence ?? '');
   const coordinate = location ? location[1] + ':' + location[2] : measured ? measured[1] + '=' + measured[2] : code;
-  return {attempt,rejected_prior:code,refutation_evidence:coordinate,hard_ban:bans[code]};
+  const prior = coordinate === code ? code : code + ' · ' + coordinate;
+  const ban = coordinate === code ? bans[code] : bans[code] + ' 다음 후보에서 ' + coordinate + '의 실패를 반복하지 않는다.';
+  return {attempt,rejected_prior:prior,refutation_evidence:coordinate,hard_ban:ban};
 }
 
 async function quarantine(root,ledger,task,reason) {
@@ -88,6 +91,8 @@ export async function settle(root,action,approvalFile) {
   if (!ledger) throw new Error('원장이 없습니다.');
   const task = ledger.tasks.find(t=>t.state !== 'DONE');
   if (action === 'integrate' && (!task || task.state === 'PENDING')) {
+    if (!ledger.plan) throw new Error('현재 지시로 승인된 계획과 원장이 필요합니다.');
+    await approvedPlan(root,ledger);
     const done = ledger.tasks.find(t=>t.state === 'DONE' && t.merged === ledger.head);
     if (done && currentRef(root) === ledger.ref && gitText(root,['rev-parse',ledger.ref]) === done.merged) {
       return {status:'done',id:done.id,head:done.merged};
@@ -95,14 +100,12 @@ export async function settle(root,action,approvalFile) {
   }
   if (task?.state !== 'POLITRUK_PASS') throw new Error('양쪽 판정이 필요한 작업입니다.');
   if (currentRef(root) !== ledger.ref || ledger.ref === 'refs/heads/main') throw new Error('배차된 작업 브랜치에서 실행하세요. main은 배포 승격 절차를 사용합니다.');
+  const {integrationRef} = await approvedPlan(root,ledger);
+  if (!ledger.plan) throw new Error('승인된 계획으로 새로 배차하세요.');
   const locked = await lockedPacket(root,task);
   const candidate = task.worker.candidates.find(c=>c.id === task.winner);
-  const signed = await signedRows(root,task.politruk,'politruk_verdict.json');
-  const measured = await signedRows(root,task.voenpred,'voenpred_report.json');
-  const valid = row => row.verdict === 'PASS' && row.target.tree === candidate.tree && row.target.token === task.token &&
-    row.target.attempt === task.attempt && row.target.lockHash === task.lockHash && row.target.head === task.head;
-  if (!signed.some(row=>valid(row) && row.id === candidate.id && ['codex','claude'].includes(row.provider)) || !measured.some(valid) ||
-      gitText(root,['rev-parse','refs/lubyanka/candidates/' + candidate.id]) !== candidate.tree) throw new Error('같은 후보의 두 판정이 필요합니다.');
+  await checkedCandidate(root,task);
+  if (gitText(root,['rev-parse','refs/lubyanka/candidates/' + candidate.id]) !== candidate.tree) throw new Error('후보 참조가 달라졌습니다.');
   const config = locked['checks.json'];
   const high = config.risk === 'high' || locked['scope.json'].write.some(path=>/(?:^|[/. _-])(?:auth|permissions?|billing|payments?|migrations?|deploy)(?:[/. _-]|$)/iu.test(path));
   const permit = {task:task.id,token:task.token,tree:candidate.tree};
@@ -116,7 +119,7 @@ export async function settle(root,action,approvalFile) {
   if (high && task.approval?.tree !== candidate.tree) return {status:'pending',reason:'고위험 사용자 승인 대기',...permit};
   const head = gitText(root,['rev-parse',ledger.ref]);
   if (task.offer && head === task.offer.merge) {
-    if (gitText(root,['show','-s','--format=%P',head]) !== task.head + ' ' + task.offer.proposal ||
+    if (!offerParents(root,task,head,ledger.ref === integrationRef) ||
         gitText(root,['rev-parse',head + '^{tree}']) !== candidate.tree) throw new Error('병합 부모 또는 트리 불일치');
     ledger.invariants ??= [];
     for (const item of config.promote ?? []) {
@@ -138,7 +141,9 @@ export async function settle(root,action,approvalFile) {
     const body = JSON.stringify(final);
     task.mergeCheck = {revision:ledger.revision+1,digest:hash(body)};
     const proposal = gitText(root,['commit-tree',candidate.tree,'-p',head,'-m','Verified proposal ' + task.id]);
-    const merge = gitText(root,['commit-tree',candidate.tree,'-p',head,'-p',proposal,'-m','Integrate verified ' + task.id]);
+    const merge = ledger.ref === integrationRef
+      ? gitText(root,['commit-tree',candidate.tree,'-p',head,'-p',proposal,'-m','Integrate verified ' + task.id])
+      : proposal;
     task.offer = {proposal,merge};
     await publish(root,ledger,{'merge_check.json':body});
     git(root,['update-ref','refs/lubyanka/offers/' + task.token,merge]);
@@ -147,23 +152,67 @@ export async function settle(root,action,approvalFile) {
   }
   if (action === 'offer') return {status:'ready',...task.offer};
   if (gitText(root,['status','--porcelain']) || gitText(root,['rev-parse','--verify','HEAD']) !== task.head) throw new Error('기존 작업을 보존하기 위해 깨끗한 작업 트리가 필요합니다.');
-  git(root,['merge','--ff-only',task.offer.merge]);
+  try {
+    git(root,['merge','--ff-only','--no-overwrite-ignore',task.offer.merge]);
+  } catch (error) {
+    // A reference hook may refuse after Git has checked out the offered tree.
+    if (currentRef(root) === ledger.ref && gitText(root,['rev-parse','HEAD']) === head &&
+        gitText(root,['write-tree']) === candidate.tree) {
+      git(root,['read-tree','-m','-u',task.offer.merge,head]);
+    }
+    throw error;
+  }
   return settle(root,'integrate');
+}
+
+function offerParents(root,task,commit,integrated) {
+  const parents = gitText(root,['show','-s','--format=%P',commit]);
+  return integrated ? parents === task.head + ' ' + task.offer.proposal :
+    commit === task.offer.proposal && parents === task.head;
+}
+
+async function checkedCandidate(root,task,final = false) {
+  const candidate = task.worker.candidates.find(c=>c.id === task.winner);
+  if (!candidate) throw new Error('승인한 후보가 없습니다.');
+  const matches = row => row.verdict === 'PASS' && row.target.tree === candidate.tree &&
+    row.target.token === task.token && row.target.id === task.id && row.target.attempt === task.attempt &&
+    row.target.head === task.head && row.target.lockHash === task.lockHash;
+  const machine = await signedRows(root,task.voenpred,'voenpred_report.json');
+  const semantic = await signedRows(root,task.politruk,'politruk_verdict.json');
+  if (!machine.some(matches) || !semantic.some(row=>matches(row) && row.id === candidate.id &&
+      ['codex','claude'].includes(row.provider)) ||
+      (final && !matches(await signedRows(root,task.mergeCheck,'merge_check.json')))) {
+    throw new Error('같은 후보의 독립 검측과 감찰 기록이 필요합니다.');
+  }
+  return candidate;
 }
 
 export async function sealedPromotion(root,ref,old,next) {
   const ledger = await latest(root);
   const task = ledger?.tasks.find(t=>t.state !== 'DONE');
-  if (ledger?.ref !== ref || task?.state !== 'POLITRUK_PASS' || task.head !== old || task.offer?.merge !== next) return false;
-  const c = task.worker.candidates.find(c=>c.id === task.winner);
-  const valid = r => r.verdict === 'PASS' && r.target.tree === c.tree && r.target.token === task.token && r.target.id === task.id &&
-    r.target.attempt === task.attempt && r.target.head === old && r.target.lockHash === task.lockHash;
-  const machine = await signedRows(root,task.voenpred,'voenpred_report.json');
-  const semantic = await signedRows(root,task.politruk,'politruk_verdict.json');
-  const final = await signedRows(root,task.mergeCheck,'merge_check.json');
-  return machine.some(valid) && semantic.some(r=>valid(r) && r.id === c.id && ['codex','claude'].includes(r.provider)) && valid(final) &&
-    gitText(root,['show','-s','--format=%P',next]) === old + ' ' + task.offer.proposal &&
-    gitText(root,['rev-parse',next + '^{tree}']) === c.tree;
+  if (!ledger?.plan || ledger.ref !== ref || ref === 'refs/heads/main' ||
+      task?.state !== 'POLITRUK_PASS' || task.head !== old || task.offer?.merge !== next) return false;
+  const {integrationRef} = await approvedPlan(root,ledger);
+  const candidate = await checkedCandidate(root,task,true);
+  return offerParents(root,task,next,ref === integrationRef) &&
+    gitText(root,['rev-parse',next + '^{tree}']) === candidate.tree;
+}
+
+export async function completedCampaign(root,state,tree,source) {
+  const ledger = await latest(root);
+  if (!ledger?.plan || ledger.plan.task !== state.task || ledger.tasks.some(t=>t.state !== 'DONE') ||
+      (source && source !== ledger.head)) throw new Error('현재 지시의 네 단계 원장 완료 기록이 필요합니다.');
+  const {integrationRef} = await approvedPlan(root,ledger);
+  let head = state.head;
+  for (const task of ledger.tasks) {
+    const candidate = await checkedCandidate(root,task,true);
+    if (task.head !== head || task.merged !== task.offer.merge ||
+        !offerParents(root,task,task.merged,ledger.ref === integrationRef) ||
+        gitText(root,['rev-parse',task.merged + '^{tree}']) !== candidate.tree) throw new Error('완료 후보 이력이 일치하지 않습니다.');
+    head = task.merged;
+  }
+  if (head !== ledger.head || gitText(root,['rev-parse',head + '^{tree}']) !== tree) throw new Error('완료한 원장과 제품 시험 후보가 다릅니다.');
+  return {campaign:ledger.campaign,head,task:ledger.plan.task,revision:ledger.revision};
 }
 
 export async function recover(root) {

@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { configureWorkflow, approveWorkflow } from './workflow-project.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync,execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
@@ -21,12 +23,15 @@ try {
   writeFileSync(join(root,'store.cjs'),"let caption=null; exports.save=(path,v)=>{caption=v}; exports.load=path=>caption;\n");
   writeFileSync(join(root,'ui.cjs'),"exports.display=path=>'';\n");
   writeFileSync(join(root,'contract.md'),"CommonJS. save(path,caption), load(path) and display(path) are synchronous. A caption is a UTF-8 string. A missing caption reads as null.\n");
-  run('adopt');
-  const settings=join(root,'lubyanka.json');
-  const project=JSON.parse(readFileSync(settings,'utf8'));project.integrationBranch='develop';
-  writeFileSync(settings,JSON.stringify(project));
-  git('add','.');git('commit','-qm','generated example');run('install-hooks');
   writeFileSync(join(control,'orders.md'),"1. In store.cjs, preserve save(path,caption) and load(path). Save captions in the supplied file so reopening in a new Node process reads the same UTF-8 value. load must return null for a missing file.\n2. In ui.cjs implement display(path) to return the current caption from store.load(path). Display an empty string when it returns null. Keep the CommonJS display export.\n");
+  const integration = process.env.LUBYANKA_TRIAL_INTEGRATION || 'main';
+  git('branch','-M',integration);
+  configureWorkflow(root,cliPath,env,image,integration,[readFileSync(join(control,'orders.md'),'utf8')]);
+  git('add','.');git('commit','-qm','generated example');
+  if (integration === 'main') git('switch','-qc','feature/caption');
+  git('config','core.hooksPath',control);
+  writeFileSync(join(control,'reference-transaction'),'#!/bin/sh\nif test "$1" = prepared && test -f "$(dirname "$0")/deny-ref"; then exit 1; fi\n',{mode:0o755});
+  run('install-hooks');
   write('gost.json',{version:1,method_locks:['Preserve synchronous CommonJS exports.'],forbidden_shortcuts:['test.skip'],protected_paths:['contract.md'],visual_tokens:{}});
   const scope={write:['store.cjs'],read:[],snapshots:[],intentional_constraints:['reads the same UTF-8 value']};
   write('scope.json',{'TASK-01':scope,'TASK-02':{...scope,write:['ui.cjs'],read:['store.cjs'],intentional_constraints:[]}});
@@ -37,7 +42,10 @@ try {
   const second=prepare+"const u=require('./ui.cjs');console.log(JSON.stringify({caption:u.display('/tmp/cap'),empty:u.display('/tmp/absent')}));";
   const checks=(file,probe,expected)=>({image,build:['node','--check',file],oracle:{command:['node','-e',probe],expected}});
   write('checks.json',{'TASK-01':{...checks('store.cjs',first,{caption:'한글 caption',missing:null}),promote:[{quote:scope.intentional_constraints[0],metric:'caption'}]},'TASK-02':{...checks('ui.cjs',second,{caption:'한글 caption',empty:''}),risk:'high'}});
-  run('gosplan',['prepare',control]);run('gosplan',['dispatch']);
+  run('gosplan',['prepare',control]);run('gosplan',['dispatch'],1);
+  assert.equal(run('execute',[],1).status,undefined);
+  const managed = approveWorkflow(root,cliPath,env,join(control,'orders.md'),join(control,'plan.json'));
+  run('gosplan',['dispatch']);
   const bad="let v=null; exports.save=(path,input)=>{v=input}; exports.load=path=>v;";
   const answer={status:'PROPOSED',changes:[{path:'store.cjs',text:bad}],dissent:''};
   write('fixture.json',{image,command:['node','-e',"console.log("+JSON.stringify(JSON.stringify(answer))+")"]});
@@ -60,7 +68,7 @@ try {
     const revisionFile=(rev,name)=>join(root,'.git','lubyanka','gosplan',String(rev).padStart(12,'0'),name);
     const reports=automated?JSON.parse(readFileSync(revisionFile(state.voenpred.revision,'voenpred_report.json'))):run('voenpred').reports;
     const reviews=automated?JSON.parse(readFileSync(revisionFile(state.politruk.revision,'politruk_verdict.json'))):run('politruk').reports;
-    const metrics=reports[0].observations.oracle,judge=reviews[0];assert.equal(judge.verdict,'PASS');
+    const metrics=reports[0].observations.oracle,judge=reviews[0];assert.equal(reviews.length,1);assert.equal(judge.verdict,'PASS');
     if (id==='TASK-02') {
       const {task,token,tree}=run('settle',['integrate'],2);const file=join(control,'approval.json');
       write('approval.json',{task,token,tree:'wrong',decision:'APPROVE'});run('settle',['approve',file],1);
@@ -71,7 +79,15 @@ try {
       writeFileSync(join(root,'existing-work.txt'),'private fixture');
       run('settle',['integrate'],1);assert.equal(readFileSync(join(root,'existing-work.txt'),'utf8'),'private fixture');
       rmSync(join(root,'existing-work.txt'));
-      git('merge','--ff-only',offer.merge);
+      // Exercise the package's own application path with an additional repository hook.
+      // Existing hook chaining is configured before install-hooks.
+      writeFileSync(join(control,'deny-ref'),'1');
+      const before = git('rev-parse','HEAD');
+      run('settle',['integrate'],1);
+      assert.equal(git('rev-parse','HEAD'),before);
+      assert.equal(git('status','--porcelain'),'');
+      rmSync(join(control,'deny-ref'));
+
     }
     assert.equal(run('settle',['integrate']).head,offer.merge);
     assert.equal(run('settle',['integrate']).id,id);
@@ -80,5 +96,32 @@ try {
   }
   assert.ok(run('gosplan',['status']).tasks.every(t=>t.state==='DONE'));
   assert.equal(run('execute').status,'done');
+  if (integration === 'main') {
+    const feature = run('verify',['feature']);
+    assert.equal(feature.status,'pass');
+    const source = git('rev-parse','HEAD');
+    function finish(phase, receipt) {
+      const note = {status:'retained',summary:'Verified the fixture contract',evidence:'Tracked contract and independent execution'};
+      const record = JSON.parse(readFileSync(managed.reviewPath));
+      record.review = {instruction:managed.instruction,oracle:note,selfCritique:note,remaining:[],
+        codeReview:{result:'fixed',source:'Contract',argument:'Captions survive a fresh process.',verification:'Verified on the signed tree.'},
+        target:{task:managed.task,phase,tree:receipt.tree},
+        claims:[{id:'CONTRACT',case:'contract',outcome:'verified',target:phase+':'+receipt.tree,statement:'Contract file is present',
+          evidence:[{kind:'source',path:'contract.md',sha256:createHash('sha256').update(readFileSync(join(root,'contract.md'))).digest('hex')}]}]};
+      writeFileSync(managed.reviewPath,JSON.stringify(record));
+      assert.equal(run('finish',[phase]).verification.workflow.head,source);
+    }
+    finish('feature',feature);
+    const initialMain = git('rev-parse','main');
+    run('verify',['merge','main'],1);
+    const merge = run('verify',['merge','feature/caption']);
+    assert.equal(merge.tree,feature.tree);
+    git('switch','-q','main');
+    git('merge','--no-ff','-qm','Verified caption workflow','feature/caption');
+    assert.equal(git('show','-s','--format=%P','main'),initialMain+' '+source);
+    finish('merge',merge);
+    assert.ok(run('begin',[join(control,'orders.md')]).task !== managed.task);
+    run('execute',[],1);
+  }
   console.log(JSON.stringify(results));
 } finally {rmSync(space,{recursive:true,force:true});}
