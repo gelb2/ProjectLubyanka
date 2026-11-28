@@ -47,6 +47,8 @@ try {
   for (const mode of ['normal','turn','timeout','abort']) process.stdout.write(run(process.execPath,[amendment,bin,image,mode],install).stdout);
   process.stdout.write(run(process.execPath,[fileURLToPath(new URL('./interface-installed.mjs',import.meta.url)),bin],install).stdout);
   process.stdout.write(run(process.execPath,[fileURLToPath(new URL('./partial-installed.mjs',import.meta.url)),bin,image],install).stdout);
+  process.stdout.write(run(process.execPath,[fileURLToPath(new URL('./portability-installed.mjs',import.meta.url)),bin,image],install).stdout);
+  process.stdout.write(run(process.execPath,[fileURLToPath(new URL('./producer-boundary.mjs',import.meta.url)),bin,image],install).stdout);
   const pipeline = fileURLToPath(new URL('./pipeline.mjs', import.meta.url));
   process.stdout.write(run(process.execPath, [pipeline, bin, image], install).stdout);
   const producer = fileURLToPath(new URL('./producer-smoke.mjs', import.meta.url));
@@ -102,10 +104,8 @@ export function createStore() {
   const firstAgents = await readFile(join(project, 'AGENTS.md'), 'utf8');
   cli(['adopt']);
   assert.equal(await readFile(join(project, 'AGENTS.md'), 'utf8'), firstAgents);
-  assert.equal(firstAgents.split('<!-- lubyanka-browser-lifecycle -->').length,2);
+  assert.doesNotMatch(firstAgents,/lubyanka-browser-lifecycle|테스트용 복제본/u);
   assert.match(firstAgents,/기존 도입 문구 보존/);
-  assert.match(firstAgents,/오래된 미사용 복제본 한 개/);
-  assert.match(firstAgents,/새 실행을 차단/);
   assert.match(firstAgents, /^# 기존 프로젝트 지시\n사용자 원본을 보존한다\./);
 
   const unconfigured = JSON.parse(cli(['begin', request]).stdout);
@@ -117,6 +117,8 @@ export function createStore() {
   config.integrationBranch = 'develop';
   config.image = image;
   config.intakeScout=scoutCommand;
+  config.reconsiderPhrases=['근거는 없습니다','철회합니다'];
+  config.recoveryPhrases=['자아비판'];
   config.reviewPlan = ['node', 'review-plan.mjs'];
   config.reportReview = ['node', 'review-report.mjs'];
   config.checkSources = ['exercise.mjs'];

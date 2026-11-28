@@ -25,7 +25,8 @@
   ],
   "checkSources": [
     "verification/manuscript-inventory.mjs",
-    "verification/producer-check.mjs"
+    "verification/producer-check.mjs",
+    "verification/architecture-boundary.mjs"
   ],
   "checks": {
     "plan": [
@@ -49,5 +50,12 @@
         "measure"
       ]
     ]
-  }
+  },
+  "reconsiderPhrases": [
+    "근거는 없습니다",
+    "철회합니다"
+  ],
+  "recoveryPhrases": [
+    "자아비판"
+  ]
 }

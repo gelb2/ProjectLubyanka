@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { configureWorkflow } from './workflow-project.mjs';
 
 const producer = fileURLToPath(new URL('../', import.meta.url));
-const versions = ['74be3c2', '31e5a7e', '01107b8', '33577a5', ...process.argv.slice(2)];
+const versions = ['74be3c2', '31e5a7e', '01107b8', '33577a5','06bedfd', ...process.argv.slice(2)];
 if (versions.some(v=>!/^[a-f0-9]{7,40}$/u.test(v))) throw Error('비교할 Git 커밋 해시가 필요합니다.');
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'lubyanka-portability-')));
 const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
@@ -32,7 +32,8 @@ try {
     configureWorkflow(host,cli,env,'node:22-bookworm-slim','develop',[request]);
     const adopted = readFileSync(join(host,'AGENTS.md'),'utf8');
     const browserLimit = adopted.includes('테스트용 복제본은 2개 이하');
-    assert.equal(browserLimit, revision !== '74be3c2');
+    const portable=!!JSON.parse(readFileSync(join(pkg,'package.json'))).files.includes('src/core');
+    assert.equal(browserLimit, !portable && revision !== '74be3c2');
     run('git',['add','.'],host);
     run('git',['-c','user.name=Fixture','-c','user.email=f@example.invalid','commit','-qm','queue'],host);
     const input = join(dir,'request.txt');
@@ -58,11 +59,13 @@ try {
     }
     assert.equal(judge('recovery',1),'pass');
     assert.equal(judge('recovery',2),'fail');
-    assert.throws(()=>judge('redelivery',1),/계약 오류/);
+    if (portable) {
+      assert.equal(judge('redelivery',1),'pass');assert.equal(judge('redelivery',2),'fail');
+    } else assert.throws(()=>judge('redelivery',1),/계약 오류/);
     assert.deepEqual(english,[0,'clear']);
-    assert.deepEqual(korean,[1,'fail']);
+    assert.deepEqual(korean,portable?[0,'clear']:[1,'fail']);
     console.log(JSON.stringify({revision,version:packed.version,integrity:packed.integrity,browserLimit,english,korean,
-      queueRecovery:'pass',duplicateDelivery:'fail',hostModeRedelivery:'contract-error'}));
+      queueRecovery:'pass',duplicateDelivery:'fail',hostModeRedelivery:portable?'pass':'contract-error'}));
   }
 } finally {
   rmSync(scratch,{recursive:true,force:true});

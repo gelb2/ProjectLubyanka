@@ -1,0 +1,255 @@
+import { selectTask } from './dispatch.mjs';
+import { abortClaim } from './abort-review.mjs';
+import { performance } from 'node:perf_hooks';
+import { supervised, requestTurn } from '../../leash.mjs';
+import { workerSpace, runWorkerTool } from './worker-space.mjs';
+import { governs } from './ssot.mjs';
+import { requireDispatchPlan } from '../../plan-authority.mjs';
+import { chmodSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { randomUUID } from 'node:crypto';
+import { Worker, parentPort, workerData } from 'node:worker_threads';
+import { baseFile, latest, publish, taskLock } from './gosplan.mjs';
+import { command, git, gitText, imageId } from '../../lab.mjs';
+import { hash, json } from '../../project.mjs';
+import { assign, oneShot, otherProvider, Unavailable } from '../../provider.mjs';
+
+const instruction = 'Implement the original order using only the supplied files. Reply with {"status":"PROPOSED","changes":[{"path":"exact writable path","text":"full new UTF-8 file contents"}],"dissent":""}. Use {"path":"...","remove":true} for deletion or {"path":"...","base64":"..."} for binary data. Use {"status":"ABORT","dissent":"one line"} if impossible. Do not claim that your own work passed.';
+
+export async function lockedPacket(root, task) {
+  if (hash(JSON.stringify(task.lockHashes)) !== task.lockHash) throw new Error('원장의 잠금 지문이 다릅니다.');
+  const locked = {};
+  for (const [name, digest] of Object.entries(task.lockHashes)) {
+    const bytes = await readFile(join(taskLock(root, task), name));
+    if (hash(bytes) !== digest) throw new Error('봉인한 자료가 바뀌었습니다 · ' + name);
+    locked[name] = ['raw_order.txt','orders.md'].includes(name) ? bytes.toString('utf8') : json(bytes, name);
+  }
+  return locked;
+}
+
+function contents(root, tree, path, allowMissing) {
+  if (allowMissing && !gitText(root, ['--literal-pathspecs','ls-tree',tree,'--',path])) return null;
+  const bytes = baseFile(root, tree, path);
+  const text = bytes.toString('utf8');
+  return Buffer.from(text).equals(bytes) ? { text } : { base64: bytes.toString('base64') };
+}
+
+export function sourcePacket(root, task, locked, tree = task.head) {
+  const scope = locked['scope.json'];
+  const baseline = locked['baseline.json'].baseline;
+  const docs = locked['ssot.json'];
+  const documentContent = path => {
+    const doc = docs?.find(d=>d.path===path);
+    if (doc) return {text:doc.text};
+    if (docs && /(?:^|\/)(?:README(?:\.|$)|[^/]+\.(?:md|mdx|rst)$)/iu.test(path) && path!==baseline.contract) {
+      throw Error('미등록 문서 입력 · '+path);
+    }
+    return contents(root,tree,path,scope.write.includes(path));
+  };
+  const contract = baseline.contract ? documentContent(baseline.contract) : baseline;
+  return { id: task.id, ...(locked['clarified_axioms.json'] ? {clarified_axioms:locked['clarified_axioms.json']} : {}), raw_order: locked['raw_order.txt'], gost: locked['gost.json'], scope, contract,
+    ...(docs ? {ssot:docs.filter(doc=>[...scope.read,...scope.write].some(path=>governs(doc,path)))} : {}),
+    files: Object.fromEntries([...scope.read, ...scope.write].map(path => [path, documentContent(path)])) };
+}
+
+export function candidateTree(root, base, scope, changes) {
+  if (!Array.isArray(changes) || !changes.length) throw new Error('후보 변경이 비었습니다.');
+  const seen = new Set();
+  const dir = mkdtempSync(join(tmpdir(), 'lubyanka-worker-index-'));
+  function index(args, input) {
+    const result = command('git', ['-C', root, ...args], root, { env: { ...process.env, GIT_INDEX_FILE: join(dir,'index') }, input });
+    if (result.status !== 0) throw new Error('후보 인덱스 작업 실패 · ' + args[0]);
+    return result.stdout.toString().trim();
+  }
+  try {
+    index(['read-tree', base]);
+    for (const change of changes) {
+      const path = change?.path;
+      if (!scope.write.includes(path) || seen.has(path)) throw new Error('쓰기 범위 이탈 또는 중복 · ' + path);
+      seen.add(path);
+      const keys = Object.keys(change).sort().join(',');
+      const prior = gitText(root, ['--literal-pathspecs','ls-tree',base,'--',path]);
+      if (keys === 'path,remove' && change.remove === true && prior) {
+        index(['--literal-pathspecs','update-index','--force-remove','--',path]);
+        continue;
+      }
+      let bytes;
+      if (keys === 'path,text' && typeof change.text === 'string') bytes = Buffer.from(change.text);
+      else if (keys === 'base64,path' && typeof change.base64 === 'string') {
+        bytes = Buffer.from(change.base64, 'base64');
+        if (bytes.toString('base64') !== change.base64) throw new Error('유효하지 않은 base64 · ' + path);
+      } else throw new Error('후보 파일 형식 오류 · ' + path);
+      const oid = index(['hash-object','-w','--stdin'], bytes);
+      index(['update-index','--add','--cacheinfo',prior ? prior.split(' ')[0] : '100644',oid,path]);
+    }
+    const tree = index(['write-tree']);
+    if (tree === gitText(root, ['rev-parse',base + '^{tree}'])) throw new Error('기준과 후보 트리가 같습니다.');
+    return tree;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function sandbox(root, fixture, packet, name = 'lubyanka-worker-' + randomUUID()) {
+  if (!Array.isArray(fixture.command) || !fixture.command.length || !fixture.command.every(v => typeof v === 'string' && v.length)) throw new Error('격리 시험 명령이 필요합니다.');
+  const image = imageId(root, fixture.image);
+  try {
+    const result = command('docker',['run','--rm','-i','--name',name,'--pull=never','--network=none','--read-only',
+      '--cap-drop=ALL','--security-opt=no-new-privileges','--pids-limit=64','--memory=256m','--cpus=1',
+      '--user=65532:65532','--tmpfs=/work:rw,mode=1777,size=32m','--workdir=/work','--entrypoint',fixture.command[0],image,...fixture.command.slice(1)],
+    root, { input: JSON.stringify(packet), maxBuffer: 8 * 1024 * 1024 });
+    if (result.status !== 0) throw new Error('격리 시험 프로세스 실패');
+    return json(result.stdout, '격리 시험 응답');
+  } finally {
+    command('docker',['rm','-f',name],root,{timeout:5000});
+  }
+}
+
+function localCheck(root,space,image,args,name) {
+  const dir=realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-worker-build-')));
+  try {
+    space.materialize(dir);
+    chmodSync(dir,0o755);
+    const result=command('docker',['run','--rm','--name',name,'--pull=never','--network=none','--read-only',
+      '--cap-drop=ALL','--security-opt=no-new-privileges','--user=65532:65532','--pids-limit=128','--memory=512m',
+      '--mount','type=bind,src='+dir+',dst=/src,readonly','--tmpfs=/tmp:rw,mode=1777,size=64m',
+      '--workdir=/src','--entrypoint',args[0],image,...args.slice(1)],root,{maxBuffer:1024*1024});
+    return {exitCode:result.status,output:Buffer.concat([result.stdout,result.stderr]).toString().slice(-8000)};
+  } finally {
+    command('docker',['rm','-f',name],root,{timeout:5000});
+    rmSync(dir,{recursive:true,force:true});
+  }
+}
+
+const toolContract=' For ABORT return exactly {status:"ABORT",abort_reason:"TYPE_IMPOSSIBLE|MISSING_DEPENDENCY|AXIOM_CONFLICT|UNDER_SCOPED" (choose one),blocking_coord:"path:line or axiom ID",minimal_proof:"one line"}. To use the workspace send {"status":"TOOLS","calls":[{"tool":"read","path":"..."},{"tool":"write","change":{"path":"...","text":"..."}},{"tool":"build"}]}. Read and write use exact repository paths. Only registered build/lint tools exist. Output PROPOSED with changes, or an empty changes array to submit staged writes.';
+
+async function produce({root,fixture,packet,preferred,workspace,container}) {
+  if (!workspace) return fixture ? {provider:'fixture',response:sandbox(root,fixture,packet)}
+    : assign(preferred,name=>oneShot(name,instruction,packet));
+  async function drive(provider) {
+    process.send({kind:'checkpoint',provider,changes:[]});
+    const space=workerSpace(root,workspace.tree,packet.scope,workspace.locked,{origin:workspace.origin});
+    const files=Object.fromEntries(Object.keys(packet.files).map(path=>[path,space.read(path)]));
+    const {protected_paths, verify_commands, ...publicGost}=packet.gost;
+    const {snapshots,...publicScope}=packet.scope;
+    const input={...packet,gost:publicGost,scope:publicScope,files,tools:['read','write',...Object.keys(space.tools)]};
+    const exchanges=[];
+    for (;;) {
+      await requestTurn();
+      input.exchanges=exchanges;
+      const response=fixture ? sandbox(root,fixture,input,container) : oneShot(provider,instruction+toolContract,input);
+      if (response.status!=='TOOLS') {
+        if (response.status==='PROPOSED') {
+          if (!Array.isArray(response.changes) || new Set(response.changes.map(c=>c.path)).size!==response.changes.length) throw Error('후보 변경 중복 또는 형식 오류');
+          for (const change of response.changes) space.write(change);
+          response.changes=space.changes();
+        }
+        return response;
+      }
+      if (!Array.isArray(response.calls) || !response.calls.length) throw Error('워커 도구 요청이 비었습니다.');
+      const results=response.calls.map(call=>runWorkerTool(space,call,args=>localCheck(root,space,workspace.image,args,container)));
+      exchanges.push({calls:response.calls,results});
+      process.send({kind:'checkpoint',provider,changes:space.changes()});
+    }
+  }
+  if (fixture) return {provider:'fixture',response:await drive('fixture')};
+  try { return {preferred,provider:preferred,response:await drive(preferred)}; }
+  catch (error) {
+    if (!(error instanceof Unavailable)) throw error;
+    const alternate=otherProvider(preferred);
+    return {preferred,provider:alternate,fallback:error.message,response:await drive(alternate)};
+  }
+}
+
+function isolatedCall(input) {
+  return new Promise((resolve, reject) => {
+    const child = new Worker(new URL(import.meta.url), { workerData: input });
+    let answer;
+    child.once('message', message => { answer = message; });
+    child.once('error', reject);
+    child.once('exit', code => {
+      if (code === 0 && answer) resolve(answer);
+      else reject(new Error('격리 작업자가 응답 없이 종료했습니다.'));
+    });
+  });
+}
+
+if (parentPort && workerData?.kind === 'sharashka') parentPort.postMessage(await produce(workerData));
+if (process.argv[2]==='--worker-session' && process.send) {
+  // Keep the process group leader alive until its supervisor consumes the reply.
+  process.once('disconnect',()=>process.exit(1));
+  process.once('message',async message=>{
+    try { process.send({kind:'result',value:await produce(message.input)}); }
+    catch (error) { process.send({kind:'error',reason:error.message}); }
+  });
+}
+
+export async function worker(root, fixturePath) {
+  const ledger = await latest(root);
+  const task = selectTask(ledger);
+  if (task?.state !== 'IN_PROGRESS' || task.worker) throw new Error('새 워커를 실행할 배차가 없습니다.');
+  if (gitText(root,['rev-parse',ledger.ref]) !== task.head) throw new Error('기준 커밋이 이동했습니다.');
+  await requireDispatchPlan(root, ledger);
+  const locked = await lockedPacket(root, task);
+  const fixture = fixturePath ? json(await readFile(fixturePath), '격리 시험 설정') : null;
+  const count = locked['scope.json'].candidates ?? 1;
+  if (![1,2].includes(count)) throw new Error('허용 후보 수는 1 또는 2입니다.');
+  const session = randomUUID();
+  const limits=locked['worker-limits.json'];
+  const deadline=limits ? performance.now()+limits.wall_clock_timeout : null;
+  task.worker = { session, status:'RUNNING', candidates: [], ...(limits?{limits,reservedAt:Date.now(),containers:Array.from({length:count},(_,i)=>'lubyanka-worker-'+session+'-'+i)}:{}) };
+  const reserved = await publish(root, ledger);
+  try {
+    const packet = sourcePacket(root, task, locked, task.patchTree ?? task.head);
+    if (locked['interface-handoff.json']) packet.interface_handoff=locked['interface-handoff.json'];
+    if (locked['anti_priors.json']) packet.anti_priors = locked['anti_priors.json'];
+    if (task.patchReason) packet.build_failure = task.patchReason;
+    const workspace=ledger.intakeSeal ? {tree:task.patchTree ?? task.head,origin:ledger.originHead,locked,
+      image:locked['checks.json']?.image ?? imageId(root,JSON.parse(baseFile(root,ledger.originHead,'lubyanka.json')).image)} : undefined;
+    const input = { kind:'sharashka', root, fixture, packet, workspace, preferred:task.preferred ?? 'codex' };
+    const results = await Promise.allSettled(Array.from({length:count}, (_,i) => limits ? supervised(new URL(import.meta.url),{...input,container:task.worker.containers[i]},limits,deadline) : isolatedCall(input)));
+    task.worker.aborts = ledger.intakeSeal ? [] : results.flatMap(result => {
+      const value = result.status === 'fulfilled' && result.value.response;
+      return value?.status === 'ABORT' && typeof value.dissent === 'string' && !/[\r\n]/u.test(value.dissent) && value.dissent.length <= 500 ? [value.dissent] : [];
+    });
+    task.worker.abortClaims=[];
+    const errors=[];
+    let invalidAbort=false;
+    for (const result of results) {
+      try {
+        if (result.status === 'rejected') throw result.reason;
+        const answer = result.value;
+        const { response, ...assignment } = answer;
+        if (ledger.intakeSeal && response?.status==='ABORT') {
+          let claim;
+          try { claim=abortClaim(response); } catch (error) { invalidAbort=true; throw error; }
+          task.worker.abortClaims.push({id:randomUUID(),provider:assignment.provider,head:task.head,attempt:task.attempt,lockHash:task.lockHash,claim});
+          task.worker.aborts.push(claim.minimal_proof);
+          continue;
+        }
+        if (typeof response?.dissent !== 'string' || /[\r\n]/u.test(response.dissent) || response.dissent.length > 500) throw new Error('이견은 한 줄로 기록하세요.');
+        if (response.status === 'ABORT' && Object.keys(response).sort().join(',') === 'dissent,status') throw new Error('워커가 실행 불가를 반환했습니다.');
+        if (response.status !== 'PROPOSED' || Object.keys(response).sort().join(',') !== 'changes,dissent,status') throw new Error('후보 응답 형식 오류');
+        const tree = candidateTree(root, task.patchTree ?? task.head, locked['scope.json'], response.changes);
+        const id = randomUUID();
+        git(root, ['update-ref','refs/lubyanka/candidates/' + id,tree,'']);
+        task.worker.candidates.push({ id, tree, head:task.head, lockHash:task.lockHash, attempt:task.attempt, ...assignment, dissent:response.dissent });
+      } catch (error) { errors.push(error); }
+    }
+    if (errors.length) task.worker.failures=errors.map(error=>error.message);
+    if (errors.length && !task.worker.candidates.length && !task.worker.abortClaims.length) {
+      if (invalidAbort) task.worker.invalidAbort=true;
+      throw errors[0];
+    }
+    task.worker.status = task.worker.abortClaims.length ? 'ABORT_REVIEW' : 'PROPOSED';
+  } catch (error) {
+    task.worker.status = 'FAILED';
+    task.worker.error = error.message;
+    await publish(root, reserved);
+    throw error;
+  }
+  await publish(root, reserved);
+  return task.worker;
+}

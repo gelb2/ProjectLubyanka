@@ -1,0 +1,23 @@
+{
+  "version": 3,
+  "method_locks": [
+    "원고 0009 ADR-001의 플랫폼 중립 경계를 유지한다."
+  ],
+  "forbidden_patterns": [],
+  "protected_paths": [
+    "verification/architecture-boundary.mjs",
+    "verification/architecture-boundary.test.mjs"
+  ],
+  "ssot_docs": [],
+  "verify_commands": [
+    {
+      "id": "ARCHITECTURE_VIOLATION",
+      "cmd": [
+        "node",
+        "verification/architecture-boundary.mjs"
+      ],
+      "timeout_ms": 30000,
+      "required": true
+    }
+  ]
+}

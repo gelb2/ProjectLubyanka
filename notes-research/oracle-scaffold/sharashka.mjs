@@ -3,7 +3,6 @@ import { git, runLab } from './lab.mjs';
 import { readRegularFile } from './lifecycle.mjs';
 import { configName, hasText, json } from './project.mjs';
 
-const modes = new Set(['normal', 'opened', 'denied', 'boundary', 'failure', 'recovery', 'parallel', 'layout', 'performance', 'memory']);
 const key = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/;
 
 export function registeredDocument(root, docs, baseline, field) {
@@ -23,7 +22,7 @@ function contracts(matrix) {
   const expected = new Map();
   for (const item of matrix.scenarios) {
     const { id, mode, target, input, assertions } = item;
-    if (!key.test(id ?? '') || expected.has(id) || !modes.has(mode) || !hasText(target) || !hasText(input) ||
+    if (!key.test(id ?? '') || expected.has(id) || !hasText(mode) || !hasText(target) || !hasText(input) ||
         !Array.isArray(assertions) || assertions.length === 0) throw new Error(`시나리오 계약 오류 · ${id}`);
     const keys = new Set();
     for (const check of assertions) {
