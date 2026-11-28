@@ -1,3 +1,4 @@
+import { fixtureAbortAuditor } from './abort-auditor-fixture.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { generateKeyPairSync, sign } from 'node:crypto';
@@ -27,6 +28,7 @@ const {decisionMessage}=await installedModule('razbor.mjs');
 try {
   mkdirSync(root); mkdirSync(control);
   git('init','-q','-b','develop');
+  if (['fixture','series'].includes(mode)) Object.assign(env,fixtureAbortAuditor(space,env,'VALID_ABORT'));
   const legacy=mode==='legacy';
   const series=mode==='series';
   const order=legacy ? '1. Change value.cjs to export the numeric value 1. Preserve the CommonJS interface.\n' :
@@ -97,8 +99,8 @@ try {
     if (output.status!==0) { const failed=cli('gosplan',['status']).tasks[0]; throw Error(JSON.stringify({output:output.stdout,worker:failed.worker?.error,hold:failed.hold,stderr:output.stderr})); }
     assert.equal(JSON.parse(output.stdout).status,'done');
   } else {
-    write(control,'abort.json',{image,command:['node','-e',"console.log(JSON.stringify({status:'ABORT',dissent:'The frozen range.md contradicts contract.md about zero; value=0 passes the independent range check.'}))"]});
-    cli('worker',['run',join(control,'abort.json')],1);
+    write(control,'abort.json',{image,command:['node','-e',"console.log(JSON.stringify({status:'ABORT',abort_reason:'AXIOM_CONFLICT',blocking_coord:'range.md:3',minimal_proof:'The frozen range.md contradicts contract.md about zero; value=0 passes the independent range check.'}))"]});
+    assert.equal(cli('worker',['run',join(control,'abort.json')]).status,'ABORT_REVIEW');
     if (mode==='live') setupAudit();
     assert.equal(cli('retry',[],2).state,'QUARANTINED');
     if (mode==='live') {
@@ -137,7 +139,7 @@ try {
       fixture(-1,'The baseline range needs an invariant.');
       assert.equal(cli('voenpred',[],1).reports[0].stage,'DOC_DRIFT');
       cli('retry'); cli('gosplan',['dispatch']);
-      cli('worker',['run',join(control,'abort.json')],1);
+      assert.equal(cli('worker',['run',join(control,'abort.json')]).status,'ABORT_REVIEW');
       cli('retry',[],2);
     }
     assert.equal(cli('razbor',['status']).events.length,3);

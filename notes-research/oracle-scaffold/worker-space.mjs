@@ -80,7 +80,7 @@ export function workerSpace(root,tree,scope,locked,policy) {
       }
     }
   }
-  return {read,write,materialize,tools,changes:()=>[...overlay.values()]};
+  return {read,write,materialize,tools,expandable:path=>objects.has(path) && !hidden(path) && !bound.has(path),changes:()=>[...overlay.values()]};
 }
 
 export function runWorkerTool(space, call, execute) {

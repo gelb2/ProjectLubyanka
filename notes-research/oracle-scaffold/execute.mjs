@@ -18,8 +18,13 @@ export async function execute(root, control) {
       await completedCampaign(root,state,gitText(root,['rev-parse',head + '^{tree}']),head);
       return {status:'done',head,tasks:ledger.tasks.map(t=>({id:t.id,head:t.merged}))};
     }
-    if (['QUARANTINED','PURGING'].includes(task.state) || task.worker?.status === 'RUNNING' || task.politruk?.status === 'RUNNING') {
+    if (['QUARANTINED','PURGING'].includes(task.state) || ['RUNNING','CHECKING_ABORT'].includes(task.worker?.status) || task.politruk?.status === 'RUNNING') {
       return {status:'pending',id:task.id,state:task.state,razbor:task.razborTerminal?.id,reason:task.hold ?? '기존 실행 예약을 확인하세요.'};
+    }
+    if (task.worker?.status === 'ABORT_REVIEW') {
+      const judgment=await retry(root);
+      if (judgment.status==='pending') return judgment;
+      continue;
     }
     if (task.worker?.status === 'FAILED') return retry(root);
     if (['PENDING','PURGED'].includes(task.state)) await dispatch(root);

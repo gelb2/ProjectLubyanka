@@ -1,3 +1,4 @@
+import { abortClaim } from './abort-review.mjs';
 import { performance } from 'node:perf_hooks';
 import { supervised, requestTurn } from './leash.mjs';
 import { workerSpace, runWorkerTool } from './worker-space.mjs';
@@ -121,7 +122,7 @@ function localCheck(root,space,image,args,name) {
   }
 }
 
-const toolContract=' To use the workspace send {"status":"TOOLS","calls":[{"tool":"read","path":"..."},{"tool":"write","change":{"path":"...","text":"..."}},{"tool":"build"}]}. Read and write use exact repository paths. Only registered build/lint tools exist. Output PROPOSED with changes, or an empty changes array to submit staged writes.';
+const toolContract=' For ABORT return exactly {status:"ABORT",abort_reason:"TYPE_IMPOSSIBLE|MISSING_DEPENDENCY|AXIOM_CONFLICT|UNDER_SCOPED" (choose one),blocking_coord:"path:line or axiom ID",minimal_proof:"one line"}. To use the workspace send {"status":"TOOLS","calls":[{"tool":"read","path":"..."},{"tool":"write","change":{"path":"...","text":"..."}},{"tool":"build"}]}. Read and write use exact repository paths. Only registered build/lint tools exist. Output PROPOSED with changes, or an empty changes array to submit staged writes.';
 
 async function produce({root,fixture,packet,preferred,workspace,container}) {
   if (!workspace) return fixture ? {provider:'fixture',response:sandbox(root,fixture,packet)}
@@ -205,16 +206,25 @@ export async function worker(root, fixturePath) {
       image:locked['checks.json']?.image ?? imageId(root,JSON.parse(baseFile(root,ledger.originHead,'lubyanka.json')).image)} : undefined;
     const input = { kind:'sharashka', root, fixture, packet, workspace, preferred:task.preferred ?? 'codex' };
     const results = await Promise.allSettled(Array.from({length:count}, (_,i) => limits ? supervised(new URL(import.meta.url),{...input,container:task.worker.containers[i]},limits,deadline) : isolatedCall(input)));
-    task.worker.aborts = results.flatMap(result => {
+    task.worker.aborts = ledger.intakeSeal ? [] : results.flatMap(result => {
       const value = result.status === 'fulfilled' && result.value.response;
       return value?.status === 'ABORT' && typeof value.dissent === 'string' && !/[\r\n]/u.test(value.dissent) && value.dissent.length <= 500 ? [value.dissent] : [];
     });
+    task.worker.abortClaims=[];
     const errors=[];
+    let invalidAbort=false;
     for (const result of results) {
       try {
         if (result.status === 'rejected') throw result.reason;
         const answer = result.value;
         const { response, ...assignment } = answer;
+        if (ledger.intakeSeal && response?.status==='ABORT') {
+          let claim;
+          try { claim=abortClaim(response); } catch (error) { invalidAbort=true; throw error; }
+          task.worker.abortClaims.push({id:randomUUID(),provider:assignment.provider,head:task.head,attempt:task.attempt,lockHash:task.lockHash,claim});
+          task.worker.aborts.push(claim.minimal_proof);
+          continue;
+        }
         if (typeof response?.dissent !== 'string' || /[\r\n]/u.test(response.dissent) || response.dissent.length > 500) throw new Error('이견은 한 줄로 기록하세요.');
         if (response.status === 'ABORT' && Object.keys(response).sort().join(',') === 'dissent,status') throw new Error('워커가 실행 불가를 반환했습니다.');
         if (response.status !== 'PROPOSED' || Object.keys(response).sort().join(',') !== 'changes,dissent,status') throw new Error('후보 응답 형식 오류');
@@ -224,8 +234,11 @@ export async function worker(root, fixturePath) {
         task.worker.candidates.push({ id, tree, head:task.head, lockHash:task.lockHash, attempt:task.attempt, ...assignment, dissent:response.dissent });
       } catch (error) { errors.push(error); }
     }
-    if (errors.length) throw errors[0];
-    task.worker.status = 'PROPOSED';
+    if (errors.length && !task.worker.candidates.length && !task.worker.abortClaims.length) {
+      if (invalidAbort) task.worker.invalidAbort=true;
+      throw errors[0];
+    }
+    task.worker.status = task.worker.abortClaims.length ? 'ABORT_REVIEW' : 'PROPOSED';
   } catch (error) {
     task.worker.status = 'FAILED';
     task.worker.error = error.message;

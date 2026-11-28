@@ -44,7 +44,7 @@ try {
   run('npm', ['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', archive], install);
   const bin = join(install, 'node_modules', '.bin', 'lubyanka');
   const amendment=fileURLToPath(new URL('./amendment-v11-installed.mjs',import.meta.url));
-  for (const mode of ['normal','turn','timeout']) process.stdout.write(run(process.execPath,[amendment,bin,image,mode],install).stdout);
+  for (const mode of ['normal','turn','timeout','abort']) process.stdout.write(run(process.execPath,[amendment,bin,image,mode],install).stdout);
   const pipeline = fileURLToPath(new URL('./pipeline.mjs', import.meta.url));
   process.stdout.write(run(process.execPath, [pipeline, bin, image], install).stdout);
   const producer = fileURLToPath(new URL('./producer-smoke.mjs', import.meta.url));

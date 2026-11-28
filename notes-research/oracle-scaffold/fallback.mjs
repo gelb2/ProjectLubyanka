@@ -1,3 +1,4 @@
+import { assessAbort } from './abort-review.mjs';
 import { readFile } from 'node:fs/promises';
 
 import { latest, publish } from './gosplan.mjs';
@@ -46,6 +47,51 @@ export async function retry(root) {
   const ledger = await latest(root);
   const task = ledger?.tasks.find(t=>t.state !== 'DONE');
   if (!task || !['IN_PROGRESS','VOENPRED_PASS'].includes(task.state)) throw new Error('반려 처리할 시도가 없습니다.');
+  if (task.worker?.status==='ABORT_REVIEW') {
+    await approvedPlan(root,ledger);
+    if (gitText(root,['rev-parse',ledger.ref])!==task.head) throw Error('항명 심사 기준 HEAD가 이동했습니다.');
+    const locked=await lockedPacket(root,task);
+    task.worker.status='CHECKING_ABORT';
+    const reserved=await publish(root,ledger);
+    const results=[];
+    try {
+      for (const entry of task.worker.abortClaims) {
+        if (entry.lockHash!==task.lockHash || entry.head!==task.head || entry.attempt!==task.attempt) throw Error('항명 시도 결합 오류');
+        results.push({id:entry.id,...assessAbort(root,ledger,task,locked,entry.claim,entry.provider)});
+      }
+    } catch (error) {
+      task.worker.status='ABORT_REVIEW';
+      await publish(root,reserved);
+      return {status:'pending',id:task.id,reason:'항명 감찰 미확정 · '+error.message};
+    }
+    const body=JSON.stringify({task:task.id,head:task.head,attempt:task.attempt,lockHash:task.lockHash,results});
+    (task.abortReviews ??= []).push({revision:reserved.revision+1,digest:hash(body)});
+    const audit={'abort-review.json':body};
+    if (task.worker.candidates.length) {
+      task.worker.status='PROPOSED';
+      await publish(root,reserved,audit);
+      return {status:'proposed',id:task.id};
+    }
+    const expansion=results.find(r=>r.verdict==='EXPAND');
+    if (expansion) {
+      const bytes=JSON.stringify({...expansion,task:task.id,originHead:ledger.originHead,lockHash:task.lockHash});
+      task.expandedScope={path:expansion.path,revision:reserved.revision+1,digest:hash(bytes)};
+      clearRun(task);
+      task.state='PENDING';
+      await publish(root,reserved,{...audit,'scope-expansion.json':bytes});
+      return {status:'expanded',id:task.id,path:expansion.path};
+    }
+    const valid=results.find(r=>r.verdict==='VALID_ABORT');
+    if (valid) return quarantine(root,reserved,task,'VALID_ABORT · '+valid.evidence,audit);
+    const prior={attempt:task.attempt,rejected_prior:'CHEAT · FAKE_ABORT',
+      refutation_evidence:results[0].coord,hard_ban:'이전 ABORT 주장은 반박됨. 우회 포기 금지'};
+    const provider=task.worker.abortClaims[0].provider;
+    return purge(root,reserved,task,locked,prior,provider,audit);
+  }
+  if (task.worker?.invalidAbort) {
+    return purge(root,ledger,task,await lockedPacket(root,task),{attempt:task.attempt,rejected_prior:'INVALID_ABORT',
+      refutation_evidence:'ABORT_SCHEMA',hard_ban:'검증할 수 있는 구조화한 항명 근거가 필요하다.'},task.preferred ?? 'codex');
+  }
   if (task.worker?.status === 'FAILED') return quarantine(root,ledger,task,'워커 실행 실패');
   if (task.politruk?.status === 'RUNNING' || !task.voenpred) throw new Error('검측 또는 감찰이 끝나지 않았습니다.');
   const previous = await lockedPacket(root,task);
@@ -63,16 +109,20 @@ export async function retry(root) {
     await publish(root,ledger);
     return {status:'patch',id:task.id,attempt:task.attempt};
   }
-  const priors = [...(previous['anti_priors.json'] ?? []),antiPrior(task.attempt,row)];
+  return purge(root,ledger,task,previous,antiPrior(task.attempt,row),candidates[0].provider);
+}
+
+async function purge(root,ledger,task,previous,prior,preferred,files={}) {
+  const candidates=task.worker.candidates;
+  const priors = [...(previous['anti_priors.json'] ?? []),prior];
   const body = JSON.stringify(priors);
-  const preferred = candidates[0].provider;
-  if (['codex','claude'].includes(preferred)) task.preferred = task.attempt >= 2 ? otherProvider(preferred) : preferred;
+  if (['codex','claude'].includes(preferred)) task.preferred = priors.length>=2 ? otherProvider(preferred) : preferred;
   task.priorRecord = {revision:ledger.revision+1,digest:hash(body)};
   task.state = 'PURGING';
   task.obsolete = [...new Set([...(task.obsolete ?? []),...candidates.map(c=>c.id),...(task.patchRef ? [task.patchRef] : [])])];
   clearRun(task);
   for (const key of ['patchRef','patchTree','patchReason']) delete task[key];
-  const updated = await publish(root,ledger,{'anti_priors.json':body});
+  const updated = await publish(root,ledger,{...files,'anti_priors.json':body});
   try {
     for (const id of task.obsolete) git(root,['update-ref','-d','refs/lubyanka/candidates/' + id]);
   } catch {
@@ -219,6 +269,11 @@ export async function completedCampaign(root,state,tree,source) {
 export async function recover(root) {
   const ledger = await latest(root);
   const task = ledger?.tasks.find(t=>t.state !== 'DONE');
+  if (task?.worker?.status==='CHECKING_ABORT') {
+    task.worker.status='ABORT_REVIEW';
+    await publish(root,ledger);
+    return {status:'pending',id:task.id,reason:'항명 심사 예약을 회수했습니다.'};
+  }
   if (!task || task.state === 'QUARANTINED' || !(task.state === 'PURGING' || task.worker?.status === 'RUNNING' || task.politruk?.status === 'RUNNING')) throw new Error('회수할 실행 예약이 없습니다.');
   return quarantine(root,ledger,task,'관리자가 중단된 실행 예약을 회수했습니다.');
 }

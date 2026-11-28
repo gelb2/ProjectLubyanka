@@ -266,7 +266,17 @@ export async function dispatch(root) {
   if (hash(raw) !== task.rawHash) throw new Error('원문 구간이 원장과 다릅니다.');
   const policy = validateGost(json(inputs['gost.json'], 'gost.json'));
   policy.method_locks = [...new Set([...policy.method_locks,...(ledger.invariants ?? []).map(row=>row.quote)])];
-  const scope = validateScope(json(inputs['scope.json'], 'scope.json')[task.id], policy);
+  const originalScope=json(inputs['scope.json'], 'scope.json')[task.id];
+  if (task.expandedScope) {
+    const expansion=task.expandedScope;
+    const data=await controlFile(recordDir(root,expansion.revision),'scope-expansion.json');
+    if (hash(data)!==expansion.digest) throw Error('확장 범위 영수증 지문 오류');
+    const receipt=json(data,'범위 확장');
+    if (receipt.task!==task.id || receipt.path!==expansion.path || receipt.originHead!==ledger.originHead) throw Error('확장 범위의 원장 결합 오류');
+    originalScope.read=originalScope.read.filter(p=>p!==expansion.path);
+    originalScope.write.push(expansion.path);
+  }
+  const scope = validateScope(originalScope,policy);
   const basis = json(inputs['basis.json'], 'basis.json');
   const protectedHashes = Object.create(null);
   for (const path of policy.protected_paths) {

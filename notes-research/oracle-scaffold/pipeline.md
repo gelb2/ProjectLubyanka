@@ -95,3 +95,9 @@ PENDING → IN_PROGRESS → VOENPRED_PASS → POLITRUK_PASS → DONE 순서로 �
 호스트가 승격 규칙을 사용할 때는 태스크의 `checks.json`에 `gate_rules`로 추적 중인 JSON 배열 파일을 지정하고 GOST 보호 경로에 등록한다. 규칙 한 건은 `{"id":"no-stub","contains":"DUMMY_VALUE","good":"return value","bad":"return DUMMY_VALUE"}`처럼 선언한다. contains 대신 pattern을 사용하면 길이 256자 이하인 정규식을 시간 제한 안에 검사한다. ECN 검증기는 규칙을 봉인한 실패 후보의 실제 추가 코드에도 실행해 해당 결함을 잡는지 확인한다. 보옌프레드는 승인·반영된 규칙을 다음 배차에서 봉인하고 추가된 코드에 적용한다. 같은 결함이 세 번 누적되면 규칙 승격이 필요하다. 최근 주입 건수 밖의 사건도 센다.
 
 저장 위치는 Git 공용 디렉터리의 `lubyanka/razbor/`다. 관리자는 사건별 확정 기록으로 `razbor-ledger.jsonl`의 불완전한 마지막 기록과 `pending_ecn.json`을 복구한다. 두 처리기가 경쟁할 때 한 프로세스만 쓰며, 종료된 프로세스의 예약은 Git 비교·교체로 회수한다. 기각 사유와 같은 제안의 지문도 보존한다.
+
+### 구조화한 항명
+
+새 원장의 워커는 `status: "ABORT"`, `abort_reason`(TYPE_IMPOSSIBLE, MISSING_DEPENDENCY, AXIOM_CONFLICT, UNDER_SCOPED), `blocking_coord`와 한 줄 `minimal_proof`를 제출한다. `retry`는 UTC 시각이나 대화 기록에 의존하지 않고 현재 시도·잠금·기준 트리의 증거를 결합한다. 직접 import이고 독립 빌드의 해당 좌표 또는 기준 브랜치의 `analysisTools.scopeProof`가 정의 변경 필요성을 입증하면 한 경로를 한 번 확장한다. 원본 범위는 보존한다. JavaScript의 정적 import와 CommonJS require는 포함한 Acorn 8.17.0으로 판독한다. 다른 언어·별칭은 기준 브랜치의 `analysisTools.imports`가 `{complete,edges:[{to,line}]}`을 반환할 수 있다.
+
+그 밖의 항명은 새 교차 감찰 세션이 좌표와 근거를 심사한다. `VALID_ABORT`는 격리, `FAKE_ABORT`는 폐기와 금지 공리 누적, 감찰 장애는 재시도 가능한 미확정이다. 납품 후보의 보옌프레드·폴리트루크 서명은 별도로 검증한다.

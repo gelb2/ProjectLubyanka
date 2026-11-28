@@ -1,3 +1,4 @@
+import {fixtureAbortAuditor} from './abort-auditor-fixture.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
@@ -23,13 +24,20 @@ try {
   const raw='승인된 작업을 한 번만 전달한다.\r\n기존 응답 형식을 보존한다.\n';
   configureWorkflow(host,binary,env,image,'develop',[raw]);
   writeFileSync(join(host,'contract.md'),'Duplicates are discarded');
-  writeFileSync(join(host,'jobs.cjs'),'exports.send=()=>1;\n');
+  writeFileSync(join(host,'jobs.cjs'),"const helper=require('./helper.cjs'); exports.send=()=>1;\n");
   // The first input asks an observable question; a different input deliberately produces two empty audits.
   writeFileSync(join(host,'helper.cjs'),'exports.value=2;\n');
   writeFileSync(join(host,'README.md'),'private draft');
   const config=JSON.parse(readFileSync(join(host,'lubyanka.json')));
   if (mode==='turn') config.workerLimits={standard:{max_turns:1,wall_clock_timeout:60000}};
   if (mode==='timeout') config.workerLimits={standard:{max_turns:2,wall_clock_timeout:800}};
+  if (mode==='abort') {
+    config.analysisTools={scopeProof:['node','-e',`
+      const fs=require('node:fs'), p=JSON.parse(fs.readFileSync(0,'utf8'));
+      const required=require('./helper.cjs').value===2 && p.coordinate.path==='helper.cjs' && p.dependencies.some(e=>e.from==='jobs.cjs');
+      console.log(JSON.stringify({required,path:'helper.cjs',from:'jobs.cjs',line:1,evidence:'Pinned owner check requires changing this directly imported definition.'}));
+    `]};
+  }
   config.workerTools={build:['node','-e',`
     const fs=require('node:fs'),assert=require('node:assert/strict');
     assert.equal(require('./jobs.cjs').send(),2);
@@ -56,6 +64,7 @@ try {
   put('gost.json',{version:1,method_locks:[],forbidden_shortcuts:[],protected_paths:['contract.md'],visual_tokens:{}});
   put('basis.json',{contract:'contract.md'});
   cli('install-hooks');
+  if (mode==='abort') Object.assign(env,fixtureAbortAuditor(space,env,'FAKE_ABORT'));
   const request=join(control,'orders.md');
   put('orders.md','기능 추가');
   put('intake.json',{kind:'feature'});
@@ -107,7 +116,24 @@ try {
       console.log(JSON.stringify({status:'PROPOSED',changes:[],dissent:''}));
     }
   `]});
-  if (mode==='timeout') {
+  if (mode==='abort') {
+    const claim={status:'ABORT',abort_reason:'UNDER_SCOPED',blocking_coord:'helper.cjs:1',minimal_proof:'Direct dependency needs the new declaration.'};
+    const send=value=>{put('workspace.json',{image,command:['node','-e','console.log('+JSON.stringify(JSON.stringify(value))+')']});return cli('worker',['run',fixture]);};
+    assert.equal(send(claim).status,'ABORT_REVIEW');
+    assert.equal(cli('retry').status,'expanded');
+    const expanded=cli('gosplan',['dispatch']);
+    assert.deepEqual(JSON.parse(readFileSync(join(expanded.lock,'scope.json'))).write,['jobs.cjs','helper.cjs']);
+    assert.deepEqual(JSON.parse(readFileSync(join(issued.lock,'scope.json'))).write,['jobs.cjs']);
+    for (let n=1;n<=3;n++) {
+      assert.equal(send(claim).status,'ABORT_REVIEW');
+      const result=cli('retry',[],n===3?2:0);
+      assert.equal(result.state,n===3?'QUARANTINED':'PURGED');
+      assert.equal(result.priors.at(-1).hard_ban,'이전 ABORT 주장은 반박됨. 우회 포기 금지');
+      if (n<3) cli('gosplan',['dispatch']);
+    }
+    assert.equal(new Set(readFileSync(join(space,'abort-auditor/sessions'),'utf8').trim().split('\n')).size,3);
+    console.log('Installed ABORT: one direct dependency expansion, three fresh audit processes, fake claims purged and breaker reached.');
+  } else if (mode==='timeout') {
     put('workspace.json',{image,command:['node','-e','setInterval(()=>{},60000)']});
     cli('worker',['run',fixture],1);
     const task=cli('gosplan',['status']).tasks[0];
