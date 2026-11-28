@@ -46,7 +46,7 @@ jobs:
       - run: bash verification/wait-npm-run-test.sh
       - run: node --test verification/npm-candidate.test.mjs
       - run: bash verification/branch-route-test.sh
-      - run: node --test verification/vasari-events.test.mjs verification/razbor-ratification.test.mjs
+      - run: node --test verification/manuscript-inventory.test.mjs verification/vasari-events.test.mjs verification/razbor-ratification.test.mjs
       - run: npm --prefix notes-research/oracle-scaffold test --offline
       - run: node verification/standalone.mjs
       - run: node verification/release.mjs

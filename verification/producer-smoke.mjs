@@ -18,7 +18,7 @@ const write=(path,obj)=>writeFileSync(path,JSON.stringify(obj));
 try {
   mkdirSync(root);
   for (const file of ['lubyanka.json','lubyanka-oracle.json','AGENTS.md','LUBYANKA-SELF-CRITIQUE.md','governance/LUBYANKA.md',
-    'notes-research/manuscripts','notes-research/oracle-scaffold','verification/producer-basis.json','verification/producer-check.mjs']) {
+    'notes-research/manuscripts','notes-research/oracle-scaffold','verification/producer-basis.json','verification/producer-check.mjs','verification/manuscript-inventory.mjs']) {
     const dest=join(root,file); mkdirSync(dirname(dest),{recursive:true}); cpSync(join(src,file),dest,{recursive:true,filter:p=>!p.endsWith('/node_modules')});
   }
   const git=(...args)=>execFileSync('git',args,{cwd:root,env,encoding:'utf8'}).trim();

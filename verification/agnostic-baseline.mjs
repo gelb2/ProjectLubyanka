@@ -8,7 +8,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { configureWorkflow } from './workflow-project.mjs';
 
 const producer = fileURLToPath(new URL('../', import.meta.url));
-const versions = ['74be3c2', '31e5a7e', '01107b8', '33577a5'];
+const versions = ['74be3c2', '31e5a7e', '01107b8', '33577a5', ...process.argv.slice(2)];
+if (versions.some(v=>!/^[a-f0-9]{7,40}$/u.test(v))) throw Error('비교할 Git 커밋 해시가 필요합니다.');
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'lubyanka-portability-')));
 const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
 const run = (exe, args, cwd) => execFileSync(exe, args, {cwd, env, encoding:'utf8'});
