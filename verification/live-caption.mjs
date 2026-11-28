@@ -27,6 +27,21 @@ try {
   const integration = process.env.LUBYANKA_TRIAL_INTEGRATION || 'main';
   git('branch','-M',integration);
   configureWorkflow(root,cliPath,env,image,integration,[readFileSync(join(control,'orders.md'),'utf8')]);
+  if (integration === 'main') {
+    const configPath = join(root,'lubyanka.json');
+    const config = JSON.parse(readFileSync(configPath));
+    config.scenarioInventory = 'scenarios.json';
+    config.scenarioReview = ['node','review-caption.cjs'];
+    config.checkSources.push('review-caption.cjs');
+    writeFileSync(configPath,JSON.stringify(config));
+    writeFileSync(join(root,'scenarios.json'),JSON.stringify({version:1,scenarios:[{
+      id:'caption',mode:'normal',target:'node',input:'Read the caption in a new process',
+      assertions:[{metric:'caption',operator:'eq',expected:'한글 caption'}],
+    }]}));
+    writeFileSync(join(root,'review-caption.cjs'),`const {run} = JSON.parse(require('node:fs').readFileSync(0));
+const accepted = run.details.caption === '한글 caption' && run.observations[0].measurements.caption === run.details.caption;
+console.log(JSON.stringify({accepted,reasons:['Compared the measured caption with the expected text.']}));`);
+  }
   git('add','.');git('commit','-qm','generated example');
   if (integration === 'main') git('switch','-qc','feature/caption');
   git('config','core.hooksPath',control);
@@ -97,8 +112,25 @@ try {
   assert.ok(run('gosplan',['status']).tasks.every(t=>t.state==='DONE'));
   assert.equal(run('execute').status,'done');
   if (integration === 'main') {
-    const feature = run('verify',['feature']);
-    assert.equal(feature.status,'pass');
+    function verifyWithScenarios(phase, ...args) {
+      const taskFile = join(root,'.git/lubyanka/task.json');
+      const before = readFileSync(taskFile);
+      const missing = run('verify',[phase,...args],1);
+      assert.match(missing.reason,/--scenario-file/);
+      assert.equal(missing.evidence,undefined);
+      assert.deepEqual(readFileSync(taskFile),before);
+      const tree = git('rev-parse','HEAD^{tree}');
+      const details = results.at(-1).measurements;
+      write('scenario-run.json',{target:{task:managed.task,phase,tree},details,observations:[{
+        id:'caption',mode:'normal',target:'node',entry:'display',actions:['Read a saved caption'],
+        result:details.caption,measurements:{caption:details.caption},
+      }]});
+      const receipt = run('verify',[phase,...args,'--scenario-file',join(control,'scenario-run.json')]);
+      assert.equal(receipt.status,'pass');
+      assert.equal(receipt.tree,tree);
+      return receipt;
+    }
+    const feature = verifyWithScenarios('feature');
     const source = git('rev-parse','HEAD');
     function finish(phase, receipt) {
       const note = {status:'retained',summary:'Verified the fixture contract',evidence:'Tracked contract and independent execution'};
@@ -114,7 +146,7 @@ try {
     finish('feature',feature);
     const initialMain = git('rev-parse','main');
     run('verify',['merge','main'],1);
-    const merge = run('verify',['merge','feature/caption']);
+    const merge = verifyWithScenarios('merge','feature/caption');
     assert.equal(merge.tree,feature.tree);
     git('switch','-q','main');
     git('merge','--no-ff','-qm','Verified caption workflow','feature/caption');

@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import { readFileSync } from 'node:fs';
-import { readFile, realpath } from 'node:fs/promises';
+import { mkdtemp, open, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { evaluateOracle } from './engine.mjs';
 import { audit, begin, finish, guardCommit, guardReferences, permit, plan, reviewDraft, verify } from './gate.mjs';
@@ -21,11 +23,23 @@ async function main() {
     const input = hook === 'reference-transaction' ? readFileSync(0) : undefined;
     if (hook === 'pre-commit') await guardCommit(root, branch);
     if (hook === 'reference-transaction' && args[0] === 'prepared') await guardReferences(root, branch, input.toString());
-    if (prior) {
-      const result = command(prior, args, root, { input, stdio: ['pipe', 'inherit', 'inherit'] });
-      return result.status ?? 1;
+    if (!prior) return 0;
+    if (!input) return command(prior, args, root, { stdio: ['ignore', 'inherit', 'inherit'] }).status ?? 1;
+
+    // A previous hook may exit successfully without reading Git's transaction.
+    const directory = await mkdtemp(join(tmpdir(), 'lubyanka-hook-'));
+    try {
+      const path = join(directory, 'transaction');
+      await writeFile(path, input, { mode: 0o600 });
+      const transaction = await open(path, 'r');
+      try {
+        return command(prior, args, root, { stdio: [transaction.fd, 'inherit', 'inherit'] }).status ?? 1;
+      } finally {
+        await transaction.close();
+      }
+    } finally {
+      await rm(directory, { recursive: true, force: true });
     }
-    return 0;
   }
 
   const { positionals, values } = parseArgs({
