@@ -1,3 +1,4 @@
+import { configureWorkflow, approveWorkflow } from './workflow-project.mjs';
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -21,7 +22,7 @@ const fails = async (args, diagnostic) => {
 };
 const digest = data => createHash('sha256').update(data).digest('hex');
 const jsonFile = (name, value) => writeFile(join(input, name), JSON.stringify(value));
-try {
+async function testPipeline() {
   await mkdir(root);
   await mkdir(input);
   git('init', '-q', '-b', 'develop');
@@ -30,16 +31,17 @@ try {
   for (const [path, data] of Object.entries({ 'app.js': 'exports.run = n => n + 1;\n', 'reference.txt': 'untouched', 'contract.md': 'keep current I/O' })) {
     await writeFile(join(root, path), data);
   }
+  const order1 = '1. 한글\t수정\r\n    2. 하위 예시\r\n~~~text\r\n7. 코드\r\n~~~\r\n';
+  const order2 = '2. 두 번째';
+  const image = process.argv[3];
+  if (image) configureWorkflow(root,binary,env,image,'develop',[order1+order2]);
   git('add', '.');
   git('commit', '-qm', 'baseline');
   const original = git('rev-parse', 'HEAD');
-  const order1 = '1. 한글\t수정\r\n    2. 하위 예시\r\n~~~text\r\n7. 코드\r\n~~~\r\n';
-  const order2 = '2. 두 번째';
   const scope = { write: ['app.js'], read: [], snapshots: [], intentional_constraints: ['한글'], candidates: 2 };
   const scopes = { 'TASK-01': scope, 'TASK-02': { ...scope, intentional_constraints: [] } };
   await jsonFile('gost.json', { version: 1, method_locks: ['기준 보존'], forbidden_shortcuts: ['test.skip'], protected_paths: ['reference.txt'], visual_tokens: {} });
   await jsonFile('scope.json', scopes);
-  const image = process.argv[3];
   const observation = "const {run}=require('./app.js'); console.log(JSON.stringify({cases:[{input:2,output:run(2)}], signatures:['run(number)']}))";
   await jsonFile('basis.json', image ? { image, command: ['node', '-e', observation] } : { contract: 'contract.md' });
   const rule = { command:['node','-e',"console.log(JSON.stringify({at2:require('./app.js').run(2)}))"], expected:{at2:4} };
@@ -63,6 +65,14 @@ try {
   git('commit', '-q', '--allow-empty', '-m', 'moved');
   await fails(['dispatch'], /기준 커밋/);
   git('reset', '--soft', original);
+  if (!image) {
+    await assert.rejects(run('dispatch'));
+    console.log('Offline Gosplan: lossless bytes and no worker dispatch without an approved plan.');
+    return;
+  }
+  execFileSync(process.execPath,[binary,'install-hooks',root],{env});
+  await writeFile(join(input,'orders.md'),order1 + order2);
+  approveWorkflow(root,binary,env,join(input,'orders.md'),join(input,'plan.json'));
   const race = await Promise.allSettled([run('dispatch'), run('dispatch')]);
   assert.equal(race.filter(r => r.status === 'fulfilled').length, 1);
   assert.equal(race.find(r => r.status === 'rejected').reason.code, 1);
@@ -150,6 +160,10 @@ try {
   }
   assert.equal(git('status','--porcelain'), '');
   console.log('Installed Gosplan: lossless bytes, invalid-input refusal, prior HEAD and protection, one winning dispatch, next task closed.');
+}
+
+try {
+  await testPipeline();
 } finally {
   await rm(dir, { recursive: true, force: true });
 }

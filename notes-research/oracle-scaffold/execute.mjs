@@ -1,8 +1,10 @@
+import { gitText } from './lab.mjs';
+import { loadState, stateDir } from './project.mjs';
 import { dispatch, latest, prepare } from './gosplan.mjs';
 import { worker } from './worker.mjs';
 import { voenpred } from './voenpred.mjs';
 import { politruk } from './politruk.mjs';
-import { retry, settle } from './fallback.mjs';
+import { completedCampaign, retry, settle } from './fallback.mjs';
 
 export async function execute(root, control) {
   if (control) await prepare(root,control);
@@ -10,7 +12,12 @@ export async function execute(root, control) {
     const ledger = await latest(root);
     if (!ledger) throw new Error('먼저 지시 폴더를 지정하세요.');
     const task = ledger.tasks.find(t=>t.state !== 'DONE');
-    if (!task) return {status:'done',head:ledger.head,tasks:ledger.tasks.map(t=>({id:t.id,head:t.merged}))};
+    if (!task) {
+      const state = await loadState(stateDir(root));
+      const head = gitText(root,['rev-parse',ledger.ref]);
+      await completedCampaign(root,state,gitText(root,['rev-parse',head + '^{tree}']),head);
+      return {status:'done',head,tasks:ledger.tasks.map(t=>({id:t.id,head:t.merged}))};
+    }
     if (['QUARANTINED','PURGING'].includes(task.state) || task.worker?.status === 'RUNNING' || task.politruk?.status === 'RUNNING') {
       return {status:'pending',id:task.id,state:task.state,reason:task.hold ?? '기존 실행 예약을 확인하세요.'};
     }

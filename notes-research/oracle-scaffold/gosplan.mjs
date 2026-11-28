@@ -1,9 +1,10 @@
+import { approvedPlan } from './plan-authority.mjs';
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { git, gitText, imageId, runLab } from './lab.mjs';
 import { readRegularFile } from './lifecycle.mjs';
-import { hash, hasText, json } from './project.mjs';
+import { hash, hasText, json, loadState, stateDir } from './project.mjs';
 import { pathsOverlap, repoPath, validateGost, validateScope } from './pipeline-contract.mjs';
 
 export function splitOrders(bytes) {
@@ -162,13 +163,25 @@ export async function prepare(root, control, replace = false) {
   const digests = Object.fromEntries(Object.entries(files).map(([path, data]) => [path, hash(data)]));
   const campaign = hash(JSON.stringify(digests));
   const ref = gitText(root, ['symbolic-ref', 'HEAD']);
-  if (!replace && previous?.campaign === campaign && previous.ref === ref) return previous;
+  if (!replace && previous?.campaign === campaign && previous.ref === ref) {
+    if (!previous.plan || previous.tasks.some(task=>task.state !== 'DONE')) return previous;
+    const state = await loadState(stateDir(root));
+    if (state.task === previous.plan.task) return previous;
+  }
   const held = previous?.tasks.find(t=>t.state !== 'DONE');
-  if (replace && (held?.state !== 'QUARANTINED' || previous.ref !== ref || previous.campaign === campaign)) {
-    throw new Error('격리된 작업과 변경한 사용자 입력이 필요합니다.');
+  const head = gitText(root, ['rev-parse', ref]);
+  if (replace) {
+    if (!held || previous.ref !== ref || previous.head !== head ||
+        (!previous.plan && !previous.tasks.some(t=>t.attempt > 0) && previous.campaign === campaign)) {
+      throw new Error('기존 작업과 같은 브랜치와 기준에서 재발령하세요.');
+    }
+    const {binding} = await approvedPlan(root,{head,ref,digests,tasks});
+    if (binding.task === previous.plan?.task && (held.state !== 'QUARANTINED' || previous.campaign === campaign)) {
+      throw new Error('격리 작업에는 변경한 지시와 새 계획 승인이 필요합니다.');
+    }
+    if (gitText(root,['status','--porcelain'])) throw new Error('기존 변경을 보존하고 깨끗한 작업 트리에서 재발령하세요.');
   }
   if (!replace && held) throw new Error('미완료 원장이 있어 새 지시 묶음을 열 수 없습니다.');
-  const head = gitText(root, ['rev-parse', ref]);
   for (const task of tasks) {
     const scope = validateScope(scopes[task.id], policy);
     const raw = orders.subarray(task.start, task.end);
@@ -181,7 +194,7 @@ export async function prepare(root, control, replace = false) {
     for (const [i,task] of tasks.entries()) {
       const prior = previous.tasks[i];
       if (prior.id !== held.id && prior.rawHash !== task.rawHash) throw new Error('재발령 대상 밖 원문이 변경되었습니다.');
-      if (prior.state === 'DONE') Object.assign(task,prior,{start:task.start,end:task.end});
+      // Keep prior signatures in their original immutable campaign. A new plan must earn its own.
     }
   }
   const revision = previous?.revision ?? 0;
@@ -213,6 +226,9 @@ export async function dispatch(root) {
   const task = ledger.tasks.find(t => t.state !== 'DONE');
   if (!task || !['PENDING','PURGED'].includes(task.state)) throw new Error('새 배차를 허용할 선두 태스크가 없습니다.');
   if (gitText(root, ['rev-parse', ledger.ref]) !== ledger.head) throw new Error('승인한 기준 커밋이 이동했습니다.');
+  if (ledger.ref === 'refs/heads/main') throw new Error('main에서는 생산을 배차할 수 없습니다. 기능 브랜치에서 시작하세요.');
+  if (gitText(root,['symbolic-ref','HEAD']) !== ledger.ref) throw new Error('배차할 작업 브랜치가 다릅니다.');
+  ledger.plan = (await approvedPlan(root, ledger)).binding;
   const source = recordDir(root, ledger.inputRevision);
   const inputs = {};
   for (const [name, digest] of Object.entries(ledger.digests)) {
