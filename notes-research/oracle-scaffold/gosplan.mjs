@@ -1,3 +1,11 @@
+import { dependencyGraph, selectTask } from './dispatch.mjs';
+import { projectInterface } from './interface-handoff.mjs';
+import { workerLimits } from './leash.mjs';
+import { isDeepStrictEqual } from 'node:util';
+import { approvedIntake, digestsFor, taskAxioms } from './intake.mjs';
+import { ruleSet } from './ecn.mjs';
+import { sealRevision, wakeDrain } from './razbor-evidence.mjs';
+import { sealDocuments } from './ssot.mjs';
 import { approvedPlan } from './plan-authority.mjs';
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -72,7 +80,9 @@ export async function publish(root, ledger, files = {}) {
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const temp = await mkdtemp(join(dir, '.prepare-'));
   const next = { ...ledger, revision: ledger.revision + 1 };
+  let wake;
   try {
+    wake = await sealRevision(root,ledger,files);
     for (const [name, bytes] of Object.entries(files)) {
       const path = join(temp, name);
       await mkdir(dirname(path), { recursive: true, mode: 0o700 });
@@ -88,6 +98,7 @@ export async function publish(root, ledger, files = {}) {
   } finally {
     await rm(temp, { recursive: true, force: true });
   }
+  if (wake) wakeDrain(root,true);
   return next;
 }
 
@@ -153,6 +164,16 @@ export async function prepare(root, control, replace = false) {
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }
+  try { files['intake.json']=await controlFile(control,'intake.json'); }
+  catch (error) { if (error.code!=='ENOENT') throw error; }
+  const owner = await loadState(stateDir(root));
+  if (!owner.intakeVersion && !replace && previous && !previous.intakeSeal &&
+      previous.plan?.task===owner.task && isDeepStrictEqual(previous.digests,digestsFor(files))) return previous;
+  const intake = approvedIntake(owner);
+  if (!isDeepStrictEqual(digestsFor(files),intake.record.inputs)) throw Error('지시 폴더와 승인된 예심 입력이 다릅니다.');
+  files['orders.md']=Buffer.from(intake.record.mapped.orders);
+  files['original.txt']=Buffer.from(owner.instruction);
+  files['clarified_axioms.json']=Buffer.from(JSON.stringify({seal:intake.seal, axes:intake.record.draft.axes, decisions:intake.decisions}));
   const orders = files['orders.md'];
   const tasks = splitOrders(orders);
   const policy = validateGost(json(files['gost.json'], 'gost.json'));
@@ -170,35 +191,77 @@ export async function prepare(root, control, replace = false) {
   }
   const held = previous?.tasks.find(t=>t.state !== 'DONE');
   const head = gitText(root, ['rev-parse', ref]);
+  const originHead=owner.head;
+  const approved = await approvedPlan(root,{head,originHead,ref,digests,tasks,intakeSeal:intake.seal});
+  if (head!==originHead) throw Error('예심 기준 커밋이 이동했습니다.');
   if (replace) {
     if (!held || previous.ref !== ref || previous.head !== head ||
         (!previous.plan && !previous.tasks.some(t=>t.attempt > 0) && previous.campaign === campaign)) {
       throw new Error('기존 작업과 같은 브랜치와 기준에서 재발령하세요.');
     }
-    const {binding} = await approvedPlan(root,{head,ref,digests,tasks});
+    const {binding} = approved;
     if (binding.task === previous.plan?.task && (held.state !== 'QUARANTINED' || previous.campaign === campaign)) {
       throw new Error('격리 작업에는 변경한 지시와 새 계획 승인이 필요합니다.');
     }
     if (gitText(root,['status','--porcelain'])) throw new Error('기존 변경을 보존하고 깨끗한 작업 트리에서 재발령하세요.');
   }
   if (!replace && held) throw new Error('미완료 원장이 있어 새 지시 묶음을 열 수 없습니다.');
-  for (const task of tasks) {
+  let rawOffset=0;
+  for (const [index,task] of tasks.entries()) {
+    const bytes=Buffer.from(intake.record.mapped.parts[index]);
+    task.rawStart=rawOffset;
+    rawOffset+=bytes.length;
+    task.rawEnd=rawOffset;
     const scope = validateScope(scopes[task.id], policy);
-    const raw = orders.subarray(task.start, task.end);
+    const raw = bytes;
     if (!scope.intentional_constraints.every(q => raw.toString('utf8').includes(q))) throw new Error('원문에 없는 명시적 제약입니다.');
     if (basis.contract && scope.write.some(path => pathsOverlap(path, basis.contract))) throw new Error('태스크가 기준 정본을 변경할 수 없습니다.');
     Object.assign(task, { state: 'PENDING', attempt: 0, rawHash: hash(raw) });
   }
+  const dependencies=dependencyGraph(root,head,originHead,tasks,scopes,intake.record.mapped.parts);
+  let carry;
   if (replace) {
-    if (tasks.length !== previous.tasks.length || previous.head !== head) throw new Error('격리 작업 재발령의 기준과 전체 태스크 수를 확인하세요.');
+    if (tasks.length !== previous.tasks.length) throw new Error('격리 작업 재발령의 전체 태스크 수를 확인하세요.');
+    const changed=new Set();
+    const priorInput=recordDir(root,previous.inputRevision);
+    const oldScopes=json(await controlFile(priorInput,'scope.json'),'이전 범위');
+    const oldChecks=previous.digests['checks.json'] ? json(await controlFile(priorInput,'checks.json'),'이전 검사') : {};
+    const checks=files['checks.json'] ? json(files['checks.json'],'검사') : {};
+    const semantics=(record,task,raw)=>{
+      const {axes,decisions}=taskAxioms(record,task,raw);
+      return {axes,decisions};
+    };
+    const oldAxioms=previous.intakeSeal && json(await controlFile(priorInput,'clarified_axioms.json'),'이전 공리');
+    const oldRaw=previous.intakeSeal && await controlFile(priorInput,'original.txt');
+    const newAxioms=json(files['clarified_axioms.json'],'확정 공리');
     for (const [i,task] of tasks.entries()) {
-      const prior = previous.tasks[i];
-      if (prior.id !== held.id && prior.rawHash !== task.rawHash) throw new Error('재발령 대상 밖 원문이 변경되었습니다.');
-      // Keep prior signatures in their original immutable campaign. A new plan must earn its own.
+      const prior=previous.tasks[i];
+      if (prior.id!==task.id) throw Error('재발령 원장 ID가 다릅니다.');
+      if (prior.rawHash!==task.rawHash && prior.state!=='QUARANTINED' && prior.id!==held.id) throw Error('재발령 대상 밖 원문이 변경되었습니다.');
+      if (prior.state!=='DONE' || !oldAxioms ||
+          !isDeepStrictEqual(semantics(oldAxioms,prior,oldRaw),semantics(newAxioms,task,files['original.txt'])) ||
+          !isDeepStrictEqual(oldScopes[task.id],scopes[task.id]) ||
+          !isDeepStrictEqual(oldChecks[task.id],checks[task.id]) ||
+          ['basis.json','gost.json'].some(k=>previous.digests[k]!==digests[k])) changed.add(task.id);
+    }
+    // A changed prerequisite invalidates its downstream acceptance, even if it was previously signed.
+    for (let size=-1; size!==changed.size;) {
+      size=changed.size;
+      for (const task of tasks) if (dependencies[task.id].some(id=>changed.has(id))) changed.add(task.id);
+    }
+    const ids=tasks.filter(t=>!changed.has(t.id)).map(t=>t.id);
+    if (ids.length) {
+      const {verifySettlements}=await import('./fallback.mjs');
+      await verifySettlements(root,previous,approved.integrationRef,previous.originHead ?? previous.plan.head);
+      const bytes=await controlFile(recordDir(root,previous.revision),'ledger.json');
+      carry={revision:previous.revision,digest:hash(bytes),ids};
+      for (const [i,task] of tasks.entries()) if (ids.includes(task.id)) {
+        tasks[i]={...previous.tasks[i],start:task.start,end:task.end,rawStart:task.rawStart,rawEnd:task.rawEnd};
+      }
     }
   }
   const revision = previous?.revision ?? 0;
-  return publish(root, { version: 1, revision, inputRevision: revision + 1, campaign, ref, head, digests, tasks,
+  return publish(root, { version: 1, revision, inputRevision: revision + 1, campaign, ref, head, originHead, dependencies,settlements:[],carry,plan:approved.binding, intakeSeal:intake.seal, digests, tasks,
     invariants:previous?.invariants ?? [], supersedes:replace ? previous.campaign : undefined }, files);
 }
 
@@ -223,11 +286,12 @@ export function observe(root, head, basis, scope) {
 export async function dispatch(root) {
   const ledger = await latest(root);
   if (!ledger) throw new Error('먼저 고스플란 원장을 준비하세요.');
-  const task = ledger.tasks.find(t => t.state !== 'DONE');
+  const task = selectTask(ledger);
   if (!task || !['PENDING','PURGED'].includes(task.state)) throw new Error('새 배차를 허용할 선두 태스크가 없습니다.');
   if (gitText(root, ['rev-parse', ledger.ref]) !== ledger.head) throw new Error('승인한 기준 커밋이 이동했습니다.');
   if (ledger.ref === 'refs/heads/main') throw new Error('main에서는 생산을 배차할 수 없습니다. 기능 브랜치에서 시작하세요.');
   if (gitText(root,['symbolic-ref','HEAD']) !== ledger.ref) throw new Error('배차할 작업 브랜치가 다릅니다.');
+  if (ledger.dependencies) ledger.active=task.id;
   ledger.plan = (await approvedPlan(root, ledger)).binding;
   const source = recordDir(root, ledger.inputRevision);
   const inputs = {};
@@ -235,11 +299,21 @@ export async function dispatch(root) {
     inputs[name] = await controlFile(source, name);
     if (hash(inputs[name]) !== digest) throw new Error('봉인한 입력이 변경되었습니다 · ' + name);
   }
-  const raw = inputs['orders.md'].subarray(task.start, task.end);
+  const raw = ledger.intakeSeal ? inputs['original.txt'].subarray(task.rawStart,task.rawEnd) : inputs['orders.md'].subarray(task.start, task.end);
   if (hash(raw) !== task.rawHash) throw new Error('원문 구간이 원장과 다릅니다.');
   const policy = validateGost(json(inputs['gost.json'], 'gost.json'));
   policy.method_locks = [...new Set([...policy.method_locks,...(ledger.invariants ?? []).map(row=>row.quote)])];
-  const scope = validateScope(json(inputs['scope.json'], 'scope.json')[task.id], policy);
+  const originalScope=json(inputs['scope.json'], 'scope.json')[task.id];
+  if (task.expandedScope) {
+    const expansion=task.expandedScope;
+    const data=await controlFile(recordDir(root,expansion.revision),'scope-expansion.json');
+    if (hash(data)!==expansion.digest) throw Error('확장 범위 영수증 지문 오류');
+    const receipt=json(data,'범위 확장');
+    if (receipt.task!==task.id || receipt.path!==expansion.path || receipt.originHead!==ledger.originHead) throw Error('확장 범위의 원장 결합 오류');
+    originalScope.read=originalScope.read.filter(p=>p!==expansion.path);
+    originalScope.write.push(expansion.path);
+  }
+  const scope = validateScope(originalScope,policy);
   const basis = json(inputs['basis.json'], 'basis.json');
   const protectedHashes = Object.create(null);
   for (const path of policy.protected_paths) {
@@ -253,6 +327,13 @@ export async function dispatch(root) {
   const baseline = observe(root, ledger.head, basis, scope);
   const files = { 'raw_order.txt': raw, 'scope.json': JSON.stringify(scope), 'gost.json': JSON.stringify(policy),
     'protected_hashes.json': JSON.stringify(protectedHashes), 'baseline.json': JSON.stringify({ baseline, fixtures }) };
+  if (ledger.intakeSeal) {
+    const last=ledger.tasks.find(t=>t.state==='DONE' && t.merged===ledger.head);
+    files['interface-handoff.json']=JSON.stringify(projectInterface(root,last,ledger.originHead));
+    files['worker-limits.json']=JSON.stringify(workerLimits(json(baseFile(root,ledger.originHead,'lubyanka.json'),'기준 설정'),scope));
+    files['orders.md']=inputs['orders.md'].subarray(task.start,task.end);
+    files['clarified_axioms.json']=JSON.stringify(taskAxioms(json(inputs['clarified_axioms.json'],'공리'),task,inputs['original.txt']));
+  }
   if (task.priorRecord) {
     const bytes = await controlFile(recordDir(root,task.priorRecord.revision),'anti_priors.json');
     if (hash(bytes) !== task.priorRecord.digest) throw new Error('재시도 금지 조건 지문이 다릅니다.');
@@ -265,7 +346,15 @@ export async function dispatch(root) {
       scope.intentional_constraints.includes(item?.quote) && typeof item?.metric === 'string' && Object.hasOwn(checks.oracle?.expected ?? {}, item.metric)))) {
       throw new Error('승격 규칙은 원문 제약과 등록된 독립 관측을 지정해야 합니다.');
     }
+    if (checks.gate_rules) {
+      if (!policy.protected_paths.includes(checks.gate_rules)) throw Error('검측 규칙 파일을 보호하세요.');
+      files['gate-rules.json'] = JSON.stringify(ruleSet(JSON.parse(baseFile(root,ledger.head,checks.gate_rules))));
+    }
     files['checks.json'] = JSON.stringify({ ...checks, image:imageId(root, checks.image) });
+  }
+  if (policy.version === 2) {
+    const checks = JSON.parse(files['checks.json'] ?? '{}');
+    files['ssot.json'] = JSON.stringify(sealDocuments(root,ledger.head,policy,scope,checks));
   }
   if (!basis.contract) files['characterize.json'] = JSON.stringify({ ...basis, image:imageId(root, basis.image) });
   const lockHashes = Object.fromEntries(Object.entries(files).map(([name, data]) => [name, hash(data)]));

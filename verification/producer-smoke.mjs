@@ -18,14 +18,14 @@ const write=(path,obj)=>writeFileSync(path,JSON.stringify(obj));
 try {
   mkdirSync(root);
   for (const file of ['lubyanka.json','lubyanka-oracle.json','AGENTS.md','LUBYANKA-SELF-CRITIQUE.md','governance/LUBYANKA.md',
-    'notes-research/manuscripts','notes-research/oracle-scaffold','verification/producer-basis.json','verification/producer-check.mjs']) {
+    'notes-research/manuscripts','notes-research/oracle-scaffold','verification/producer-basis.json','verification/producer-check.mjs','verification/manuscript-inventory.mjs']) {
     const dest=join(root,file); mkdirSync(dirname(dest),{recursive:true}); cpSync(join(src,file),dest,{recursive:true,filter:p=>!p.endsWith('/node_modules')});
   }
   const git=(...args)=>execFileSync('git',args,{cwd:root,env,encoding:'utf8'}).trim();
   git('init','--template=','-q','-b','develop');git('config','user.name','Fixture');git('config','user.email','fixture@example.invalid');
   git('add','.');git('commit','-qm','producer exact tracked setup');
   assert.equal(cli('audit').status,'pass');
-  const instruction='원고 6개의 지문과 공용 패키지 단위 시험 결과를 확인한다.';
+  const instruction='원고 8개의 지문과 공용 패키지 단위 시험 결과를 확인한다.';
   const request=join(space,'request');writeFileSync(request,instruction);
   const task=cli('begin',[request,'--kind','answer']);
   assert.deepEqual(task.unresolved,[]);

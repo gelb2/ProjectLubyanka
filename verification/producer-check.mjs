@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { measureManuscripts } from './manuscript-inventory.mjs';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 
@@ -11,12 +11,11 @@ const runner = {
 };
 let output;
 if (mode === 'measure') {
-  const entries = [...read(runner['PRODUCER-RAW']).matchAll(/originals\/(\d{4})\/chat\.txt\).*?\x60([a-f0-9]{64})\x60/gu)];
-  const intact = entries.filter(([_,id,digest])=>createHash('sha256').update(readFileSync('notes-research/manuscripts/originals/'+id+'/chat.txt')).digest('hex') === digest);
+  const intact=measureManuscripts('notes-research/manuscripts');
   const unit = spawnSync('npm',['test','--offline'],{cwd:'notes-research/oracle-scaffold',encoding:'utf8',timeout:90000});
   const count = /^# pass (\d+)$/mu.exec(unit.stdout ?? '');
   if (unit.status !== 0 || !count || !/^# fail 0$/mu.test(unit.stdout)) throw new Error('실제 패키지 회귀 시험 실패');
-  output = {'PRODUCER-RAW':new Set(intact.map(e=>e[1])).size,'PRODUCER-UNIT':Number(count[1])};
+  output = {'PRODUCER-RAW':intact,'PRODUCER-UNIT':Number(count[1])};
 } else if (mode === 'method') {
   const {contract,oracle,critique,basis}=fromInput();
   const ok = contract.content.includes('실제') && basis.incidents.every(i=>critique.some(c=>c.content.includes(i.technicalCause))) &&

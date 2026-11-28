@@ -1,7 +1,25 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { readFileSync, writeFileSync, realpathSync, existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+
+export const scoutCommand = ['node','-e',`
+const p = JSON.parse(require('node:fs').readFileSync(0));
+const axes = {boundary:[],compatibility:[],ownership:[],method:[],acceptance:[]};
+axes.acceptance.push({id:'CONTRACT',quote:p.instruction,uncertainty:'Which independent observation counts?',question:'Q1'});
+console.log(JSON.stringify({axes,questions:[{id:'Q1',prompt:'Acceptance evidence?',A:'Use the pinned host measurement',B:'Request a new specification'}]}));
+`];
+
+export function approveIntakeFixture(root, bin, env, control) {
+  const result=spawnSync(process.execPath,[bin,'intake',root,'scan',control],{env,encoding:'utf8'});
+  assert.equal(result.status,2,result.stderr + result.stdout);
+  const draft=JSON.parse(result.stdout);
+  const path=join(control,'intake-reply.json');
+  writeFileSync(path,JSON.stringify({digest:draft.digest,decision:{approveDefaults:true}}));
+  const receipt=JSON.parse(execFileSync(process.execPath,[bin,'intake',root,'approve',path],{env,encoding:'utf8'}));
+  assert.equal(receipt.status,'approved');
+  return receipt;
+}
 
 // The caller commits these independent expectations before installing hooks.
 export function configureWorkflow(root, bin, env, image, branch, instructions) {
@@ -10,7 +28,7 @@ export function configureWorkflow(root, bin, env, image, branch, instructions) {
   const config = JSON.parse(readFileSync(join(root,'lubyanka.json')));
   const command = ['node','workflow-check.cjs'];
   const checks = Object.fromEntries(['plan','feature','merge'].map(phase=>[phase,[[...command,'measure']]]));
-  Object.assign(config,{integrationBranch:branch,image,reviewPlan:[...command,'plan'],reportReview:[...command,'report'],
+  Object.assign(config,{integrationBranch:branch,image,intakeScout:scoutCommand,reviewPlan:[...command,'plan'],reportReview:[...command,'report'],
     checks,checkSources:['workflow-check.cjs','accepted-orders.json']});
   write('lubyanka.json',config);
   write('accepted-orders.json',instructions);
@@ -42,6 +60,7 @@ switch (process.argv[2]) {
 export function approveWorkflow(root,bin,env,orders,planFile) {
   const cli = (...args) => JSON.parse(execFileSync(process.execPath,[bin,args[0],root,...args.slice(1)],{env,encoding:'utf8'}));
   const begin = cli('begin',orders);
+  if (existsSync(join(dirname(realpathSync(bin)),'intake.mjs'))) approveIntakeFixture(root,bin,env,dirname(orders));
   const quote = begin.selfCritique[0].content.trim().split('\n').find(line=>line.trim());
   const decisions = [{id:'CONTRACT',path:begin.selfCritique[0].path,quote,decision:'Read contract.md',
     reason:'The public contract must survive the task.',falsifier:'The contract file is empty.'}];

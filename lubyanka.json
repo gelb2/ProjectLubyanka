@@ -24,6 +24,7 @@
     "report"
   ],
   "checkSources": [
+    "verification/manuscript-inventory.mjs",
     "verification/producer-check.mjs"
   ],
   "checks": {

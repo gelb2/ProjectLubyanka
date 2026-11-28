@@ -1,3 +1,5 @@
+import {latest as latestLedger} from './gosplan.mjs';
+import { approvedIntake } from './intake.mjs';
 import { randomUUID } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -52,7 +54,7 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
   const directory = stateDir(root);
   return withLock(directory, async () => {
     const docs = await readProject(root);
-    const instruction = await readFile(requestFile, 'utf8');
+    const instruction = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(await readFile(requestFile));
     if (!hasText(instruction)) throw new Error('사용자 지시 원문이 필요합니다.');
     const unresolved = findUnresolved(docs.manifest);
     const task = randomUUID();
@@ -89,7 +91,7 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
       await start(root, paths, reviewPath, new Set(), (name,content)=>oracleIssues(name,content,docs.config.oracleProfile), { quiet: true });
     }
     await save(directory, 'task.json', {
-      root, task, kind, resumed: resume, instruction, branch: gitText(root,['rev-parse','--abbrev-ref','HEAD']), head: head(root), baseline: integration(root, docs, true),
+      root, task, kind, intakeVersion:kind === 'development' ? 1 : undefined, resumed: resume, instruction, branch: gitText(root,['rev-parse','--abbrev-ref','HEAD']), head: head(root), baseline: integration(root, docs, true),
       hashes: docs.hashes, reviewPath, receipts: {}, previousFailure, recoveryRequired,
     });
     return { task, instruction, selfCritique: docs.critique, contract: docs.contract, oracle: docs.oracle, unresolved, reviewPath };
@@ -145,6 +147,10 @@ export async function plan(root, planFile) {
     }
     if (required.size) throw new Error(`계획에서 빠진 사용자 요구 · ${[...required].join(', ')}`);
     if (head(root) !== state.head) throw new Error(`계획 대상 커밋이 바뀌었습니다. ${reread}`);
+    if (state.intakeVersion) {
+      const row = approvedIntake(state);
+      proposal.intake = {seal:row.seal, decisions:row.decisions, axes:row.record.draft.axes, orders:row.record.mapped.parts};
+    }
     await save(directory, 'task.json', { ...state, plan: proposal, receipts: {} });
     return { status: 'recorded', task: state.task, next: 'verify plan', semanticReview: '기준 커밋에 있는 독립 계획 검토기가 결정과 근거를 대조합니다.' };
   });
@@ -192,6 +198,8 @@ async function candidate(root, directory, phase, state, docs, source) {
   }
   if (state.kind === 'answer') throw new Error('질문 응답은 계획 단계에서 실측을 검증하세요.');
   await receiptFor(directory, state, 'plan');
+  const issued=await latestLedger(root);
+  if (issued?.plan?.task===state.task && issued.tasks.some(t=>t.state==='QUARANTINED')) throw Error('격리된 태스크가 남아 있습니다.');
   if (phase === 'feature') {
     const commit = head(root);
     if (commit !== state.head) {
@@ -245,6 +253,10 @@ export async function verify(root, phase, source, { manualFile, scenarioFile } =
       evidence.methodAudit = auditMethod(root, docs, state.baseline, snapshot.tree, evidence.image);
       if (evidence.methodAudit?.status === 'fail') throw new Error(evidence.methodAudit.issues.join('\n'));
       if (phase === 'plan') {
+        if (state.intakeVersion) {
+          evidence.intakeSeal=approvedIntake(state).seal;
+          if (state.plan.intake?.seal !== evidence.intakeSeal) throw Error('계획의 예심 봉인이 다릅니다.');
+        }
         const baseline = treeOf(root, state.head);
         const baselineConfig = json(git(root, ['show', `${baseline}:${configName}`]), configName);
         if (!isDeepStrictEqual(baselineConfig.reviewPlan, docs.config.reviewPlan)) {
@@ -317,7 +329,8 @@ export async function permit(root, task) {
   const { state } = await current(root, directory);
   if (state.kind === 'development') await requireHooks(root, directory);
   if (state.task !== task || head(root) !== state.head) throw new Error(`현재 요청의 계획 통과 기록이 필요합니다. ${reread}`);
-  await receiptFor(directory, state, 'plan');
+  const receipt = await receiptFor(directory, state, 'plan');
+  if (state.intakeVersion && receipt.evidence.intakeSeal !== approvedIntake(state).seal) throw Error('현재 예심 승인이 필요합니다.');
   return { status: 'permitted', task };
 }
 

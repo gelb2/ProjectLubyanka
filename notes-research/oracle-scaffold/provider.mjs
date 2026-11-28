@@ -1,5 +1,6 @@
+import { confined } from './razbor-sandbox.mjs';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -23,8 +24,8 @@ function unavailable(reason) {
   if (/connection refused|connection reset|could not connect|service unavailable|server overloaded|stream disconnected|unable to connect|\b(?:502|503|504)\b/i.test(reason)) return 'service';
 }
 
-export function oneShot(provider, instruction, packet, images = []) {
-  const dir = mkdtempSync(join(tmpdir(), 'lubyanka-model-'));
+export function oneShot(provider, instruction, packet, images = [], isolation) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'lubyanka-model-')));
   const output = join(dir, 'reply.json');
   let input = instruction + '\nReturn a single JSON object without Markdown. Do not invoke tools.\n' + JSON.stringify(packet);
   try {
@@ -47,7 +48,8 @@ export function oneShot(provider, instruction, packet, images = []) {
       const content = [{type:'text',text:input}, ...images.map(data=>({type:'image',source:{type:'base64',media_type:'image/png',data}}))];
       input = JSON.stringify({type:'user',message:{role:'user',content}}) + '\n';
     }
-    const run = spawnSync(provider, args, { cwd: dir, input, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, timeout: 180000, killSignal: 'SIGKILL' });
+    const options = { cwd: dir, input, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, timeout: 180000, killSignal: 'SIGKILL' };
+    const run = isolation ? confined(provider,args,options,isolation) : spawnSync(provider,args,options);
     if (['ENOENT', 'EACCES', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH'].includes(run.error?.code)) throw new Unavailable(provider + '/' + run.error.code);
     if (run.error) throw run.error;
     let response;

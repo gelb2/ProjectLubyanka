@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { dryPatch, validateECN, ruleSet, matchesRule } from './ecn.mjs';
+import { trigger } from './razbor-evidence.mjs';
+import { validateGost } from './pipeline-contract.mjs';
+import { governs, section } from './ssot.mjs';
+
+const gost={version:1,method_locks:[],forbidden_shortcuts:[],visual_tokens:{},protected_paths:[]};
+const packet={task_id:'TASK-01',kind:'task',state:'QUARANTINED',anti_priors:[],dissent:[],governed:false,simple:true,
+  docs:[{path:'guide.md',section:'Rule',start:1,end:2}],
+  attempts:[{attempt:1,candidates:[{id:'candidate',diff:'@@ -0,0 +1 @@\n+return DUMMY;\n',coords:{'a.js':{lines:3}}}],reports:[{ref:'1/gate',candidate:'candidate',verdict:'REJECT'}]}]};
+const target={path:'guide.md',layer:'SSOT_DOC',section:'Rule',text:'# Rule\nOld\n# Other\nOld\n',owner:'owner',blob:'blob'};
+const item={target_layer:'SSOT_DOC',defect_code:'DOC_DRIFT',evidence:{attempt_or_commit:1,code_coord:'a.js:2',doc_coord:'guide.md#Rule:2',gate_log_ref:'1/gate'},
+  root_cause:'Range rule disagrees with observed behavior.',action:'MODIFY',target_path:'guide.md',
+  concrete_patch:{kind:'text',section:'Rule',old_text:'Old',new_text:'New'},recurrence_count:1};
+const reply=(...items)=>({task_id:packet.task_id,status:items.length?'ECN_ISSUED':'NO_DEFECT',ecn_items:items});
+
+test('bound documents use registry, paths, sections and v1/v2 contracts',()=>{
+  assert.equal(validateGost(gost),gost);
+  assert.throws(()=>validateGost({...gost,ssot_docs:[]}));
+  const v2={...gost,version:2,ssot_docs:[{doc_id:'range',path:'guide.md'}]};
+  assert.equal(validateGost(v2),v2);
+  assert.throws(()=>validateGost({...v2,ssot_docs:[...v2.ssot_docs,...v2.ssot_docs]}));
+  assert.deepEqual(section(target.text,'Rule'),{start:1,end:2,text:'# Rule\nOld'});
+  assert.throws(()=>section(target.text+'# Rule\n','Rule'));
+  assert.ok(governs({governs:['src/**/*.js']},'src/f.js'));
+  assert.ok(governs({governs:[{path:'src/value.js',symbol:'Value'}]},'src/value.js'));
+  assert.equal(governs({governs:['src/*.js']},'src/other/a.js'),false);
+});
+
+test('each forced trigger independently enables the audit, including on legacy hosts',()=>{
+  const simple={...packet,state:'DONE'};
+  assert.equal(trigger(simple),'SKIPPED');
+  assert.equal(trigger({...simple,simple:false}),'UNCLASSIFIED');
+  for (const delta of [{state:'QUARANTINED'},{anti_priors:[{}]},{dissent:['mismatch']},{governed:true}])
+    assert.equal(trigger({...simple,...delta}),'AUDIT');
+});
+
+test('the entire ECN is rejected if a coordinate, target, action, old text or status is false',()=>{
+  assert.equal(validateECN(reply(item),packet,[target],{})[0].content,'# Rule\nNew\n# Other\nOld\n');
+  assert.deepEqual(validateECN(reply(),packet,[target],{}),[]);
+  for (const change of [{target_path:'other'},{target_layer:'WORKER'},{action:'ADD'},{concrete_patch:'Be more careful.'},
+    {concrete_patch:{...item.concrete_patch,new_text:'Old'}},{evidence:{...item.evidence,code_coord:'a.js:4'}},
+    {evidence:{...item.evidence,gate_log_ref:'another/gate'}},{evidence:{...item.evidence,doc_coord:'guide.md#Other:2'}}])
+    assert.throws(()=>validateECN(reply(item,{...item,...change}),packet,[target],{}));
+  assert.throws(()=>validateECN({...reply(),status:'ECN_ISSUED'},packet,[target],{}));
+  assert.throws(()=>dryPatch({...target,text:'# Rule\nOld Old\n'},item));
+});
+
+test('three distinct incidents require an executable gate and opposing samples',()=>{
+  const gate={...target,path:'gates.json',text:'[]',layer:'VOENPRED'};
+  const promotion={...item,defect_code:'GATE_GAP',target_layer:gate.layer,target_path:gate.path,
+    action:'PROMOTE_TO_VOENPRED',recurrence_count:3,concrete_patch:{kind:'rule',rule:{id:'stubs',contains:'DUMMY',good:'return value',bad:'DUMMY'}}};
+  assert.throws(()=>validateECN(reply(),packet,[gate],{GATE_GAP:2},['GATE_GAP']));
+  const irrelevant={...promotion,concrete_patch:{kind:'rule',rule:{id:'unused',contains:'OTHER',good:'ok',bad:'OTHER'}}};
+  assert.throws(()=>validateECN(reply(irrelevant),packet,[gate],{GATE_GAP:2}),/실제 추가/u);
+  assert.equal(JSON.parse(validateECN(reply(promotion),packet,[gate],{GATE_GAP:2})[0].content)[0].id,'stubs');
+  assert.throws(()=>dryPatch(gate,{...promotion,concrete_patch:{kind:'rule',rule:{...promotion.concrete_patch.rule,good:'DUMMY'}}}));
+  const [regexRule]=ruleSet([{id:'skip',pattern:'test[.]skip\\s*[(]',good:'test(ok)',bad:'test.skip (x)'}]);
+  assert.ok(matchesRule(regexRule,'test.skip(x)'));
+  assert.throws(()=>ruleSet([{...regexRule,pattern:'('}]));
+  const policy={...target,text:JSON.stringify(gost),layer:'GOST'};
+  const rule={action:'ADD',concrete_patch:{kind:'json',pointer:'/method_locks/-',value:'Preserve units'}};
+  assert.ok(validateGost(JSON.parse(dryPatch(policy,rule))));
+  assert.throws(()=>dryPatch(policy,{...rule,concrete_patch:{...rule.concrete_patch,pointer:'/__proto__/x'}}));
+});
