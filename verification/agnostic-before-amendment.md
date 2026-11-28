@@ -20,3 +20,9 @@
 - `verification/vasari-events.mjs`와 바사리 제품 회귀 자료는 생산자 저장소에 있다. 패키지에 포함되는 관리 설명서에도 바사리 사례가 나온다. 사례 언급, 생산자 시험, 소비자 실행 경로의 강제는 각각 실제 배포 목록과 호출 결과를 확인한다. [배포 목록](../notes-research/oracle-scaffold/package.json) · [관리 설명](../notes-research/oracle-scaffold/managed.md)
 
 다음 원문을 접수하면 원문 구절별로 적용되는 제약, 최초 도입 커밋·원래 요구, 다른 호스트의 정상 입력과 반례, 보강 전·후 후보의 판정을 연결한다. 제품 전용 규칙을 공용 기본값으로 승격한 사례인지, 공통 보존 조건인지, 자료가 부족한지 각각 근거를 남긴다. 원본은 접수 규약에 따라 별도 순번에 보존한다. [원고 접수 규약](../notes-research/manuscripts/README.md)
+
+## 보강 후 동일 호스트 재검사
+
+0.7.0 후보 `06bedfd`를 같은 비브라우저 큐 서비스에 설치해 다시 실행했다. 복제본 2개 한도가 AGENTS.md에 기록됐다. `recovery`에서 정상 1회는 통과하고 중복 2회는 실패했다. 호스트가 지정한 `redelivery` 모드는 계약 오류였다. 같은 보고 철회의 영어 예시는 통과하고 한국어 예시는 실패했다. 이 네 관측은 보강 전 0.6.0 설치본과 일치한다. 브라우저 한도가 생긴 최초 판본과 나머지 제약의 도입 시점은 위에 기록했다. 원고 0009의 이론과 대조할 때 이 결과를 사용한다.
+
+재현 명령은 `node verification/agnostic-baseline.mjs 06bedfd`다. 비교 후보 tarball의 지문은 `sha512-go0OeJFSLGfubI9NOr1k7WMJWRQkcFOaNdy1a66ZXWv/Hanje5eAogVrdwdy2iW290+SjlVxMJUyFIqqic/qZg==`다.
