@@ -58,6 +58,22 @@
   },
   "requirements": [
     {
+      "requirementId": "RAZBOR-PLAN-01",
+      "source": "개발자 원고 0007 5.1~5.6, 115행 보충 및 실제 시스템 개발 계획 재검증 지시",
+      "scope": "라즈보르 구현 계획 및 0.5.3 기준선 재현",
+      "inputs": "보존 원문, 현재 패키지 CLI, 격리 Git 저장소, 소유권·권한·실패·재시도 반례",
+      "comparator": "invariant",
+      "expectedOrRule": "원문 조항마다 담당 코드와 인수 시험을 연결한다. 현재 형식, 직접 종료 경로, 폐기 후보의 증거 수명과 패치 사전조건을 실측한다. 구현 전 실험과 향후 제품 합격을 구분한다.",
+      "requiredEvidence": [
+        "notes-research/module-plans/RAZBOR.md 원문 대응표와 들여다본 코드",
+        "node --test verification/razbor-plan.test.mjs 의 정상·실패 실행 기록",
+        "기존 패키지 시험 및 생산자 격리 시험 결과"
+      ],
+      "unresolved": [
+        "읽기 전용 실모델 세션, ECN 비준, 공식 패키지를 통한 호스트 연동은 구현 후 인수한다."
+      ]
+    },
+    {
       "requirementId": "SPLIT-01",
       "source": "사용자 지시 · Git 폴더 밑 독립 저장소로 옮긴다",
       "scope": "독립 Git 저장소와 초기 이관 커밋 520d1e8",
