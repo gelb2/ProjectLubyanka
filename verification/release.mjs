@@ -214,6 +214,8 @@ console.log(JSON.stringify(output));
   const previousHooks = join(temp, "existing's hooks");
   await mkdir(previousHooks);
   await writeFile(join(previousHooks, 'pre-commit'), '#!/bin/sh\nprintf "original-hook\n" >&2\n', { mode: 0o755 });
+  const priorRef = join(previousHooks, 'reference-transaction');
+  await writeFile(priorRef, '#!/bin/sh\ncase "$HOOK_INPUT_TRIAL" in read) cat ;; reject) exit 7 ;; esac\n', { mode: 0o755 });
   git(['config', 'core.hooksPath', previousHooks]);
   git(['add', '.']);
   git(['commit', '-m', '시험 계약과 도입 설정']);
@@ -225,6 +227,15 @@ console.log(JSON.stringify(output));
   assert.equal(git(['config', 'core.hooksPath']).stdout.trim(), hookPath);
   const referenceHook = join(hookPath, 'reference-transaction');
   const referenceSource = await readFile(referenceHook);
+  const updates = Array.from({ length: 4000 }, (_, i) => dev + ' ' + dev + ' refs/tags/fixture-' + i + '\n').join('');
+  for (const [mode, expectedCode] of [['read', 0], ['ignore', 0], ['reject', 7]]) {
+    const result = spawnSync(referenceHook, ['prepared'], {
+      cwd: project, env: { ...env, HOOK_INPUT_TRIAL: mode }, input: updates, encoding: 'utf8',
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, expectedCode, result.stderr);
+    assert.equal(result.stdout, mode === 'read' ? updates : '');
+  }
   await rm(referenceHook);
   cli(['install-hooks']);
   assert.deepEqual(await readFile(referenceHook), referenceSource);

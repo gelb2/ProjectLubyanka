@@ -9,7 +9,7 @@ import { finish as documentReport, readRegularFile, resolveDocuments, start } fr
 import { configName, hasText, hash, json, projectOracle, readProject, save, stateDir, withLock } from './project.mjs';
 import { checkFinishExtension, checkHarness, reportPolicy, verifyReport } from './report.mjs';
 import { auditMethod } from './method-audit.mjs';
-import { executeScenarioGate } from './sharashka.mjs';
+import { executeScenarioGate, scenarioContract } from './sharashka.mjs';
 import { current, receiptFor, reread } from './plan-authority.mjs';
 import { completedCampaign, sealedPromotion } from './fallback.mjs';
 
@@ -230,6 +230,12 @@ export async function verify(root, phase, source, { manualFile, scenarioFile } =
     const evidence = { task: state.task, phase, ...snapshot, checks: [] };
     const observations = Object.create(null);
     try {
+      if (phase !== 'plan' && !scenarioFile && scenarioContract(root, docs, state, snapshot.tree)) {
+        return {
+          status: 'fail', reason: '실제 시나리오 검증 원본을 --scenario-file로 제공하세요.',
+          next: '같은 작업과 후보의 원본 파일을 지정해 이 검사를 다시 실행하세요.',
+        };
+      }
       rulesForPhase(docs.manifest, phase);
       const checks = docs.config.checks?.[phase];
       if (!Array.isArray(checks) || checks.length === 0) throw new Error(`${phase} 단계의 시험 명령을 설정하세요.`);
