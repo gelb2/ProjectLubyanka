@@ -3,15 +3,15 @@
   "requirements": [
     {
       "id": "PRODUCER-RAW",
-      "basis": "6개 원고의 불변 접수 지문",
+      "basis": "7개 원고의 불변 접수 지문",
       "approved": {
-        "source": "개발자 원고 1~6 및 원문 보존 지시",
-        "scope": "생산자 저장소 원본 여섯 건",
+        "source": "개발자 원고 1~7 및 원문 보존 지시",
+        "scope": "생산자 저장소 원본 일곱 건",
         "inputs": "접수 기록의 해시와 각 chat.txt 바이트를 대조한다.",
-        "expectedOrRule": "접수한 여섯 원고의 SHA-256이 모두 일치한다.",
+        "expectedOrRule": "접수한 일곱 원고의 SHA-256이 모두 일치한다.",
         "comparator": "exact",
         "assertion": {
-          "expected": 6
+          "expected": 7
         },
         "requiredEvidence": [
           "원고별 지문 대조로 얻은 일치 건수"
@@ -22,8 +22,8 @@
           "merge"
         ]
       },
-      "accept": 6,
-      "reject": 5
+      "accept": 7,
+      "reject": 6
     },
     {
       "id": "PRODUCER-UNIT",

@@ -23,3 +23,4 @@
 | 0004 | [4번 원고](originals/0004/chat.txt) | 개발자 채팅 메시지 | 최초 원문 | `822fd2ff5a9da41e9621adbd597fbe46befb17c243ddf56b9c8749cfdffa19e2` |
 | 0005 | [5번 원고](originals/0005/chat.txt) | 개발자 채팅 메시지 | 최초 원문 | `c16d93ceba427f296e4bd51fa73936fd7715590166f4e3d55d744b6898730bca` |
 | 0006 | [6번 원고](originals/0006/chat.txt) | 개발자 채팅 메시지 | 1~5번 원고의 적용 범위에 대한 추가 설명 | `893eaf1a7fdda4b5feeeb58968d3d75b108312a1bce2d4b78f5e216c0fd02b23` |
+| 0007 | [7번 원고 · 라즈보르(Razbor)](originals/0007/chat.txt) | 개발자 채팅 메시지 | 최초 원문 · 사후 감사 계층의 이론적 토대와 5.5절 보충 설명 | `cf0d9dc00ffa4d001e4345e0dbbc910cbda4097376cc6ceadfd6d2d997a7727a` |
