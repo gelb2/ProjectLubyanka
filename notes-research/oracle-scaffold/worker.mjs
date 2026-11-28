@@ -1,3 +1,5 @@
+import { performance } from 'node:perf_hooks';
+import { supervised, requestTurn } from './leash.mjs';
 import { workerSpace, runWorkerTool } from './worker-space.mjs';
 import { governs } from './ssot.mjs';
 import { requireDispatchPlan } from './plan-authority.mjs';
@@ -10,7 +12,7 @@ import { Worker, parentPort, workerData } from 'node:worker_threads';
 import { baseFile, latest, publish, taskLock } from './gosplan.mjs';
 import { command, git, gitText, imageId } from './lab.mjs';
 import { hash, json } from './project.mjs';
-import { assign, oneShot } from './provider.mjs';
+import { assign, oneShot, otherProvider, Unavailable } from './provider.mjs';
 
 const instruction = 'Implement the original order using only the supplied files. Reply with {"status":"PROPOSED","changes":[{"path":"exact writable path","text":"full new UTF-8 file contents"}],"dissent":""}. Use {"path":"...","remove":true} for deletion or {"path":"...","base64":"..."} for binary data. Use {"status":"ABORT","dissent":"one line"} if impossible. Do not claim that your own work passed.';
 
@@ -88,10 +90,9 @@ export function candidateTree(root, base, scope, changes) {
   }
 }
 
-function sandbox(root, fixture, packet) {
+function sandbox(root, fixture, packet, name = 'lubyanka-worker-' + randomUUID()) {
   if (!Array.isArray(fixture.command) || !fixture.command.length || !fixture.command.every(v => typeof v === 'string' && v.length)) throw new Error('격리 시험 명령이 필요합니다.');
   const image = imageId(root, fixture.image);
-  const name = 'lubyanka-worker-' + randomUUID();
   try {
     const result = command('docker',['run','--rm','-i','--name',name,'--pull=never','--network=none','--read-only',
       '--cap-drop=ALL','--security-opt=no-new-privileges','--pids-limit=64','--memory=256m','--cpus=1',
@@ -104,9 +105,8 @@ function sandbox(root, fixture, packet) {
   }
 }
 
-function localCheck(root,space,image,args) {
+function localCheck(root,space,image,args,name) {
   const dir=realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-worker-build-')));
-  const name='lubyanka-worker-'+randomUUID();
   try {
     space.materialize(dir);
     chmodSync(dir,0o755);
@@ -123,10 +123,11 @@ function localCheck(root,space,image,args) {
 
 const toolContract=' To use the workspace send {"status":"TOOLS","calls":[{"tool":"read","path":"..."},{"tool":"write","change":{"path":"...","text":"..."}},{"tool":"build"}]}. Read and write use exact repository paths. Only registered build/lint tools exist. Output PROPOSED with changes, or an empty changes array to submit staged writes.';
 
-function produce({root,fixture,packet,preferred,workspace}) {
+async function produce({root,fixture,packet,preferred,workspace,container}) {
   if (!workspace) return fixture ? {provider:'fixture',response:sandbox(root,fixture,packet)}
     : assign(preferred,name=>oneShot(name,instruction,packet));
-  function drive(provider) {
+  async function drive(provider) {
+    process.send({kind:'checkpoint',provider,changes:[]});
     const space=workerSpace(root,workspace.tree,packet.scope,workspace.locked,{origin:workspace.origin});
     const files=Object.fromEntries(Object.keys(packet.files).map(path=>[path,space.read(path)]));
     const {protected_paths, ...publicGost}=packet.gost;
@@ -134,8 +135,9 @@ function produce({root,fixture,packet,preferred,workspace}) {
     const input={...packet,gost:publicGost,scope:publicScope,files,tools:['read','write',...Object.keys(space.tools)]};
     const exchanges=[];
     for (;;) {
+      await requestTurn();
       input.exchanges=exchanges;
-      const response=fixture ? sandbox(root,fixture,input) : oneShot(provider,instruction+toolContract,input);
+      const response=fixture ? sandbox(root,fixture,input,container) : oneShot(provider,instruction+toolContract,input);
       if (response.status!=='TOOLS') {
         if (response.status==='PROPOSED') {
           if (!Array.isArray(response.changes) || new Set(response.changes.map(c=>c.path)).size!==response.changes.length) throw Error('후보 변경 중복 또는 형식 오류');
@@ -145,11 +147,18 @@ function produce({root,fixture,packet,preferred,workspace}) {
         return response;
       }
       if (!Array.isArray(response.calls) || !response.calls.length) throw Error('워커 도구 요청이 비었습니다.');
-      const results=response.calls.map(call=>runWorkerTool(space,call,args=>localCheck(root,space,workspace.image,args)));
+      const results=response.calls.map(call=>runWorkerTool(space,call,args=>localCheck(root,space,workspace.image,args,container)));
       exchanges.push({calls:response.calls,results});
+      process.send({kind:'checkpoint',provider,changes:space.changes()});
     }
   }
-  return fixture ? {provider:'fixture',response:drive('fixture')} : assign(preferred,drive);
+  if (fixture) return {provider:'fixture',response:await drive('fixture')};
+  try { return {preferred,provider:preferred,response:await drive(preferred)}; }
+  catch (error) {
+    if (!(error instanceof Unavailable)) throw error;
+    const alternate=otherProvider(preferred);
+    return {preferred,provider:alternate,fallback:error.message,response:await drive(alternate)};
+  }
 }
 
 function isolatedCall(input) {
@@ -165,7 +174,13 @@ function isolatedCall(input) {
   });
 }
 
-if (parentPort && workerData?.kind === 'sharashka') parentPort.postMessage(produce(workerData));
+if (parentPort && workerData?.kind === 'sharashka') parentPort.postMessage(await produce(workerData));
+if (process.argv[2]==='--worker-session' && process.send) {
+  process.once('message',async message=>{
+    try { process.send({kind:'result',value:await produce(message.input)}); }
+    catch (error) { process.send({kind:'error',reason:error.message}); }
+  });
+}
 
 export async function worker(root, fixturePath) {
   const ledger = await latest(root);
@@ -178,7 +193,9 @@ export async function worker(root, fixturePath) {
   const count = locked['scope.json'].candidates ?? 1;
   if (![1,2].includes(count)) throw new Error('허용 후보 수는 1 또는 2입니다.');
   const session = randomUUID();
-  task.worker = { session, status:'RUNNING', candidates: [] };
+  const limits=locked['worker-limits.json'];
+  const deadline=limits ? performance.now()+limits.wall_clock_timeout : null;
+  task.worker = { session, status:'RUNNING', candidates: [], ...(limits?{limits,reservedAt:Date.now(),containers:Array.from({length:count},(_,i)=>'lubyanka-worker-'+session+'-'+i)}:{}) };
   const reserved = await publish(root, ledger);
   try {
     const packet = sourcePacket(root, task, locked, task.patchTree ?? task.head);
@@ -187,7 +204,7 @@ export async function worker(root, fixturePath) {
     const workspace=ledger.intakeSeal ? {tree:task.patchTree ?? task.head,origin:ledger.originHead,locked,
       image:locked['checks.json']?.image ?? imageId(root,JSON.parse(baseFile(root,ledger.originHead,'lubyanka.json')).image)} : undefined;
     const input = { kind:'sharashka', root, fixture, packet, workspace, preferred:task.preferred ?? 'codex' };
-    const results = await Promise.allSettled(Array.from({length:count}, () => isolatedCall(input)));
+    const results = await Promise.allSettled(Array.from({length:count}, (_,i) => limits ? supervised(new URL(import.meta.url),{...input,container:task.worker.containers[i]},limits,deadline) : isolatedCall(input)));
     task.worker.aborts = results.flatMap(result => {
       const value = result.status === 'fulfilled' && result.value.response;
       return value?.status === 'ABORT' && typeof value.dissent === 'string' && !/[\r\n]/u.test(value.dissent) && value.dissent.length <= 500 ? [value.dissent] : [];

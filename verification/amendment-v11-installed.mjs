@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {configureWorkflow} from './workflow-project.mjs';
 
-const [binary,image] = process.argv.slice(2);
+const [binary,image,mode='normal'] = process.argv.slice(2);
 const space=realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-v11-installed-')));
 const host=join(space,'jobs'), control=join(space,'control');
 const env={...process.env,GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1'};
@@ -28,6 +28,8 @@ try {
   writeFileSync(join(host,'helper.cjs'),'exports.value=2;\n');
   writeFileSync(join(host,'README.md'),'private draft');
   const config=JSON.parse(readFileSync(join(host,'lubyanka.json')));
+  if (mode==='turn') config.workerLimits={standard:{max_turns:1,wall_clock_timeout:60000}};
+  if (mode==='timeout') config.workerLimits={standard:{max_turns:2,wall_clock_timeout:800}};
   config.workerTools={build:['node','-e',`
     const fs=require('node:fs'),assert=require('node:assert/strict');
     assert.equal(require('./jobs.cjs').send(),2);
@@ -105,10 +107,24 @@ try {
       console.log(JSON.stringify({status:'PROPOSED',changes:[],dissent:''}));
     }
   `]});
+  if (mode==='timeout') {
+    put('workspace.json',{image,command:['node','-e','setInterval(()=>{},60000)']});
+    cli('worker',['run',fixture],1);
+    const task=cli('gosplan',['status']).tasks[0];
+    assert.match(task.worker.error,/WALL_CLOCK_TIMEOUT/);
+    assert.equal(task.worker.candidates.length,0);
+    for (const name of task.worker.containers) assert.equal(execFileSync('docker',['ps','-aq','--filter','name='+name],{encoding:'utf8'}).trim(),'');
+    console.log('Installed wall-clock: process group and container gone, zero accepted candidates.');
+  } else {
   const run=cli('worker',['run',fixture]);
+  if (mode==='turn') {
+    assert.equal(run.candidates[0].cutoff,'MAX_TURNS');
+    assert.equal(run.candidates[0].turns,1);
+  } else assert.equal(run.candidates[0].turns,2);
   assert.equal(run.status,'PROPOSED');
   assert.equal(git('show',run.candidates[0].tree+':jobs.cjs'),"exports.send=()=>require('./helper.cjs').value;");
   assert.equal(git('status','--porcelain'),'');
   console.log('Installed workspace: hidden test suite, read-only shared dependency, scoped write, isolated build, unchanged host.');
+  }
   console.log('Installed intake: five axes, bounded re-extraction, explicit answer, signed plan, raw UTF-8 and scope tamper rejection.');
 } finally {rmSync(space,{recursive:true,force:true});}

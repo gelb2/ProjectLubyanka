@@ -19,7 +19,8 @@ export function workerSpace(root,tree,scope,locked,policy) {
     if (repoPath(path) && type==='blob' && ['100644','100755'].includes(mode)) objects.set(path,{oid,mode});
   }
   const host=JSON.parse(baseFile(root,policy.origin,'lubyanka.json'));
-  const bound=new Set((locked['ssot.json'] ?? []).map(row=>row.path));
+  const registered=new Map((locked['ssot.json'] ?? []).map(row=>[row.path,row.text]));
+  const bound=new Set(registered.keys());
   const baseline=locked['baseline.json']?.baseline.contract;
   if (baseline) bound.add(baseline);
   const config=locked['checks.json'] ?? {};
@@ -45,6 +46,7 @@ export function workerSpace(root,tree,scope,locked,policy) {
   }
   function read(path) {
     visible(path);
+    if (registered.has(path)) return {text:registered.get(path)};
     const delta=overlay.get(path);
     if (delta?.remove) throw missing();
     if (delta) return delta.text!==undefined ? {text:delta.text} : {base64:delta.base64};
@@ -66,7 +68,8 @@ export function workerSpace(root,tree,scope,locked,policy) {
       const dest=join(dir,path);
       mkdirSync(dirname(dest),{recursive:true});
       const change=overlay.get(path);
-      if (change) writeFileSync(dest,change.text ?? Buffer.from(change.base64,'base64'),{flag:'wx',mode:0o444});
+      if (registered.has(path)) writeFileSync(dest,registered.get(path),{flag:'wx',mode:0o444});
+      else if (change) writeFileSync(dest,change.text ?? Buffer.from(change.base64,'base64'),{flag:'wx',mode:0o444});
       else {
         const {mode,oid}=objects.get(path);
         const fd=openSync(dest,'wx',mode==='100755'?0o555:0o444);

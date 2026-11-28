@@ -1,3 +1,4 @@
+import { workerLimits } from './leash.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { approvedIntake, digestsFor, taskAxioms } from './intake.mjs';
 import { ruleSet } from './ecn.mjs';
@@ -280,6 +281,7 @@ export async function dispatch(root) {
   const files = { 'raw_order.txt': raw, 'scope.json': JSON.stringify(scope), 'gost.json': JSON.stringify(policy),
     'protected_hashes.json': JSON.stringify(protectedHashes), 'baseline.json': JSON.stringify({ baseline, fixtures }) };
   if (ledger.intakeSeal) {
+    files['worker-limits.json']=JSON.stringify(workerLimits(json(baseFile(root,ledger.originHead,'lubyanka.json'),'기준 설정'),scope));
     files['orders.md']=inputs['orders.md'].subarray(task.start,task.end);
     files['clarified_axioms.json']=JSON.stringify(taskAxioms(json(inputs['clarified_axioms.json'],'공리'),task,inputs['original.txt']));
   }
