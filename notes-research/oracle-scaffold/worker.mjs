@@ -1,6 +1,7 @@
+import { workerSpace, runWorkerTool } from './worker-space.mjs';
 import { governs } from './ssot.mjs';
 import { requireDispatchPlan } from './plan-authority.mjs';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -103,9 +104,52 @@ function sandbox(root, fixture, packet) {
   }
 }
 
-function produce({ root, fixture, packet, preferred }) {
-  return fixture ? { provider:'fixture', response:sandbox(root, fixture, packet) }
-    : assign(preferred, name => oneShot(name, instruction, packet));
+function localCheck(root,space,image,args) {
+  const dir=realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-worker-build-')));
+  const name='lubyanka-worker-'+randomUUID();
+  try {
+    space.materialize(dir);
+    chmodSync(dir,0o755);
+    const result=command('docker',['run','--rm','--name',name,'--pull=never','--network=none','--read-only',
+      '--cap-drop=ALL','--security-opt=no-new-privileges','--user=65532:65532','--pids-limit=128','--memory=512m',
+      '--mount','type=bind,src='+dir+',dst=/src,readonly','--tmpfs=/tmp:rw,mode=1777,size=64m',
+      '--workdir=/src','--entrypoint',args[0],image,...args.slice(1)],root,{maxBuffer:1024*1024});
+    return {exitCode:result.status,output:Buffer.concat([result.stdout,result.stderr]).toString().slice(-8000)};
+  } finally {
+    command('docker',['rm','-f',name],root,{timeout:5000});
+    rmSync(dir,{recursive:true,force:true});
+  }
+}
+
+const toolContract=' To use the workspace send {"status":"TOOLS","calls":[{"tool":"read","path":"..."},{"tool":"write","change":{"path":"...","text":"..."}},{"tool":"build"}]}. Read and write use exact repository paths. Only registered build/lint tools exist. Output PROPOSED with changes, or an empty changes array to submit staged writes.';
+
+function produce({root,fixture,packet,preferred,workspace}) {
+  if (!workspace) return fixture ? {provider:'fixture',response:sandbox(root,fixture,packet)}
+    : assign(preferred,name=>oneShot(name,instruction,packet));
+  function drive(provider) {
+    const space=workerSpace(root,workspace.tree,packet.scope,workspace.locked,{origin:workspace.origin});
+    const files=Object.fromEntries(Object.keys(packet.files).map(path=>[path,space.read(path)]));
+    const {protected_paths, ...publicGost}=packet.gost;
+    const {snapshots,...publicScope}=packet.scope;
+    const input={...packet,gost:publicGost,scope:publicScope,files,tools:['read','write',...Object.keys(space.tools)]};
+    const exchanges=[];
+    for (;;) {
+      input.exchanges=exchanges;
+      const response=fixture ? sandbox(root,fixture,input) : oneShot(provider,instruction+toolContract,input);
+      if (response.status!=='TOOLS') {
+        if (response.status==='PROPOSED') {
+          if (!Array.isArray(response.changes) || new Set(response.changes.map(c=>c.path)).size!==response.changes.length) throw Error('후보 변경 중복 또는 형식 오류');
+          for (const change of response.changes) space.write(change);
+          response.changes=space.changes();
+        }
+        return response;
+      }
+      if (!Array.isArray(response.calls) || !response.calls.length) throw Error('워커 도구 요청이 비었습니다.');
+      const results=response.calls.map(call=>runWorkerTool(space,call,args=>localCheck(root,space,workspace.image,args)));
+      exchanges.push({calls:response.calls,results});
+    }
+  }
+  return fixture ? {provider:'fixture',response:drive('fixture')} : assign(preferred,drive);
 }
 
 function isolatedCall(input) {
@@ -140,7 +184,9 @@ export async function worker(root, fixturePath) {
     const packet = sourcePacket(root, task, locked, task.patchTree ?? task.head);
     if (locked['anti_priors.json']) packet.anti_priors = locked['anti_priors.json'];
     if (task.patchReason) packet.build_failure = task.patchReason;
-    const input = { kind:'sharashka', root, fixture, packet, preferred:task.preferred ?? 'codex' };
+    const workspace=ledger.intakeSeal ? {tree:task.patchTree ?? task.head,origin:ledger.originHead,locked,
+      image:locked['checks.json']?.image ?? imageId(root,JSON.parse(baseFile(root,ledger.originHead,'lubyanka.json')).image)} : undefined;
+    const input = { kind:'sharashka', root, fixture, packet, workspace, preferred:task.preferred ?? 'codex' };
     const results = await Promise.allSettled(Array.from({length:count}, () => isolatedCall(input)));
     task.worker.aborts = results.flatMap(result => {
       const value = result.status === 'fulfilled' && result.value.response;

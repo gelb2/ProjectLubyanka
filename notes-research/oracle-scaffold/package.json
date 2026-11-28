@@ -39,6 +39,7 @@
     "razbor-store.mjs",
     "ecn.mjs",
     "worker.mjs",
+    "worker-space.mjs",
     "voenpred.mjs",
     "fallback.mjs",
     "execute.mjs",

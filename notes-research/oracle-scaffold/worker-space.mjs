@@ -1,0 +1,99 @@
+import { closeSync, mkdirSync, openSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { command, git, gitText } from './lab.mjs';
+import { pathsOverlap, repoPath } from './pipeline-contract.mjs';
+import { baseFile } from './gosplan.mjs';
+
+const forbidden = path => /(?:^|\/)(?:\.git(?:\/|$)|\.env(?:\.|$)|\.npmrc$|\.ssh\/|\.codex\/|\.claude\/|lock\/TASK-|razbor-ledger\.jsonl$)/iu.test(path);
+const document = path => /(?:^|\/)(?:README(?:\.|$)|CHANGELOG(?:\.|$)|LICENSE(?:\.|$)|[^/]+\.(?:md|mdx|rst|adoc|txt)$)/iu.test(path);
+const suite = path => /(?:^|\/)(?:__tests__|tests?|specs?|verification)(?:\/|$)|\.(?:test|spec)\.[^/]+$/iu.test(path);
+const denied=()=>Object.assign(Error('작업 공간 접근 거부'),{code:'EACCES'});
+const missing=()=>Object.assign(Error('해당 파일이 작업 공간에 없습니다.'),{code:'ENOENT'});
+
+export function workerSpace(root,tree,scope,locked,policy) {
+  const rows=git(root,['ls-tree','-r','-z',tree]).toString().split('\0').filter(Boolean);
+  const objects=new Map();
+  for (const row of rows) {
+    const tab=row.indexOf('\t'), [mode,type,oid]=row.slice(0,tab).split(' ');
+    const path=row.slice(tab+1);
+    if (repoPath(path) && type==='blob' && ['100644','100755'].includes(mode)) objects.set(path,{oid,mode});
+  }
+  const host=JSON.parse(baseFile(root,policy.origin,'lubyanka.json'));
+  const bound=new Set((locked['ssot.json'] ?? []).map(row=>row.path));
+  const baseline=locked['baseline.json']?.baseline.contract;
+  if (baseline) bound.add(baseline);
+  const config=locked['checks.json'] ?? {};
+  const checkFiles=[...(host.checkSources ?? []),host.oracle,host.selfCritique,host.methodAudit,host.scenarioInventory,
+    ...(host.pathCritiques ?? []).map(row=>row.path),...scope.snapshots,config.gate_rules,
+    ...(host.reviewPlan ?? []),...(host.reportReview ?? []),...(host.scenarioReview ?? []),
+    ...(config.oracle?.command ?? []),...(config.metrics?.command ?? []),...Object.values(config.bindings ?? {}).flat()
+  ].filter(path=>objects.has(path));
+  const hidden=path=>path==='lubyanka.json' || forbidden(path) || checkFiles.some(p=>pathsOverlap(p,path)) ||
+    (!bound.has(path) && (suite(path) || document(path) || locked['gost.json'].protected_paths.some(p=>pathsOverlap(path,p))));
+  const writable=new Set(scope.write);
+  for (const path of writable) if (hidden(path) || bound.has(path) || path==='lubyanka.json') throw denied();
+  const overlay=new Map();
+  const tools=host.workerTools ?? {};
+  for (const [name,args] of Object.entries(tools)) {
+    if (!['build','lint'].includes(name) || !Array.isArray(args) || !args.length ||
+        args.some(a=>typeof a!=='string' || /\0/u.test(a)) ||
+        /(?:^|\/)(?:git|env|printenv|sh|bash|zsh|curl|wget|docker)$/u.test(args[0])) throw Error('고정 빌드·린트 명령을 확인하세요.');
+  }
+
+  function visible(path) {
+    if (!repoPath(path) || hidden(path) || !(objects.has(path) || writable.has(path))) throw missing();
+  }
+  function read(path) {
+    visible(path);
+    const delta=overlay.get(path);
+    if (delta?.remove) throw missing();
+    if (delta) return delta.text!==undefined ? {text:delta.text} : {base64:delta.base64};
+    if (!objects.has(path)) return null;
+    const bytes=baseFile(root,tree,path), text=bytes.toString('utf8');
+    return Buffer.from(text).equals(bytes) ? {text} : {base64:bytes.toString('base64')};
+  }
+  function write(change) {
+    if (!change || !repoPath(change.path) || !writable.has(change.path) || hidden(change.path)) throw denied();
+    const fields=Object.keys(change).sort().join(',');
+    if (!(fields==='path,text' && typeof change.text==='string') &&
+        !(fields==='base64,path' && typeof change.base64==='string' && Buffer.from(change.base64,'base64').toString('base64')===change.base64) &&
+        !(fields==='path,remove' && change.remove===true && objects.has(change.path))) throw Error('쓰기 자료 형식 오류');
+    overlay.set(change.path,{...change});
+  }
+  function materialize(dir) {
+    for (const path of new Set([...objects.keys(),...overlay.keys()])) {
+      if (hidden(path) || overlay.get(path)?.remove) continue;
+      const dest=join(dir,path);
+      mkdirSync(dirname(dest),{recursive:true});
+      const change=overlay.get(path);
+      if (change) writeFileSync(dest,change.text ?? Buffer.from(change.base64,'base64'),{flag:'wx',mode:0o444});
+      else {
+        const {mode,oid}=objects.get(path);
+        const fd=openSync(dest,'wx',mode==='100755'?0o555:0o444);
+        try {
+          const result=command('git',['cat-file','blob',oid],root,{stdio:['ignore',fd,'pipe']});
+          if (result.status!==0) throw Error('워커 기준 파일을 읽을 수 없습니다.');
+        } finally { closeSync(fd); }
+      }
+    }
+  }
+  return {read,write,materialize,tools,changes:()=>[...overlay.values()]};
+}
+
+export function runWorkerTool(space, call, execute) {
+  try {
+    if (!call || typeof call!=='object') throw denied();
+    if (call.tool==='read' && Object.keys(call).sort().join(',')==='path,tool') return {value:space.read(call.path)};
+    if (call.tool==='write' && Object.keys(call).sort().join(',')==='change,tool') {
+      space.write(call.change);
+      return {written:call.change.path};
+    }
+    if (['build','lint'].includes(call.tool) && Object.keys(call).length===1 && space.tools[call.tool]) {
+      return execute(space.tools[call.tool]);
+    }
+    throw denied();
+  } catch (error) {
+    if (!['EACCES','ENOENT'].includes(error.code)) throw error;
+    return {error:error.code};
+  }
+}

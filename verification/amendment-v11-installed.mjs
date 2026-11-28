@@ -25,7 +25,17 @@ try {
   writeFileSync(join(host,'contract.md'),'Duplicates are discarded');
   writeFileSync(join(host,'jobs.cjs'),'exports.send=()=>1;\n');
   // The first input asks an observable question; a different input deliberately produces two empty audits.
+  writeFileSync(join(host,'helper.cjs'),'exports.value=2;\n');
+  writeFileSync(join(host,'README.md'),'private draft');
   const config=JSON.parse(readFileSync(join(host,'lubyanka.json')));
+  config.workerTools={build:['node','-e',`
+    const fs=require('node:fs'),assert=require('node:assert/strict');
+    assert.equal(require('./jobs.cjs').send(),2);
+    assert.equal(require('./helper.cjs').value,2);
+    for (const path of ['README.md','workflow-check.cjs','.git','lubyanka.json']) assert.equal(fs.existsSync(path),false);
+    assert.throws(()=>fs.writeFileSync('helper.cjs','bad'));
+    console.log('compiled filtered workspace');
+  `]};
   config.intakeScout=['node','-e',`
     const p=JSON.parse(require('node:fs').readFileSync(0));
     const axes={boundary:[],compatibility:[],ownership:[],method:[],acceptance:[]};
@@ -76,5 +86,29 @@ try {
   assert.deepEqual(readFileSync(join(issued.lock,'raw_order.txt')),Buffer.from(raw));
   assert.equal(readFileSync(join(issued.lock,'orders.md'),'utf8'),'1. '+raw);
   assert.equal(JSON.parse(readFileSync(join(issued.lock,'clarified_axioms.json'))).decisions[0].value,'기록');
+  const fixture=join(control,'workspace.json');
+  put('workspace.json',{image,command:['node','-e',`
+    const p=JSON.parse(require('node:fs').readFileSync(0)), assert=require('node:assert/strict');
+    if (!p.exchanges.length) {
+      console.log(JSON.stringify({status:'TOOLS',calls:[
+        {tool:'read',path:'helper.cjs'},{tool:'read',path:'README.md'},
+        {tool:'read',path:'workflow-check.cjs'},{tool:'write',change:{path:'helper.cjs',text:'bad'}},
+        {tool:'write',change:{path:'jobs.cjs',text:"exports.send=()=>require('./helper.cjs').value;"}},
+        {tool:'build'},{tool:'git'},{tool:'shell'},{tool:'read',path:'../host'}]}));
+    } else {
+      const [shared,doc,suite,denied,wrote,built,git,shell,alias]=p.exchanges[0].results;
+      assert.match(shared.value.text,/exports.value=2/);
+      assert.deepEqual([doc.error,suite.error,denied.error,git.error,shell.error,alias.error],
+        ['ENOENT','ENOENT','EACCES','EACCES','EACCES','ENOENT']);
+      assert.equal(wrote.written,'jobs.cjs');
+      assert.equal(built.exitCode,0,built.output);
+      console.log(JSON.stringify({status:'PROPOSED',changes:[],dissent:''}));
+    }
+  `]});
+  const run=cli('worker',['run',fixture]);
+  assert.equal(run.status,'PROPOSED');
+  assert.equal(git('show',run.candidates[0].tree+':jobs.cjs'),"exports.send=()=>require('./helper.cjs').value;");
+  assert.equal(git('status','--porcelain'),'');
+  console.log('Installed workspace: hidden test suite, read-only shared dependency, scoped write, isolated build, unchanged host.');
   console.log('Installed intake: five axes, bounded re-extraction, explicit answer, signed plan, raw UTF-8 and scope tamper rejection.');
 } finally {rmSync(space,{recursive:true,force:true});}
