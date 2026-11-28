@@ -90,10 +90,15 @@ export function createStore() {
   git(['add', '.']);
   git(['commit', '-m', '기존 프로젝트']);
   cli(['begin', request], 1);
+  await writeFile(join(project,'AGENTS.md'),(await readFile(join(project,'AGENTS.md'),'utf8')) + '\n<!-- lubyanka-managed -->\n기존 도입 문구 보존\n');
   cli(['adopt']);
   const firstAgents = await readFile(join(project, 'AGENTS.md'), 'utf8');
   cli(['adopt']);
   assert.equal(await readFile(join(project, 'AGENTS.md'), 'utf8'), firstAgents);
+  assert.equal(firstAgents.split('<!-- lubyanka-browser-lifecycle -->').length,2);
+  assert.match(firstAgents,/기존 도입 문구 보존/);
+  assert.match(firstAgents,/오래된 미사용 복제본 한 개/);
+  assert.match(firstAgents,/새 실행을 차단/);
   assert.match(firstAgents, /^# 기존 프로젝트 지시\n사용자 원본을 보존한다\./);
 
   const unconfigured = JSON.parse(cli(['begin', request]).stdout);
@@ -380,42 +385,24 @@ console.log(JSON.stringify(output));
   git(['add', 'extra.txt']);
   assert.match(git(['commit', '-m', '바뀐 후보'], 'failure').stderr, /현재 스테이징 내용/);
   git(['rm', '-f', '--', 'extra.txt']);
-  const commit = git(['commit', '-m', '검증한 기능']);
-  assert.match(commit.stderr, /original-hook/);
-  const source = git(['rev-parse', 'HEAD']).stdout.trim();
-  assert.match(git(['update-ref', 'refs/heads/develop', source, dev], 'failure').stderr, /시험의 통과 기록/);
-  git(['switch', 'develop']);
-  assert.match(git(['merge', '--ff-only', 'feature/update'], 'failure').stderr, /시험의 통과 기록/);
-  assert.equal(git(['rev-parse', 'develop']).stdout.trim(), dev);
-  git(['read-tree', '--reset', '-u', 'HEAD']);
-  git(['switch', 'feature/update']);
-  git(['config', 'core.hooksPath', previousHooks]);
-  assert.match(cli(['verify', 'merge', 'feature/update'], 1).stderr, /install-hooks/);
-  git(['config', 'core.hooksPath', hookPath]);
-
-  const merge = JSON.parse(cli(['verify', 'merge', 'feature/update']).stdout);
-  assert.equal(merge.status, 'pass');
-  await writeFile(join(project, 'docs-critique.md'), '# 바뀐 자아비판\n');
-  assert.match(git(['update-ref', 'refs/heads/develop', source, dev], 'failure').stderr, /문서가 바뀌었거나/);
-  git(['restore', 'docs-critique.md']);
-  git(['switch', 'develop']);
-  git(['merge', '--no-ff', '-m', '검증한 병합', 'feature/update']);
-  assert.equal(git(['rev-parse', 'develop^{tree}']).stdout.trim(), merge.tree);
-  assert.equal(git(['show', '-s', '--format=%P', 'develop']).stdout.trim(), `${dev} ${source}`);
+  const unsigned = git(['commit','-m','unsigned candidate'],'failure');
+  assert.match(unsigned.stderr,/네 단계/);
+  assert.equal(git(['rev-parse','HEAD']).stdout.trim(),dev);
+  const reportCandidate = JSON.parse(cli(['verify','feature']).stdout);
 
   const review = await read(task.reviewPath);
   review.review = { ...finishNote, instruction: '다른 사용자 지시' };
   await write(task.reviewPath, review);
-  cli(['finish', 'merge'], 1);
+  cli(['finish', 'feature'], 1);
   review.review = finishNote;
   await write(task.reviewPath, review);
-  assert.match(cli(['finish', 'merge'], 1).stderr, /종료 주장/);
-  const supported = await bindReport(task, merge, { recover: true });
+  assert.match(cli(['finish', 'feature'], 1).stderr, /종료 주장/);
+  const supported = await bindReport(task, reportCandidate, { recover: true });
   const rejectReport = async (mutate, match) => {
     const changed = structuredClone(supported);
     mutate(changed.review);
     await write(task.reviewPath, changed);
-    const rejected = cli(['finish', 'merge'], 1);
+    const rejected = cli(['finish', 'feature'], 1);
     assert.equal(rejected.stdout, '');
     assert.match(rejected.stderr, match);
   };
@@ -430,13 +417,9 @@ console.log(JSON.stringify(output));
   const motionPath = join(project, 'report-assets/motion.json');
   const motion = await readFile(motionPath);
   await writeFile(motionPath, '{}');
-  assert.match(cli(['finish', 'merge'], 1).stderr, /증거가 비어 있거나 바뀌었습니다/);
+  assert.match(cli(['finish', 'feature'], 1).stderr, /증거가 비어 있거나 바뀌었습니다/);
   await writeFile(motionPath, motion);
-  const report = JSON.parse(cli(['finish', 'merge']).stdout);
-  assert.equal(report.verification.tree, merge.tree);
-  assert.equal(report.verification.sharashka, merge.evidence);
-  const reportPath = join(project, '.git', 'lubyanka', 'report-' + task.task + '-merge.json');
-  assert.deepEqual(await read(reportPath), report);
+  assert.match(cli(['finish','feature'],1).stderr,/네 단계 원장/);
   if (vasari) {
     const relative = 'report-assets/vasari-motion.json';
     const actual = join(project, relative);
@@ -447,8 +430,8 @@ console.log(JSON.stringify(output));
       next.review.claims.find(row => row.id === 'VERSION' && row.case === 'operation')
         .evidence.push(await attachment('motion', relative));
       await write(task.reviewPath, next);
-      const check = cli(['finish', 'merge'], code);
-      if (code) assert.match(check.stderr, /승인하지 않았습니다/);
+      const check = cli(['finish', 'feature'], 1);
+      assert.match(check.stderr, code ? /승인하지 않았습니다/ : /네 단계 원장/);
     }
     console.log('바사리 원본 브라우저 로그 재생 · 이전 캡션, 재실행 시간 초과 거부 · 교정 후 8조건 승인');
   }
@@ -587,8 +570,8 @@ console.log(JSON.stringify(claims.map(claim => ({
   console.log('배포 제외 속성의 영향을 받지 않는 Docker 계획·기능·병합 시험, 호스트 파일·네트워크 격리, 동시 실행과 정책 차단 검사 통과');
   console.log('64 MiB 초과 Git 아카이브를 Docker에 전달하고 파일 끝까지 보존 확인');
   console.log('동일한 인용을 단 계획도 독립 검토에서 적용 근거가 빠지면 거부');
-  console.log('계획·시험 누락, --no-verify 커밋, 잘못된 관측, 바뀐 스테이징·정본·시험 기록과 미설치 훅, 시험 없는 fast-forward 거부 확인');
-  console.log('검증한 커밋·병합·종료 보고, 재독 후 실패 보고와 단순 질문 보고 통과');
+  console.log('계획·시험 누락, --no-verify 커밋, 잘못된 관측, 바뀐 스테이징·정본·시험 기록과 미설치 훅 거부 확인');
+  console.log('네 단계 없는 기능 반영·종료 거부, 재독 후 실패 보고와 단순 질문 보고 통과');
   console.log('동선 누락·이전 후보·근거 바꿔치기·과장 보고·후속 교정 누락 차단 및 수동 근거 독립 판정 확인');
   console.log('두 표현의 초안·종료 차단, 기존 통과 기록 폐기와 재독 강제 확인');
 } finally {

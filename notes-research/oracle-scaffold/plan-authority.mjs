@@ -1,0 +1,58 @@
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { gitText } from './lab.mjs';
+import { hash, json, loadState, readProject, stateDir } from './project.mjs';
+import { requireHooks } from './hooks.mjs';
+
+export const reread = '자아비판문 전문을 다시 읽고 begin부터 시작하세요.';
+
+export async function current(root, directory) {
+  const docs = await readProject(root);
+  const state = await loadState(directory);
+  if (state.root !== root || !isDeepStrictEqual(state.hashes, docs.hashes) || state.failed || state.draftFailure) {
+    throw new Error(`필수 문서가 바뀌었거나 시험을 통과하지 못했습니다. ${reread}`);
+  }
+  return { docs, state };
+}
+
+export async function receiptFor(directory, state, phase) {
+  const receipt = state.receipts[phase];
+  const filename = `evidence-${state.task}-${phase}.json`;
+  if (!receipt || receipt.filename !== filename) throw new Error(`${phase} 시험의 통과 기록이 없습니다.`);
+  const content = await readFile(join(directory, filename));
+  const evidence = json(content, filename);
+  if (hash(content) !== receipt.evidenceHash || evidence.task !== state.task || evidence.phase !== phase ||
+      evidence.tree !== receipt.tree || evidence.verdict?.status !== 'pass') {
+    throw new Error(`${phase} 시험 기록이 바뀌었습니다. 다시 검증하세요.`);
+  }
+  return { ...receipt, evidence };
+}
+
+// Bind the immutable orders and the original Git base to the independent plan receipt.
+export async function approvedPlan(root, ledger) {
+  const directory = stateDir(root);
+  const {state, docs} = await current(root, directory);
+  await requireHooks(root, directory);
+  const receipt = await receiptFor(directory, state, 'plan');
+  const base = ledger.tasks[0].head ?? ledger.head;
+  const original = hash(state.instruction);
+  const numbered = ledger.tasks.length === 1 && hash('1. ' + state.instruction) === ledger.digests['orders.md'];
+  if (state.kind !== 'development' || ledger.ref !== 'refs/heads/' + state.branch ||
+      state.head !== base || receipt.parent !== base || receipt.evidence.parent !== base ||
+      receipt.tree !== gitText(root,['rev-parse',base + '^{tree}']) ||
+      (original !== ledger.digests['orders.md'] && !numbered)) {
+    throw new Error('승인한 개발 계획과 고스플란의 원문 또는 기준 커밋이 다릅니다.');
+  }
+  const binding = {task:state.task, head:base, instruction:original, receipt:receipt.evidenceHash};
+  if (ledger.plan && !isDeepStrictEqual(ledger.plan, binding)) throw new Error('배차 때 승인한 계획이 변경되었습니다.');
+  return {binding, integrationRef:'refs/heads/' + docs.config.integrationBranch};
+}
+
+export async function requireDispatchPlan(root, ledger) {
+  if (!ledger?.plan || gitText(root,['symbolic-ref','HEAD']) !== ledger.ref ||
+      gitText(root,['rev-parse',ledger.ref]) !== ledger.head) {
+    throw new Error('현재 작업 브랜치에 승인된 계획으로 다시 배차하세요.');
+  }
+  return approvedPlan(root, ledger);
+}

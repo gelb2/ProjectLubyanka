@@ -76,15 +76,24 @@ async function agents(root) {
   const file = join(root, 'AGENTS.md');
   await create(file, '# 프로젝트 지침\n');
   const { content } = await readRegularFile(file, 'AGENTS.md');
-  if (content.toString('utf8').includes(managedMarker)) return;
+  const text = content.toString('utf8');
+  const browserMarker = '<!-- lubyanka-browser-lifecycle -->';
+  const additions = [];
+  if (!text.includes(managedMarker)) {
+    additions.push('', managedMarker, '## 루비얀카와 샤라시카',
+      '모든 지시·질문에서 `lubyanka begin`이 전달한 자아비판문 전문과 정본문서·정답지를 읽는다.',
+      '`plan`과 `verify plan`을 통과한 뒤 `execute`로 감찰된 후보를 반영한다. `verify feature`, 병합 전 `verify merge`를 실행한다.',
+      '보고 전에 직접 수정·재검증한다. `finish`에서 현재 후보의 주장·원본 증거·독립 판정을 확인한다.');
+  }
+  if (!text.includes(browserMarker)) {
+    additions.push('', browserMarker, '## 검증 브라우저',
+      '기존 브라우저를 재사용하고 성공·실패·취소 때 실행 소유 자원을 정리한다. 원본 앱·사용자 프로필·사용 중인 항목을 보존한다.',
+      '테스트용 복제본은 2개 이하로 유지한다. 초과 시 담당자가 오래된 미사용 복제본 한 개를 정리하고 다시 센다. 안전한 정리 대상이 없어 한도를 지킬 수 없으면 새 실행을 차단한다.');
+  }
+  if (!additions.length) return;
   const handle = await open(file, constants.O_APPEND | constants.O_WRONLY | constants.O_NOFOLLOW);
   try {
-    await handle.writeFile([
-      '', managedMarker, '## 루비얀카와 샤라시카',
-      '모든 지시·질문에서 `lubyanka begin`이 전달한 자아비판문 전문과 정본문서·정답지를 읽는다.',
-      '계획을 세우고 `plan`과 `verify plan`을 통과한 뒤 구현한다. 커밋 전 `verify feature`, 병합 전 `verify merge`를 실행한다.',
-      '보고 전에 직접 수정·재검증한다. `finish`에서 현재 후보의 주장·원본 증거·독립 판정을 확인한다. 미통과나 문서 변경 때 전문을 재독한다.', '',
-    ].join('\n'));
+    await handle.writeFile(additions.join('\n') + '\n');
   } finally {
     await handle.close();
   }

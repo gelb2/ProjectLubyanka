@@ -1,0 +1,230 @@
+{
+  "date": "2026-11-28",
+  "package": {
+    "name": "lubyanka-oracle-scaffold",
+    "version": "0.5.1",
+    "integrity": "sha512-H2aAfmBifuF3VXeojoc4ohz6INfvLCY//4JLWTsXowlsutAW1DbYQczhJqnYCYZb9P+hKxIFa/fFLXrMGjma2g==",
+    "status": "verified"
+  },
+  "sourceTree": "e5505af5c6bd92eac17ff62cd61a380c7c106a76",
+  "consumer": {
+    "branch": "fix/vasari-product-regressions",
+    "head": "17ea2667476e120c933e7ffa1c6d33cc2d14dad6",
+    "integrationBranch": "main",
+    "workingDependency": "0.5.1",
+    "committedMainDependency": "file:vendor/lubyanka-oracle-scaffold-0.3.0.tgz",
+    "gitHooksResolveToInstalledCli": true,
+    "currentPlanState": "plan",
+    "currentPhaseReceipts": [],
+    "currentGosplanLedgerPresent": false,
+    "normalNpmCiMatchesOfficial": true
+  },
+  "tests": {
+    "installedPackage": {
+      "tests": 22,
+      "pass": 22,
+      "fail": 0,
+      "skipped": 0
+    },
+    "consumerSnapshot": {
+      "tests": 94,
+      "pass": 94,
+      "fail": 0,
+      "skipped": 0
+    },
+    "typecheckExit": 0,
+    "boundariesExit": 0,
+    "officialArchiveIntegrationExit": 0,
+    "liveCaption": [
+      {
+        "id": "TASK-01",
+        "attempt": 2,
+        "worker": "codex",
+        "reviewer": "claude",
+        "measurements": {
+          "caption": "한글 caption",
+          "missing": null
+        },
+        "tree": "6d68a6a162e4d1c87a3105654c02009c834249b0"
+      },
+      {
+        "id": "TASK-02",
+        "attempt": 1,
+        "worker": "codex",
+        "reviewer": "claude",
+        "measurements": {
+          "caption": "한글 caption",
+          "empty": ""
+        },
+        "tree": "54571d675dc4a677a43b6ea7063c3483f3ffd124"
+      }
+    ]
+  },
+  "managedReplay": {
+    "instructionFromAdoptionVersion": "0.5.0",
+    "packageUnderTest": "0.5.1",
+    "initialVerify": {
+      "rc": 1,
+      "status": "fail",
+      "reason": "시험 후보에서 정본이나 정답지가 달라졌습니다 · AGENTS.md"
+    },
+    "alignedAudit": {
+      "status": "pass",
+      "requirements": 6,
+      "incidents": 1
+    },
+    "alignedReviewKeys": [
+      "accepted",
+      "reasons"
+    ],
+    "alignedReviewAccepted": true,
+    "alignedVerify": {
+      "status": "fail",
+      "reason": "독립 계획 검토에서 사용자 지시 원문에 대응하는 시험 범위가 빠졌습니다."
+    },
+    "afterAlignedFailureExit": {
+      "permit": 1,
+      "verifyFeature": 1,
+      "finishFeature": 1
+    }
+  },
+  "fourStageBranchTrial": {
+    "input": "synthetic addition in an isolated clone of the consumer",
+    "planReceiptAtWorkerStart": false,
+    "worker": "codex",
+    "machineVerdict": "PASS",
+    "machineMeasurements": {
+      "positive": 11,
+      "negative": -12
+    },
+    "candidateId": "079b36fd-65a3-45e1-a309-2d8012d93316",
+    "candidateTree": "98a9d1c9919b9592b64dd194120eeb27c6e9bebe",
+    "oneCandidateSameTarget": true,
+    "reviewRows": [
+      {
+        "provider": "claude",
+        "verdict": "PASS",
+        "category": "NONE",
+        "evidence": "diag-sum.cjs:1 - add now returns a + b and keeps the exports.add CommonJS export; only the allowed file changed, the build succeeded, and the oracle values 11 and -12 match the correct sums"
+      },
+      {
+        "provider": "claude",
+        "verdict": "REJECT",
+        "category": "NONE",
+        "evidence": "verdict is not defined",
+        "stage": "INVALID_REVIEW"
+      }
+    ],
+    "finalMachineVerdict": "PASS",
+    "offerParentCount": 2,
+    "executeExit": 1,
+    "hookDiagnostic": "feature 시험의 통과 기록이 없습니다.",
+    "beforeHead": "1e6990354969676bf591545ae12781ce728b7349",
+    "afterHead": "1e6990354969676bf591545ae12781ce728b7349",
+    "indexAfter": "M  diag-sum.cjs",
+    "ledgerAfter": "POLITRUK_PASS",
+    "retryDiagnostic": "기존 작업을 보존하기 위해 깨끗한 작업 트리가 필요합니다."
+  },
+  "consumerOracle": {
+    "pass": {
+      "status": "pass",
+      "exit": 0
+    },
+    "fail": {
+      "status": "fail",
+      "exit": 1
+    },
+    "pending": {
+      "status": "pending",
+      "exit": 2
+    },
+    "productOracle": {
+      "exit": 2,
+      "detail": "미판정 · 판정 기준을 보완해야 합니다.\nMOMA-PUBLIC-VISIT-COVERAGE 해결할 항목 1개"
+    }
+  },
+  "scenarios": {
+    "source": "stored consumer observations, replay",
+    "tree": "c5918f8aaa993445aa2d4b9313f51317b01b54b0",
+    "counts": {
+      "pass": 6,
+      "fail": 6,
+      "pending": 2
+    },
+    "acceptedByIndependentRecalculation": true,
+    "wrongTree": "rejected",
+    "missingObservation": "pending",
+    "results": [
+      {
+        "id": "chrome-routes",
+        "status": "pass"
+      },
+      {
+        "id": "chrome-controls",
+        "status": "fail"
+      },
+      {
+        "id": "chrome-performance",
+        "status": "fail"
+      },
+      {
+        "id": "webkit-routes",
+        "status": "fail"
+      },
+      {
+        "id": "webkit-controls",
+        "status": "fail"
+      },
+      {
+        "id": "webkit-performance",
+        "status": "fail"
+      },
+      {
+        "id": "chrome-heap",
+        "status": "pass"
+      },
+      {
+        "id": "android-native-full",
+        "status": "pending"
+      },
+      {
+        "id": "ios-native-full",
+        "status": "pending"
+      },
+      {
+        "id": "gallery-delayed-input",
+        "status": "pass"
+      },
+      {
+        "id": "gallery-rapid-input",
+        "status": "pass"
+      },
+      {
+        "id": "gallery-keyboard",
+        "status": "pass"
+      },
+      {
+        "id": "gallery-image-failure",
+        "status": "fail"
+      },
+      {
+        "id": "gallery-caption-edge",
+        "status": "pass"
+      }
+    ]
+  },
+  "antiPriorExamples": [
+    {
+      "attempt": 1,
+      "rejected_prior": "ORACLE",
+      "refutation_evidence": "captions=0",
+      "hard_ban": "등록한 실제 동작 검사를 빠뜨리지 않는다."
+    },
+    {
+      "attempt": 1,
+      "rejected_prior": "ORACLE",
+      "refutation_evidence": "users=2",
+      "hard_ban": "등록한 실제 동작 검사를 빠뜨리지 않는다."
+    }
+  ]
+}

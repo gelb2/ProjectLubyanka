@@ -1,3 +1,4 @@
+import { configureWorkflow, approveWorkflow } from './workflow-project.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -28,6 +29,9 @@ try {
   git('init','-q','-b','develop');
   writeFileSync(join(root,'calc.js'),'exports.value=0;\n');
   writeFileSync(join(root,'contract.md'),'export a numeric value');
+  const first = '1. Return 2.\n2. Preserve the API.\n';
+  const next = '1. Return 2 using numeric input.\n2. Preserve the API.\n';
+  configureWorkflow(root,binary,env,image,'develop',[first,next]);
   git('add','.'); git('-c','user.name=Fixture','-c','user.email=f@example.invalid','commit','-qm','base');
   writeFileSync(join(control,'orders.md'),'1. Return 2.\n2. Preserve the API.\n');
   file('gost.json',{version:1,method_locks:[],forbidden_shortcuts:[],protected_paths:['contract.md'],visual_tokens:{}});
@@ -36,6 +40,8 @@ try {
   file('basis.json',{contract:'contract.md'});
   const checks={image,build:['node','--check','calc.js'],oracle:{command:['node','-e',"console.log(JSON.stringify({value:require('./calc.js').value}))"],expected:{value:2}}};
   file('checks.json',{'TASK-01':checks,'TASK-02':checks});
+  cli('install-hooks');
+  approveWorkflow(root,binary,env,join(control,'orders.md'),join(control,'plan.json'));
   cli('gosplan',['prepare',control]); cli('gosplan',['dispatch']);
   fixture(reply('exports.value=(\n','assert.equal(p.files["calc.js"].text,"exports.value=0;\\n");'));
   assert.equal(cli('voenpred',[],1).reports[0].localBuild,true);
@@ -60,6 +66,7 @@ try {
   cli('execute',[],2);
   cli('gosplan',['replace',control],1);
   writeFileSync(join(control,'orders.md'),'1. Return 2 using numeric input.\n2. Preserve the API.\n');
+  approveWorkflow(root,binary,env,join(control,'orders.md'),join(control,'plan.json'));
   const replacement=cli('gosplan',['replace',control]);
   assert.ok(replacement.supersedes);
   assert.equal(cli('gosplan',['dispatch']).attempt,1);

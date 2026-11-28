@@ -1,3 +1,4 @@
+import { requireDispatchPlan } from './plan-authority.mjs';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -116,6 +117,7 @@ export async function worker(root, fixturePath) {
   const task = ledger?.tasks.find(t => t.state !== 'DONE');
   if (task?.state !== 'IN_PROGRESS' || task.worker) throw new Error('새 워커를 실행할 배차가 없습니다.');
   if (gitText(root,['rev-parse',ledger.ref]) !== task.head) throw new Error('기준 커밋이 이동했습니다.');
+  await requireDispatchPlan(root, ledger);
   const locked = await lockedPacket(root, task);
   const fixture = fixturePath ? json(await readFile(fixturePath), '격리 시험 설정') : null;
   const count = locked['scope.json'].candidates ?? 1;

@@ -6,14 +6,14 @@ import { evaluateOracle, findUnresolved, phases, rulesForPhase } from './engine.
 import { command, git, gitText, imageId, runLab } from './lab.mjs';
 import { requireHooks } from './hooks.mjs';
 import { finish as documentReport, readRegularFile, resolveDocuments, start } from './lifecycle.mjs';
-import { configName, hasText, hash, json, loadState, projectOracle, readProject, save, stateDir, withLock } from './project.mjs';
+import { configName, hasText, hash, json, projectOracle, readProject, save, stateDir, withLock } from './project.mjs';
 import { checkFinishExtension, checkHarness, reportPolicy, verifyReport } from './report.mjs';
 import { auditMethod } from './method-audit.mjs';
 import { executeScenarioGate } from './sharashka.mjs';
-import { sealedPromotion } from './fallback.mjs';
+import { current, receiptFor, reread } from './plan-authority.mjs';
+import { completedCampaign, sealedPromotion } from './fallback.mjs';
 
 const procedure = 'LUBYANKA-ORACLE.md';
-const reread = '자아비판문 전문을 다시 읽고 begin부터 시작하세요.';
 const reconsiderPhrases = ['근거는 없습니다', '철회합니다'];
 
 function oracleIssues(name, content, profile) {
@@ -45,15 +45,6 @@ function isTestedMerge(root, receipt, commit) {
   if (treeOf(root, commit) !== receipt.tree) return false;
   if (commit !== receipt.source) return isDeepStrictEqual(parentsOf(root, commit), [receipt.target, receipt.source]);
   return command('git', ['merge-base', '--is-ancestor', receipt.target, commit], root).status === 0;
-}
-
-async function current(root, directory) {
-  const docs = await readProject(root);
-  const state = await loadState(directory);
-  if (state.root !== root || !isDeepStrictEqual(state.hashes, docs.hashes) || state.failed || state.draftFailure) {
-    throw new Error(`필수 문서가 바뀌었거나 시험을 통과하지 못했습니다. ${reread}`);
-  }
-  return { docs, state };
 }
 
 export async function begin(root, requestFile, { kind = 'development', resume = false } = {}) {
@@ -98,7 +89,7 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
       await start(root, paths, reviewPath, new Set(), (name,content)=>oracleIssues(name,content,docs.config.oracleProfile), { quiet: true });
     }
     await save(directory, 'task.json', {
-      root, task, kind, resumed: resume, instruction, head: head(root), baseline: integration(root, docs, true),
+      root, task, kind, resumed: resume, instruction, branch: gitText(root,['rev-parse','--abbrev-ref','HEAD']), head: head(root), baseline: integration(root, docs, true),
       hashes: docs.hashes, reviewPath, receipts: {}, previousFailure, recoveryRequired,
     });
     return { task, instruction, selfCritique: docs.critique, contract: docs.contract, oracle: docs.oracle, unresolved, reviewPath };
@@ -182,21 +173,12 @@ function confirmTreeDocs(root, tree, hashes) {
   }
 }
 
-async function receiptFor(directory, state, phase) {
-  const receipt = state.receipts[phase];
-  const filename = `evidence-${state.task}-${phase}.json`;
-  if (!receipt || receipt.filename !== filename) throw new Error(`${phase} 시험의 통과 기록이 없습니다.`);
-  const content = await readFile(join(directory, filename));
-  const evidence = json(content, filename);
-  if (hash(content) !== receipt.evidenceHash || evidence.task !== state.task || evidence.phase !== phase ||
-      evidence.tree !== receipt.tree || evidence.verdict?.status !== 'pass') {
-    throw new Error(`${phase} 시험 기록이 바뀌었습니다. 다시 검증하세요.`);
-  }
-  return { ...receipt, evidence };
-}
-
 async function featureEvidence(root, directory, state, source) {
   const receipt = await receiptFor(directory, state, 'feature');
+  if (receipt.tree === treeOf(root,source) && receipt.completedHead === source) {
+    await completedCampaign(root,state,receipt.tree,source);
+    return;
+  }
   if (receipt.tree !== treeOf(root, source) || !isDeepStrictEqual(parentsOf(root, source), [state.head])) {
     throw new Error('기능 시험을 통과한 커밋이 필요합니다.');
   }
@@ -211,7 +193,12 @@ async function candidate(root, directory, phase, state, docs, source) {
   if (state.kind === 'answer') throw new Error('질문 응답은 계획 단계에서 실측을 검증하세요.');
   await receiptFor(directory, state, 'plan');
   if (phase === 'feature') {
-    if (head(root) !== state.head) throw new Error(`기능 서명을 시작한 커밋이 바뀌었습니다. ${reread}`);
+    const commit = head(root);
+    if (commit !== state.head) {
+      const tree = gitText(root,['write-tree']);
+      await completedCampaign(root,state,tree,commit);
+      return {tree,parent:state.head,completedHead:commit};
+    }
     const branch = gitText(root, ['symbolic-ref', '--short', 'HEAD']);
     if (branch === docs.config.integrationBranch) throw new Error('별도 기능 브랜치에서 시험하세요.');
     return { tree: gitText(root, ['write-tree']), parent: state.head };
@@ -339,6 +326,7 @@ export async function guardCommit(root, protectedBranch) {
   if (receipt.parent !== head(root) || receipt.tree !== gitText(root, ['write-tree'])) {
     throw new Error('현재 스테이징 내용의 샤라시카 기능 시험 통과 기록이 필요합니다.');
   }
+  throw new Error('네 단계의 서명 후보를 settle integrate로 반영하세요.');
 }
 
 async function prunesPackedCopy(root, name, old) {
@@ -374,7 +362,7 @@ export async function guardReferences(root, protectedBranch, text) {
     }
     const old = existing ? existing.stdout.toString().trim() : previous;
     if (old === next) continue;
-    if (target && await sealedPromotion(root,name,old,next)) {
+    if (await sealedPromotion(root,name,old,next)) {
       await requireHooks(root,stateDir(root));
       continue;
     }
@@ -388,12 +376,13 @@ export async function guardReferences(root, protectedBranch, text) {
           !isDeepStrictEqual(parentsOf(root, next), [old])) {
         throw new Error('기능 브랜치 갱신 전에 정확한 후보를 샤라시카로 검증하세요.');
       }
-      continue;
+      throw new Error('네 단계의 서명 후보를 settle integrate로 반영하세요.');
     }
     const receipt = await receiptFor(directory, state, 'merge');
     if (receipt.target !== old || !isTestedMerge(root, receipt, next)) {
       throw new Error('최신 통합 브랜치와 병합 후보를 함께 샤라시카로 검증하세요.');
     }
+    await completedCampaign(root,state,receipt.tree,receipt.source);
   }
 }
 
@@ -468,6 +457,9 @@ export async function finish(root, stage) {
       throw new Error('종료 검토 중 보고 후보가 바뀌었습니다.');
     }
     const summary = failed ? result.summary : { stage, tree: result.tree, sharashka: join(directory, result.filename) };
+    if (!failed && state.kind === 'development') {
+      summary.workflow = await completedCampaign(root,state,result.tree,stage === 'merge' ? result.source : head(root));
+    }
     const approved = await documentReport(root, state.reviewPath, true, procedure, (name,content)=>oracleIssues(name,content,docs.config.oracleProfile), { ...summary, report, extension }, review);
     await save(directory, `report-${state.task}-${stage}.json`, approved);
     if (!failed) await save(directory, 'task.json', { ...state, finished: stage });

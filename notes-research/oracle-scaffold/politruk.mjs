@@ -1,3 +1,4 @@
+import { requireDispatchPlan } from './plan-authority.mjs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { baseFile, latest, publish, recordDir } from './gosplan.mjs';
@@ -12,7 +13,20 @@ const instruction = 'Independently judge the original order against the code, co
 export async function signedRows(root, field, filename) {
   const bytes = await readFile(join(recordDir(root,field.revision),filename));
   if (hash(bytes) !== field.digest) throw new Error('판정 기록 지문 불일치 · ' + filename);
-  return json(bytes,filename);
+  const rows = json(bytes,filename);
+  if (filename === 'politruk_verdict.json') validateReviews(rows);
+  return rows;
+}
+
+export function validateReviews(rows) {
+  if (!Array.isArray(rows) || !rows.length || rows.some(row=>!row?.id) ||
+      new Set(rows.map(row=>row.id)).size !== rows.length) {
+    throw new Error('감찰 후보마다 최종 판정이 하나여야 합니다.');
+  }
+  for (const row of rows) {
+    if (row.stage === 'INVALID_REVIEW' && row.verdict === 'REJECT') continue;
+    validateVerdict({verdict:row.verdict, category:row.category, evidence:row.evidence});
+  }
 }
 
 function png(data) {
@@ -88,6 +102,7 @@ export async function politruk(root) {
   const task = ledger?.tasks.find(t=>t.state !== 'DONE');
   if (task?.state !== 'VOENPRED_PASS' || task.politruk) throw new Error('독립 감찰을 허용한 새 후보가 없습니다.');
   if (gitText(root,['rev-parse',ledger.ref]) !== task.head) throw new Error('기준 커밋이 이동했습니다.');
+  await requireDispatchPlan(root, ledger);
   const locked = await lockedPacket(root,task);
   const rows = await signedRows(root,task.voenpred,'voenpred_report.json');
   if (!rows.some(row=>row.verdict === 'PASS')) throw new Error('통과한 검측 기록이 없습니다.');
@@ -97,17 +112,18 @@ export async function politruk(root) {
   for (const [index,candidate] of task.worker.candidates.entries()) {
     const row = rows[index];
     if (row?.verdict !== 'PASS') continue;
-    let assignment = {};
+    let result;
     try {
       if (!['claude','codex'].includes(candidate.provider)) throw new Error('시험 대역은 운영 감찰 서명을 받을 수 없습니다.');
       const {packet,images} = reviewPacket(root,task,candidate,locked,row);
-      assignment = auditCandidate(root,candidate,packet,images);
-      reports.push({id:candidate.id,target:row.target,...assignment,images:packet.images});
-      if (verdict.verdict === 'PASS') break;
+      result = {...auditCandidate(root,candidate,packet,images), images:packet.images};
     } catch (error) {
-      reports.push({id:candidate.id,target:row.target,...(error.assignment ?? assignment),verdict:'REJECT',stage:'INVALID_REVIEW',evidence:error.message.split(/\r?\n/u)[0].slice(0,400)});
+      result = {...error.assignment,verdict:'REJECT',stage:'INVALID_REVIEW',evidence:error.message.split(/\r?\n/u)[0].slice(0,400)};
     }
+    reports.push({id:candidate.id,target:row.target,...result});
+    if (result.verdict === 'PASS') break;
   }
+  validateReviews(reports);
   const winner = reports.find(r=>r.verdict === 'PASS');
   if (winner) {
     task.state = 'POLITRUK_PASS';
