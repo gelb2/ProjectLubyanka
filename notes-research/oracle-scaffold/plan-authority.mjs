@@ -1,3 +1,4 @@
+import { approvedIntake } from './intake.mjs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -35,16 +36,19 @@ export async function approvedPlan(root, ledger) {
   const {state, docs} = await current(root, directory);
   await requireHooks(root, directory);
   const receipt = await receiptFor(directory, state, 'plan');
-  const base = ledger.tasks[0].head ?? ledger.head;
+  const base = ledger.originHead ?? ledger.tasks[0].head ?? ledger.head;
   const original = hash(state.instruction);
   const numbered = ledger.tasks.length === 1 && hash('1. ' + state.instruction) === ledger.digests['orders.md'];
+  const intake = state.intakeVersion ? approvedIntake(state) : null;
+  const matches = intake ? ledger.intakeSeal===intake.seal && receipt.evidence.intakeSeal===intake.seal &&
+    hash(intake.record.mapped.orders)===ledger.digests['orders.md'] : original === ledger.digests['orders.md'] || numbered;
   if (state.kind !== 'development' || ledger.ref !== 'refs/heads/' + state.branch ||
       state.head !== base || receipt.parent !== base || receipt.evidence.parent !== base ||
       receipt.tree !== gitText(root,['rev-parse',base + '^{tree}']) ||
-      (original !== ledger.digests['orders.md'] && !numbered)) {
+      !matches) {
     throw new Error('승인한 개발 계획과 고스플란의 원문 또는 기준 커밋이 다릅니다.');
   }
-  const binding = {task:state.task, head:base, instruction:original, receipt:receipt.evidenceHash};
+  const binding = {task:state.task, head:base, instruction:original, receipt:receipt.evidenceHash, ...(intake ? {intakeSeal:intake.seal} : {})};
   if (ledger.plan && !isDeepStrictEqual(ledger.plan, binding)) throw new Error('배차 때 승인한 계획이 변경되었습니다.');
   return {binding, integrationRef:'refs/heads/' + docs.config.integrationBranch};
 }

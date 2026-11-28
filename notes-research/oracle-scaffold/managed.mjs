@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { intake } from './intake.mjs';
 import { wakeDrain } from './razbor-evidence.mjs';
 import { razbor, status as auditStatus } from './razbor.mjs';
 import { readFileSync } from 'node:fs';
@@ -76,6 +77,7 @@ async function main() {
     return report({ status: 'valid', version: policy.version });
   }
   const root = await realpath(path);
+  if (action === 'intake') return report(await intake(root,arg,source));
   if (action === 'razbor') return report(await razbor(root,arg,source));
   async function reportTask(value) {
     if (value.state==='QUARANTINED' && value.razbor) {
@@ -109,6 +111,7 @@ async function main() {
     'lubyanka <adopt|audit|install-hooks> <Git 루트>',
     'lubyanka contract <gost.json> [scope.json]',
     'lubyanka razbor <Git 루트> <configure 설정|status|drain|ratify 서명|reject 서명>',
+    'lubyanka intake <Git 루트> <scan 지시폴더|status|approve 답변파일>',
     'lubyanka execute <Git 루트> [지시 폴더]',
     'lubyanka gosplan <Git 루트> <prepare 지시폴더|replace 지시폴더|dispatch|status>',
     'lubyanka worker <Git 루트> run [격리 시험 설정]',

@@ -19,7 +19,7 @@ export async function lockedPacket(root, task) {
   for (const [name, digest] of Object.entries(task.lockHashes)) {
     const bytes = await readFile(join(taskLock(root, task), name));
     if (hash(bytes) !== digest) throw new Error('봉인한 자료가 바뀌었습니다 · ' + name);
-    locked[name] = name === 'raw_order.txt' ? bytes.toString('utf8') : json(bytes, name);
+    locked[name] = ['raw_order.txt','orders.md'].includes(name) ? bytes.toString('utf8') : json(bytes, name);
   }
   return locked;
 }
@@ -44,7 +44,7 @@ export function sourcePacket(root, task, locked, tree = task.head) {
     return contents(root,tree,path,scope.write.includes(path));
   };
   const contract = baseline.contract ? documentContent(baseline.contract) : baseline;
-  return { id: task.id, raw_order: locked['raw_order.txt'], gost: locked['gost.json'], scope, contract,
+  return { id: task.id, ...(locked['clarified_axioms.json'] ? {clarified_axioms:locked['clarified_axioms.json']} : {}), raw_order: locked['raw_order.txt'], gost: locked['gost.json'], scope, contract,
     ...(docs ? {ssot:docs.filter(doc=>[...scope.read,...scope.write].some(path=>governs(doc,path)))} : {}),
     files: Object.fromEntries([...scope.read, ...scope.write].map(path => [path, documentContent(path)])) };
 }

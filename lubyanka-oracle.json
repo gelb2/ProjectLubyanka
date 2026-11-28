@@ -245,6 +245,20 @@
       "unresolved": []
     },
     {
+      "requirementId": "AMENDMENT-V11-INTAKE",
+      "source": "원고 0008 1.1–1.2",
+      "scope": "신규 개발 지시의 예심부터 첫 배차까지",
+      "inputs": "번호 지시와 UTF-8 줄글, 신규 기능 및 변경 범위, 다섯 축의 가정, 사용자 답변, 기준 커밋과 독립 계획 영수증",
+      "comparator": "invariant",
+      "expectedOrRule": "승인 전 원장·작업자 0건. 확대 검사에서 전 축이 비면 한 번 재검사한다. 확정된 구간·결정·범위가 일치해야 배차한다.",
+      "requiredEvidence": [
+        "설치 CLI의 LAZY_INTAKE 결과와 재추출 수",
+        "원본 및 봉인한 확인 공리 바이트, 미승인·범위 변조의 거부",
+        "브라우저가 없는 합성 호스트의 예심·배차 결과"
+      ],
+      "unresolved": []
+    },
+    {
       "requirementId": "AMENDMENT-V11-PLAN",
       "source": "개발자 원고 0008 및 기존 코드·스크립트별 수정과 시험 계획 지시",
       "scope": "보강 1~3의 구현 계획과 계획 재검증",

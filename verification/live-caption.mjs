@@ -57,10 +57,10 @@ console.log(JSON.stringify({accepted,reasons:['Compared the measured caption wit
   const second=prepare+"const u=require('./ui.cjs');console.log(JSON.stringify({caption:u.display('/tmp/cap'),empty:u.display('/tmp/absent')}));";
   const checks=(file,probe,expected)=>({image,build:['node','--check',file],oracle:{command:['node','-e',probe],expected}});
   write('checks.json',{'TASK-01':{...checks('store.cjs',first,{caption:'한글 caption',missing:null}),promote:[{quote:scope.intentional_constraints[0],metric:'caption'}]},'TASK-02':{...checks('ui.cjs',second,{caption:'한글 caption',empty:''}),risk:'high'}});
-  run('gosplan',['prepare',control]);run('gosplan',['dispatch'],1);
+  run('gosplan',['prepare',control],1);run('gosplan',['dispatch'],1);
   assert.equal(run('execute',[],1).status,undefined);
   const managed = approveWorkflow(root,cliPath,env,join(control,'orders.md'),join(control,'plan.json'));
-  run('gosplan',['dispatch']);
+  run('gosplan',['prepare',control]); run('gosplan',['dispatch']);
   const bad="let v=null; exports.save=(path,input)=>{v=input}; exports.load=path=>v;";
   const answer={status:'PROPOSED',changes:[{path:'store.cjs',text:bad}],dissent:''};
   write('fixture.json',{image,command:['node','-e',"console.log("+JSON.stringify(JSON.stringify(answer))+")"]});

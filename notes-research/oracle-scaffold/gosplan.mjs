@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+import { approvedIntake, digestsFor, taskAxioms } from './intake.mjs';
 import { ruleSet } from './ecn.mjs';
 import { sealRevision, wakeDrain } from './razbor-evidence.mjs';
 import { sealDocuments } from './ssot.mjs';
@@ -159,6 +161,16 @@ export async function prepare(root, control, replace = false) {
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }
+  try { files['intake.json']=await controlFile(control,'intake.json'); }
+  catch (error) { if (error.code!=='ENOENT') throw error; }
+  const owner = await loadState(stateDir(root));
+  if (!owner.intakeVersion && !replace && previous && !previous.intakeSeal &&
+      previous.plan?.task===owner.task && isDeepStrictEqual(previous.digests,digestsFor(files))) return previous;
+  const intake = approvedIntake(owner);
+  if (!isDeepStrictEqual(digestsFor(files),intake.record.inputs)) throw Error('지시 폴더와 승인된 예심 입력이 다릅니다.');
+  files['orders.md']=Buffer.from(intake.record.mapped.orders);
+  files['original.txt']=Buffer.from(owner.instruction);
+  files['clarified_axioms.json']=Buffer.from(JSON.stringify({seal:intake.seal, axes:intake.record.draft.axes, decisions:intake.decisions}));
   const orders = files['orders.md'];
   const tasks = splitOrders(orders);
   const policy = validateGost(json(files['gost.json'], 'gost.json'));
@@ -176,21 +188,29 @@ export async function prepare(root, control, replace = false) {
   }
   const held = previous?.tasks.find(t=>t.state !== 'DONE');
   const head = gitText(root, ['rev-parse', ref]);
+  const originHead=owner.head;
+  const approved = await approvedPlan(root,{head,originHead,ref,digests,tasks,intakeSeal:intake.seal});
+  if (head!==originHead) throw Error('예심 기준 커밋이 이동했습니다.');
   if (replace) {
     if (!held || previous.ref !== ref || previous.head !== head ||
         (!previous.plan && !previous.tasks.some(t=>t.attempt > 0) && previous.campaign === campaign)) {
       throw new Error('기존 작업과 같은 브랜치와 기준에서 재발령하세요.');
     }
-    const {binding} = await approvedPlan(root,{head,ref,digests,tasks});
+    const {binding} = approved;
     if (binding.task === previous.plan?.task && (held.state !== 'QUARANTINED' || previous.campaign === campaign)) {
       throw new Error('격리 작업에는 변경한 지시와 새 계획 승인이 필요합니다.');
     }
     if (gitText(root,['status','--porcelain'])) throw new Error('기존 변경을 보존하고 깨끗한 작업 트리에서 재발령하세요.');
   }
   if (!replace && held) throw new Error('미완료 원장이 있어 새 지시 묶음을 열 수 없습니다.');
-  for (const task of tasks) {
+  let rawOffset=0;
+  for (const [index,task] of tasks.entries()) {
+    const bytes=Buffer.from(intake.record.mapped.parts[index]);
+    task.rawStart=rawOffset;
+    rawOffset+=bytes.length;
+    task.rawEnd=rawOffset;
     const scope = validateScope(scopes[task.id], policy);
-    const raw = orders.subarray(task.start, task.end);
+    const raw = bytes;
     if (!scope.intentional_constraints.every(q => raw.toString('utf8').includes(q))) throw new Error('원문에 없는 명시적 제약입니다.');
     if (basis.contract && scope.write.some(path => pathsOverlap(path, basis.contract))) throw new Error('태스크가 기준 정본을 변경할 수 없습니다.');
     Object.assign(task, { state: 'PENDING', attempt: 0, rawHash: hash(raw) });
@@ -204,7 +224,7 @@ export async function prepare(root, control, replace = false) {
     }
   }
   const revision = previous?.revision ?? 0;
-  return publish(root, { version: 1, revision, inputRevision: revision + 1, campaign, ref, head, digests, tasks,
+  return publish(root, { version: 1, revision, inputRevision: revision + 1, campaign, ref, head, originHead, plan:approved.binding, intakeSeal:intake.seal, digests, tasks,
     invariants:previous?.invariants ?? [], supersedes:replace ? previous.campaign : undefined }, files);
 }
 
@@ -241,7 +261,7 @@ export async function dispatch(root) {
     inputs[name] = await controlFile(source, name);
     if (hash(inputs[name]) !== digest) throw new Error('봉인한 입력이 변경되었습니다 · ' + name);
   }
-  const raw = inputs['orders.md'].subarray(task.start, task.end);
+  const raw = ledger.intakeSeal ? inputs['original.txt'].subarray(task.rawStart,task.rawEnd) : inputs['orders.md'].subarray(task.start, task.end);
   if (hash(raw) !== task.rawHash) throw new Error('원문 구간이 원장과 다릅니다.');
   const policy = validateGost(json(inputs['gost.json'], 'gost.json'));
   policy.method_locks = [...new Set([...policy.method_locks,...(ledger.invariants ?? []).map(row=>row.quote)])];
@@ -259,6 +279,10 @@ export async function dispatch(root) {
   const baseline = observe(root, ledger.head, basis, scope);
   const files = { 'raw_order.txt': raw, 'scope.json': JSON.stringify(scope), 'gost.json': JSON.stringify(policy),
     'protected_hashes.json': JSON.stringify(protectedHashes), 'baseline.json': JSON.stringify({ baseline, fixtures }) };
+  if (ledger.intakeSeal) {
+    files['orders.md']=inputs['orders.md'].subarray(task.start,task.end);
+    files['clarified_axioms.json']=JSON.stringify(taskAxioms(json(inputs['clarified_axioms.json'],'공리'),task,inputs['original.txt']));
+  }
   if (task.priorRecord) {
     const bytes = await controlFile(recordDir(root,task.priorRecord.revision),'anti_priors.json');
     if (hash(bytes) !== task.priorRecord.digest) throw new Error('재시도 금지 조건 지문이 다릅니다.');

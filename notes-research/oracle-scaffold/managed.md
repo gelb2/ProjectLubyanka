@@ -9,6 +9,12 @@
 3. Docker가 사용할 이미지를 로컬에 준비한다. 검증기는 시험 시 이미지를 자동으로 가져오지 않는다.
 4. `lubyanka install-hooks <Git 루트>`는 그 복제본의 Git 훅을 연결한다. 기존 훅은 이어서 실행한다. 통합 브랜치는 `integrationBranch`로 지정한다. 기존 브랜치 이름을 사용한다.
 
+## 개발 지시 예심
+
+1. `lubyanka begin <루트> <원문>` 후 `lubyanka intake <루트> scan <지시 폴더>`를 실행한다. 종료 코드 2면 질문과 구간 구분을 살피고 답할 수 있다. `intake <루트> status`로 같은 결과를 다시 읽는다.
+2. 답변 파일에 응답의 `digest`와 `decision`을 넣는다. 기본값 승인에는 `{"approveDefaults":true}`, 개별 응답에는 `{"answers":{"Q1":"B","Q2":{"text":"직접 정한 값"}}}`를 사용한다. `lubyanka intake <루트> approve <답변 파일>`로 확정한다.
+3. `plan`과 `verify plan`을 통과하면 `execute <루트> <지시 폴더>`로 실행한다. 사용자 원문·기준 커밋·예심 답변·파일 범위·계획 영수증이 일치해야 한다. 질문·점검 전용 `begin --kind answer`는 개발 워커를 배차할 수 없다.
+
 ## 정답지와 시험 입력
 
 기본 필드와 함께 `phases`로 요구를 `plan`, `feature`, `merge`에 연결한다. 생략하면 `feature`와 `merge`에 연결된다. 각 단계의 명령 배열은 해당 단계에 등록된 요구 ID를 키로 하는 JSON 객체를 표준 출력에 쓴다. 명령이 여러 개면 각각 격리 실행하고, 중복·미등록 ID나 관측 누락은 통과를 막는다.

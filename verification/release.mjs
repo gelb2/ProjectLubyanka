@@ -1,3 +1,4 @@
+import { approveIntakeFixture, scoutCommand } from './workflow-project.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -42,6 +43,8 @@ try {
   await mkdir(install);
   run('npm', ['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', archive], install);
   const bin = join(install, 'node_modules', '.bin', 'lubyanka');
+  const amendment=fileURLToPath(new URL('./amendment-v11-installed.mjs',import.meta.url));
+  process.stdout.write(run(process.execPath,[amendment,bin,image],install).stdout);
   const pipeline = fileURLToPath(new URL('./pipeline.mjs', import.meta.url));
   process.stdout.write(run(process.execPath, [pipeline, bin, image], install).stdout);
   const producer = fileURLToPath(new URL('./producer-smoke.mjs', import.meta.url));
@@ -111,6 +114,7 @@ export function createStore() {
   const config = await read(configPath);
   config.integrationBranch = 'develop';
   config.image = image;
+  config.intakeScout=scoutCommand;
   config.reviewPlan = ['node', 'review-plan.mjs'];
   config.reportReview = ['node', 'review-report.mjs'];
   config.checkSources = ['exercise.mjs'];
@@ -245,8 +249,19 @@ console.log(JSON.stringify(output));
   assert.equal(git(['rev-parse', 'develop']).stdout.trim(), dev);
   git(['switch', '-c', 'feature/update']);
 
+  const intakeControl=join(temp,'intake-control');
+  await mkdir(intakeControl);
+  await write(join(intakeControl,'gost.json'),{version:1,method_locks:[],forbidden_shortcuts:[],protected_paths:[],visual_tokens:{}});
+  await write(join(intakeControl,'scope.json'),{'TASK-01':{read:[],write:['service.mjs'],snapshots:[],intentional_constraints:[]}});
+  await write(join(intakeControl,'basis.json'),{contract:config.contract});
+  async function beginDevelopment(path,...args) {
+    const state=JSON.parse(cli(['begin',path,...args]).stdout);
+    await writeFile(join(intakeControl,'orders.md'),state.instruction);
+    approveIntakeFixture(project,bin,env,intakeControl);
+    return state;
+  }
   const planPath = join(temp, 'plan.json');
-  let task = JSON.parse(cli(['begin', request]).stdout);
+  let task = await beginDevelopment(request);
   await writeFile(referenceHook, '#!/bin/sh\nexit 0\n');
   assert.match(cli(['verify', 'plan'], 1).stderr, /install-hooks/);
   cli(['install-hooks']);
@@ -276,12 +291,12 @@ console.log(JSON.stringify(output));
   const expandedRequest = join(temp, 'expanded-request.txt');
   const expanded = goodPlan.instruction.trim() + '\n작품 상세의 캡션 설정이 다시 열 때 유지되는지 검사한다.';
   await writeFile(expandedRequest, expanded);
-  const expandedTask = JSON.parse(cli(['begin', expandedRequest]).stdout);
+  const expandedTask = await beginDevelopment(expandedRequest);
   await write(planPath, { ...goodPlan, instruction: expanded });
   cli(['plan', planPath]);
   assert.match(JSON.parse(cli(['verify', 'plan'], 1).stdout).reason, /사용자 지시 원문/);
   cli(['permit', expandedTask.task], 1);
-  task = JSON.parse(cli(['begin', request]).stdout);
+  task = await beginDevelopment(request);
   const wrongPlan = { ...goodPlan, decisions: goodPlan.decisions.map(row => ({ ...row, decision: '좋아지게 고친다.' })) };
   await write(planPath, wrongPlan);
   cli(['plan', planPath]);
@@ -289,7 +304,7 @@ console.log(JSON.stringify(output));
   assert.match(rejectedPlan.reason, /독립 검토/);
   assert.match(cli(['begin', request], 1).stderr, /begin --resume/);
   cli(['permit', task.task], 1);
-  task = JSON.parse(cli(['begin', request, '--resume']).stdout);
+  task = await beginDevelopment(request,'--resume');
   await write(planPath, goodPlan);
   cli(['plan', planPath]);
   const plan = JSON.parse(cli(['verify', 'plan']).stdout);
@@ -328,7 +343,7 @@ console.log(JSON.stringify(output));
   await writeFile(critiquePath, (await readFile(critiquePath, 'utf8')) +
     '\n' + recovery.reason + '\n' + recovery.technicalCause + '\n');
   git(['add', 'LUBYANKA-SELF-CRITIQUE.md']);
-  task = JSON.parse(cli(['begin', request, '--resume']).stdout);
+  task = await beginDevelopment(request,'--resume');
   const attachment = async (kind, path) => ({
     kind, path, sha256: createHash('sha256').update(await readFile(join(project, path))).digest('hex'),
   });
@@ -390,7 +405,7 @@ console.log(JSON.stringify(output));
   assert.match(forged.reason, /독립 시험 소스/);
   await writeFile(join(project, 'exercise.mjs'), alteredHarness);
   git(['add', 'exercise.mjs']);
-  task = JSON.parse(cli(['begin', request, '--resume']).stdout);
+  task = await beginDevelopment(request,'--resume');
   cli(['plan', planPath]);
   cli(['verify', 'plan']);
   cli(['verify', 'feature']);

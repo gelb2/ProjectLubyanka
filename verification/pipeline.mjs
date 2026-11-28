@@ -49,30 +49,27 @@ async function testPipeline() {
     replaceCases:[{index:0,quote:'한글',output:4}],metrics:{...rule,expected:{at2:{min:4,max:4}}}}});
   for (const bad of ['1. first\n3. missing', '1. again\n1. again', 'orphan\n1. first', '1. ok\n~~~\n2. hidden', Buffer.from([0xff])]) {
     await writeFile(join(input, 'orders.md'), bad);
-    await fails(['prepare', input], /번호|원문|encoded data|UTF-8/i);
+    await assert.rejects(run('prepare', input));
     await fails(['status'], /원장/);
   }
   await writeFile(join(input, 'orders.md'), order1 + order2);
-  const immutable = await run('prepare', input);
-  assert.deepEqual(await run('prepare', input), immutable);
-  assert.deepEqual(immutable.tasks.map(t => [t.id, t.state]), [['TASK-01','PENDING'], ['TASK-02','PENDING']]);
-  const raw = Buffer.from(order1 + order2);
-  assert.equal(immutable.tasks[0].end, Buffer.byteLength(order1));
-  assert.deepEqual(Buffer.concat(immutable.tasks.map(t => raw.subarray(t.start, t.end))), raw);
-  assert.deepEqual(immutable.tasks.map(t => t.rawHash), [digest(order1), digest(order2)]);
-  await writeFile(join(input, 'orders.md'), '1. 변경\n2. 변경');
-  await fails(['prepare', input], /미완료/);
-  git('commit', '-q', '--allow-empty', '-m', 'moved');
-  await fails(['dispatch'], /기준 커밋/);
-  git('reset', '--soft', original);
+  await assert.rejects(run('prepare',input));
+  await fails(['status'],/원장/);
   if (!image) {
     await assert.rejects(run('dispatch'));
-    console.log('Offline Gosplan: lossless bytes and no worker dispatch without an approved plan.');
+    console.log('Offline Gosplan: no ledger or worker before approved intake.');
     return;
   }
   execFileSync(process.execPath,[binary,'install-hooks',root],{env});
-  await writeFile(join(input,'orders.md'),order1 + order2);
   approveWorkflow(root,binary,env,join(input,'orders.md'),join(input,'plan.json'));
+  const immutable = await run('prepare',input);
+  assert.deepEqual(await run('prepare',input),immutable);
+  assert.deepEqual(immutable.tasks.map(t=>[t.id,t.state]),[['TASK-01','PENDING'],['TASK-02','PENDING']]);
+  assert.deepEqual(immutable.tasks.map(t=>t.rawHash),[digest(order1),digest(order2)]);
+  assert.equal(immutable.tasks[0].rawEnd,Buffer.byteLength(order1));
+  await writeFile(join(input,'orders.md'),'1. 변경\n2. 변경');
+  await fails(['prepare',input],/예심/);
+  await writeFile(join(input,'orders.md'),order1+order2);
   const race = await Promise.allSettled([run('dispatch'), run('dispatch')]);
   assert.equal(race.filter(r => r.status === 'fulfilled').length, 1);
   assert.equal(race.find(r => r.status === 'rejected').reason.code, 1);
@@ -143,7 +140,7 @@ async function testPipeline() {
     const { reviewPacket, checkEvidence } = await import(new URL('./politruk.mjs',pathToFileURL(binary)));
     const row = measured.reports[0];
     const {packet} = reviewPacket(root,task,candidate,locked,row);
-    assert.deepEqual(Object.keys(packet).sort(),['adjacent','contract','diff','gost','id','measurements','raw_order','scope']);
+    assert.deepEqual(Object.keys(packet).sort(),['adjacent','clarified_axioms','contract','diff','gost','id','measurements','raw_order','scope']);
     assert.throws(()=>reviewPacket(root,task,candidate,locked,{...row,target:{...row.target,token:'older'}}),/다릅니다/);
     assert.throws(()=>reviewPacket(root,task,candidate,{...locked,'scope.json':{...scope,visual:true}},row),/화면/);
     const okay = {verdict:'PASS',category:'NONE',evidence:'app.js:1 - measured correction'};

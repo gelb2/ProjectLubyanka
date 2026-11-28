@@ -1,0 +1,206 @@
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { baseFile, splitOrders } from './gosplan.mjs';
+import { command, gitText, imageId } from './lab.mjs';
+import { readRegularFile } from './lifecycle.mjs';
+import { current } from './plan-authority.mjs';
+import { hash, hasText, json, save, stateDir, withLock } from './project.mjs';
+import { sealDocuments } from './ssot.mjs';
+import { validateGost, validateScope } from './pipeline-contract.mjs';
+import { assign, oneShot } from './provider.mjs';
+
+const axes = ['boundary','compatibility','ownership','method','acceptance'];
+const id = /^[A-Za-z0-9_-]{1,80}$/u;
+const shape = (obj, keys) => obj && typeof obj === 'object' && !Array.isArray(obj) &&
+  isDeepStrictEqual(Object.keys(obj).sort(), [...keys].sort());
+
+export function deriveOrders(raw, parts) {
+  const bytes = Buffer.from(raw);
+  if (parts === undefined && /^\s*1[.)]/u.test(raw)) {
+    const rows = splitOrders(bytes);
+    return {orders:raw, parts:rows.map(row=>bytes.subarray(row.start,row.end).toString())};
+  }
+  const chunks = parts ?? [raw];
+  if (!Array.isArray(chunks) || !chunks.length || !chunks.every(hasText) || chunks.join('') !== raw) throw Error('원문과 일치하는 항목 구간을 지정하세요.');
+  const orders = chunks.map((part,index)=>{
+    const separator=index && !chunks[index-1].endsWith('\n') ? '\n' : '';
+    return separator+(index+1)+'. '+part;
+  }).join('');
+  if (splitOrders(Buffer.from(orders)).length !== chunks.length) throw Error('원문 번호 경계를 확인하세요.');
+  return {orders,parts:chunks};
+}
+
+export function auditAssumptions(response, large, raw) {
+  if (!shape(response,['axes','questions']) || !shape(response.axes,axes) ||
+      !Array.isArray(response.questions) || response.questions.length>5) throw Error('예심 5축과 최대 다섯 질문이 필요합니다.');
+  const questions = new Set();
+  for (const q of response.questions) {
+    if (!shape(q,['id','prompt','A','B']) || typeof q.id!=='string' || !id.test(q.id) || questions.has(q.id) ||
+        ![q.prompt,q.A,q.B].every(hasText) || q.A===q.B) throw Error('예심 선택지 오류');
+    questions.add(q.id);
+  }
+  const assumptions = new Set(), referenced = new Set();
+  for (const axis of axes) {
+    if (!Array.isArray(response.axes[axis])) throw Error('예심 축 누락 · '+axis);
+    for (const row of response.axes[axis]) {
+      if (!shape(row,['id','quote','uncertainty','question']) || typeof row.id!=='string' || !id.test(row.id) || assumptions.has(row.id) ||
+          !hasText(row.quote) || !raw.includes(row.quote) || !hasText(row.uncertainty) ||
+          !questions.has(row.question)) throw Error('예심 가정의 원문·질문 근거 오류 · '+axis);
+      assumptions.add(row.id);
+      referenced.add(row.question);
+    }
+  }
+  if (referenced.size !== questions.size) throw Error('가정과 연결되지 않은 질문입니다.');
+  return {...response,lazy:large && !assumptions.size};
+}
+
+export function decide(draft, reply) {
+  const defaults = shape(reply,['approveDefaults']) && reply.approveDefaults===true;
+  if (!defaults && (!shape(reply,['answers']) || !shape(reply.answers,draft.questions.map(q=>q.id)))) throw Error('제시된 질문마다 답을 확정하세요.');
+  return draft.questions.map(q=>{
+    const selection = defaults ? 'A' : reply.answers[q.id];
+    const value = selection==='A' || selection==='B' ? q[selection] : shape(selection,['text']) && selection.text;
+    if (!hasText(value)) throw Error('답변은 A, B 또는 직접 입력이어야 합니다.');
+    return {id:q.id, value, selection:typeof selection==='string'?selection:'text'};
+  });
+}
+
+const instruction = 'Read the original order, host code and bound contract. Audit boundary/errors, existing compatibility, data ownership, method choices, and observable acceptance. Return only {"axes":{"boundary":[],"compatibility":[],"ownership":[],"method":[],"acceptance":[]},"questions":[]}. Each genuinely unresolved behavioral assumption uses {id,quote,uncertainty,question}; quote exact order text. Each question uses {id,prompt,A,B}, A is the recommended answer. Group related assumptions into at most five questions. Do not ask about stylistic preferences. Use the language of the user. Do not invent assumptions or revise the order.';
+
+async function inputs(control) {
+  const entries = {};
+  for (const name of ['orders.md','gost.json','scope.json','basis.json','checks.json','intake.json']) {
+    try { entries[name]=(await readRegularFile(join(control,name),name)).content; }
+    catch (error) { if (error.code!=='ENOENT' || !['checks.json','intake.json'].includes(name)) throw error; }
+  }
+  return entries;
+}
+// A quote may occur in several orders. Project only the intersection with this order.
+export function taskAxioms(record, task, raw) {
+  const text=raw.toString();
+  const start=raw.subarray(0,task.rawStart).toString().length;
+  const end=raw.subarray(0,task.rawEnd).toString().length;
+  const needed=new Set();
+  const selected=Object.fromEntries(axes.map(axis=>[axis,record.axes[axis].flatMap(row=>{
+    const quotes=new Set();
+    let at=text.indexOf(row.quote);
+    while (at>=0) {
+      const first=Math.max(at,start), last=Math.min(at+row.quote.length,end);
+      if (first<last) quotes.add(text.slice(first,last));
+      at=text.indexOf(row.quote,at+row.quote.length);
+    }
+    if (!quotes.size) return [];
+    needed.add(row.question);
+    return [{...row,quote:[...quotes].join('\n')}];
+  })]));
+  return {seal:record.seal,axes:selected,decisions:record.decisions.filter(item=>needed.has(item.id))};
+}
+
+export const digestsFor = files => Object.fromEntries(Object.entries(files).map(([name,bytes])=>[name,hash(bytes)]));
+
+async function makeDraft(root,state,control) {
+  const files=await inputs(control);
+  const options=files['intake.json'] ? json(files['intake.json'],'intake.json') : {};
+  if (!['feature','change',undefined].includes(options.kind)) throw Error('예심 작업 종류를 확인하세요.');
+  const mapped=deriveOrders(state.instruction,options.parts);
+  const submitted=files['orders.md'];
+  if (![mapped.orders,state.instruction].some(text=>Buffer.from(text).equals(submitted))) throw Error('지시 파일이 착수 원문과 다릅니다.');
+  const policy=validateGost(json(files['gost.json'],'gost.json'));
+  const scopes=json(files['scope.json'],'scope.json');
+  const keys=splitOrders(Buffer.from(mapped.orders)).map(row=>row.id);
+  if (!shape(scopes,keys)) throw Error('태스크와 예심 범위가 다릅니다.');
+  const paths=new Set(), writes=new Set();
+  for (const scope of Object.values(scopes)) {
+    validateScope(scope,policy);
+    for (const path of [...scope.read,...scope.write]) paths.add(path);
+    for (const path of scope.write) writes.add(path);
+  }
+  const refs=[];
+  const sections=new Map();
+  const checks=files['checks.json'] ? json(files['checks.json'],'checks.json') : {};
+  if (policy.ssot_docs?.length) {
+    for (const task of keys) {
+      const validation=checks[task] ?? {};
+      const bound=sealDocuments(root,state.head,policy,scopes[task],{...validation,image:imageId(root,validation.image)});
+      for (const document of bound) sections.set(document.path,document.text);
+    }
+  }
+  const basis=json(files['basis.json'],'basis.json');
+  if (basis.contract) refs.push(basis.contract);
+  const sources=Object.assign(Object.create(null),Object.fromEntries(sections));
+  let creates=false;
+  for (const path of new Set([...paths,...refs])) {
+    if (sections.has(path)) continue;
+    if (gitText(root,['--literal-pathspecs','ls-tree',state.head,'--',path])) sources[path]=baseFile(root,state.head,path).toString();
+    else if (writes.has(path) && !refs.includes(path)) creates=true;
+    else throw Error('정찰 기준 파일 누락 · '+path);
+  }
+  const large = options.kind!=='change' || writes.size>=2 || creates;
+  const packet={instruction:state.instruction,orders:mapped.parts,gost:policy,scopes,sources};
+  const config=json(baseFile(root,state.baseline,'lubyanka.json'),'기준 설정');
+  for (let extraction=1; extraction<=2; extraction++) {
+    let response;
+    if (config.intakeScout) {
+      const argv=config.intakeScout;
+      if (!Array.isArray(argv) || !argv.length || !argv.every(hasText)) throw Error('정찰 실행 명령이 올바르지 않습니다.');
+      const name='lubyanka-scout-'+randomUUID();
+      try {
+        const result=command('docker',['run','--pull=never','--rm','-i','--name',name,'--network=none','--read-only',
+          '--cap-drop=ALL','--security-opt=no-new-privileges','--user=65532:65532','--pids-limit=64','--memory=256m',
+          '--entrypoint',argv[0],imageId(root,config.image),...argv.slice(1)],root,
+          {input:JSON.stringify({...packet,extraction}),maxBuffer:2*1024*1024});
+        if (result.status!==0) throw Error('읽기 전용 정찰기 실행 실패');
+        response=json(result.stdout,'정찰기 출력');
+      } finally { command('docker',['rm','-f',name],root,{timeout:5000}); }
+    } else {
+      response=assign('codex',provider=>oneShot(provider,instruction,{...packet,extraction})).response;
+    }
+    const draft=auditAssumptions(response,large,state.instruction);
+    const record={task:state.task,head:state.head,rawHash:hash(state.instruction),inputs:digestsFor(files),mapped,draft,extraction};
+    if (!draft.lazy || extraction===2) return record;
+  }
+}
+
+export async function intake(root, action, path) {
+  const directory=stateDir(root);
+  return withLock(directory,async()=>{
+    const {state}=await current(root,directory);
+    if (state.kind!=='development' || !state.baseline || state.head!==gitText(root,['rev-parse','HEAD'])) throw Error('현재 개발 지시와 기준 HEAD가 필요합니다.');
+    const previous=state.intake;
+    if (action==='status' && !path) return previous ?? {status:'pending',task:state.task};
+    if (action==='scan' && path) {
+      const fingerprints=digestsFor(await inputs(path));
+      if (previous && isDeepStrictEqual(fingerprints,previous.record.inputs)) return previous;
+      if (previous?.status==='approved') throw Error('확정된 입력을 변경하려면 새 원문 지시로 착수하세요.');
+      const record=await makeDraft(root,state,path);
+      const status=record.draft.lazy ? 'fail' : 'pending';
+      const result={status,record,digest:hash(JSON.stringify(record)),...(record.draft.lazy?{reason:'LAZY_INTAKE'}:{})};
+      await save(directory,'task.json',{...state,intake:result,plan:undefined,receipts:{}});
+      return result;
+    }
+    if (action==='approve' && path && previous && previous.status!=='fail') {
+      const reply=json(await readFile(path),'예심 답변');
+      if (reply.digest!==previous.digest || hash(JSON.stringify(previous.record))!==reply.digest) throw Error('승인 대상 예심이 다릅니다.');
+      const decisions=decide(previous.record.draft,reply.decision);
+      const seal=hash(JSON.stringify([previous.digest,decisions]));
+      if (previous.status==='approved') {
+        if (previous.seal!==seal) throw Error('확정한 예심 답변이 다릅니다.');
+        return previous;
+      }
+      const result={...previous,status:'approved',decisions,seal};
+      await save(directory,'task.json',{...state,intake:result,plan:undefined,receipts:{}});
+      return result;
+    }
+    throw Error('예심 상태에 맞는 scan, status 또는 approve를 지정하세요.');
+  });
+}
+
+export function approvedIntake(state) {
+  const row=state.intake;
+  if (row?.status!=='approved' || row.record.task!==state.task || row.record.head!==state.head ||
+      row.record.rawHash!==hash(state.instruction) || row.digest!==hash(JSON.stringify(row.record)) ||
+      row.seal!==hash(JSON.stringify([row.digest,row.decisions]))) throw Error('현재 원문·범위에 승인된 고스플란 예심이 필요합니다.');
+  return row;
+}
