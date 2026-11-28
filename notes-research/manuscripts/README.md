@@ -24,3 +24,4 @@
 | 0005 | [5번 원고](originals/0005/chat.txt) | 개발자 채팅 메시지 | 최초 원문 | `c16d93ceba427f296e4bd51fa73936fd7715590166f4e3d55d744b6898730bca` |
 | 0006 | [6번 원고](originals/0006/chat.txt) | 개발자 채팅 메시지 | 1~5번 원고의 적용 범위에 대한 추가 설명 | `893eaf1a7fdda4b5feeeb58968d3d75b108312a1bce2d4b78f5e216c0fd02b23` |
 | 0007 | [7번 원고 · 라즈보르(Razbor)](originals/0007/chat.txt) | 개발자 채팅 메시지 | 최초 원문 · 사후 감사 계층의 이론적 토대와 5.5절 보충 설명 | `cf0d9dc00ffa4d001e4345e0dbbc910cbda4097376cc6ceadfd6d2d997a7727a` |
+| 0008 | [보강 전문 Amendment v1.1](originals/0008/chat.txt) | 개발자 채팅 메시지 | 기존 5계층의 고스플란 예심, 샤라시카 격리·항명 검증, 태스크 인계·부분 격리 보강 메모 | `78a165cd9700763bd27b81d4ce834cfb9963e0e92c5fadaf0534e7f9b4f50704` |

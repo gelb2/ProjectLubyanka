@@ -25,7 +25,7 @@ try {
   git('init','--template=','-q','-b','develop');git('config','user.name','Fixture');git('config','user.email','fixture@example.invalid');
   git('add','.');git('commit','-qm','producer exact tracked setup');
   assert.equal(cli('audit').status,'pass');
-  const instruction='원고 7개의 지문과 공용 패키지 단위 시험 결과를 확인한다.';
+  const instruction='원고 8개의 지문과 공용 패키지 단위 시험 결과를 확인한다.';
   const request=join(space,'request');writeFileSync(request,instruction);
   const task=cli('begin',[request,'--kind','answer']);
   assert.deepEqual(task.unresolved,[]);
