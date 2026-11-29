@@ -40,9 +40,11 @@ export function workerSpace(root,tree,scope,locked,policy) {
     if (boundary[key]!==undefined && (!Array.isArray(boundary[key]) || !boundary[key].every(pattern=>repoPath(pattern) && globPattern(pattern)))) throw Error('격리 경로 목록 오류');
   }
   const matches=(patterns,path)=>patterns?.some(pattern=>protectedPath(pattern,path));
-  const isSource = path => portable && boundary.source_paths !== undefined
-    ? matches(boundary.source_paths,path)
-    : !previousDocuments.test(path) && !previousSuites.test(path);
+  function isSource(path) {
+    if (portable && boundary.source_paths !== undefined) return matches(boundary.source_paths,path);
+    if (portable && ![1,2].includes(locked['gost.json'].version) && explicit.has(path)) return !previousDocuments.test(path);
+    return !previousDocuments.test(path) && !previousSuites.test(path);
+  }
   const hidden=path=>[...policyFiles,'lubyanka.json'].some(name=>pathsOverlap(name,path)) || forbidden(path) ||
     checkFiles.some(p=>pathsOverlap(p,path)) || matches(boundary.hidden_paths,path) ||
     (!bound.has(path) && matches(locked['gost.json'].protected_paths,path)) ||
