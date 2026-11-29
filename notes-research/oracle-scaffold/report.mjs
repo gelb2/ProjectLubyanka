@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { pathToFileURL } from 'node:url';
+import {fileURLToPath} from 'node:url';
 import { rulesForPhase } from './engine.mjs';
 import { command, git, gitText, runLab } from './lab.mjs';
 import { readRegularFile, resolveDocument } from './lifecycle.mjs';
@@ -38,8 +38,10 @@ export function reportPolicy(root, docs, baseline, phase) {
       !isDeepStrictEqual(checkSources, docs.config.checkSources ?? [])) {
     throw new Error('후보에서 통합 기준의 독립 시험 소스 목록을 바꿀 수 없습니다.');
   }
-  if (docs.config.selfCritiqueFollowup !== baselineConfig.selfCritiqueFollowup ||
-      (docs.config.selfCritiqueFollowup !== undefined && !checkSources.includes(docs.config.selfCritiqueFollowup))) {
+  const followup=docs.config.selfCritiqueFollowup;
+  if (!isDeepStrictEqual(followup,baselineConfig.selfCritiqueFollowup) || (followup !== undefined &&
+      !(typeof followup==='string' && checkSources.includes(followup)) &&
+      !(Array.isArray(followup) && followup.length && followup.every(hasText)))) {
     throw new Error('통합 기준의 종료 확장 모듈과 검사 소스를 등록하세요.');
   }
   if (baselineConfig.oracleProfile !== docs.config.oracleProfile) throw new Error('후보에서 실행 정답 범위를 교체할 수 없습니다.');
@@ -79,10 +81,22 @@ export async function checkFinishExtension(root, directory, docs, state, review,
     const content = source(root, tree, path);
     await attachment(root, tree, { kind: 'source', path, sha256: hash(content) });
   }
-  const module = await resolveDocument(root, entry);
-  const { requireFollowup } = await import(pathToFileURL(module.path).href);
-  if (typeof requireFollowup !== 'function') throw new Error('종료 확장에 requireFollowup 함수가 필요합니다.');
-  return requireFollowup(root, state, review, docs, directory);
+  if (Array.isArray(entry)) {
+    const result=runLab(root,state.baseline,docs.config.image,entry,undefined,{
+      reportInput:{task:state.task,phase,tree,review},
+    });
+    if (result.exitCode!==0) throw Error('호스트 종료 검증 실패 · '+result.exitCode+' · '+result.stderr.trim().slice(0,400));
+    return json(result.stdout,'호스트 종료 검증 결과');
+  }
+  const module=await resolveDocument(root,entry);
+  const adapter=fileURLToPath(new URL('./adapters/followup-0.8.0.mjs',import.meta.url));
+  const child=command(process.execPath,[adapter],root,{
+    input:JSON.stringify({entry:module.path,root,state,review,docs,directory}),
+    stdio:['pipe','pipe','pipe','pipe'],timeout:120000,
+  });
+  if (child.status!==0) throw Error('기존 종료 확장 실패 · '+child.stderr.toString().trim().slice(0,400));
+  const receipt=json(child.output[3],'기존 종료 확장 결과');
+  return receipt.value;
 }
 
 async function attachment(root, tree, item) {

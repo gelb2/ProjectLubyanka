@@ -1,6 +1,9 @@
 // The host owns the rule text, command and file selectors. This module owns their contracts.
 import {Script} from 'node:vm';
 
+export const portProtocol = 2;
+export const policyFiles = ['gost.json', 'lubyanka.manifest.json'];
+
 const nonempty=value=>typeof value==='string' && value.trim().length>0;
 const id=value=>nonempty(value) && /^[\w.-]{1,128}$/u.test(value);
 export function globPattern(pattern) {
@@ -30,14 +33,21 @@ export function commandArgs(cmd) {
   return typeof cmd==='string' ? ['/bin/sh','-c',cmd] : cmd;
 }
 
+export function validateCheckOwnership(policy, checks) {
+  if (policy.version === 1 || policy.version === 2) return;
+  for (const key of ['build','oracle','metrics']) {
+    if (Object.hasOwn(checks,key)) throw Error(key+' · 이 검사를 GOST verify_commands에 등록하세요.');
+  }
+}
+
 export function validatePorts(policy) {
-  records(policy.forbidden_patterns ?? [],'id,reason,regex,scope_glob',rule=>{
+  records(policy.forbidden_patterns === undefined ? [] : policy.forbidden_patterns,'id,reason,regex,scope_glob',rule=>{
     if (!nonempty(rule.regex) || rule.regex.length>1024 || !nonempty(rule.reason)) return false;
     new RegExp(rule.regex,'u');
     globPattern(rule.scope_glob);
     return true;
   });
-  records(policy.verify_commands ?? [],'cmd,id,required,timeout_ms',rule=>{
+  records(policy.verify_commands === undefined ? [] : policy.verify_commands,'cmd,id,required,timeout_ms',rule=>{
     const args=commandArgs(rule.cmd);
     return Array.isArray(args) && args.length && args.every(a=>nonempty(a) && !a.includes('\0')) &&
       Number.isSafeInteger(rule.timeout_ms) && rule.timeout_ms>0 && rule.timeout_ms<=2147483647 && typeof rule.required==='boolean';
@@ -56,7 +66,9 @@ export function verifyCommands(rows,invoke,observations) {
     let result;
     try { result=invoke(row,commandArgs(row.cmd)); }
     catch (error) { result={exitCode:null,stderr:error.message}; }
-    const summary=String((result.stderr || result.stdout || '').trim()).slice(0,400);
+    const stderr=String(result.stderr ?? '').trim();
+    const stdout=String(result.stdout ?? '').trim();
+    const summary=stderr && stdout ? stderr.slice(0,199)+'\n'+stdout.slice(0,200) : (stderr || stdout).slice(0,400);
     observations.push({id:row.id,exit_code:result.exitCode,summary});
     if (result.exitCode!==0) throw Object.assign(Error(row.id+' · exit '+result.exitCode+' · '+summary),{ruleId:row.id});
   }

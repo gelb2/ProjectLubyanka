@@ -1,3 +1,4 @@
+import {portProtocol} from './ports.mjs';
 import {pathMatches} from './ports.mjs';
 import { dependencyGraph, selectTask } from './dispatch.mjs';
 import { assessAbort } from './abort-review.mjs';
@@ -250,7 +251,7 @@ async function checkedCandidate(root,task,final = false) {
 
 export async function sealedPromotion(root,ref,old,next) {
   const ledger = await latest(root);
-  if (ledger?.portProtocol!==1) return false;
+  if (ledger?.portProtocol!==portProtocol) return false;
   const task = selectTask(ledger);
   if (!ledger?.plan || ledger.ref !== ref || ref === 'refs/heads/main' ||
       task?.state !== 'POLITRUK_PASS' || task.head !== old || task.offer?.merge !== next) return false;

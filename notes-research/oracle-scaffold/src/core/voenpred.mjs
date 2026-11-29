@@ -1,5 +1,5 @@
 import {runVerification} from '../../verify-adapter.mjs';
-import {pathMatches, patternMatches, verifyCommands} from './ports.mjs';
+import {pathMatches, patternMatches, validateCheckOwnership, verifyCommands} from './ports.mjs';
 import { selectTask } from './dispatch.mjs';
 import { matchesRule } from './ecn.mjs';
 import { governs, runBinding } from './ssot.mjs';
@@ -97,15 +97,29 @@ export function inspect(root, task, candidate, locked) {
     observations.paths = rows.map(row=>row.path);
     stage = 'ANTI_CHEAT';
     checkPatterns(root,task.head,candidate.tree,rows,locked['gost.json'],locked['gate-rules.json'] ?? []);
-    stage = 'DOC_DRIFT';
-    for (const doc of locked['ssot.json'] ?? []) {
-      if (rows.some(row=>governs(doc,row.path))) runBinding(root,candidate.tree,doc,{...checks,verify_commands:locked['gost.json'].verify_commands});
-    }
     const policy=locked['gost.json'];
+    stage='VERIFY';
+    validateCheckOwnership(policy,checks ?? {});
+    const documents=(locked['ssot.json'] ?? []).filter(doc=>rows.some(row=>governs(doc,row.path)));
+    const bindingChecks={...checks,verify_commands:policy.verify_commands};
     if (policy.verify_commands?.length) {
       stage='VERIFY';
       observations.commands=[];
-      verifyCommands(policy.verify_commands,(rule,args)=>runVerification(root,candidate.tree,checks,args,rule.timeout_ms),observations.commands);
+      try {
+        verifyCommands(policy.verify_commands,(rule,args)=>runVerification(root,candidate.tree,checks,args,rule.timeout_ms),observations.commands);
+      } catch (error) {
+        const doc=documents.find(item=>item.verified_by.includes(error.ruleId));
+        if (doc) {
+          stage='DOC_DRIFT';
+          error.message=doc.path+'#'+doc.section+':'+doc.start+' · '+error.message;
+        }
+        throw error;
+      }
+    }
+    stage='DOC_DRIFT';
+    const completed=new Set(observations.commands?.map(row=>row.id));
+    for (const doc of documents) runBinding(root,candidate.tree,doc,bindingChecks,completed);
+    if (policy.verify_commands?.length) {
       if (!checks.build && !checks.oracle) {
         stage='ORACLE';
         regression(root,candidate,locked,checks);

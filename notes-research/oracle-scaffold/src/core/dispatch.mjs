@@ -1,3 +1,4 @@
+import {portProtocol} from './ports.mjs';
 import { pathsOverlap } from './pipeline-contract.mjs';
 import { sourceImports, trackedPaths } from '../../source-analysis.mjs';
 
@@ -58,7 +59,7 @@ export function orderDependencies(tasks,scopes,orders,sets) {
 
 export function selectTask(ledger) {
   if (!ledger) return undefined;
-  if (ledger.plan && ledger.portProtocol!==1 && ledger.tasks.some(t=>t.state!=='DONE')) {
+  if (ledger.plan && ledger.portProtocol!==portProtocol && ledger.tasks.some(t=>t.state!=='DONE')) {
     throw Error('이전 배차의 판정 정책이 다릅니다. 발령 당시 버전에서 마치거나 새 예심·계획으로 gosplan replace를 실행하세요.');
   }
   if (!ledger.dependencies) return ledger.tasks.find(task=>task.state!=='DONE');
