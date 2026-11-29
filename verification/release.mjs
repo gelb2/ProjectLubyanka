@@ -2,13 +2,13 @@ import { approveIntakeFixture, scoutCommand } from './workflow-project.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const src = fileURLToPath(new URL('../notes-research/oracle-scaffold/', import.meta.url));
-const temp = await mkdtemp(join(tmpdir(), 'lubyanka-release-'));
+const temp = await realpath(await mkdtemp(join(tmpdir(), 'lubyanka-release-')));
 const env = {
   ...process.env,
   GIT_CONFIG_GLOBAL: join(temp, 'gitconfig'),
