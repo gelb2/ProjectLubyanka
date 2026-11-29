@@ -144,4 +144,4 @@ AI는 자신이 만든 코드가 옳다고 확신에 찬 설명을 내놓을 수
 
 ## 코어와 호스트 정책의 경계
 
-코어가 예심·배차·격리·검측·감찰·사후 감사를 호출한다. 언어·프레임워크별 검사, 금지 규칙과 빌드 명령은 호스트가 등록한다. 공용 코드에 특정 호스트 조건을 넣으면 생산자 검측이 반려한다. [개발자 원문 ADR-001](../notes-research/manuscripts/originals/0009/chat.txt) · [포트와 설정](../notes-research/oracle-scaffold/pipeline.md#호스트-정책-포트)
+코어가 예심·배차·격리·검측·감찰·사후 감사를 호출한다. 언어·프레임워크별 검사, 금지 규칙과 빌드 명령은 호스트가 등록한다. 공용 코드에 특정 호스트 조건을 넣으면 생산자 검측이 반려한다. [개발자 원문 ADR-001](../notes-research/manuscripts/originals/0009/chat.txt) · [포트와 설정](../notes-research/oracle-scaffold/pipeline.md#호스트-정책-포트) · [원고 0009의 소스별 구현 계획](../notes-research/module-plans/ADR-001.md)
