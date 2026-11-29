@@ -82,6 +82,9 @@ export async function inputFiles(root,head,control) {
   if (copies.length > 1) throw Error('지시 폴더의 정책 사본이 둘입니다.');
   const original = tracked.length ? baseFile(root,head,tracked[0]) : copies[0];
   if (!original) throw Error('호스트 정책 파일이 필요합니다.');
+  if (!tracked.length && ![1,2].includes(json(original,'gost.json')?.version)) {
+    throw Error('GOST v3 정책은 호스트 루트에 추적해야 합니다.');
+  }
   if (copies.length && !original.equals(copies[0])) throw Error('호스트 기준 GOST와 지시 폴더의 정본이 다릅니다.');
   for (const name of ['orders.md','gost.json','scope.json','basis.json','checks.json','intake.json']) {
     if (name==='gost.json') { entries[name]=original; continue; }
