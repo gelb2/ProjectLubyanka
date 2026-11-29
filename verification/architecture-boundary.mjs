@@ -8,6 +8,8 @@ const root=fileURLToPath(new URL('../',import.meta.url));
 const pkg=join(root,'notes-research/oracle-scaffold');
 // Producer-owned policy for the runtime. Fixtures, manuscripts and explicit adapters have separate owners.
 const prohibited=/(?:react[-_ ]?native|(?:^|[^a-z])react(?:$|[^a-z])|next\.?js|xcode(?:build)?|ui(?:kit|view)|swift(?:ui|c)?|prisma|android|(?:^|[^a-z])ios(?:$|[^a-z])|(?:^|[^a-z])metro(?:$|[^a-z])|vasari|바사리|eslint-disable|ts2307|acorn|테스트용 복제본)/iu;
+// Match static paths, commands and source selectors, including shell strings and regex literals.
+const hostTooling=/(?:^|[^\w.-])(?:package\.json|node_modules|npm|npx|tsc)(?:$|[^\w.-])|\.(?:tsx?\??|jsx)(?:$|[^\w])/iu;
 export function violations(source,file) {
   const found=[];
   let ast;
@@ -31,7 +33,8 @@ export function violations(source,file) {
     if (ref) {
       if (typeof ref.value!=='string' || !permittedModule(ref.value)) found.push(file+':'+node.loc.start.line);
     }
-    if (text && (prohibited.test(text) || /(?:^|\/)adapters\/[^/'"+]+\/|(?:^|\/)vendor\//u.test(text))) found.push(file+':'+node.loc.start.line);
+    const hostLiteral = node.type!=='Identifier' && text && hostTooling.test(text);
+    if (text && (hostLiteral || prohibited.test(text) || /(?:^|\/)adapters\/[^/'"+]+\/|(?:^|\/)vendor\//u.test(text))) found.push(file+':'+node.loc.start.line);
     for (const [key,child] of Object.entries(node)) if (key!=='loc') {
       if (Array.isArray(child)) child.forEach(walk); else walk(child);
     }

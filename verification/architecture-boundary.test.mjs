@@ -8,6 +8,12 @@ test('reject host branches and static dependencies in the producer and its packa
     'import "../adapters/javascript/analysis.mjs";','const flag = /VasariArtwork/i;']) {
     assert.deepEqual(violations(source,'src/core/fixture.mjs'),['src/core/fixture.mjs:1']);
   }
+  for (const source of [
+    "readFileSync(join(root,'package.json'))", "spawnSync('npm',['test'])", "spawnSync('npx',['tsc'])",
+    "const path=root+'/node_modules/tools'", "if (file.endsWith('.tsx')) run()",
+    "execFile('/usr/bin/npm',['test'])", "const cmd='cd app && npx tool'",
+  ]) assert.deepEqual(violations(source,'src/core/fixture.mjs'),['src/core/fixture.mjs:1']);
+  assert.deepEqual(violations("readFileSync(policy.path); spawnSync(rule.cmd, rule.args)",'core.mjs'),[]);
   assert.deepEqual(violations("import {readFile} from 'fs';",'src/core/fixture.mjs'),[]);
   assert.deepEqual(violations('// Swift example\nif (status !== 0) reject();','entry.mjs'),[]);
 });

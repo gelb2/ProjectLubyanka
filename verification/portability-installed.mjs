@@ -70,6 +70,20 @@ try {
       write(root,'checks/bind.sh','grep -q BROKEN_BINDING "$1" && { echo drift >&2; exit 28; }\ntest -s bound.md\n');
       policy.verify_commands.push({id:'binding',cmd:['/bin/sh','checks/bind.sh',file],timeout_ms:8000,required:true});
     }
+    if (api) {
+      write(control,'orders.md',order);write(control,'basis.json',{});write(control,'scope.json',{});
+      const withoutRootPolicy=git('write-tree');
+      for (const version of [3,undefined]) {
+        write(control,'gost.json',{...policy,version});
+        await assert.rejects(inputFiles(root,withoutRootPolicy,control),/호스트 루트/u);
+      }
+      for (const version of [1,2]) {
+        write(control,'gost.json',{version});
+        const inputs=await inputFiles(root,withoutRootPolicy,control);
+        assert.equal(JSON.parse(inputs['gost.json']).version,version);
+      }
+      rmSync(join(control,'gost.json'));
+    }
     write(root,policyPath,policy);
     git('add','.');git('commit','-qm','host baseline');
     write(control,'orders.md',order);write(control,'basis.json',{contract:'contract.md'});
@@ -90,6 +104,15 @@ try {
     assert.ok(locked['protected_hashes.json']['checks/accept.sh']);
     assert.ok(locked['protected_hashes.json'][policyPath]);
     if (api) {
+      write(root,'lubyanka.json',{...config,containment:{hidden_paths:['spec/reviewer.data']}});
+      git('add','lubyanka.json');
+      const implicitTree=git('write-tree');
+      git('restore','--staged','--worktree','lubyanka.json');
+      const scoped={...locked['scope.json'],read:['spec/reviewer.data','checks/bind.sh','spec/view.mdx']};
+      const implicit=workerSpace(root,implicitTree,scoped,locked,{origin:implicitTree});
+      implicit.write({path:file,text:good});
+      assert.equal(implicit.read(file).text,good);
+      for (const path of scoped.read) assert.throws(()=>implicit.read(path),{code:'ENOENT'});
       const space=workerSpace(root,task.head,locked['scope.json'],locked,{origin:task.head});
       assert.equal(space.read('spec/rate.txt').text,'host artifact');
       assert.equal(space.read('spec/view.mdx').text,'host artifact');
@@ -110,6 +133,9 @@ try {
     assert.equal(grade(good+'\nLOCAL_ONLY_'+name).stage,'ANTI_CHEAT');
     assert.equal(grade(good+'\nLOCAL_ONLY_other').verdict,'PASS');
     if (name==='api') {
+      const adapterFailure=grade(good,{'checks.json':{...locked['checks.json'],verifyAdapter:'missing-adapter'}});
+      assert.equal(adapterFailure.verdict,'REJECT');
+      assert.match(adapterFailure.observations.commands[0].summary,/missing-adapter.*Cannot find module/u);
       const failed=grade('BAD BROKEN_BINDING');
       assert.equal(failed.rule_id,'accept');
       assert.deepEqual(failed.observations.commands.map(row=>row.exit_code),[27]);
