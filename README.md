@@ -1,6 +1,19 @@
 # 루비얀카 · 샤라시카
 
-루비얀카는 자아비판문을 읽고 사용자 요구와 정답지에 근거해 계획을 세우는 방법론이다. 샤라시카는 계획·기능·병합 후보를 격리된 조건에서 실행해 시험한다. 이 저장소에는 방법론 정본, 실행 정답지 API, 도입·격리 시험·Git 검증을 수행하는 npm CLI가 있다.
+# 이것은 하네스가 아니다.
+*(Ceci n'est pas un harnais.)*
+
+내가 이것을 하네스라고 주장한다면, 그것은 파리도 새이고 원숭이도 인간이라는 것과 동일한 논리다.
+이것이 하네스와 에이전트, 스킬스에 대한 완벽한 방법론이라고 떠벌린다면, 나는 AI로 가짜 실적을 꾸며 남을 속여먹는 약장수·사기꾼들과 동급이다. 나는 그럴 생각이 없다.
+
+정밀하고 우아한 하네스 이론이 궁금하다면, 이 저장소를 닫아라. 이것은 하네스가 아니다.
+이것은 "하네스에 대해 논하시오"라는 질문에 0점짜리 답변을 내놓은 인간이, 자기보다 수만 배 똑똑한 기계를 어떻게든 딴짓 못 하게 묶어 보려다 남긴 발악이자 바이트 쪼가리일 뿐이다.
+
+[개발자의 변 전문 · 이것은 하네스가 아니다.](docs/DEVELOPER-STATEMENT.md)
+
+## 프로젝트 소개
+
+루비얀카는 사용자 요구, 자아비판문과 정답지를 대조해 계획을 검토한다. 샤라시카는 계획·기능·병합 후보를 격리해 시험한다. npm CLI는 시험 결과를 Git 후보와 연결한다. 정답지 API는 관측값을 기대값과 비교한다.
 
 - [최상위 기획 정본과 문서 변경 순서](governance/PROJECT-CHARTER.md)
 - [방법론 정본](governance/LUBYANKA.md)
@@ -13,7 +26,7 @@
 
 ## npm 설치
 
-사용 앱은 공식 npm에 공개된 정확한 버전만 설치한다. 잠금 파일의 공식 tarball 주소와 integrity를 확인하고 재설치에는 `npm ci`를 쓴다. 개발 체크아웃·Git 의존성·로컬 tgz·링크·설치 후 패치를 사용한 앱은 도입 판정을 보류한다.
+공식 npm에서 릴리스 버전을 고정해 설치한다. `package-lock.json`의 tarball 주소와 무결성 값을 공식 레지스트리와 대조한다. 재설치에는 `npm ci`를 쓴다.
 
 ```sh
 npm view lubyanka-oracle-scaffold@0.5.3 dist.integrity --registry=https://registry.npmjs.org/ &&
@@ -33,4 +46,4 @@ node verification/release.mjs
 
 `lubyanka-oracle`은 양식과 문서 검토를 제공한다. `lubyanka`는 등록한 프로젝트의 사용자 지시, 계획, Docker 시험, 커밋·병합·보고 기록을 연결한다. 전체 검증에는 실행 중인 Docker와 로컬 `node:22-bookworm-slim` 이미지가 필요하다. [도입과 실행 절차](notes-research/oracle-scaffold/managed.md)
 
-독립 저장소의 검증 출발점은 Sass Control의 `docs/lubyanka-library-plan-20261123` 브랜치 `9e12d5dcf632573d01a38899de92c3216aa0e5cd`다. 현행 문서와 직접 연결된 연구 원고를 가져왔다. 초기 통합 브랜치는 `dev`다.
+독립 저장소는 Sass Control의 `docs/lubyanka-library-plan-20261123` 브랜치 `9e12d5dcf632573d01a38899de92c3216aa0e5cd`에서 시작했다. 당시 문서와 관련 연구 원고를 이관했다. 이관 당시 통합 브랜치는 `dev`였으며 현재는 `develop`이다.
