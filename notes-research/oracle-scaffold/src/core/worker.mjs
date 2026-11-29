@@ -2,7 +2,7 @@ import { selectTask } from './dispatch.mjs';
 import { abortClaim } from './abort-review.mjs';
 import { performance } from 'node:perf_hooks';
 import { supervised, requestTurn } from '../../leash.mjs';
-import { workerSpace, runWorkerTool } from './worker-space.mjs';
+import { workerSpace, runWorkerTool, previousPacketDocuments } from './worker-space.mjs';
 import { governs } from './ssot.mjs';
 import { requireDispatchPlan } from '../../plan-authority.mjs';
 import { chmodSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
@@ -36,14 +36,15 @@ function contents(root, tree, path, allowMissing) {
   return Buffer.from(text).equals(bytes) ? { text } : { base64: bytes.toString('base64') };
 }
 
-export function sourcePacket(root, task, locked, tree = task.head) {
+export function sourcePacket(root, task, locked, tree = task.head, space) {
   const scope = locked['scope.json'];
   const baseline = locked['baseline.json'].baseline;
   const docs = locked['ssot.json'];
   const documentContent = path => {
+    if (space) return space.read(path);
     const doc = docs?.find(d=>d.path===path);
     if (doc) return {text:doc.text};
-    if (docs && /(?:^|\/)(?:README(?:\.|$)|[^/]+\.(?:md|mdx|rst)$)/iu.test(path) && path!==baseline.contract) {
+    if (docs && previousPacketDocuments.test(path) && path!==baseline.contract) {
       throw Error('미등록 문서 입력 · '+path);
     }
     return contents(root,tree,path,scope.write.includes(path));
@@ -202,7 +203,9 @@ export async function worker(root, fixturePath) {
   task.worker = { session, status:'RUNNING', candidates: [], ...(limits?{limits,reservedAt:Date.now(),containers:Array.from({length:count},(_,i)=>'lubyanka-worker-'+session+'-'+i)}:{}) };
   const reserved = await publish(root, ledger);
   try {
-    const packet = sourcePacket(root, task, locked, task.patchTree ?? task.head);
+    const tree = task.patchTree ?? task.head;
+    const space = ledger.intakeSeal ? workerSpace(root,tree,locked['scope.json'],locked,{origin:ledger.originHead}) : undefined;
+    const packet = sourcePacket(root, task, locked, tree, space);
     if (locked['interface-handoff.json']) packet.interface_handoff=locked['interface-handoff.json'];
     if (locked['anti_priors.json']) packet.anti_priors = locked['anti_priors.json'];
     if (task.patchReason) packet.build_failure = task.patchReason;

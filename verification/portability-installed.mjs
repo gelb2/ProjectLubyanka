@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
-import {mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
+import {chmodSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,dirname} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -10,7 +10,10 @@ const bin=realpathSync(process.argv[2]), image=process.argv[3];
 const temp=realpathSync(mkdtempSync(join(tmpdir(),'adr001-')));
 const env={...process.env,GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1'};
 const write=(root,path,data)=>writeFileSync(join(root,path),typeof data==='string'?data:JSON.stringify(data));
+const {collectVisualEvidence}=await import(pathToFileURL(join(dirname(bin),'visual-evidence.mjs')));
+const {inputFiles}=await import(pathToFileURL(join(dirname(bin),'intake.mjs')));
 const {inspect}=await import(pathToFileURL(join(dirname(bin),'voenpred.mjs')));
+const {workerSpace}=await import(pathToFileURL(join(dirname(bin),'worker-space.mjs')));
 const {lockedPacket,candidateTree}=await import(pathToFileURL(join(dirname(bin),'worker.mjs')));
 const {runVerification}=await import(pathToFileURL(join(dirname(bin),'verify-adapter.mjs')));
 const {judgeScenarios}=await import(pathToFileURL(join(dirname(bin),'sharashka.mjs')));
@@ -18,7 +21,7 @@ const fixtures=[
   ['rn','Screen.tsx',"import {Text} from 'react-native'; export const Screen=()=> <Text>READY</Text>;"],
   ['ios','Feature.swift','import UIKit\n@MainActor public func view() -> UIView { UIView() } // READY'],
   ['web','route.ts',"export function GET() { return Response.json({status:'READY'}); }"],
-  ['api','jobs.py',"def job():\n    return 'READY'"],
+  ['api','spec/jobs.py',"def job():\n    return 'READY'"],
 ];
 try {
   for (const [name,file,good] of fixtures) {
@@ -32,7 +35,21 @@ try {
     git('init','--template=','-q','-b','develop');git('config','user.name','Fixture');git('config','user.email','fixture@example.invalid');
     configureWorkflow(root,bin,env,image,'develop',[order]);const config=JSON.parse(readFileSync(join(root,'lubyanka.json')));
     delete config.analysisAdapter;
-    if (name==='ios' && process.platform==='darwin') config.verifyAdapter='macos';
+    const api=name==='api';
+    const policyPath=api?'lubyanka.manifest.json':'gost.json';
+    if (api) {
+      mkdirSync(join(root,'spec'));
+      config.containment={source_paths:['spec/**'],readable_paths:['**'],hidden_paths:['spec/reviewer.data']};
+      for (const path of ['spec/rate.txt','spec/view.mdx','spec/reviewer.data','notes.data']) write(root,path,'host artifact');
+    }
+    const nativeVisual = name==='ios' && process.platform==='darwin';
+    if (nativeVisual) {
+      config.verifyAdapter='macos';
+      const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/a9sAAAAASUVORK5CYII=';
+      writeFileSync(join(root,'reference.png'),Buffer.from(png,'base64'));
+      const visual={reference:'reference.png',command:['/bin/sh','-c','test -d "$DEVELOPER_DIR" && /usr/bin/printf %s "$1"','capture',JSON.stringify({png})]};
+      write(control,'checks.json',{'TASK-01':{visual}});
+    }
     write(root,'lubyanka.json',config);
     const agents=readFileSync(join(root,'AGENTS.md'),'utf8');
     assert.doesNotMatch(agents,/테스트용 복제본/u);
@@ -50,17 +67,38 @@ try {
     if (name==='api') {
       const binding=policy.ssot_docs[0];
       write(root,binding.path,'<!-- lubyanka-ssot '+JSON.stringify({...binding,section:'Contract'})+' -->\n# Contract\nThe queue contract is pinned.\n');
-      policy.verify_commands.push({id:'binding',cmd:['/bin/sh','-c','test -s bound.md'],timeout_ms:8000,required:true});
+      write(root,'checks/bind.sh','grep -q BROKEN_BINDING "$1" && { echo drift >&2; exit 28; }\ntest -s bound.md\n');
+      policy.verify_commands.push({id:'binding',cmd:['/bin/sh','checks/bind.sh',file],timeout_ms:8000,required:true});
     }
-    write(root,'gost.json',policy);
+    write(root,policyPath,policy);
     git('add','.');git('commit','-qm','host baseline');
     write(control,'orders.md',order);write(control,'basis.json',{contract:'contract.md'});
-    write(control,'scope.json',{'TASK-01':{read:[],write:[file],snapshots:[],intentional_constraints:[]}});
+    write(control,'scope.json',{'TASK-01':{read:api?['spec/rate.txt','spec/view.mdx']:[],write:[file],snapshots:nativeVisual?['reference.png']:[],intentional_constraints:[]}});
+    if (api) {
+      write(root,'gost.json',policy);
+      git('add','gost.json');const ambiguous=git('write-tree');
+      await assert.rejects(inputFiles(root,ambiguous,control),/하나만/u);
+      git('restore','--staged','gost.json');rmSync(join(root,'gost.json'));
+      write(control,'gost.json',policy);write(control,'lubyanka.manifest.json',policy);
+      await assert.rejects(inputFiles(root,'HEAD',control),/둘/u);
+      rmSync(join(control,'gost.json'));rmSync(join(control,'lubyanka.manifest.json'));
+    }
     cli('install-hooks');approveWorkflow(root,bin,env,join(control,'orders.md'),join(control,'plan.json'));
     write(control,'gost.json',{...policy,protected_paths:[]});cli('gosplan',['prepare',control],1);rmSync(join(control,'gost.json'));
     cli('gosplan',['prepare',control]);cli('gosplan',['dispatch']);
     const task=cli('gosplan',['status']).tasks[0], locked=await lockedPacket(root,task);
     assert.ok(locked['protected_hashes.json']['checks/accept.sh']);
+    assert.ok(locked['protected_hashes.json'][policyPath]);
+    if (api) {
+      const space=workerSpace(root,task.head,locked['scope.json'],locked,{origin:task.head});
+      assert.equal(space.read('spec/rate.txt').text,'host artifact');
+      assert.equal(space.read('spec/view.mdx').text,'host artifact');
+      assert.throws(()=>space.write({path:'spec/rate.txt',text:'out'}),{code:'EACCES'});
+      for (const path of ['notes.data','spec/reviewer.data','checks/bind.sh',policyPath]) {
+        assert.throws(()=>space.read(path),{code:'ENOENT'});
+      }
+      assert.throws(()=>space.write({path:policyPath,text:'{}'}),{code:'EACCES'});
+    }
     function grade(text,extra={}) {
       const tree=candidateTree(root,task.head,{write:[file]},[{path:file,text}]),id='portability';
       git('update-ref','refs/lubyanka/candidates/'+id,tree);
@@ -72,6 +110,25 @@ try {
     assert.equal(grade(good+'\nLOCAL_ONLY_'+name).stage,'ANTI_CHEAT');
     assert.equal(grade(good+'\nLOCAL_ONLY_other').verdict,'PASS');
     if (name==='api') {
+      const failed=grade('BAD BROKEN_BINDING');
+      assert.equal(failed.rule_id,'accept');
+      assert.deepEqual(failed.observations.commands.map(row=>row.exit_code),[27]);
+      const drift=grade(good+' # BROKEN_BINDING');
+      assert.equal(drift.stage,'DOC_DRIFT');assert.equal(drift.rule_id,'binding');
+      assert.deepEqual(drift.observations.commands.map(row=>row.exit_code),[0,28]);
+      assert.match(drift.evidence,/bound\.md#Contract:2.*binding.*drift/);
+      // Count actual container executions, including any calls omitted from the JSON report.
+      const docker=execFileSync('/bin/sh',['-c','command -v docker'],{encoding:'utf8'}).trim();
+      const trace=join(control,'commands'), wrapper=join(control,'docker'), originalPath=process.env.PATH;
+      write(control,'docker','#!/bin/sh\nfor arg do case "$arg" in checks/*.sh) echo "$arg" >> "$LUBYANKA_PORT_TRACE" ;; esac; done\nexec "$LUBYANKA_PORT_DOCKER" "$@"\n');
+      chmodSync(wrapper,0o700);
+      try {
+        process.env.PATH=control+':'+originalPath;process.env.LUBYANKA_PORT_DOCKER=docker;process.env.LUBYANKA_PORT_TRACE=trace;
+        assert.equal(grade(good).verdict,'PASS');
+        assert.deepEqual(readFileSync(trace,'utf8').trim().split('\n'),['checks/accept.sh','checks/bind.sh']);
+      } finally {
+        process.env.PATH=originalPath;delete process.env.LUBYANKA_PORT_DOCKER;delete process.env.LUBYANKA_PORT_TRACE;
+      }
       for (const [cmd,timeout_ms] of [[['no-such-executable'],8000],[['sleep','3'],100]]) {
         const result=grade(good,{'gost.json':{...policy,verify_commands:[...policy.verify_commands.filter(r=>r.id==='binding'),{id:'unavailable',cmd,timeout_ms,required:true}]}});
         assert.equal(result.verdict,'REJECT');assert.equal(result.stage,'VERIFY');assert.equal(result.observations.commands.at(-1).id,'unavailable');
@@ -84,6 +141,11 @@ try {
     }
     if (name==='ios' && process.platform==='darwin') {
       const tree=candidateTree(root,task.head,{write:[file]},[{path:file,text:good+'\n'}]);
+      const visual=collectVisualEvidence(root,{tree,head:task.head},locked);
+      assert.deepEqual(visual.map(item=>item.size),[[1,1],[1,1]]);
+      assert.equal(visual[0].sha256,visual[1].sha256);
+      const unavailable={...locked['checks.json'],visual:{reference:'reference.png',command:['/usr/bin/false']}};
+      assert.throws(()=>collectVisualEvidence(root,{tree,head:task.head},{...locked,'checks.json':unavailable}),/렌더러 실패/u);
       const sdk=execFileSync('/usr/bin/xcrun',['--sdk','iphonesimulator','--show-sdk-path'],{encoding:'utf8'}).trim();
       const compile=['/bin/sh','-c','exec "$DEVELOPER_DIR/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc" -typecheck -target "$1" -sdk "$2" -module-cache-path "$TMPDIR/modules" Feature.swift','verify',
         (process.arch==='arm64'?'arm64':'x86_64')+'-apple-ios17.0-simulator',sdk];

@@ -2,13 +2,13 @@ import { approveIntakeFixture, scoutCommand } from './workflow-project.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const src = fileURLToPath(new URL('../notes-research/oracle-scaffold/', import.meta.url));
-const temp = await mkdtemp(join(tmpdir(), 'lubyanka-release-'));
+const temp = await realpath(await mkdtemp(join(tmpdir(), 'lubyanka-release-')));
 const env = {
   ...process.env,
   GIT_CONFIG_GLOBAL: join(temp, 'gitconfig'),
@@ -121,6 +121,7 @@ export function createStore() {
   config.recoveryPhrases=['자아비판'];
   config.reviewPlan = ['node', 'review-plan.mjs'];
   config.reportReview = ['node', 'review-report.mjs'];
+  config.selfCritiqueFollowup = ['node','-e', "const p=JSON.parse(require('node:fs').readFileSync(0)); if(!p.task||!p.tree)process.exit(18); console.log(JSON.stringify({checked:p.phase}));"];
   config.checkSources = ['exercise.mjs'];
   config.checks = {
     plan: [['node', 'exercise.mjs', 'plan']],
@@ -483,7 +484,9 @@ console.log(JSON.stringify(output));
   const answerResult = JSON.parse(cli(['verify', 'plan']).stdout);
   await bindReport(answer, answerResult);
   cli(['verify', 'feature'], 1);
-  assert.equal(JSON.parse(cli(['finish', 'plan']).stdout).verification.stage, 'plan');
+  const finished=JSON.parse(cli(['finish','plan']).stdout);
+  assert.equal(finished.verification.stage,'plan');
+  assert.deepEqual(finished.verification.extension,{checked:'plan'});
 
   const draftPath = join(temp, 'draft.txt');
   await writeFile(draftPath, '실행에서 입력 3건을 비교했습니다.\n');
@@ -542,6 +545,9 @@ console.log(JSON.stringify(output));
     reportReview: ['node', 'review-manual.mjs'],
     checks: { plan: [['node', '-e', 'console.log("{}")']] },
   });
+  freshConfig.selfCritiqueFollowup='followup.mjs';
+  freshConfig.checkSources=['followup.mjs'];
+  await writeFile(join(fresh,'followup.mjs'),"export function requireFollowup(root,state,review,docs,dir){console.log('host log');if(review.fail)throw Error('host refused');return {task:state.task,configured:docs.config.selfCritiqueFollowup,dir}}");
   await write(join(fresh, 'lubyanka.json'), freshConfig);
   const manualRule = rule('MANUAL', 'manual', undefined, ['plan']);
   manualRule.reportCases = { operation: ['reference-source'] };
@@ -597,6 +603,12 @@ console.log(JSON.stringify(claims.map(claim => ({
   const manualResult = JSON.parse(freshRun(['verify', 'plan', '--manual-file', manualFile]).stdout);
   assert.equal(manualResult.status, 'pass');
   assert.equal((await read(manualResult.evidence)).manual.claims[0].id, 'MANUAL');
+  const {checkFinishExtension}=await import(pathToFileURL(join(install,'node_modules/lubyanka-oracle-scaffold/report.mjs')));
+  const docs={config:freshConfig,manifest:await read(join(fresh,freshConfig.oracle))};
+  const state={baseline:run('git',['rev-parse','HEAD'],fresh).stdout.trim(),task:manualTask.task};
+  const legacyCheck=review=>checkFinishExtension(fresh,temp,docs,state,review,'plan',manualTree);
+  assert.deepEqual(await legacyCheck({}),{task:manualTask.task,configured:'followup.mjs',dir:temp});
+  await assert.rejects(legacyCheck({fail:true}),/host refused/u);
   console.log(`릴리스 후보 ${basename(archive)}의 오프라인 설치와 API import 통과`);
   console.log('기존·빈 프로젝트 도입, 기존 지침과 Git 훅 보존, 자아비판 전문 전달 확인');
   console.log('배포 제외 속성의 영향을 받지 않는 Docker 계획·기능·병합 시험, 호스트 파일·네트워크 격리, 동시 실행과 정책 차단 검사 통과');

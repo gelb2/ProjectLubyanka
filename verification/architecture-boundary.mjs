@@ -1,5 +1,6 @@
 import {existsSync,readdirSync,readFileSync} from 'node:fs';
-import {extname,join,relative,resolve} from 'node:path';
+import {dirname,extname,join,relative,resolve,sep} from 'node:path';
+import {isBuiltin} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import {parse} from '../notes-research/oracle-scaffold/vendor/acorn/acorn.mjs';
 
@@ -12,14 +13,24 @@ export function violations(source,file) {
   let ast;
   try { ast=parse(source,{ecmaVersion:'latest',sourceType:'module',locations:true,allowHashBang:true}); }
   catch (error) {return [file+':'+(error.loc?.line ?? 1)+' · parse'];}
+  const sourcePath=file.startsWith('notes-research/oracle-scaffold/') ? resolve(root,file) : resolve(pkg,file);
+  function permittedModule(specifier) {
+    if (isBuiltin(specifier)) return true;
+    if (!/^\.\.?\//u.test(specifier) || /[%?#\\]/u.test(specifier)) return false;
+    const target=relative(pkg,resolve(dirname(sourcePath),specifier));
+    return target!== '..' && !target.startsWith('..'+sep) &&
+      !/(?:^|\/)(?:adapters|vendor|node_modules)(?:\/|$)/u.test(target) && !target.endsWith('.test.mjs');
+  }
   function walk(node) {
-    if (!node || typeof node!=='object') return;
+    if (!node || typeof node.type!=='string') return;
     let text;
     if (node.type==='Identifier') text=node.name;
     else if (node.type==='Literal') text=node.regex?.pattern ?? (typeof node.value==='string'?node.value:'');
     else if (node.type==='TemplateElement') text=node.value.cooked;
-    const spec=node.source?.value ?? (node.callee?.name==='require'?node.arguments?.[0]?.value:undefined);
-    if (typeof spec==='string' && /^(?:next|react|react-native|@prisma\/client)(?:\/|$)/u.test(spec)) found.push(file+':'+node.loc.start.line);
+    const ref=node.source ?? (node.type==='CallExpression' && node.callee?.name==='require' ? node.arguments[0] : undefined);
+    if (ref) {
+      if (typeof ref.value!=='string' || !permittedModule(ref.value)) found.push(file+':'+node.loc.start.line);
+    }
     if (text && (prohibited.test(text) || /(?:^|\/)adapters\/[^/'"+]+\/|(?:^|\/)vendor\//u.test(text))) found.push(file+':'+node.loc.start.line);
     for (const [key,child] of Object.entries(node)) if (key!=='loc') {
       if (Array.isArray(child)) child.forEach(walk); else walk(child);
