@@ -27,7 +27,10 @@ try {
     return inspect(root,task,candidate,locked);
   }
   assert.equal(measure('export const check=code=>code===0;\n').verdict,'PASS');
-  const rejected=measure('export const check=host=>host==="react-native";\n');
-  assert.equal(rejected.verdict,'REJECT');assert.equal(rejected.rule_id,'ARCHITECTURE_VIOLATION');
-  assert.ok(rejected.evidence.includes(path+':1'));console.log('Producer Voenpred: generic core accepted; framework-specific branch rejected with its path and line.');
+  for (const code of ['export const check=host=>host==="react-native";', "export {mount} from 'svelte';"]) {
+    const rejected=measure(code+'\n');
+    assert.equal(rejected.verdict,'REJECT');assert.equal(rejected.rule_id,'ARCHITECTURE_VIOLATION');
+    assert.ok(rejected.evidence.includes(path+':1'));
+  }
+  console.log('Producer Voenpred: generic core accepted; framework-specific branch rejected with its path and line.');
 } finally {rmSync(root,{recursive:true,force:true});}

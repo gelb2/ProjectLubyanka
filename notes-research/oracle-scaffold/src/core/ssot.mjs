@@ -34,12 +34,13 @@ export function section(text, title) {
   return { start:start + 1, end:boundary < 0 ? lines.length : boundary, text:lines.slice(start,boundary < 0 ? undefined : boundary).join('\n') };
 }
 
-export function runBinding(root, tree, doc, checks) {
+export function runBinding(root, tree, doc, checks, completedCommands) {
   const symbols = doc.governs.filter(g => typeof g === 'object');
   const found = new Set();
   for (const id of doc.verified_by) {
     const port=checks.verify_commands?.find(row=>row.id===id);
     if (port) {
+      if (completedCommands?.has(id)) continue;
       const run=runVerification(root,tree,checks,commandArgs(port.cmd),port.timeout_ms);
       if (run.exitCode!==0) throw Error(doc.path+'#'+doc.section+':'+doc.start+' · '+id);
       continue;
@@ -83,10 +84,12 @@ export function sealDocuments(root, head, policy, scope, checks) {
       digest:hash(text), blob:gitText(root,['rev-parse',head + ':' + row.path]) };
     for (const id of document.verified_by) {
       const port=checks.verify_commands?.find(r=>r.id===id);
+      if (row.verified_by && !port) throw Error('호스트 정책의 SSOT 검증 ID 누락 · '+id);
       const cmd=port ? commandArgs(port.cmd) : checks.bindings?.[id];
       if (!Array.isArray(cmd) || !cmd.every(a=>typeof a==='string')) throw Error('SSOT 검증 명령 누락 · '+id);
       for (const file of cmd.filter(a=>tracked.includes(a))) {
-        if (!policy.protected_paths.some(path=>protectedPath(path,file))) throw Error('SSOT 검증 파일을 보호하세요 · '+file);
+        const subject = port && file !== cmd[0] && (file === row.path || governs(document,file));
+        if (!subject && !policy.protected_paths.some(path=>protectedPath(path,file))) throw Error('SSOT 검증 파일을 보호하세요 · '+file);
       }
     }
     runBinding(root,head,document,checks);

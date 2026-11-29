@@ -1,0 +1,5 @@
+{
+  "documents": "(?:^|\\/)(?:README(?:\\.|$)|CHANGELOG(?:\\.|$)|LICENSE(?:\\.|$)|[^/]+\\.(?:md|mdx|rst|adoc|txt)$)",
+  "suites": "(?:^|\\/)(?:__tests__|tests?|specs?|verification)(?:\\/|$)|\\.(?:test|spec)\\.[^/]+$",
+  "packetDocuments": "(?:^|\\/)(?:README(?:\\.|$)|[^/]+\\.(?:md|mdx|rst)$)"
+}

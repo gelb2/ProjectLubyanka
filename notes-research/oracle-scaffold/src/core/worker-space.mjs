@@ -1,13 +1,15 @@
-import {protectedPath} from './ports.mjs';
-import { closeSync, mkdirSync, openSync, writeFileSync } from 'node:fs';
+import {globPattern,policyFiles,protectedPath} from './ports.mjs';
+import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { command, git, gitText } from '../../lab.mjs';
 import { pathsOverlap, repoPath } from './pipeline-contract.mjs';
 import { baseFile } from './gosplan.mjs';
 
 const forbidden = path => /(?:^|\/)(?:\.git(?:\/|$)|\.env(?:\.|$)|\.npmrc$|\.ssh\/|\.codex\/|\.claude\/|lock\/TASK-|razbor-ledger\.jsonl$)/iu.test(path);
-const document = path => /(?:^|\/)(?:README(?:\.|$)|CHANGELOG(?:\.|$)|LICENSE(?:\.|$)|[^/]+\.(?:md|mdx|rst|adoc|txt)$)/iu.test(path);
-const suite = path => /(?:^|\/)(?:__tests__|tests?|specs?|verification)(?:\/|$)|\.(?:test|spec)\.[^/]+$/iu.test(path);
+const previous = JSON.parse(readFileSync(new URL('../../migrations/containment-0.8.0.json',import.meta.url),'utf8'));
+const previousDocuments = new RegExp(previous.documents,'iu');
+const previousSuites = new RegExp(previous.suites,'iu');
+export const previousPacketDocuments = new RegExp(previous.packetDocuments,'iu');
 const denied=()=>Object.assign(Error('작업 공간 접근 거부'),{code:'EACCES'});
 const missing=()=>Object.assign(Error('해당 파일이 작업 공간에 없습니다.'),{code:'ENOENT'});
 
@@ -26,7 +28,7 @@ export function workerSpace(root,tree,scope,locked,policy) {
   if (baseline) bound.add(baseline);
   const config=locked['checks.json'] ?? {};
   const checkFiles=[...(host.checkSources ?? []),host.oracle,host.selfCritique,host.methodAudit,host.scenarioInventory,
-    ...(host.pathCritiques ?? []).map(row=>row.path),...scope.snapshots,config.gate_rules,
+    ...(host.pathCritiques ?? []),...scope.snapshots,config.gate_rules,
     ...(host.reviewPlan ?? []),...(host.reportReview ?? []),...(host.scenarioReview ?? []),
     ...(config.oracle?.command ?? []),...(config.metrics?.command ?? []),...Object.values(config.bindings ?? {}).flat()
   ].filter(path=>objects.has(path));
@@ -34,14 +36,17 @@ export function workerSpace(root,tree,scope,locked,policy) {
   const explicit=new Set([...scope.read,...scope.write,...bound]);
   const portable=locked['gost.json'].verify_commands!==undefined;
   const boundary=host.containment ?? {};
-  for (const key of ['hidden_paths','readable_paths']) {
-    if (boundary[key]!==undefined && (!Array.isArray(boundary[key]) || !boundary[key].every(repoPath))) throw Error('격리 경로 목록 오류');
+  for (const key of ['hidden_paths','readable_paths','source_paths']) {
+    if (boundary[key]!==undefined && (!Array.isArray(boundary[key]) || !boundary[key].every(pattern=>repoPath(pattern) && globPattern(pattern)))) throw Error('격리 경로 목록 오류');
   }
   const matches=(patterns,path)=>patterns?.some(pattern=>protectedPath(pattern,path));
-  const hidden=path=>path==='gost.json' || path==='lubyanka.json' || forbidden(path) ||
+  const isSource = path => portable && boundary.source_paths !== undefined
+    ? matches(boundary.source_paths,path)
+    : !previousDocuments.test(path) && !previousSuites.test(path);
+  const hidden=path=>[...policyFiles,'lubyanka.json'].some(name=>pathsOverlap(name,path)) || forbidden(path) ||
     checkFiles.some(p=>pathsOverlap(p,path)) || matches(boundary.hidden_paths,path) ||
     (!bound.has(path) && matches(locked['gost.json'].protected_paths,path)) ||
-    (!bound.has(path) && (document(path) || suite(path))) ||
+    (!bound.has(path) && !isSource(path)) ||
     (portable && !explicit.has(path) && !matches(boundary.readable_paths,path));
   for (const path of writable) if (hidden(path) || bound.has(path)) throw denied();
   const overlay=new Map();

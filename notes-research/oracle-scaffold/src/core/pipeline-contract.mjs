@@ -1,4 +1,4 @@
-import {validatePorts,protectedPath} from './ports.mjs';
+import {policyFiles,validatePorts,protectedPath} from './ports.mjs';
 import { registry } from './ssot.mjs';
 import { hasText } from '../../project.mjs';
 
@@ -37,7 +37,7 @@ export function validateGost(policy) {
   if (policy?.version===2) fields.push('ssot_docs');
   requireFields(policy,fields,['version','approval_paths','forbidden_patterns','verify_commands']);
   if (!portable && ![1,2].includes(policy.version)) throw Error('지원하지 않는 GOST 버전');
-  if (policy.ssot_docs) registry(policy.ssot_docs,portable);
+  if (Object.hasOwn(policy, 'ssot_docs')) registry(policy.ssot_docs,portable);
   list(policy.method_locks,'method_locks',hasText);
   if (!portable) {
     list(policy.forbidden_shortcuts,'forbidden_shortcuts',hasText);
@@ -60,7 +60,7 @@ export function validateScope(scope, policy) {
   list(scope.intentional_constraints, 'intentional_constraints', hasText);
   const immutable = [...policy.protected_paths, ...scope.read, ...scope.snapshots];
   for (const [index, path] of scope.write.entries()) {
-    if (policy.protected_paths.some(pattern=>protectedPath(pattern,path)) || immutable.some(other => pathsOverlap(path, other)) ||
+    if (policyFiles.some(name=>pathsOverlap(path,name)) || policy.protected_paths.some(pattern=>protectedPath(pattern,path)) || immutable.some(other => pathsOverlap(path, other)) ||
         scope.write.slice(0, index).some(other => pathsOverlap(path, other))) {
       throw new Error(`쓰기 경로가 보호 경로 또는 다른 쓰기 경로와 겹칩니다 · ${path}`);
     }

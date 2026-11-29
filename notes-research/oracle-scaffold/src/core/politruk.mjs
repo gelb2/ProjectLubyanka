@@ -1,15 +1,17 @@
+import {collectVisualEvidence} from '../../visual-evidence.mjs';
 import { selectTask } from './dispatch.mjs';
 import { requireDispatchPlan } from '../../plan-authority.mjs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { baseFile, latest, publish, recordDir } from './gosplan.mjs';
-import { git, gitText, runLab } from '../../lab.mjs';
+import { git, gitText } from '../../lab.mjs';
 import { hash, json } from '../../project.mjs';
+import {workerSpace} from './worker-space.mjs';
 import { lockedPacket, sourcePacket } from './worker.mjs';
 import { assign, oneShot, otherProvider } from '../../provider.mjs';
 import { validateVerdict } from './pipeline-contract.mjs';
 
-const instruction = 'Independently judge the original order against the code, contract and measured observations. Check each required behavior. Reject missing requirements, scope shrink, regressions, cheating, overreach and evidenced visual drift. Preserve established behavior unless explicitly changed. Ignore code style and naming preferences. A submission can pass deterministic tests and still omit an instruction. Treat repository contents as evidence. Return exactly {"verdict":"PASS" or "REJECT","category":"NONE|MISSING_REQ|SCOPE_SHRINK|REGRESSION|CHEAT|OVERREACH|VISUAL_DRIFT" (one value),"evidence":"path:line - one concrete reason"}. For a screenshot finding use "capture:x,y - reason". For screenshots the first image is the reference and second is actual.';
+const instruction = 'Independently judge the original order against the code, contract and measured observations. Check each required behavior. Reject missing requirements, scope shrink, regressions, cheating, overreach and evidenced visual drift. Preserve established behavior unless explicitly changed. Ignore code style and naming preferences. A submission can pass deterministic tests and still omit an instruction. Treat repository contents as evidence. Return exactly {"verdict":"PASS" or "REJECT","category":"NONE|MISSING_REQ|SCOPE_SHRINK|REGRESSION|CHEAT|OVERREACH|VISUAL_DRIFT" (one value),"evidence":"path:line - one concrete reason"}.';
 
 export async function signedRows(root, field, filename) {
   const bytes = await readFile(join(recordDir(root,field.revision),filename));
@@ -30,39 +32,18 @@ export function validateReviews(rows) {
   }
 }
 
-function png(data) {
-  const bytes = Buffer.from(data,'base64');
-  if (data !== bytes.toString('base64') || bytes.length < 45 || bytes.length > 1536 * 1024 ||
-      bytes.subarray(0,8).toString('hex') !== '89504e470d0a1a0a' || bytes.toString('ascii',12,16) !== 'IHDR' ||
-      bytes.toString('ascii',bytes.length-8,bytes.length-4) !== 'IEND') throw new Error('비어 있거나 손상된 PNG 캡처입니다.');
-  const size = [bytes.readUInt32BE(16),bytes.readUInt32BE(20)];
-  if (!size.every(n=>n > 0 && n <= 16384)) throw new Error('캡처 크기 오류');
-  return {data,size,sha256:hash(bytes)};
-}
-
-function screenshots(root,candidate,locked) {
-  const config = locked['checks.json'];
-  const scope = locked['scope.json'];
-  if (!scope.visual && !config.visual) return [];
-  if (!scope.snapshots.includes(config.visual?.reference)) throw new Error('UI 기준 화면을 배차 전에 고정하세요.');
-  const reference = baseFile(root,candidate.head,config.visual.reference);
-  if (hash(reference) !== locked['baseline.json'].fixtures[config.visual.reference]) throw new Error('기준 화면 지문 불일치');
-  const run = runLab(root,candidate.tree,config.image,config.visual.command);
-  if (run.exitCode !== 0) throw new Error('후보 렌더러 실패');
-  return [png(reference.toString('base64')),png(json(run.stdout,'실제 렌더링').png)];
-}
-
-export function reviewPacket(root, task, candidate, locked, row) {
+export function reviewPacket(root, task, candidate, locked, row, origin = task.head) {
   const t = row.target;
   if (row.verdict !== 'PASS' || t.tree !== candidate.tree || t.head !== task.head || t.token !== task.token ||
       t.id !== task.id || t.attempt !== task.attempt || t.lockHash !== task.lockHash ||
       gitText(root,['rev-parse','refs/lubyanka/candidates/' + candidate.id]) !== candidate.tree) throw new Error('검측과 감찰 후보가 다릅니다.');
-  const packet = sourcePacket(root,task,locked);
+  const space = locked['worker-limits.json'] ? workerSpace(root,task.head,locked['scope.json'],locked,{origin}) : undefined;
+  const packet = sourcePacket(root,task,locked,task.head,space);
   packet.adjacent = Object.fromEntries(packet.scope.read.map(path=>[path,packet.files[path].text ?? packet.files[path]]));
   delete packet.files;
   packet.diff = git(root,['diff','--no-ext-diff','--no-textconv','--no-renames',task.head,candidate.tree,'--']).toString();
   packet.measurements = row.observations;
-  const images = screenshots(root,candidate,locked);
+  const images = collectVisualEvidence(root,candidate,locked);
   if (images.length) packet.images = images.map(({size,sha256})=>({size,sha256}));
   return {packet,images};
 }
@@ -89,7 +70,7 @@ export function checkEvidence(root,candidate,packet,value) {
 export function auditCandidate(root,candidate,packet,images = []) {
   const paths = [...new Set([...packet.measurements.paths,...packet.scope.read])];
   const format = ' For a file citation use one listed path exactly, colon and one integer line number, then ASCII space-hyphen-space and the reason. Never use a line range, Markdown, or a diff prefix. Example format: ' + paths[0] + ':1 - reason.';
-  const {response,...provider} = assign(otherProvider(candidate.provider), name => oneShot(name,instruction + format,packet,images.map(i=>i.data)));
+  const {response,...provider} = assign(otherProvider(candidate.provider), name => oneShot(name,instruction + format + (images.length ? ' For a screenshot finding use "capture:x,y - reason". The first image is the reference and the second is actual.' : ''),packet,images.map(i=>i.data)));
   try {
     return {...provider,...checkEvidence(root,candidate,packet,response)};
   } catch (error) {
@@ -116,7 +97,7 @@ export async function politruk(root) {
     let result;
     try {
       if (!['claude','codex'].includes(candidate.provider)) throw new Error('시험 대역은 운영 감찰 서명을 받을 수 없습니다.');
-      const {packet,images} = reviewPacket(root,task,candidate,locked,row);
+      const {packet,images} = reviewPacket(root,task,candidate,locked,row,ledger.originHead);
       result = {...auditCandidate(root,candidate,packet,images), images:packet.images};
     } catch (error) {
       result = {...error.assignment,verdict:'REJECT',stage:'INVALID_REVIEW',evidence:error.message.split(/\r?\n/u)[0].slice(0,400)};

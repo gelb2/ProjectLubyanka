@@ -1,4 +1,4 @@
-import {protectedPath} from './ports.mjs';
+import {policyFiles,portProtocol,protectedPath} from './ports.mjs';
 import { dependencyGraph, selectTask } from './dispatch.mjs';
 import { projectInterface } from './interface-handoff.mjs';
 import { workerLimits } from '../../leash.mjs';
@@ -254,7 +254,7 @@ export async function prepare(root, control, replace = false) {
     }
   }
   const revision = previous?.revision ?? 0;
-  return publish(root, { version: 1, portProtocol:1, revision, inputRevision: revision + 1, campaign, ref, head, originHead, dependencies,settlements:[],carry,plan:approved.binding, intakeSeal:intake.seal, digests, tasks,
+  return publish(root, { version: 1, portProtocol, revision, inputRevision: revision + 1, campaign, ref, head, originHead, dependencies,settlements:[],carry,plan:approved.binding, intakeSeal:intake.seal, digests, tasks,
     invariants:previous?.invariants ?? [], supersedes:replace ? previous.campaign : undefined }, files);
 }
 
@@ -315,9 +315,8 @@ export async function dispatch(root) {
     if (!selected.length) throw Error('잠글 보호 파일이 없습니다 · '+pattern);
     for (const path of selected) protectedHashes[path]=hash(baseFile(root,ledger.head,path));
   }
-  if (tracked.includes('gost.json')) {
-    if (scope.write.includes('gost.json')) throw Error('기준 GOST 쓰기 금지');
-    protectedHashes['gost.json']=hash(inputs['gost.json']);
+  for (const name of policyFiles.filter(path=>tracked.includes(path))) {
+    protectedHashes[name]=hash(inputs['gost.json']);
   }
   for (const path of scope.write) verifyTarget(root, ledger.head, path);
   for (const path of scope.read) baseFile(root, ledger.head, path);
@@ -339,16 +338,16 @@ export async function dispatch(root) {
   }
   if (inputs['checks.json']) {
     const checks = json(inputs['checks.json'], 'checks.json')[task.id];
-    if (!checks || !checks.image) throw new Error('태스크의 독립 검사 설정이 없습니다.');
+    if (!checks || (!checks.image && !policy.verify_commands?.length)) throw new Error('태스크의 독립 검사 설정이 없습니다.');
     if (checks.promote !== undefined && (!Array.isArray(checks.promote) || !checks.promote.every(item=>
       scope.intentional_constraints.includes(item?.quote) && typeof item?.metric === 'string' && Object.hasOwn(checks.oracle?.expected ?? {}, item.metric)))) {
       throw new Error('승격 규칙은 원문 제약과 등록된 독립 관측을 지정해야 합니다.');
     }
     if (checks.gate_rules) {
-      if (!policy.protected_paths.includes(checks.gate_rules)) throw Error('검측 규칙 파일을 보호하세요.');
+      if (!policy.protected_paths.some(pattern=>protectedPath(pattern,checks.gate_rules))) throw Error('검측 규칙 파일을 보호하세요.');
       files['gate-rules.json'] = JSON.stringify(ruleSet(JSON.parse(baseFile(root,ledger.head,checks.gate_rules))));
     }
-    files['checks.json'] = JSON.stringify({ ...checks, image:imageId(root, checks.image) });
+    files['checks.json'] = JSON.stringify(checks.image ? {...checks,image:imageId(root,checks.image)} : checks);
   }
   if (policy.verify_commands?.length) {
     const config=json(baseFile(root,ledger.originHead,'lubyanka.json'),'기준 설정');

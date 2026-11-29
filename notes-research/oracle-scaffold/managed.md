@@ -95,7 +95,9 @@ Docker 시험은 로컬 이미지의 ID를 고정하고 호스트 마운트와 �
 
 `methodAudit`와 `methodReview`를 등록한 프로젝트는 `lubyanka audit <Git 루트>`로 문서·정답지를 검산할 수 있다. `verify` 각 단계도 이 검사를 실행한다. 검산 기준은 `version: 1`, `requirements`, `incidents`를 갖는다. 요구마다 `id`, 독립 근거 `basis`, 승인한 규칙 서술 `approved`, 실제 합격·탈락 입력 `accept`와 `reject`를 등록한다. 수동 판정은 독립 검토기의 조건을 따른다. 자아비판 사건은 `path`, `requirement`, `reason`, `technicalCause`, `correction`, `verification`에 원문과 연결한다. 독립 검토기는 `{oracle, critique, contract, basis}`를 받아 출처의 실제 의미와 실행 코드를 대조하고 `{accepted, reasons}`를 응답한다. 시나리오 원장, 검산 기준, 독립 검토기는 통합 브랜치에 둔다.
 
-프로젝트 고유의 검토가 호스트 자료를 읽어야 한다면 `selfCritiqueFollowup`에 로컬 종료 확장을 등록할 수 있다. 통합 브랜치의 `checkSources`에 확장과 그 의존 소스를 함께 등록한다. 종료 직전에 후보와 작업 폴더의 소스가 일치할 때만 확장의 `requireFollowup(root, state, review, docs)` 함수를 호출한다. 독립 Docker 검토도 계속 실행한다.
+호스트 종료 검증 명령을 `selfCritiqueFollowup`에 인자 배열로 등록할 수 있다. 봉인한 통합 기준에서 JSON 입력(작업, 단계, 후보 트리, 검토 기록)을 받고 종료 코드와 JSON 출력을 반환한다. 종료 코드가 0이어야 한다.
+
+기존 프로젝트의 검토가 호스트 자료를 읽어야 한다면 `selfCritiqueFollowup`에 로컬 종료 확장을 등록할 수 있다. 통합 브랜치의 `checkSources`에 확장과 그 의존 소스를 함께 등록한다. 종료 직전에 후보와 작업 폴더의 소스가 일치할 때만 확장의 `requireFollowup(root, state, review, docs)` 함수를 호출한다. 독립 Docker 검토도 계속 실행한다.
 
 ## 0.3.1 보고 초안 재검증
 
