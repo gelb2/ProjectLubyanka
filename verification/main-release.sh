@@ -12,7 +12,8 @@ check_main
 candidate=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$candidate"' EXIT
 mkdir "$candidate/source"
-git archive --format=tar HEAD | tar -xf - -C "$candidate/source"
+git archive --format=tar --output="$candidate/source.tar" HEAD
+tar -xf "$candidate/source.tar" -C "$candidate/source"
 cd "$candidate/source"
 pkg=notes-research/oracle-scaffold
 name=$(node -p "require('./$pkg/package.json').name")
