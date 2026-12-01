@@ -1,6 +1,7 @@
-import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { isAbsolute, join, relative } from 'node:path';
+import { homedir } from 'node:os';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stateDir, withLock } from './project.mjs';
 
@@ -30,9 +31,17 @@ async function replace(path, prior, next) {
   }
 }
 
-export async function installSession(root) {
+export async function installSession(root, sessionWorkspace, allowWorkflow = false) {
+  const workspace = sessionWorkspace ? await realpath(sessionWorkspace) : root;
+  if (workspace === homedir() || workspace === dirname(workspace) ||
+      process.env.CODEX_HOME && join(workspace,'.codex') === resolve(process.env.CODEX_HOME)) {
+    throw Error('사용자 전역 설정과 분리된 프로젝트 세션 폴더를 지정하세요.');
+  }
+  const child = relative(workspace, root);
+  if (isAbsolute(child) || child === '..' || child.startsWith('../'))
+    throw Error('대상 저장소를 포함하는 프로젝트 세션 폴더를 지정하세요.');
   return withLock(join(stateDir(root), 'session-install'), async () => {
-    const dir = join(root, '.codex');
+    const dir = join(workspace, '.codex');
     await mkdir(dir, { recursive: true });
     if (!(await lstat(dir)).isDirectory()) throw Error('세션 설정 디렉터리를 확인하세요.');
     const config = join(dir, 'config.toml');
@@ -41,13 +50,15 @@ export async function installSession(root) {
     const previousHooks = await existing(hooks);
     // A project-installed copy follows the repository when it is moved or cloned.
     const local = relative(root, entry);
-    const projectInstall = !isAbsolute(local) && !local.startsWith('../');
+    const projectInstall = workspace === root && !isAbsolute(local) && !local.startsWith('../');
     const program = projectInstall ? '"$(git rev-parse --show-toplevel)"/' + quote(local) : quote(entry);
     const invoke = 'node ' + program;
+    const serve = workspace === root ? ' serve' : ' serve ' + quote(root);
+    const hookArgs = workspace === root ? ' hook' : ' hook ' + quote(root) + ' ' + quote(workspace);
     const block = [
       '[mcp_servers.lubyanka]',
       'command = "/bin/sh"',
-      'args = ' + JSON.stringify(['-c', 'exec ' + invoke + ' serve']),
+      'args = ' + JSON.stringify(['-c', 'exec ' + invoke + serve]),
       'tool_timeout_sec = 3600',
       'required = true',
     ].join('\n');
@@ -64,7 +75,7 @@ export async function installSession(root) {
       throw Error('기존 lubyanka MCP 설정의 실행 경로가 다릅니다.');
     const body = previousHooks.text ? JSON.parse(previousHooks.text) : {};
     body.hooks ??= {};
-    const command = invoke + ' hook || exit 2';
+    const command = invoke + hookArgs + ' || exit 2';
     for (const event of ['UserPromptSubmit', 'PreToolUse']) {
       const rows = (body.hooks[event] ??= []);
       if (rows.some((row) => row.hooks?.some((hook) => hook.command === command))) continue;
@@ -74,11 +85,20 @@ export async function installSession(root) {
     }
     let next = registered ? prior.text : prior.text + '\n' + block + '\n';
     if (!topLevel.split('\n').some((line) => line.trim() === profile)) next = profile + '\n' + next;
+    if (allowWorkflow) {
+      const section = '[mcp_servers.lubyanka.tools.workflow]';
+      const permission = section + '\napproval_mode = "approve"';
+      if (prior.text.includes(section) && !prior.text.includes(permission))
+        throw Error('프로젝트가 지정한 기존 workflow 승인 정책을 확인하세요.');
+      if (!next.includes(permission)) next += '\n' + permission + '\n';
+    }
     await replace(config, prior, next);
     await replace(hooks, previousHooks, JSON.stringify(body, null, 2) + '\n');
     return {
       status: 'configured',
       host: 'codex',
+      workspace,
+      root,
       activation: '현재 프로젝트의 Codex에서 MCP 연결 및 훅 신뢰 상태를 확인하세요.',
     };
   });

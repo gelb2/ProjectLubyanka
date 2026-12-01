@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { command, git, gitText } from './lab.mjs';
@@ -38,6 +38,7 @@ const tools = [
   },
   {
     name: 'inspect',
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     description: 'Read a tracked text file from HEAD or list tracked paths.',
     inputSchema: {
       type: 'object',
@@ -421,9 +422,16 @@ if (process.argv[1] && (await realpath(process.argv[1])) === entry) {
     const mode = process.argv[2];
     if (mode === 'hook') {
       const event = JSON.parse(readFileSync(0, 'utf8'));
-      const root = gitText(await realpath(event.cwd), ['rev-parse', '--show-toplevel']);
-      if (process.argv[3] && (await realpath(process.argv[3])) !== root)
-        throw Error('등록한 프로젝트와 현재 세션의 Git 루트가 다릅니다.');
+      const cwd = await realpath(event.cwd);
+      const root = process.argv[3]
+        ? await realpath(process.argv[3])
+        : gitText(cwd, ['rev-parse', '--show-toplevel']);
+      if (process.argv[4]) {
+        const workspace = await realpath(process.argv[4]);
+        const within = relative(root, cwd);
+        if (cwd !== workspace && (isAbsolute(within) || within === '..' || within.startsWith('../')))
+          throw Error('등록한 세션 폴더와 작업 저장소를 확인하세요.');
+      }
       console.log(JSON.stringify(await hook(event, root)));
     } else if (mode === 'serve')
       await serve(
