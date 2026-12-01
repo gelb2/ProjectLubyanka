@@ -9,6 +9,7 @@ import { readRegularFile } from '../../lifecycle.mjs';
 import { current } from '../../plan-authority.mjs';
 import { hash, hasText, json, save, stateDir, withLock } from '../../project.mjs';
 import { sealDocuments } from './ssot.mjs';
+import { workerSpace } from './worker-space.mjs';
 import { validateGost, validateScope } from './pipeline-contract.mjs';
 import { assign, oneShot } from '../../provider.mjs';
 
@@ -137,15 +138,23 @@ async function makeDraft(root,state,control) {
   const sections=new Map();
   const ownerConfig=json(baseFile(root,state.baseline,'lubyanka.json'),'기준 설정');
   const checks=files['checks.json'] ? json(files['checks.json'],'checks.json') : {};
-  for (const key of keys) validateCheckOwnership(policy,checks[key] ?? {});
-  if (policy.ssot_docs?.length) {
-    for (const task of keys) {
-      const validation=checks[task] ?? {};
-      const bound=sealDocuments(root,state.head,policy,scopes[task],{...validation,verify_commands:policy.verify_commands,verifyAdapter:ownerConfig.verifyAdapter,image:imageId(root,validation.image ?? ownerConfig.image)});
-      for (const document of bound) sections.set(document.path,document.text);
+  const basis=json(files['basis.json'],'basis.json');
+  for (const key of keys) {
+    const scope=scopes[key];
+    const validation=checks[key] ?? {};
+    validateCheckOwnership(policy,validation);
+    const bound=policy.ssot_docs?.length ? sealDocuments(root,state.head,policy,scope,{
+      ...validation,verify_commands:policy.verify_commands,verifyAdapter:ownerConfig.verifyAdapter,
+      image:imageId(root,validation.image ?? ownerConfig.image),
+    }) : [];
+    for (const document of bound) sections.set(document.path,document.text);
+    const space=workerSpace(root,state.head,scope,{
+      'gost.json':policy,'ssot.json':bound,'baseline.json':{baseline:basis},'checks.json':validation,
+    },{origin:state.baseline});
+    for (const path of [...scope.read,...(basis.contract ? [basis.contract] : [])]) {
+      if (!space.visible(path)) throw Error(key+' 워커가 읽을 수 없는 경로입니다 · '+path);
     }
   }
-  const basis=json(files['basis.json'],'basis.json');
   if (basis.contract) refs.push(basis.contract);
   const sources=Object.assign(Object.create(null),Object.fromEntries(sections));
   let creates=false;
