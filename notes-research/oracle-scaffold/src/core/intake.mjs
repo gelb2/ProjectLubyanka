@@ -128,8 +128,8 @@ async function makeDraft(root,state,control) {
   const keys=splitOrders(Buffer.from(mapped.orders)).map(row=>row.id);
   if (!shape(scopes,keys)) throw Error('태스크와 예심 범위가 다릅니다.');
   const paths=new Set(), writes=new Set();
-  for (const scope of Object.values(scopes)) {
-    validateScope(scope,policy);
+  for (const [index,key] of keys.entries()) {
+    const scope = validateScope(scopes[key],policy,mapped.parts[index]);
     for (const path of [...scope.read,...scope.write]) paths.add(path);
     for (const path of scope.write) writes.add(path);
   }
@@ -176,7 +176,7 @@ async function makeDraft(root,state,control) {
       response=assign('codex',provider=>oneShot(provider,instruction,{...packet,extraction})).response;
     }
     const draft=auditAssumptions(response,large,state.instruction);
-    const record={task:state.task,head:state.head,rawHash:hash(state.instruction),inputs:digestsFor(files),mapped,draft,extraction};
+    const record={task:state.task,head:state.head,rawHash:hash(state.instruction),inputs:digestsFor(files),mapped,draft,extraction,scopeValidation:1};
     if (!draft.lazy || extraction===2) return record;
   }
 }
@@ -190,7 +190,7 @@ export async function intake(root, action, path) {
     if (action==='status' && !path) return previous ?? {status:'pending',task:state.task};
     if (action==='scan' && path) {
       const fingerprints=digestsFor(await inputFiles(root,state.head,path));
-      if (previous && isDeepStrictEqual(fingerprints,previous.record.inputs)) return previous;
+      if ((previous?.status==='approved' || previous?.record.scopeValidation===1) && isDeepStrictEqual(fingerprints,previous.record.inputs)) return previous;
       if (previous?.status==='approved') throw Error('확정된 입력을 변경하려면 새 원문 지시로 착수하세요.');
       const record=await makeDraft(root,state,path);
       const status=record.draft.lazy ? 'fail' : 'pending';
@@ -199,6 +199,7 @@ export async function intake(root, action, path) {
       return result;
     }
     if (action==='approve' && path && previous && previous.status!=='fail') {
+      if (previous.status==='pending' && previous.record.scopeValidation!==1) throw Error('봉인 전에 예심 범위를 다시 검사하세요.');
       const reply=json(await readFile(path),'예심 답변');
       if (reply.digest!==previous.digest || hash(JSON.stringify(previous.record))!==reply.digest) throw Error('승인 대상 예심이 다릅니다.');
       const decisions=decide(previous.record.draft,reply.decision);

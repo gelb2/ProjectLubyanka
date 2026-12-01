@@ -50,7 +50,7 @@ export function validateGost(policy) {
   return policy;
 }
 
-export function validateScope(scope, policy) {
+export function validateScope(scope, policy, originalOrder) {
   requireFields(scope, ['write', 'read', 'snapshots', 'intentional_constraints'], ['candidates', 'visual', 'difficulty', 'depends_on']);
   if ('depends_on' in scope) list(scope.depends_on,'depends_on',id=>typeof id==='string' && /^TASK-[0-9]+$/u.test(id));
   if ('difficulty' in scope && !['simple','standard','complex'].includes(scope.difficulty)) throw Error('워커 난이도가 올바르지 않습니다.');
@@ -58,6 +58,9 @@ export function validateScope(scope, policy) {
   if ('candidates' in scope && ![1, 2].includes(scope.candidates)) throw new Error('허용 후보 수는 1 또는 2입니다.');
   for (const key of ['write', 'read', 'snapshots']) list(scope[key], key, repoPath);
   list(scope.intentional_constraints, 'intentional_constraints', hasText);
+  if (originalOrder !== undefined && !scope.intentional_constraints.every(quote => originalOrder.includes(quote))) {
+    throw new Error('원문에 없는 명시적 제약입니다. 해당 태스크의 원문을 그대로 인용하세요.');
+  }
   const immutable = [...policy.protected_paths, ...scope.read, ...scope.snapshots];
   for (const [index, path] of scope.write.entries()) {
     if (policyFiles.some(name=>pathsOverlap(path,name)) || policy.protected_paths.some(pattern=>protectedPath(pattern,path)) || immutable.some(other => pathsOverlap(path, other)) ||
