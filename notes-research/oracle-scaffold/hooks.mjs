@@ -42,6 +42,23 @@ export async function requireHooks(root, directory) {
   throw new Error('install-hooks로 현재 복제본의 커밋·참조 검사를 연결하세요.');
 }
 
+function hookConfigScope(root, common, directory) {
+  const enabled = command('git',['config','--bool','--get','extensions.worktreeConfig'],root);
+  if (enabled.status === 0 && enabled.stdout.toString().trim() === 'true') return '--worktree';
+  const linked = directory !== join(common,'lubyanka');
+  const worktrees = gitText(root,['worktree','list','--porcelain','-z']).split('\0').filter(row=>row.startsWith('worktree '));
+  if (!linked && worktrees.length === 1) return '--local';
+  // In legacy repositories Git applies these common options only to the main checkout.
+  // Enabling per-worktree configuration must not change another checkout's working directory.
+  const worktree = command('git',['config','--local','--get','core.worktree'],root);
+  const bare = command('git',['config','--local','--bool','--get','core.bare'],root);
+  if (![0,1].includes(worktree.status) || ![0,1].includes(bare.status) || worktree.status===0 || bare.stdout.toString().trim()==='true') {
+    throw Error('기존 core.worktree 또는 bare 설정을 보존하려면 먼저 Git의 작업 트리별 설정으로 이전하세요.');
+  }
+  gitText(root,['config','--local','extensions.worktreeConfig','true']);
+  return '--worktree';
+}
+
 export async function installHooks(root) {
   const directory = stateDir(root);
   return withLock(directory, async () => {
@@ -54,6 +71,15 @@ export async function installHooks(root) {
     const originName = 'hook-origin.json';
     let previous = raw ? (isAbsolute(raw) ? raw : resolve(root, raw)) :
       gitText(root, ['rev-parse', '--path-format=absolute', '--git-path', 'hooks']);
+    const common = gitText(root,['rev-parse','--path-format=absolute','--git-common-dir']);
+    const scope = hookConfigScope(root,common,directory);
+    if (previous !== target && previous === join(common,'lubyanka','hooks')) {
+      // An older installation used the main checkout's wrapper as the shared hooksPath.
+      // Compose its original host hooks with a wrapper bound to this checkout.
+      const parent = json(await readFile(join(common,'lubyanka',originName)),originName);
+      if (!isAbsolute(parent.previous) || parent.previous===previous) throw Error('원본 작업 트리의 기존 훅 경로를 확인하세요.');
+      previous = parent.previous;
+    }
     if (previous === target) {
       const origin = await readFile(join(directory, originName)).catch(error => {
         if (error.code !== 'ENOENT') throw error;
@@ -93,7 +119,7 @@ export async function installHooks(root) {
         if (required.includes(name)) receipt[name] = hash(wrapper);
       }
     }
-    gitText(root, ['config', '--local', 'core.hooksPath', target]);
+    gitText(root, ['config', scope, 'core.hooksPath', target]);
     await save(directory, 'hook-receipt.json', receipt);
     await requireHooks(root, directory);
     return { status: 'installed', hooks: target, preserved: true };

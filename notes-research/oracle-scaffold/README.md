@@ -13,12 +13,12 @@
 Node.js 20 이상이 필요하다. Git 저장소에 적용할 때는 Git을, 샤라시카를 실행할 때는 Docker와 프로젝트가 지정한 로컬 이미지를 준비한다.
 
 ```sh
-npm view lubyanka-oracle-scaffold@0.5.3 dist.integrity --registry=https://registry.npmjs.org/ &&
-  npm install --save-dev --save-exact --registry=https://registry.npmjs.org/ lubyanka-oracle-scaffold@0.5.3
+npm view lubyanka-oracle-scaffold@0.9.1 dist.integrity --registry=https://registry.npmjs.org/ &&
+  npm install --save-dev --save-exact --registry=https://registry.npmjs.org/ lubyanka-oracle-scaffold@0.9.1
 npm exec -- lubyanka adopt /path/to/git-root
 ```
 
-`adopt`로 만든 정본문서와 정답지를 실제 프로젝트 요구에 맞춰 작성하고 기준 커밋에 기록한다. 이후 `npm exec -- lubyanka install-hooks /path/to/git-root`로 해당 복제본의 훅을 연결한다. 프로젝트에 포함된 기존 Git 훅도 이어서 실행한다.
+`adopt`로 만든 정본문서와 정답지를 실제 프로젝트 요구에 맞춰 작성하고 기준 커밋에 기록한다. 이후 `npm exec -- lubyanka install-hooks /path/to/git-root`로 해당 복제본의 훅을 연결한다. 프로젝트에 포함된 기존 Git 훅도 이어서 실행한다. Codex 세션 등록과 활성화는 [세션 도입 절차](managed.md#codex-세션에서-개발-지시-받기)를 따른다.
 
 ## 문서 스캐폴드
 

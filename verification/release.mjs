@@ -43,6 +43,8 @@ try {
   await mkdir(install);
   run('npm', ['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', archive], install);
   const bin = join(install, 'node_modules', '.bin', 'lubyanka');
+  const sessionTest=fileURLToPath(new URL('./session-installed.mjs',import.meta.url));
+  process.stdout.write(run(process.execPath,[sessionTest,bin,image],temp).stdout);
   const amendment=fileURLToPath(new URL('./amendment-v11-installed.mjs',import.meta.url));
   for (const mode of ['normal','turn','timeout','abort']) process.stdout.write(run(process.execPath,[amendment,bin,image,mode],install).stdout);
   process.stdout.write(run(process.execPath,[fileURLToPath(new URL('./interface-installed.mjs',import.meta.url)),bin],install).stdout);

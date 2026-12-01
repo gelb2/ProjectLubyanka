@@ -1,0 +1,207 @@
+// Exercise the public hook and MCP transports from a packaged installation.
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { configureWorkflow } from './workflow-project.mjs';
+
+const [bin, image, mode] = process.argv.slice(2);
+const entry = join(dirname(realpathSync(bin)), 'session.mjs');
+const temp = realpathSync(mkdtempSync(join(tmpdir(), 'lubyanka-session-')));
+const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+const root = join(temp, "host's files");
+const order = 'Set greeting.txt to hello followed by a newline. Preserve contract.md.';
+function run(exe, args, input) {
+  return execFileSync(exe, args, { cwd: root, env, encoding: 'utf8', input, timeout: 600000 });
+}
+const git = (...args) => run('git', args).trim();
+function call(name, args) {
+  const request = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } };
+  const { result } = JSON.parse(run(process.execPath, [entry, 'serve'], JSON.stringify(request) + '\n'));
+  if (result.isError) throw Error(result.content[0].text);
+  return JSON.parse(result.content[0].text);
+}
+try {
+  mkdirSync(root);
+  git('init', '-qb', 'develop');
+  git('config', 'user.email', 'fixture@example.invalid');
+  git('config', 'user.name', 'Fixture');
+  configureWorkflow(root, bin, env, image, 'develop', [order]);
+  const config = JSON.parse(readFileSync(join(root, 'lubyanka.json')));
+  config.containment = { source_paths: ['greeting.txt'] };
+  writeFileSync(join(root, 'lubyanka.json'), JSON.stringify(config));
+  writeFileSync(join(root, 'contract.md'), 'Preserve the greeting file format.\n');
+  writeFileSync(join(root, 'greeting.txt'), 'old\n');
+  writeFileSync(
+    join(root, 'gost.json'),
+    JSON.stringify({
+      version: 3,
+      method_locks: [],
+      protected_paths: ['contract.md'],
+      ssot_docs: [],
+      forbidden_patterns: [],
+      verify_commands: [
+        {
+          id: 'greeting',
+          cmd: ['grep', '-Fx', 'hello', 'greeting.txt'],
+          timeout_ms: 10000,
+          required: true,
+        },
+      ],
+    }),
+  );
+  run(process.execPath, [bin, 'session-install', root]);
+  const hooks = JSON.parse(readFileSync(join(root, '.codex/hooks.json'))).hooks;
+  const event = (type, fields, id = 'fixture') => {
+    const handlers = hooks[type].flatMap((group) => group.hooks);
+    assert.equal(handlers.length, 1);
+    return JSON.parse(
+      run(
+        '/bin/sh',
+        ['-c', handlers[0].command],
+        JSON.stringify({ hook_event_name: type, cwd: root, session_id: id, ...fields }),
+      ),
+    );
+  };
+  git('add', '.');
+  git('commit', '-qm', 'host policy and baseline');
+
+  const sibling = join(temp,'linked');
+  git('worktree','add','--quiet','-b','feature/linked',sibling);
+  const hostHooks = join(temp,'original-hooks');
+  mkdirSync(hostHooks);
+  git('config','--local','core.hooksPath',hostHooks);
+  run(process.execPath,[bin,'install-hooks',sibling]);
+  assert.equal(git('config','--get','core.hooksPath'),hostHooks);
+  const siblingHooks = run('git',['-C',sibling,'config','--get','core.hooksPath']).trim();
+  assert.notEqual(siblingHooks,hostHooks);
+  const before = git('rev-parse', 'HEAD');
+  const original = event('UserPromptSubmit', { prompt: order });
+  const session = original.hookSpecificOutput.additionalContext.match(/Session: ([a-f0-9]{64})/u)[1];
+  const workflow = (action, data) => {
+    const args = { session, action, ...(data === undefined ? {} : { data }) };
+    event('PreToolUse', { tool_name: 'mcp__lubyanka__workflow', tool_input: args });
+    return call('workflow', args);
+  };
+  assert.throws(() => call('workflow', { session, action: 'begin' }), /도구 승인 기록/u);
+  for (const tool_name of ['Bash', 'apply_patch', 'spawn_agent', 'mcp__other__edit']) {
+    assert.equal(
+      event('PreToolUse', { tool_name, tool_input: {} }).hookSpecificOutput.permissionDecision,
+      'deny',
+    );
+  }
+  assert.equal(
+    event('PreToolUse', { tool_name: 'mcp__lubyanka__workflow', tool_input: { session: 'wrong' } })
+      .hookSpecificOutput.permissionDecision,
+    'deny',
+  );
+  assert.deepEqual(
+    event('PreToolUse', { tool_name: 'mcp__lubyanka__workflow', tool_input: { session } }),
+    {},
+  );
+  assert.equal(call('inspect', { path: 'greeting.txt' }), 'old\n');
+  const begun = workflow('begin');
+  assert.equal(begun.instruction, order);
+  assert.equal(run('git',['-C',sibling,'config','--get','core.hooksPath']).trim(),siblingHooks);
+  assert.equal(git('config','--local','--get','core.hooksPath'),hostHooks);
+  assert.equal(workflow('begin').task, begun.task);
+  assert.throws(() => workflow('execute'));
+  const scope = {
+    'TASK-01': { write: ['greeting.txt'], read: [], snapshots: [], intentional_constraints: [] },
+  };
+  const scanned = workflow('scan', { scope, basis: { contract: 'contract.md' } });
+  assert.equal(scanned.status, 'pending');
+  assert.throws(() => workflow('approve'), /사용자 응답/u);
+  assert.equal(git('rev-parse', 'HEAD'), before);
+  event('UserPromptSubmit', { prompt: '승인' });
+  assert.equal(workflow('approve').status, 'approved');
+  assert.throws(() => workflow('execute'));
+  assert.equal(
+    workflow('plan', {
+      instruction: order,
+      decisions: [
+        {
+          id: 'CONTRACT',
+          path: begun.selfCritique[0].path,
+          quote: begun.selfCritique[0].content.trim().split('\n')[0],
+          decision: 'Read contract.md',
+          reason: 'Keep the file format.',
+          falsifier: 'The contract is empty.',
+        },
+      ],
+    }).status,
+    'pass',
+  );
+  if (mode === 'live') {
+    const readonly = spawnSync(
+      'codex',
+      [
+        'sandbox',
+        '-P',
+        ':read-only',
+        '--',
+        process.execPath,
+        '-e',
+        "require('node:fs').writeFileSync('greeting.txt','unchecked')",
+      ],
+      { cwd: root, env, encoding: 'utf8' },
+    );
+    assert.ifError(readonly.error);
+    assert.notEqual(readonly.status, 0);
+    assert.match(readonly.stderr, /EPERM|EACCES/u);
+    assert.equal(readFileSync(join(root, 'greeting.txt'), 'utf8'), 'old\n');
+    const done = workflow('execute');
+    assert.equal(done.status, 'done', JSON.stringify(done));
+    assert.equal(done.head, git('rev-parse', 'HEAD'));
+    assert.equal(git('diff', '--name-only', before, 'HEAD'), 'greeting.txt');
+    assert.equal(readFileSync(join(root, 'greeting.txt'), 'utf8'), 'hello\n');
+    const [task] = workflow('status').tasks;
+    assert.equal(task.machine[0].verdict, 'PASS');
+    assert.equal(task.auditors[0].verdict, 'PASS');
+    console.log(
+      JSON.stringify({ workers: task.workers, auditor: task.auditors[0].provider, head: done.head }),
+    );
+    const receipt = workflow('verify');
+    assert.equal(receipt.status, 'pass');
+    const result = workflow('finish', {
+      instruction: order,
+      oracle: { status: 'retained', summary: 'Pinned check', evidence: 'contract.md' },
+      selfCritique: { status: 'retained', summary: 'Read the baseline', evidence: 'Quoted line' },
+      remaining: [],
+      codeReview: {
+        result: 'fixed',
+        source: 'greeting.txt',
+        argument: 'The output is hello.',
+        verification: 'Inspected the output file.',
+      },
+      target: { task: begun.task, phase: 'feature', tree: receipt.tree },
+      claims: [
+        {
+          id: 'CONTRACT',
+          case: 'contract',
+          outcome: 'verified',
+          target: 'feature:' + receipt.tree,
+          statement: 'Contract file is present',
+          evidence: [
+            {
+              kind: 'source',
+              path: 'contract.md',
+              sha256: createHash('sha256')
+                .update(readFileSync(join(root, 'contract.md')))
+                .digest('hex'),
+            },
+          ],
+        },
+      ],
+    });
+    assert.equal(result.verification.workflow.head, done.head);
+    console.log('Installed local session completed with reviewed commit ' + done.head);
+  }
+  console.log(
+    'Installed local session: captured original, rejected direct tools and stale/missing approval, verified the plan without a remote.',
+  );
+} finally {
+  rmSync(temp, { recursive: true, force: true });
+}

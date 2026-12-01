@@ -1,4 +1,3 @@
-import {controllerArgs} from './workflow-project.mjs';
 import { fixtureAbortAuditor } from './abort-auditor-fixture.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -96,7 +95,7 @@ try {
     cli('gosplan',['dispatch']);
   }
   if (mode==='legacy' || mode==='done') {
-    const output=spawnSync(process.execPath,controllerArgs(bin,'execute',root),{env,encoding:'utf8',timeout:600000});
+    const output=spawnSync(process.execPath,[bin,'execute',root],{env,encoding:'utf8',timeout:600000});
     if (output.status!==0) { const failed=cli('gosplan',['status']).tasks[0]; throw Error(JSON.stringify({output:output.stdout,worker:failed.worker?.error,hold:failed.hold,stderr:output.stderr})); }
     assert.equal(JSON.parse(output.stdout).status,'done');
   } else {
