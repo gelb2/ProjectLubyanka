@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {configureWorkflow,approveWorkflow} from './workflow-project.mjs';
 
 const bin=realpathSync(process.argv[2]), image=process.argv[3];
+const portable=process.argv[4]==='portable';
 const space=realpathSync(mkdtempSync(join(tmpdir(),'partial-installed-')));
 const root=join(space,'repo'), control=join(space,'control'), providers=join(space,'providers');
 const env={...process.env,PATH:providers+':'+process.env.PATH,GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1'};
@@ -26,14 +27,23 @@ try {
     "const dep=require('./"+(key==='c'?'a':'b')+".cjs'); exports.value=()=>dep.value()-1;\n" : 'exports.value=()=>0;\n');
   writeFileSync(join(root,'contract.md'),'Export a synchronous numeric value().');
   configureWorkflow(root,bin,env,image,'develop',[orders,revised]);
+  if (portable) {
+    writeFileSync(join(root,'verify.cjs'), `const fs=require('node:fs');
+const value=require('./b.cjs').value();
+fs.writeFileSync(process.env.LUBYANKA_MEASUREMENT_FILE,JSON.stringify(Number(process.env.FIXTURE_SENSOR_OFFSET ?? 0)+Math.abs(value-Math.trunc(value))));
+`);
+    writeFileSync(join(root,'gost.json'),JSON.stringify({version:3,method_locks:[],protected_paths:['contract.md','verify.cjs'],
+      ssot_docs:[],forbidden_patterns:[],verify_commands:[{id:'precision',cmd:['node','verify.cjs'],timeout_ms:15000,
+        required:true,measurement:{metric:'offset',expected:0}}]}));
+  }
   git('add','.');git('commit','-qm','baseline');git('switch','-qc','feature/partial');
   const orderPath=join(control,'orders.md'), plan=join(control,'plan.json');
   writeFileSync(orderPath,orders);
-  write('gost.json',{version:1,method_locks:[],forbidden_shortcuts:[],protected_paths:['contract.md'],visual_tokens:{}});
+  if (!portable) write('gost.json',{version:1,method_locks:[],forbidden_shortcuts:[],protected_paths:['contract.md'],visual_tokens:{}});
   write('basis.json',{contract:'contract.md'});
   const scopes=Object.fromEntries(rows.map(({id,file})=>[id,{read:[],write:[file],snapshots:[],intentional_constraints:[]}]));
   write('scope.json',scopes);
-  write('checks.json',Object.fromEntries(rows.map(({id,file})=>[id,{image,build:['node','--check',file],
+  if (!portable) write('checks.json',Object.fromEntries(rows.map(({id,file})=>[id,{image,build:['node','--check',file],
     oracle:{command:['node','-e',"console.log(JSON.stringify({value:require('./"+file+"').value()}))"],expected:{value:1}}}])));
   const sessions=join(space,'sessions.jsonl');
   const shim=`#!/usr/bin/env node
@@ -42,19 +52,39 @@ const raw=fs.readFileSync(0,'utf8'), marker='without Markdown. Do not invoke too
 const p=JSON.parse(raw.slice(raw.indexOf(marker)+marker.length));
 const role=p.claim?'abort':p.diff?'auditor':'worker';
 const file=p.scope.write[0], key=file[0];
-fs.appendFileSync(${JSON.stringify(sessions)},JSON.stringify({id:p.id,role,pid:process.pid,handoff:p.interface_handoff?.task})+'\\n');
+fs.appendFileSync(${JSON.stringify(sessions)},JSON.stringify({id:p.id,role,pid:process.pid,delta:p.delta,handoff:p.interface_handoff?.task})+'\\n');
 let result;
 if(role==='abort')result={verdict:'VALID_ABORT',coord:p.claim.blocking_coord,evidence:'Fixture verifies the reported axiom conflict.'};
 else if(role==='auditor')result={verdict:'PASS',category:'NONE',evidence:file+':1 - Public value meets the pinned contract.'};
 else if(key==='a' && !p.raw_order.includes('revised')) result={status:'ABORT',abort_reason:'AXIOM_CONFLICT',blocking_coord:'a.cjs:1',minimal_proof:'The original contract conflicts with the requested return value.'};
 else {
   if(key==='d' && p.interface_handoff?.task!=='TASK-02')process.exit(7);
-  const text=key==='c'||key==='d'?"const dep=require('./"+(key==='c'?'a':'b')+".cjs'); exports.value=()=>dep.value();\\n":"exports.value=()=>1;\\n";
-  result={status:'PROPOSED',changes:[{path:file,text}],dissent:''};
+  const pending=key==='b' && !p.delta;
+  const text=pending?'exports.value=()=>0.4;':key==='c'||key==='d'?"const dep=require('./"+(key==='c'?'a':'b')+".cjs'); exports.value=()=>dep.value();\\n":"exports.value=()=>1;\\n";
+  const corrected=key==='b' && p.delta ? 'exports.value=()=>'+(p.files[file].text.includes('()=>1;')?'Math.round(1.0)':p.files[file].text.includes('Math.round')?'Math.trunc(1.0)':'1')+';' : text;
+  result={status:'PROPOSED',changes:[{path:file,text:corrected}],dissent:''};
 }
 if(path.basename(process.argv[1])==='claude')console.log(JSON.stringify({subtype:'success',result:JSON.stringify(result)}));
 else {fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(result)); console.log('{"type":"turn.completed"}');}
 `;
+  if (portable) {
+    // Replay two transient sensor offsets after the reviewer has signed B, at merge remeasurement only.
+    const docker=execFileSync('which',['docker'],{encoding:'utf8'}).trim();
+    const gauge=join(space,'sample-count');
+    writeFileSync(join(providers,'docker'),`#!/usr/bin/env node
+const fs=require('node:fs'), cp=require('node:child_process'), args=process.argv.slice(2);
+if(args[0]==='run' && args.at(-1)==='verify.cjs' && fs.existsSync(${JSON.stringify(sessions)})) {
+  const latest=JSON.parse(fs.readFileSync(${JSON.stringify(sessions)},'utf8').trim().split('\\n').at(-1));
+  const file=${JSON.stringify(gauge)}, count=fs.existsSync(file)?Number(fs.readFileSync(file)):0;
+  if(latest.id==='TASK-02' && latest.role==='auditor' && count<2) {
+    args.splice(1,0,'--env=FIXTURE_SENSOR_OFFSET=0.4');
+    fs.writeFileSync(file,String(count+1));
+  }
+}
+const run=cp.spawnSync(${JSON.stringify(docker)},args,{stdio:'inherit'});
+process.exit(run.status ?? 1);
+`,{mode:0o755});
+  }
   for (const name of ['codex','claude']) writeFileSync(join(providers,name),shim,{mode:0o755});
   cli('install-hooks'); approveWorkflow(root,bin,env,orderPath,plan);
   const issued=cli('gosplan',['prepare',control]);
@@ -71,7 +101,12 @@ else {fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify
   const next=cli('gosplan',['replace',control]);assert.deepEqual(next.carry.ids,old.settlements);
   const result=cli('execute');assert.equal(result.status,'done');assert.equal(result.head,git('rev-parse','HEAD'));
   const calls=readFileSync(sessions,'utf8').trim().split('\n').map(line=>JSON.parse(line));
-  assert.deepEqual(calls.filter(r=>r.role==='worker').map(r=>r.id),['TASK-01','TASK-02','TASK-04','TASK-01','TASK-03']);
+  assert.deepEqual(calls.filter(r=>r.role==='worker').map(r=>r.id),['TASK-01',...Array(portable?4:2).fill('TASK-02'),'TASK-04','TASK-01','TASK-03']);
+  assert.match(calls.filter(r=>r.role==='worker' && r.id==='TASK-02')[1].delta,/0\.4/u);
+  if (portable) {
+    assert.equal(readFileSync(join(space,'sample-count'),'utf8'),'2');
+    assert.equal(calls.filter(r=>r.role==='auditor' && r.id==='TASK-02').length,3);
+  }
   assert.equal(new Set(calls.map(r=>r.pid)).size,calls.length);
   for (const i of [1,3]) assert.equal(cli('gosplan',['status']).tasks[i].merged,old.tasks[i].merged);
   assert.equal(cli('verify',['feature']).status,'pass');

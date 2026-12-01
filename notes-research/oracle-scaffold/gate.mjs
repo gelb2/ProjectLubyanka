@@ -1,3 +1,4 @@
+import {selectTask} from './dispatch.mjs';
 import {latest as latestLedger} from './gosplan.mjs';
 import { approvedIntake } from './intake.mjs';
 import { randomUUID } from 'node:crypto';
@@ -466,6 +467,15 @@ export async function finish(root, stage) {
     }
     if (stage !== 'merge' && integration(root, docs) !== state.baseline) {
       throw new Error(`통합 기준이 바뀌었습니다. ${reread}`);
+    }
+    if (failed && state.kind==='development') {
+      const ledger=await latestLedger(root);
+      const held=ledger?.tasks.filter(task=>task.state==='QUARANTINED');
+      const runnable=ledger?.plan?.task===state.task && selectTask(ledger);
+      if (ledger?.plan?.task!==state.task || !held?.length || held.some(task=>!task.halt_proof) ||
+          (runnable && runnable.state!=='QUARANTINED'))
+        throw Error('ILLEGAL_HALT · 현재 과업의 독립 정지 증명이 없습니다.');
+      result.summary.halt_proof=held.map(task=>task.halt_proof);
     }
     const report = await verifyReport(root, docs, state, review.review, result.evidence, { failed });
     const extension = await checkFinishExtension(root, directory, docs, state, review.review, result.evidence.phase, result.evidence.tree);

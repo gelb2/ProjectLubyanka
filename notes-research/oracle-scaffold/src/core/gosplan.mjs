@@ -1,3 +1,4 @@
+import {limits,validateHalts} from './halt.mjs';
 import {policyFiles,portProtocol,protectedPath} from './ports.mjs';
 import { dependencyGraph, selectTask } from './dispatch.mjs';
 import { projectInterface } from './interface-handoff.mjs';
@@ -56,7 +57,7 @@ function revision(number) {
   return String(number).padStart(12, '0');
 }
 
-export async function latest(root) {
+export async function latest(root,{repairInvalidStop=false}={}) {
   const directory = controllerDir(root);
   let names;
   try {
@@ -70,6 +71,23 @@ export async function latest(root) {
   const ledger = json(await readFile(join(directory, name, 'ledger.json')), 'ledger.json');
   if (ledger.version !== 1 || ledger.revision !== Number(name) || !Array.isArray(ledger.tasks) || !ledger.tasks.length) {
     throw new Error('고스플란 원장 판본이 손상되었습니다.');
+  }
+  if (ledger.portProtocol===portProtocol) {
+    try { await validateHalts(root,ledger); }
+    catch (error) {
+      if (!repairInvalidStop || !error.message.startsWith('ILLEGAL_HALT') || ledger.revision<2) throw error;
+      const prior=JSON.parse(await readFile(join(recordDir(root,ledger.revision-1),'ledger.json')));
+      const changed=ledger.tasks.filter((task,i)=>!isDeepStrictEqual(task,prior.tasks[i]));
+      // Replay a rejected halt proposal only from the adjacent, still-current task and tree.
+      if (prior.portProtocol!==portProtocol || prior.revision!==ledger.revision-1 ||
+          prior.campaign!==ledger.campaign || prior.inputRevision!==ledger.inputRevision || prior.ref!==ledger.ref ||
+          prior.tasks.length!==ledger.tasks.length || prior.head!==ledger.head || gitText(root,['rev-parse',prior.ref])!==prior.head ||
+          changed.length!==1 || changed[0].state!=='QUARANTINED' || changed[0].id!==selectTask(prior)?.id) throw error;
+      await validateHalts(root,prior);
+      await approvedPlan(root,prior);
+      const recovered={...prior,revision:ledger.revision};
+      return publish(root,recovered,{'illegal-halt.json':JSON.stringify({id:changed[0].id,rejected:ledger.revision,restored:prior.revision})});
+    }
   }
   return ledger;
 }
@@ -380,6 +398,7 @@ export async function dispatch(root) {
     files['ssot.json'] = JSON.stringify(sealDocuments(root,ledger.head,policy,scope,checks));
   }
   if (!basis.contract) files['characterize.json'] = JSON.stringify({ ...basis, image:imageId(root, basis.image) });
+  files['retry-budget.json']=JSON.stringify(limits);
   const lockHashes = Object.fromEntries(Object.entries(files).map(([name, data]) => [name, hash(data)]));
   Object.assign(task, { state: 'IN_PROGRESS', attempt: task.attempt + 1, head: ledger.head, lockHashes,
     token: randomUUID(), lockRevision: ledger.revision + 1, lockHash: hash(JSON.stringify(lockHashes)) });

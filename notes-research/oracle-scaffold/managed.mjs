@@ -80,6 +80,10 @@ async function main() {
     return report({ status: 'valid', version: policy.version });
   }
   const root = await realpath(path);
+  if (action==='session-run' && arg) {
+    const {runControlled}=await import('./session-run.mjs');
+    return report(await runControlled(root,await readFile(arg,'utf8'),source));
+  }
   const binding = await clientBinding(root);
   if (action === 'execute' && binding) {
     if (arg || source) throw Error('사용자 세션에서는 승인된 원장의 실행만 요청할 수 있습니다.');
@@ -121,6 +125,7 @@ async function main() {
   if (action === 'finish' && arg && !source) return finish(root, arg);
   throw new Error([
     'lubyanka <adopt|audit|install-hooks|session-install> <Git 루트>',
+    'lubyanka session-run <Git 루트> <지시 파일> [승인 대기 중인 세션 ID]',
     'lubyanka session-install <Git 루트> [--workspace 세션폴더] [--allow-workflow]',
     'lubyanka contract <gost.json> [scope.json]',
     'lubyanka razbor <Git 루트> <configure 설정|status|drain|ratify 서명|reject 서명>',
@@ -142,7 +147,7 @@ async function main() {
 
 function report(value) {
   console.log(JSON.stringify(value, null, 2));
-  return value.status === 'fail' ? 1 : ['partial','pending'].includes(value.status) ? 2 : 0;
+  return value.status === 'fail' ? 1 : ['partial','pending','quarantined','approval_required','input_required'].includes(value.status) ? 2 : 0;
 }
 
 try {

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {spawnSync} from 'node:child_process';
 import {validateGost,validateScope} from './pipeline-contract.mjs';
 import {selectTask} from './dispatch.mjs';
 import {validateCheckOwnership,verifyCommands} from './src/core/ports.mjs';
@@ -26,7 +27,24 @@ test('execute in declared order, stop at the first uncertain result and retain i
   },observations),e=>e.ruleId==='two');
   assert.equal(observations[0].summary,'diagnostic\nready');
   assert.deepEqual(called,['owner','two']);assert.equal(observations[1].exit_code,null);
-  for (const version of [undefined,1]) {
+  for (const version of [undefined,1,2]) {
     assert.throws(()=>selectTask({plan:{},portProtocol:version,tasks:[{state:'PENDING'}]}),/이전 배차/u);
   }
+});
+test('measure only the file produced by the registered host command in this run',()=>{
+  const measure=(cmd,observations=[])=>{
+    const row={...command,cmd,measurement:{metric:'offset',expected:{min:0,max:0}}};
+    validateGost({...policy,verify_commands:[row]});
+    verifyCommands([row],(_rule,[program,...args])=>{
+      const run=spawnSync(program,args,{encoding:'utf8'});
+      return {exitCode:run.status,stdout:run.stdout,stderr:run.stderr};
+    },observations);
+  };
+  const observations=[];
+  measure('echo 0 > "$LUBYANKA_MEASUREMENT_FILE"',observations);
+  assert.equal(observations[0].measurement.observed,0);
+  assert.throws(()=>measure('echo 0.4 > "$LUBYANKA_MEASUREMENT_FILE"'),e=>e.delta?.observed===0.4 && e.delta.measurementHash.length===64);
+  assert.throws(()=>measure('echo 0'),e=>e.runtimeCode==='MISSING_MEASUREMENT');
+  assert.throws(()=>measure('exit 120'),e=>e.runtimeCode===undefined);
+  assert.throws(()=>measure('echo null > "$LUBYANKA_MEASUREMENT_FILE"'),e=>e.runtimeCode==='INVALID_MEASUREMENT');
 });

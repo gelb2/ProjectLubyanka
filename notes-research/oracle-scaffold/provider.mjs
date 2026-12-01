@@ -52,7 +52,7 @@ export function oneShot(provider, instruction, packet, images = [], isolation) {
     const image = process.env.LUBYANKA_AUTHORITY_MODEL_IMAGE;
     const sandbox = isolation ?? (image ? {image} : undefined);
     const run = sandbox ? confined(provider,args,options,sandbox) : spawnSync(provider,args,options);
-    if (['ENOENT', 'EACCES', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH'].includes(run.error?.code)) throw new Unavailable(provider + '/' + run.error.code);
+    if (['ENOENT', 'EACCES', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH'].includes(run.error?.code)) throw Object.assign(new Unavailable(provider + '/' + run.error.code),{code:run.error.code});
     if (run.error) throw run.error;
     let response;
     let diagnostic = '';
@@ -69,7 +69,7 @@ export function oneShot(provider, instruction, packet, images = [], isolation) {
     }
     if (typeof response !== 'string' || run.status !== 0) {
       const reason = unavailable(diagnostic);
-      if (reason) throw new Unavailable(provider + '/' + reason);
+      if (reason) throw Object.assign(new Unavailable(provider + '/' + reason),{code:'PROVIDER_'+reason.toUpperCase()});
       throw new Error(provider + ' 실행 실패 (exit ' + run.status + ')');
     }
     return JSON.parse(response);

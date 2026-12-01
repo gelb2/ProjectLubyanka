@@ -121,6 +121,11 @@ try {
   scope['TASK-01'].intentional_constraints = ['Preserve contract.md.'];
   const scanned = workflow('scan', { scope, basis: { contract: 'contract.md' } });
   assert.equal(scanned.status, 'pending');
+  assert.deepEqual(event('Stop', {}), {});
+  const {sessionOutcome}=await import(entry);
+  const question=await sessionOutcome(root,session);
+  assert.equal(question.status,'input_required');
+  assert.ok(question.questions.length);
   scope['TASK-01'].intentional_constraints = ['Keep the file untouched.'];
   assert.throws(() => workflow('scan', { scope, basis: { contract: 'contract.md' } }), /원문에 없는 명시적 제약/u);
   event('UserPromptSubmit', { prompt: '승인' });
@@ -211,6 +216,8 @@ try {
       ],
     });
     assert.equal(result.verification.workflow.head, done.head);
+    assert.equal((await sessionOutcome(root,session)).status,'done');
+    assert.deepEqual(event('Stop',{}),{});
     console.log('Installed local session completed with reviewed commit ' + done.head);
   }
   console.log(

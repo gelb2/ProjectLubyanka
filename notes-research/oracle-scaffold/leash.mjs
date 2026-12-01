@@ -23,13 +23,13 @@ export function supervised(module,input,limits,deadline) {
   return new Promise((resolve,reject)=>{
     if (process.platform==='win32') return reject(Error('작업자 프로세스 그룹 종료를 지원하는 호스트가 필요합니다.'));
     const remaining=deadline-performance.now();
-    if (remaining<=0) return reject(Error('WALL_CLOCK_TIMEOUT'));
+    if (remaining<=0) return reject(Object.assign(Error('WALL_CLOCK_TIMEOUT'),{code:'ETIMEDOUT'}));
     const scratch=realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-worker-session-')));
     const container=input.container;
     const child=fork(module,['--worker-session',container],{detached:true,stdio:['ignore','ignore','ignore','ipc'],
       env:{...process.env,TMPDIR:scratch,LUBYANKA_RESERVED_CONTAINER:container},execArgv:[]});
     let done=false,turns=0,checkpoint;
-    const timer=setTimeout(()=>finish(Error('WALL_CLOCK_TIMEOUT')),remaining);
+    const timer=setTimeout(()=>finish(Object.assign(Error('WALL_CLOCK_TIMEOUT'),{code:'ETIMEDOUT'})),remaining);
     function finish(error,value) {
       if (done) return;
       done=true;
@@ -41,11 +41,13 @@ export function supervised(module,input,limits,deadline) {
       const cleanup=spawnSync('docker',['rm','-f',container],{encoding:'utf8',timeout:5000});
       if (cleanup.error || cleanup.status!==0 && !/No such container/i.test(cleanup.stderr ?? '')) error=Error('워커 컨테이너 정리 실패');
       try { rmSync(scratch,{recursive:true,force:true}); } catch (cleanupError) { error=cleanupError; }
-      if (error) reject(error); else resolve({...value,turns});
+      const complete=()=>{ if (error) reject(error); else resolve({...value,turns}); };
+      if (child.pid && child.exitCode===null && child.signalCode===null) child.once('close',complete);
+      else complete();
     }
     child.on('message',event=>{
       if (done) return;
-      if (performance.now()>=deadline) return finish(Error('WALL_CLOCK_TIMEOUT'));
+      if (performance.now()>=deadline) return finish(Object.assign(Error('WALL_CLOCK_TIMEOUT'),{code:'ETIMEDOUT'}));
       if (event.kind==='turn') {
         if (turns>=limits.max_turns) {
           if (!checkpoint?.changes.length) return finish(Error('MAX_TURNS · 확정된 후보 없음'));
@@ -56,7 +58,7 @@ export function supervised(module,input,limits,deadline) {
         child.send({kind:'go'});
       } else if (event.kind==='checkpoint') checkpoint=event;
       else if (event.kind==='result') finish(null,event.value);
-      else if (event.kind==='error') finish(Error(event.reason));
+      else if (event.kind==='error') finish(Object.assign(Error(event.reason),{code:event.code}));
     });
     child.once('error',finish);
     child.once('exit',()=>{if (!done) finish(Error('워커가 판정 없이 종료됐습니다.'));});

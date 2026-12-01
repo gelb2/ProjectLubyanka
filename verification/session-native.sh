@@ -3,6 +3,12 @@ set -euo pipefail
 archive=${1:?installed candidate tarball}
 os=${2:?local test OS image}
 models=${3:?local model client image}
+if [[ $# == 3 ]]; then
+  bash "$0" "$@" raw
+  bash "$0" "$@" controlled
+  exit
+fi
+mode=$4
 temp=$(mktemp -d)
 provider=
 client=
@@ -37,6 +43,10 @@ command = "/usr/local/bin/node /usr/local/lib/node_modules/lubyanka-oracle-scaff
 [[hooks.PreToolUse.hooks]]
 type = "command"
 command = "/usr/local/bin/node /usr/local/lib/node_modules/lubyanka-oracle-scaffold/session.mjs hook /home/observer/fixture/project /home/observer/fixture || exit 2"
+[[hooks.Stop]]
+[[hooks.Stop.hooks]]
+type = "command"
+command = "/usr/local/bin/node /usr/local/lib/node_modules/lubyanka-oracle-scaffold/session.mjs hook /home/observer/fixture/project /home/observer/fixture || exit 2"
 POLICY
 docker cp "$temp/requirements.toml" "$client:/etc/codex/requirements.toml"
-docker exec -u observer -w /home/observer/fixture -e HOME=/home/observer "$client" node /tmp/probe.mjs
+docker exec -u observer -w /home/observer/fixture -e HOME=/home/observer "$client" node /tmp/probe.mjs "$mode"

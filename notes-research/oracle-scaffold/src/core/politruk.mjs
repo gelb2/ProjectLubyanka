@@ -88,7 +88,7 @@ export async function politruk(root) {
   const locked = await lockedPacket(root,task);
   const rows = await signedRows(root,task.voenpred,'voenpred_report.json');
   if (!rows.some(row=>row.verdict === 'PASS')) throw new Error('통과한 검측 기록이 없습니다.');
-  task.politruk = {status:'RUNNING'};
+  task.politruk = {status:'RUNNING',pid:process.pid};
   const reserved = await publish(root,ledger);
   const reports = [];
   for (const [index,candidate] of task.worker.candidates.entries()) {
@@ -100,9 +100,9 @@ export async function politruk(root) {
       const {packet,images} = reviewPacket(root,task,candidate,locked,row,ledger.originHead);
       result = {...auditCandidate(root,candidate,packet,images), images:packet.images};
     } catch (error) {
-      result = {...error.assignment,verdict:'REJECT',stage:'INVALID_REVIEW',evidence:error.message.split(/\r?\n/u)[0].slice(0,400)};
+      result = {...error.assignment,verdict:'REJECT',stage:'INVALID_REVIEW',...(error.code ? {faultCode:String(error.code)} : {}),evidence:error.message.split(/\r?\n/u)[0].slice(0,400)};
     }
-    reports.push({id:candidate.id,target:row.target,...result});
+    reports.push({id:candidate.id,target:row.target,...result,...(result.verdict==='REJECT' ? {type:result.faultCode ? 'FAULT' : 'DELTA'} : {})});
     if (result.verdict === 'PASS') break;
   }
   validateReviews(reports);
