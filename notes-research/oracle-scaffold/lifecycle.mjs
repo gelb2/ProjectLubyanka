@@ -52,11 +52,19 @@ export async function readRegularFile(path, name) {
   }
 }
 
+export function checkCritique(content, name) {
+  const text = new TextDecoder('utf-8', {fatal:true}).decode(content);
+  const lines = text.replace(/\r\n?/gu, '\n').replace(/\n$/u, '').split('\n').length;
+  if (!text.trim()) throw Error(name + ' · 자아비판문 본문을 확인할 수 없습니다.');
+  if (lines > 100) throw Error(name + ' · 자아비판문 한 편은 100줄 이하여야 합니다.');
+}
+
 async function readDocuments(documents) {
   const snapshots = {};
   for (const [field, label] of Object.entries(reviewFields)) {
     const { name, path } = documents[field];
     const { content, identity } = await readRegularFile(path, name);
+    if (field === 'selfCritique') checkCritique(content, name);
     if (!hasText(content.toString('utf8'))) throw new Error(`${label} 본문을 확인할 수 없습니다.`);
     snapshots[field] = { content, identity, sha256: createHash('sha256').update(content).digest('hex') };
   }

@@ -52,6 +52,9 @@ try {
       ],
     }),
   );
+  const newTopicSource=join(temp,'evidence.md');
+  writeFileSync(newTopicSource,'# Session evidence\nUse a separate witness for delivery.\n');
+  const added=JSON.parse(run(process.execPath,[bin,'topic-add',root,'session-evidence',newTopicSource]));
   run(process.execPath, [bin, 'session-install', root]);
   const hooks = JSON.parse(readFileSync(join(root, '.codex/hooks.json'))).hooks;
   const event = (type, fields, id = 'fixture') => {
@@ -102,7 +105,12 @@ try {
     {},
   );
   assert.equal(call('inspect', { path: 'greeting.txt' }), 'old\n');
-  const begun = workflow('begin');
+  assert.ok(workflow('topics').topics.includes(added.topic));
+  assert.throws(()=>workflow('begin'),/data.topic/u);
+  assert.equal(git('symbolic-ref','--short','HEAD'),'develop');
+  const begun = workflow('begin',{topic:added.topic});
+  assert.deepEqual(begun.selfCritique.map(d=>d.path),[added.topic]);
+  assert.throws(()=>workflow('begin',{topic:'LUBYANKA-SELF-CRITIQUE.md'}),/주제/u);
   assert.equal(begun.instruction, order);
   assert.equal(run('git',['-C',sibling,'config','--get','core.hooksPath']).trim(),siblingHooks);
   assert.equal(git('config','--local','--get','core.hooksPath'),hostHooks);

@@ -17,7 +17,7 @@ const read=path=>JSON.parse(readFileSync(path,'utf8'));
 const write=(path,obj)=>writeFileSync(path,JSON.stringify(obj));
 try {
   mkdirSync(root);
-  for (const file of ['lubyanka.json','lubyanka-oracle.json','AGENTS.md','LUBYANKA-SELF-CRITIQUE.md','governance/LUBYANKA.md',
+  for (const file of ['lubyanka.json','lubyanka-oracle.json','AGENTS.md','lubyanka-critiques','LUBYANKA-SELF-CRITIQUE.md','governance/LUBYANKA.md',
     'notes-research/manuscripts','notes-research/oracle-scaffold','verification/producer-basis.json','verification/producer-check.mjs','verification/manuscript-inventory.mjs','verification/architecture-boundary.mjs','gost.json']) {
     const dest=join(root,file); mkdirSync(dirname(dest),{recursive:true}); cpSync(join(src,file),dest,{recursive:true,filter:p=>!p.endsWith('/node_modules')});
   }
@@ -27,7 +27,7 @@ try {
   assert.equal(cli('audit').status,'pass');
   const instruction='접수한 원고 전체의 지문과 공용 패키지 단위 시험 결과를 확인한다.';
   const request=join(space,'request');writeFileSync(request,instruction);
-  const task=cli('begin',[request,'--kind','answer']);
+  const task=cli('begin',[request,'--kind','answer','--topic','LUBYANKA-SELF-CRITIQUE.md']);
   assert.deepEqual(task.unresolved,[]);
   const rules=read(join(root,'lubyanka-oracle.json')).executionProfiles.producer.requirements;
   const sources=['notes-research/manuscripts/README.md','notes-research/oracle-scaffold/package.json'];

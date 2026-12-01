@@ -11,7 +11,7 @@
 | 프로젝트 목적·범위·문서 위계 | 이 문서 |
 | 개발 절차와 샤라시카 필수 시험 | [방법론 정본](LUBYANKA.md) |
 | 요구별 입력·기대값·필요한 증거 | [프로젝트 정답지](../lubyanka-oracle.json) |
-| 실제로 놓친 가정·교정·재검증 | [프로젝트 자아비판문](../LUBYANKA-SELF-CRITIQUE.md) |
+| 실제로 놓친 가정·교정·재검증 | [업무별 자아비판문 목록](../LUBYANKA-SELF-CRITIQUE.md#주제-목록) |
 | README·프로젝트 설명 문서의 문체 | [프로젝트 글쓰기 스킬](../.agents/skills/write-project-text/SKILL.md) |
 
 ## 문서를 만들고 바꾸는 순서

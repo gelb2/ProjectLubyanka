@@ -170,7 +170,7 @@ export async function verifyReport(root, docs, state, review, receipt, { failed 
       throw new Error('자아비판문에 이유와 기술 원인을 기록하고 직접 실행한 교정·재시험 또는 제약 증거를 연결하세요.');
     }
     if (!failed && state.kind === 'development' &&
-        (!hasText(recovery.path) || Object.hasOwn(docs.hashes, recovery.path) ||
+        (!hasText(recovery.path) || Object.hasOwn(docs.hashes, recovery.path) || docs.critiquePaths.includes(recovery.path) ||
           !claims.some(claim => claim.evidence.some(item => item.kind === 'source' && item.path === recovery.path)) ||
           command('git', ['diff', '--quiet', state.head, tree, '--', `:(literal)${recovery.path}`], root).status !== 1)) {
       throw new Error('교정 후 정본과 별개의 실제 변경 소스를 현재 후보에서 다시 검사하세요.');

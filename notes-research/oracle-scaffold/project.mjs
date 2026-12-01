@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdir, open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { command, gitText } from './lab.mjs';
-import { readRegularFile, resolveDocument } from './lifecycle.mjs';
+import { checkCritique, readRegularFile, resolveDocument } from './lifecycle.mjs';
 
 export const configName = 'lubyanka.json';
 export const managedMarker = '<!-- lubyanka-managed -->';
@@ -51,9 +51,10 @@ async function create(path, value) {
   }
 }
 
-async function getDoc(root, name) {
+async function getDoc(root, name, critique = false) {
   const file = await resolveDocument(root, name);
   const data = await readRegularFile(file.path, file.name);
+  if (critique) checkCritique(data.content, file.name);
   const content = data.content.toString('utf8');
   if (!hasText(content)) throw new Error(`${name}이 비어 있습니다.`);
   return { path: file.name, content, sha256: hash(data.content) };
@@ -86,19 +87,19 @@ async function agents(root) {
     ? original.slice(0,pos)+original.slice(pos+prior.length) : original;
   const oldReport = '보고 전에 직접 수정·재검증한다. `finish`에서 현재 후보의 주장·원본 증거·독립 판정을 확인한다.';
   const report = '제품 수정은 격리된 샤라시카에서 수행한다. 일반 세션은 독립 검측·감찰을 거친 후보를 반영하고 `finish`에서 보고 근거를 확인한다.';
+  const topicInstruction = '모든 지시·질문에서 업무에 맞는 자아비판 주제를 선택한다. `begin --topic`이 전달한 해당 전문과 정본문서·정답지를 읽는다. 새 의제는 100줄 이내의 새 주제로 등록한다.';
   const previousBlock = managedMarker + '\n## 루비얀카와 샤라시카\n';
   const start = text.indexOf(previousBlock);
   if (start >= 0) {
     const lines = text.slice(start).split('\n');
-    if (lines[4] === oldReport) {
-      lines[4] = report;
-      text = text.slice(0,start) + lines.join('\n');
-    }
+    if (lines[2] === '모든 지시·질문에서 `lubyanka begin`이 전달한 자아비판문 전문과 정본문서·정답지를 읽는다.') lines[2] = topicInstruction;
+    if (lines[4] === oldReport) lines[4] = report;
+    text = text.slice(0,start) + lines.join('\n');
   }
   const additions = [];
   if (!text.includes(managedMarker)) {
     additions.push('', managedMarker, '## 루비얀카와 샤라시카',
-      '모든 지시·질문에서 `lubyanka begin`이 전달한 자아비판문 전문과 정본문서·정답지를 읽는다.',
+      topicInstruction,
       '`plan`과 `verify plan`을 통과한 뒤 `execute`로 감찰된 후보를 반영한다. `verify feature`, 병합 전 `verify merge`를 실행한다.',
       report);
   }
@@ -145,11 +146,55 @@ export function projectOracle(manifest, profile) {
   return {schemaVersion:manifest.schemaVersion,requirements:scoped.requirements};
 }
 
-export async function readProject(root) {
+const topicDir = 'lubyanka-critiques';
+
+async function topicDirectory(root) {
+  const path = join(root, topicDir);
+  try {
+    if (!(await lstat(path)).isDirectory()) throw Error(topicDir + '는 저장소 안의 실제 디렉터리여야 합니다.');
+    return path;
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+}
+
+async function topicPaths(root, config) {
+  const dir = await topicDirectory(root);
+  const extra = dir ? (await readdir(dir)).filter(name => name.endsWith('.md')).sort().map(name => topicDir + '/' + name) : [];
+  const declared = [config.selfCritique, ...config.pathCritiques];
+  if (new Set(declared).size !== declared.length) throw Error('자아비판문 경로가 중복됐습니다.');
+  return [...new Set([...declared, ...extra])];
+}
+
+export async function topics(root) {
+  const {config} = await configFor(root);
+  return topicPaths(root, config);
+}
+
+export async function addTopic(root, name, content) {
+  if (!/^[\p{L}\p{N}][\p{L}\p{N}._-]{0,95}$/u.test(name) || name.endsWith('.md')) throw Error('새 주제의 파일 이름을 확장자 없이 지정하세요.');
+  const path = topicDir + '/' + name + '.md';
+  checkCritique(content, path);
+  const dir = join(root, topicDir);
+  await mkdir(dir, {recursive:true});
+  await topicDirectory(root);
+  const temp = join(dir, '.' + randomUUID());
+  await writeFile(temp, content, {flag:'wx',mode:0o644});
+  try {
+    await link(temp, join(root, path));
+  } finally {
+    await rm(temp, {force:true});
+  }
+  return {status:'created',topic:path};
+}
+
+export async function readProject(root, topic) {
   const { file, config } = await configFor(root);
+  const paths = await topicPaths(root, config);
+  if (topic !== undefined && !paths.includes(topic)) throw Error('등록되지 않은 자아비판 주제 · ' + topic);
   const [instructions, contract, oracle, ...critique] = await Promise.all([
     getDoc(root, 'AGENTS.md'), getDoc(root, config.contract), getDoc(root, config.oracle),
-    ...[config.selfCritique, ...config.pathCritiques].map(path => getDoc(root, path)),
+    ...(topic === undefined ? paths : [topic]).map(path => getDoc(root, path, true)),
   ]);
   const policies = await Promise.all([config.methodAudit, config.scenarioInventory]
     .filter(path => path !== undefined).map(path => getDoc(root, path)));
@@ -157,7 +202,7 @@ export async function readProject(root) {
   if (new Set(all.map(item => item.path)).size !== all.length) throw new Error('필수 문서는 각기 다른 파일이어야 합니다.');
   if (!instructions.content.includes(managedMarker)) throw new Error('AGENTS.md의 루비얀카 절차를 복구하세요.');
   return {
-    config, instructions, contract, oracle, critique,
+    config, instructions, contract, oracle, critique, critiquePaths:paths,
     manifest: projectOracle(json(oracle.content, oracle.path), config.oracleProfile),
     hashes: Object.fromEntries(all.map(item => [item.path, item.sha256])),
   };

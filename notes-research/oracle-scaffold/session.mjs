@@ -10,12 +10,12 @@ import { latest } from './gosplan.mjs';
 import {selectTask} from './dispatch.mjs';
 import { signedRows } from './politruk.mjs';
 import { installHooks, requireHooks } from './hooks.mjs';
-import { hash, stateDir, withLock } from './project.mjs';
+import { hash, stateDir, topics, withLock } from './project.mjs';
 
 const entry = fileURLToPath(import.meta.url);
 const cli = join(dirname(entry), 'managed.mjs');
 const help =
-  'For development call workflow begin first. Read tracked files with inspect. Submit scope and basis with scan, then the reviewed plan with plan, then execute. Only Sharashka edits product files. Quote pending questions to the user. Report the verified task, commit and measurements.';
+  'For development call workflow topics to choose one critique by its path, then begin with data.topic. Read tracked files with inspect. Submit scope and basis with scan, then the reviewed plan with plan, then execute. Only Sharashka edits product files. Quote pending questions to the user. Report the verified task, commit and measurements.';
 const tools = [
   {
     name: 'workflow',
@@ -27,7 +27,7 @@ const tools = [
       properties: {
         session: { type: 'string' },
         action: {
-          enum: ['begin', 'scan', 'approve', 'plan', 'execute', 'integrate', 'verify', 'finish', 'status'],
+          enum: ['topics', 'begin', 'scan', 'approve', 'plan', 'execute', 'integrate', 'verify', 'finish', 'status'],
         },
         data: {
           type: 'object',
@@ -201,6 +201,7 @@ async function workflow(root, args) {
   if (receipt.submission !== prompt.submission || Date.now() - receipt.issued > 120000)
     throw Error('도구 승인 기록이 만료됐습니다.');
   const owner = join(dir, 'owner.json');
+  if (action === 'topics') return {topics:await topics(root)};
   if (action === 'begin') {
     let prior;
     try {
@@ -222,8 +223,13 @@ async function workflow(root, args) {
     else if (
       prior &&
       ((prior.task === active?.task && !active.finished) || prior.submission === prompt.submission)
-    )
+    ) {
+      if (data.topic !== undefined && data.topic !== prior.begin.topic) throw Error('진행 중인 작업의 주제를 변경할 수 없습니다.');
       return prior.begin;
+    }
+    const available=await topics(root);
+    const topic=data.topic ?? (resume ? prior.begin.topic : undefined) ?? (available.length===1 ? available[0] : undefined);
+    if (!available.includes(topic)) throw Error('begin의 data.topic에 업무 주제를 지정하세요 · '+available.join(', '));
     const directory = stateDir(root);
     const installed = await readFile(join(directory, 'hook-receipt.json')).catch((error) => {
       if (error.code !== 'ENOENT') throw error;
@@ -246,7 +252,7 @@ async function workflow(root, args) {
     }
     const order = join(dir, 'order-' + prompt.submission + '.txt');
     await atomic(order, original);
-    const result = managed(root, 'begin', order, ...(resume ? ['--resume'] : []));
+    const result = managed(root, 'begin', order, '--topic', topic, ...(resume ? ['--resume'] : []));
     const control = join(dir, result.task);
     await mkdir(control, { mode: 0o700 });
     await atomic(join(control, 'orders.md'), original);

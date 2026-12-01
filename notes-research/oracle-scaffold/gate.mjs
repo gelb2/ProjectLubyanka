@@ -9,7 +9,7 @@ import { evaluateOracle, findUnresolved, phases, rulesForPhase } from './engine.
 import { command, git, gitText, imageId, runLab } from './lab.mjs';
 import { requireHooks } from './hooks.mjs';
 import { finish as documentReport, readRegularFile, resolveDocuments, start } from './lifecycle.mjs';
-import { configName, hasText, hash, json, projectOracle, readProject, save, stateDir, withLock } from './project.mjs';
+import { configName, hasText, hash, json, projectOracle, readProject, topics, save, stateDir, withLock } from './project.mjs';
 import { checkFinishExtension, checkHarness, reportPolicy, verifyReport } from './report.mjs';
 import { auditMethod } from './method-audit.mjs';
 import { executeScenarioGate, scenarioContract } from './sharashka.mjs';
@@ -50,21 +50,26 @@ function isTestedMerge(root, receipt, commit) {
   return command('git', ['merge-base', '--is-ancestor', receipt.target, commit], root).status === 0;
 }
 
-export async function begin(root, requestFile, { kind = 'development', resume = false } = {}) {
+export async function begin(root, requestFile, { kind = 'development', resume = false, topic } = {}) {
   if (!['development', 'answer'].includes(kind)) throw new Error('kind는 development 또는 answer여야 합니다.');
   const directory = stateDir(root);
   return withLock(directory, async () => {
-    const docs = await readProject(root);
     const instruction = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(await readFile(requestFile));
     if (!hasText(instruction)) throw new Error('사용자 지시 원문이 필요합니다.');
+    const prior = await readFile(join(directory, 'task.json')).then(bytes => json(bytes, '작업 상태'), error => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    const available = await topics(root);
+    const previous = resume && prior ? prior.topic ?? json(await readFile(prior.reviewPath), '작업 검토').before.selfCritique.name : undefined;
+    if (previous && topic !== undefined && topic !== previous) throw Error('재개할 자아비판 주제가 달라졌습니다.');
+    topic ??= previous ?? (available.length === 1 ? available[0] : undefined);
+    if (!topic) throw Error('--topic으로 이번 업무의 자아비판문을 선택하세요 · ' + available.join(', '));
+    const docs = await readProject(root, topic);
     const unresolved = findUnresolved(docs.manifest);
     const task = randomUUID();
     let reviewPath = join(directory, `review-${task}.json`);
     let previousFailure;
     let recoveryRequired = kind === 'development' && (docs.config.recoveryPhrases ?? []).some(s=>instruction.includes(s));
-    const prior = await readFile(join(directory, 'task.json')).then(bytes => json(bytes, '작업 상태'), error => {
-      if (error.code !== 'ENOENT') throw error;
-    });
     if (resume) {
       if (prior?.instruction.trim() !== instruction.trim() || prior.kind !== kind || prior.root !== root) {
         throw new Error('이어받을 사용자 지시 또는 작업 종류가 다릅니다.');
@@ -88,14 +93,14 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
           (prior.failed || prior.draftFailure || prior.previousFailure || (prior.recoveryRequired && !prior.finished))) {
         throw new Error('같은 요청의 미해결 검증 기록이 있습니다. begin --resume으로 이어 가세요.');
       }
-      const paths = await resolveDocuments(root, docs.config.oracle, docs.config.selfCritique, procedure);
+      const paths = await resolveDocuments(root, docs.config.oracle, topic, procedure);
       await start(root, paths, reviewPath, new Set(), (name,content)=>oracleIssues(name,content,docs.config.oracleProfile), { quiet: true });
     }
     await save(directory, 'task.json', {
-      root, task, kind, intakeVersion:kind === 'development' ? 1 : undefined, resumed: resume, instruction, branch: gitText(root,['rev-parse','--abbrev-ref','HEAD']), head: head(root), baseline: integration(root, docs, true),
+      root, task, kind, topic, intakeVersion:kind === 'development' ? 1 : undefined, resumed: resume, instruction, branch: gitText(root,['rev-parse','--abbrev-ref','HEAD']), head: head(root), baseline: integration(root, docs, true),
       hashes: docs.hashes, reconsiderPhrases:docs.config.reconsiderPhrases ?? [], reviewPath, receipts: {}, previousFailure, recoveryRequired,
     });
-    return { task, instruction, selfCritique: docs.critique, contract: docs.contract, oracle: docs.oracle, unresolved, reviewPath };
+    return { task, instruction, topic, selfCritique: docs.critique, contract: docs.contract, oracle: docs.oracle, unresolved, reviewPath };
   });
 }
 
@@ -251,7 +256,11 @@ export async function verify(root, phase, source, { manualFile, scenarioFile } =
       confirmTreeDocs(root, snapshot.tree, state.hashes);
       checkHarness(root, docs, state.baseline, phase, snapshot.tree);
       evidence.image = imageId(root, docs.config.image);
-      evidence.methodAudit = auditMethod(root, docs, state.baseline, snapshot.tree, evidence.image);
+      if (docs.config.methodAudit) {
+        const corpus = await readProject(root);
+        confirmTreeDocs(root, snapshot.tree, corpus.hashes);
+        evidence.methodAudit = auditMethod(root, corpus, state.baseline, snapshot.tree, evidence.image);
+      }
       if (evidence.methodAudit?.status === 'fail') throw new Error(evidence.methodAudit.issues.join('\n'));
       if (phase === 'plan') {
         if (state.intakeVersion) {
@@ -288,7 +297,7 @@ export async function verify(root, phase, source, { manualFile, scenarioFile } =
           observations[id] = value;
         }
       }
-      const latest = await readProject(root);
+      const latest = await readProject(root, state.topic);
       if (!isDeepStrictEqual(state.hashes, latest.hashes)) throw new Error('실행 중 정본문서나 정답지가 바뀌었습니다.');
       const verdict = evaluateOracle(docs.manifest, phase, observations);
       if (manualFile) {
@@ -479,7 +488,7 @@ export async function finish(root, stage) {
     }
     const report = await verifyReport(root, docs, state, review.review, result.evidence, { failed });
     const extension = await checkFinishExtension(root, directory, docs, state, review.review, result.evidence.phase, result.evidence.tree);
-    const latest = await readProject(root);
+    const latest = await readProject(root, state.topic);
     if (!isDeepStrictEqual(state.hashes, latest.hashes)) throw new Error('종료 검토 중 정본이 바뀌었습니다.');
     if (stage === 'merge' ? !isTestedMerge(root, result, integration(root, latest)) :
         !failed && (result.tree !== gitText(root, ['write-tree']) || integration(root, latest) !== state.baseline)) {

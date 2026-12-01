@@ -12,7 +12,7 @@ import { evaluateOracle } from './engine.mjs';
 import { audit, begin, finish, guardCommit, guardReferences, permit, plan, reviewDraft, verify } from './gate.mjs';
 import { installHooks } from './hooks.mjs';
 import { command } from './lab.mjs';
-import { adopt, json } from './project.mjs';
+import { addTopic, adopt, json, topics } from './project.mjs';
 import { validateGost, validateScope } from './pipeline-contract.mjs';
 import { gosplan } from './gosplan.mjs';
 import { worker } from './worker.mjs';
@@ -60,12 +60,12 @@ async function main() {
     allowPositionals: true,
     options: {
       workspace: { type: 'string' }, 'allow-workflow': { type: 'boolean' },
-      resume: { type: 'boolean' }, kind: { type: 'string' },
+      topic: { type: 'string' }, resume: { type: 'boolean' }, kind: { type: 'string' },
       'manual-file': { type: 'string' }, 'scenario-file': { type: 'string' },
     },
   });
   const [action, path, arg, source, ...extra] = positionals;
-  if (!path || extra.length || (action !== 'session-install' && (values.workspace || values['allow-workflow'])) || (action !== 'begin' && (values.resume || values.kind)) ||
+  if (!path || extra.length || (action !== 'session-install' && (values.workspace || values['allow-workflow'])) || (action !== 'begin' && (values.resume || values.kind || values.topic !== undefined)) ||
       (action !== 'verify' && (values['manual-file'] !== undefined || values['scenario-file'] !== undefined))) {
     throw new Error('lubyanka 사용법을 확인하세요.');
   }
@@ -89,9 +89,11 @@ async function main() {
     if (arg || source) throw Error('사용자 세션에서는 승인된 원장의 실행만 요청할 수 있습니다.');
     return report(requestRun(root,binding));
   }
-  if (['gosplan','worker','voenpred','politruk','retry','recover','settle','begin','plan','intake','install-hooks','session-install','razbor','verify','finish','permit','review-draft','adopt'].includes(action) && binding) {
+  if (['gosplan','worker','voenpred','politruk','retry','recover','settle','begin','plan','intake','install-hooks','session-install','razbor','verify','finish','permit','review-draft','adopt','topic-add'].includes(action) && binding) {
     throw Error('연결된 작업 사본에서는 lubyanka execute로 승인된 실행을 요청하세요.');
   }
+  if (action === 'topics' && !arg) return report({topics:await topics(root)});
+  if (action === 'topic-add' && arg && source) return report(await addTopic(root,arg,await readFile(source)));
   if (action === 'intake') return report(await intake(root,arg,source));
   if (action === 'razbor') return report(await razbor(root,arg,source));
   async function reportTask(value) {
@@ -125,6 +127,7 @@ async function main() {
   if (action === 'finish' && arg && !source) return finish(root, arg);
   throw new Error([
     'lubyanka <adopt|audit|install-hooks|session-install> <Git 루트>',
+    'lubyanka topics <Git 루트> | topic-add <Git 루트> <새 이름> <원문 파일>',
     'lubyanka session-run <Git 루트> <지시 파일> [승인 대기 중인 세션 ID]',
     'lubyanka session-install <Git 루트> [--workspace 세션폴더] [--allow-workflow]',
     'lubyanka contract <gost.json> [scope.json]',
@@ -135,7 +138,7 @@ async function main() {
     'lubyanka worker <Git 루트> run [격리 시험 설정]',
     'lubyanka <voenpred|politruk|retry|recover> <Git 루트>',
     'lubyanka settle <Git 루트> <offer|integrate|approve 승인파일>',
-    'lubyanka begin <Git 루트> <사용자 지시 파일> [--kind answer|development] [--resume]',
+    'lubyanka begin <Git 루트> <사용자 지시 파일> [--kind answer|development] [--topic 문서경로] [--resume]',
     'lubyanka plan <Git 루트> <계획 JSON>',
     'lubyanka permit <Git 루트> <작업 ID>',
     'lubyanka review-draft <Git 루트> <사용자에게 보낼 초안.txt>',

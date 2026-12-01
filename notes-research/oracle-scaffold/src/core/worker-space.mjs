@@ -45,7 +45,7 @@ export function workerSpace(root,tree,scope,locked,policy) {
     if (portable && ![1,2].includes(locked['gost.json'].version) && explicit.has(path)) return !previousDocuments.test(path);
     return !previousDocuments.test(path) && !previousSuites.test(path);
   }
-  const hidden=path=>[...policyFiles,'lubyanka.json'].some(name=>pathsOverlap(name,path)) || forbidden(path) ||
+  const hidden=path=>[...policyFiles,'lubyanka.json','lubyanka-critiques'].some(name=>pathsOverlap(name,path)) || forbidden(path) ||
     checkFiles.some(p=>pathsOverlap(p,path)) || matches(boundary.hidden_paths,path) ||
     (!bound.has(path) && matches(locked['gost.json'].protected_paths,path)) ||
     (!bound.has(path) && !isSource(path)) ||

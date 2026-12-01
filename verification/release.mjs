@@ -43,6 +43,7 @@ try {
   await mkdir(install);
   run('npm', ['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', archive], install);
   const bin = join(install, 'node_modules', '.bin', 'lubyanka');
+  process.stdout.write(run(process.execPath,[fileURLToPath(new URL('./critique-topics-installed.mjs',import.meta.url)),bin,image],temp).stdout);
   const sessionTest=fileURLToPath(new URL('./session-installed.mjs',import.meta.url));
   process.stdout.write(run(process.execPath,[sessionTest,bin,image],temp).stdout);
   const amendment=fileURLToPath(new URL('./amendment-v11-installed.mjs',import.meta.url));
@@ -263,7 +264,7 @@ console.log(JSON.stringify(output));
   await write(join(intakeControl,'scope.json'),{'TASK-01':{read:[],write:['service.mjs'],snapshots:[],intentional_constraints:[]}});
   await write(join(intakeControl,'basis.json'),{contract:config.contract});
   async function beginDevelopment(path,...args) {
-    const state=JSON.parse(cli(['begin',path,...args]).stdout);
+    const state=JSON.parse(cli(['begin',path,...(args.includes('--resume')?[]:['--topic','docs-critique.md']),...args]).stdout);
     await writeFile(join(intakeControl,'orders.md'),state.instruction);
     approveIntakeFixture(project,bin,env,intakeControl);
     return state;
@@ -274,7 +275,8 @@ console.log(JSON.stringify(output));
   assert.match(cli(['verify', 'plan'], 1).stderr, /install-hooks/);
   cli(['install-hooks']);
   assert.deepEqual(await readFile(referenceHook), referenceSource);
-  assert.match(task.selfCritique[1].content, /차단 상태에서 저장을 확인/);
+  assert.deepEqual(task.selfCritique.map(d=>d.path),['docs-critique.md']);
+  assert.match(task.selfCritique[0].content, /차단 상태에서 저장을 확인/);
   assert.match(task.contract.content, /시험 계약/);
   assert.equal(task.oracle.path, 'lubyanka-oracle.json');
   cli(['verify', 'feature'], 1);
@@ -310,7 +312,7 @@ console.log(JSON.stringify(output));
   cli(['plan', planPath]);
   const rejectedPlan = JSON.parse(cli(['verify', 'plan'], 1).stdout);
   assert.match(rejectedPlan.reason, /독립 검토/);
-  assert.match(cli(['begin', request], 1).stderr, /begin --resume/);
+  assert.match(cli(['begin', request,'--topic','docs-critique.md'], 1).stderr, /begin --resume/);
   cli(['permit', task.task], 1);
   task = await beginDevelopment(request,'--resume');
   await write(planPath, goodPlan);
@@ -341,7 +343,7 @@ console.log(JSON.stringify(output));
   await write(task.reviewPath, failedReview);
   cli(['finish', 'failure'], 1);
   assert.match(cli(['finish', 'failure'], 1).stderr, /전문을 다시 읽고/);
-  const critiquePath = join(project, 'LUBYANKA-SELF-CRITIQUE.md');
+  const critiquePath = join(project, 'docs-critique.md');
   const recovery = {
     path: 'service.mjs', reason: '결과 진술에 실제 실패가 빠졌다.',
     technicalCause: '버전과 저장 관측이 기존 기대값을 벗어났다.',
@@ -350,7 +352,7 @@ console.log(JSON.stringify(output));
   };
   await writeFile(critiquePath, (await readFile(critiquePath, 'utf8')) +
     '\n' + recovery.reason + '\n' + recovery.technicalCause + '\n');
-  git(['add', 'LUBYANKA-SELF-CRITIQUE.md']);
+  git(['add', 'docs-critique.md']);
   task = await beginDevelopment(request,'--resume');
   const attachment = async (kind, path) => ({
     kind, path, sha256: createHash('sha256').update(await readFile(join(project, path))).digest('hex'),
@@ -472,7 +474,7 @@ console.log(JSON.stringify(output));
 
   const question = join(temp, 'question.txt');
   await writeFile(question, '역할별 승인 규칙이 유지됐나?\n');
-  const answer = JSON.parse(cli(['begin', question, '--kind', 'answer']).stdout);
+  const answer = JSON.parse(cli(['begin', question, '--kind', 'answer','--topic','docs-critique.md']).stdout);
   const answerReview = await read(answer.reviewPath);
   answerReview.review = {
     instruction: answer.instruction, oracle: note, selfCritique: note, remaining: [],
@@ -497,7 +499,7 @@ console.log(JSON.stringify(output));
   assert.equal(rejectedDraft.status, 'fail');
   assert.deepEqual((await read(rejectedDraft.evidence)).triggers, ['근거는 없습니다']);
   cli(['finish', 'plan'], 1);
-  assert.match(cli(['begin', question, '--kind', 'answer'], 1).stderr, /begin --resume/);
+  assert.match(cli(['begin', question, '--kind', 'answer','--topic','docs-critique.md'], 1).stderr, /begin --resume/);
   const resumedAnswer = JSON.parse(cli(['begin', question, '--kind', 'answer', '--resume']).stdout);
   assert.equal((await read(join(project, '.git/lubyanka/task.json'))).recoveryRequired, true);
   const rejectedFinishReview = await read(resumedAnswer.reviewPath);
@@ -513,7 +515,7 @@ console.log(JSON.stringify(output));
   };
   await writeFile(critiquePath, (await readFile(critiquePath, 'utf8')) +
     '\n' + draftCorrection.reason + '\n' + draftCorrection.technicalCause + '\n');
-  git(['add', 'LUBYANKA-SELF-CRITIQUE.md']);
+  git(['add', 'docs-critique.md']);
   const correctedAnswer = JSON.parse(cli(['begin', question, '--kind', 'answer', '--resume']).stdout);
   await write(correctedAnswer.reviewPath, answerReview);
   cli(['plan', planPath]);
