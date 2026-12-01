@@ -1,4 +1,3 @@
-import {controllerArgs} from './workflow-project.mjs';
 import { createHash } from 'node:crypto';
 import { configureWorkflow, approveWorkflow } from './workflow-project.mjs';
 import assert from 'node:assert/strict';
@@ -13,7 +12,7 @@ const space=mkdtempSync(join(tmpdir(),'lubyanka-live-caption-'));
 const root=join(space,'project'), control=join(space,'control');
 const env={...process.env,GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1'};
 function run(action,args=[],code=0) {
-  const r=spawnSync(process.execPath,controllerArgs(cliPath,action,root,...args),{env,encoding:'utf8',timeout:400000});
+  const r=spawnSync(process.execPath,[cliPath,action,root,...args],{env,encoding:'utf8',timeout:400000});
   assert.ifError(r.error); assert.equal(r.status,code,r.stderr+r.stdout); return r.stdout?JSON.parse(r.stdout):{};
 }
 const write=(name,obj)=>writeFileSync(join(control,name),JSON.stringify(obj));

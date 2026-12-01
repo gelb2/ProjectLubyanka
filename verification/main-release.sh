@@ -29,6 +29,7 @@ node verification/standalone.mjs
 node verification/release.mjs "$archive"
 mkdir "$candidate/live"
 (cd "$candidate/live"; npm install --offline --ignore-scripts --no-fund --no-audit "$archive")
+node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}" live
 node verification/live-caption.mjs "$candidate/live/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}"
 authority_image=$(docker build -q verification/authority)
 bash verification/authority/test.sh "$archive" "$authority_image"

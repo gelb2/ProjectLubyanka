@@ -148,7 +148,13 @@ export async function publishApproved(root, head) {
 const clientFile = root => join(stateDir(root), 'integration-client.json');
 
 export async function clientBinding(root) {
-  try { return await readJson(clientFile(root)); }
+  try {
+    const binding = await readJson(clientFile(root));
+    if (!binding?.alias || !binding.remote || binding.policy?.algorithm!==algorithm || !binding.policy.publicKey) {
+      throw Error('기존 원격 실행 등록이 손상됐습니다.');
+    }
+    return binding;
+  }
   catch (error) { if (error.code === 'ENOENT') return null; throw error; }
 }
 
