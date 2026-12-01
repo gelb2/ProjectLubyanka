@@ -68,6 +68,15 @@ try {
   git('add', '.');
   git('commit', '-qm', 'host policy and baseline');
 
+  const sibling = join(temp,'linked');
+  git('worktree','add','--quiet','-b','feature/linked',sibling);
+  const hostHooks = join(temp,'original-hooks');
+  mkdirSync(hostHooks);
+  git('config','--local','core.hooksPath',hostHooks);
+  run(process.execPath,[bin,'install-hooks',sibling]);
+  assert.equal(git('config','--get','core.hooksPath'),hostHooks);
+  const siblingHooks = run('git',['-C',sibling,'config','--get','core.hooksPath']).trim();
+  assert.notEqual(siblingHooks,hostHooks);
   const before = git('rev-parse', 'HEAD');
   const original = event('UserPromptSubmit', { prompt: order });
   const session = original.hookSpecificOutput.additionalContext.match(/Session: ([a-f0-9]{64})/u)[1];
@@ -95,6 +104,8 @@ try {
   assert.equal(call('inspect', { path: 'greeting.txt' }), 'old\n');
   const begun = workflow('begin');
   assert.equal(begun.instruction, order);
+  assert.equal(run('git',['-C',sibling,'config','--get','core.hooksPath']).trim(),siblingHooks);
+  assert.equal(git('config','--local','--get','core.hooksPath'),hostHooks);
   assert.equal(workflow('begin').task, begun.task);
   assert.throws(() => workflow('execute'));
   const scope = {
