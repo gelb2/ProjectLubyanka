@@ -140,8 +140,12 @@ export async function publishApproved(root, head) {
   const receipt = {algorithm,project:policy.project,ref:policy.ref,base,head,tree,intake,campaign:campaign.campaign};
   const bytes = Buffer.from(JSON.stringify(receipt));
   const token = option + bytes.toString('base64url') + '.' + sign(null,bytes,privateKey).toString('base64url');
-  gitText(root,['push','--porcelain','--push-option='+token,'--',remote,head+':'+policy.ref]);
-  if (gitText(root,['ls-remote','--refs','--',remote,policy.ref]) !== head+'\t'+policy.ref) throw Error('수신 저장소의 통합 커밋이 다릅니다.');
+  const expected = head+'\t'+policy.ref;
+  const remoteRef = () => gitText(root,['ls-remote','--refs','--',remote,policy.ref]);
+  if (remoteRef() !== expected) {
+    gitText(root,['push','--porcelain','--push-option='+token,'--',remote,head+':'+policy.ref]);
+    if (remoteRef() !== expected) throw Error('수신 저장소의 통합 커밋이 다릅니다.');
+  }
   return {ref:policy.ref,head,tree,proof:token};
 }
 
