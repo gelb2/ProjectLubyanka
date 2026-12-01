@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { installSession } from './session-install.mjs';
 import { intake } from './intake.mjs';
 import { wakeDrain } from './razbor-evidence.mjs';
 import { razbor, status as auditStatus } from './razbor.mjs';
@@ -18,6 +19,7 @@ import { worker } from './worker.mjs';
 import { voenpred } from './voenpred.mjs';
 import { politruk } from './politruk.mjs';
 import { recover, retry, settle } from './fallback.mjs';
+import { execute } from './execute.mjs';
 import { clientBinding, requestRun } from './integration.mjs';
 
 async function main() {
@@ -57,12 +59,13 @@ async function main() {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
     options: {
+      workspace: { type: 'string' }, 'allow-workflow': { type: 'boolean' },
       resume: { type: 'boolean' }, kind: { type: 'string' },
       'manual-file': { type: 'string' }, 'scenario-file': { type: 'string' },
     },
   });
   const [action, path, arg, source, ...extra] = positionals;
-  if (!path || extra.length || (action !== 'begin' && (values.resume || values.kind)) ||
+  if (!path || extra.length || (action !== 'session-install' && (values.workspace || values['allow-workflow'])) || (action !== 'begin' && (values.resume || values.kind)) ||
       (action !== 'verify' && (values['manual-file'] !== undefined || values['scenario-file'] !== undefined))) {
     throw new Error('lubyanka 사용법을 확인하세요.');
   }
@@ -77,11 +80,12 @@ async function main() {
     return report({ status: 'valid', version: policy.version });
   }
   const root = await realpath(path);
-  if (action === 'execute') {
+  const binding = await clientBinding(root);
+  if (action === 'execute' && binding) {
     if (arg || source) throw Error('사용자 세션에서는 승인된 원장의 실행만 요청할 수 있습니다.');
-    return report(requestRun(root,await clientBinding(root)));
+    return report(requestRun(root,binding));
   }
-  if (['gosplan','worker','voenpred','politruk','retry','recover','settle','begin','plan','intake','install-hooks','razbor','verify','finish','permit','review-draft','adopt'].includes(action) && await clientBinding(root)) {
+  if (['gosplan','worker','voenpred','politruk','retry','recover','settle','begin','plan','intake','install-hooks','session-install','razbor','verify','finish','permit','review-draft','adopt'].includes(action) && binding) {
     throw Error('연결된 작업 사본에서는 lubyanka execute로 승인된 실행을 요청하세요.');
   }
   if (action === 'intake') return report(await intake(root,arg,source));
@@ -94,7 +98,8 @@ async function main() {
     }
     return report(value);
   }
-  if (['gosplan','worker','voenpred','politruk','retry','recover','settle'].includes(action)) wakeDrain(root);
+  if (['execute','gosplan','worker','voenpred','politruk','retry','recover','settle'].includes(action)) wakeDrain(root);
+  if (action === 'execute' && !source) return reportTask(await execute(root,arg));
   if (action === 'gosplan') return report(await gosplan(root, arg, source));
   if (action === 'worker' && arg === 'run') return report(await worker(root, source));
   if (action === 'voenpred' && !arg) return report(await voenpred(root));
@@ -102,7 +107,8 @@ async function main() {
   if (action === 'retry' && !arg) return reportTask(await retry(root));
   if (action === 'recover' && !arg) return reportTask(await recover(root));
   if (action === 'settle' && (['offer','integrate'].includes(arg) && !source || arg === 'approve' && source)) return reportTask(await settle(root,arg,source));
-  if (action === 'adopt' && !arg) return report(await adopt(root));
+  if (action === 'adopt' && !arg) return report({ ...await adopt(root), session: await installSession(root) });
+  if (action === 'session-install' && !arg) return report(await installSession(root,values.workspace,values['allow-workflow']));
   if (action === 'audit' && !arg) return report(await audit(root));
   if (action === 'install-hooks' && !arg) return report(await installHooks(root));
   if (action === 'begin' && arg && !source) return report(await begin(root, arg, values));
@@ -114,11 +120,12 @@ async function main() {
   }
   if (action === 'finish' && arg && !source) return finish(root, arg);
   throw new Error([
-    'lubyanka <adopt|audit|install-hooks> <Git 루트>',
+    'lubyanka <adopt|audit|install-hooks|session-install> <Git 루트>',
+    'lubyanka session-install <Git 루트> [--workspace 세션폴더] [--allow-workflow]',
     'lubyanka contract <gost.json> [scope.json]',
     'lubyanka razbor <Git 루트> <configure 설정|status|drain|ratify 서명|reject 서명>',
     'lubyanka intake <Git 루트> <scan 지시폴더|status|approve 답변파일>',
-    'lubyanka execute <연결된 작업 사본>',
+    'lubyanka execute <Git 루트> [지시 폴더]',
     'lubyanka gosplan <Git 루트> <prepare 지시폴더|replace 지시폴더|dispatch|status>',
     'lubyanka worker <Git 루트> run [격리 시험 설정]',
     'lubyanka <voenpred|politruk|retry|recover> <Git 루트>',

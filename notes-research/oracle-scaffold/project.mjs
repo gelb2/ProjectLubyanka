@@ -82,14 +82,25 @@ async function agents(root) {
   const original=content.toString('utf8');
   const prior=await readFile(new URL('./migrations/agents-0.5.2.txt',import.meta.url),'utf8');
   const pos=original.indexOf(prior);
-  const text=pos>=0 && (pos===0 || original[pos-1]==='\n') && original.indexOf(prior,pos+prior.length)<0
+  let text=pos>=0 && (pos===0 || original[pos-1]==='\n') && original.indexOf(prior,pos+prior.length)<0
     ? original.slice(0,pos)+original.slice(pos+prior.length) : original;
+  const oldReport = '보고 전에 직접 수정·재검증한다. `finish`에서 현재 후보의 주장·원본 증거·독립 판정을 확인한다.';
+  const report = '제품 수정은 격리된 샤라시카에서 수행한다. 일반 세션은 독립 검측·감찰을 거친 후보를 반영하고 `finish`에서 보고 근거를 확인한다.';
+  const previousBlock = managedMarker + '\n## 루비얀카와 샤라시카\n';
+  const start = text.indexOf(previousBlock);
+  if (start >= 0) {
+    const lines = text.slice(start).split('\n');
+    if (lines[4] === oldReport) {
+      lines[4] = report;
+      text = text.slice(0,start) + lines.join('\n');
+    }
+  }
   const additions = [];
   if (!text.includes(managedMarker)) {
     additions.push('', managedMarker, '## 루비얀카와 샤라시카',
       '모든 지시·질문에서 `lubyanka begin`이 전달한 자아비판문 전문과 정본문서·정답지를 읽는다.',
       '`plan`과 `verify plan`을 통과한 뒤 `execute`로 감찰된 후보를 반영한다. `verify feature`, 병합 전 `verify merge`를 실행한다.',
-      '보고 전에 직접 수정·재검증한다. `finish`에서 현재 후보의 주장·원본 증거·독립 판정을 확인한다.');
+      report);
   }
   if (!additions.length && text===original) return;
   const proposed=text+(additions.length ? additions.join('\n')+'\n' : '');
@@ -121,7 +132,7 @@ export async function adopt(root) {
     ], root);
     if (result.status !== 0) throw new Error(result.stderr.toString().trim());
     await agents(root);
-    return { status: 'adopted', configuration: configName, authority: 'unverified', pending: '사용자 요구와 시험 기준을 기입하세요. 정본의 쓰기 권한 분리는 authority.md에 따라 별도로 검증하세요.' };
+    return { status: 'adopted', configuration: configName, authority: 'unverified', pending: '호스트의 요구·검사 기준을 기입하고 Git 검증과 프로젝트 세션을 활성화하세요.' };
   });
 }
 

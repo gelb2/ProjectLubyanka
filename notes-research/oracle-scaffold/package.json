@@ -1,6 +1,6 @@
 {
   "name": "lubyanka-oracle-scaffold",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/gelb2/ProjectLubyanka.git",
@@ -26,6 +26,8 @@
     "self-critique.md",
     "engine.mjs",
     "managed.mjs",
+    "session-install.mjs",
+    "session.mjs",
     "authority.mjs",
     "integration.mjs",
     "authority.md",
