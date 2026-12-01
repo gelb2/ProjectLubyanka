@@ -1,7 +1,8 @@
+import {createHash} from 'node:crypto';
 // The host owns the rule text, command and file selectors. This module owns their contracts.
 import {Script} from 'node:vm';
 
-export const portProtocol = 2;
+export const portProtocol = 3;
 export const policyFiles = ['gost.json', 'lubyanka.manifest.json'];
 
 const nonempty=value=>typeof value==='string' && value.trim().length>0;
@@ -21,11 +22,11 @@ export function protectedPath(pattern,path) {
   return parts.some((_,i)=>matches.test(parts.slice(0,i+1).join('/')));
 }
 
-function records(rows,fields,check) {
+function records(rows,fields,check,optional=[]) {
   if (!Array.isArray(rows)) throw Error('호스트 정책 배열이 필요합니다.');
   const ids=new Set();
   for (const row of rows) {
-    if (!row || Object.keys(row).sort().join()!==fields || !id(row.id) || ids.has(row.id) || !check(row)) throw Error('호스트 정책 형식 또는 중복 ID 오류 · '+row?.id);
+    if (!row || Object.keys(row).filter(key=>!optional.includes(key)).sort().join()!==fields || !id(row.id) || ids.has(row.id) || !check(row)) throw Error('호스트 정책 형식 또는 중복 ID 오류 · '+row?.id);
     ids.add(row.id);
   }
 }
@@ -40,6 +41,15 @@ export function validateCheckOwnership(policy, checks) {
   }
 }
 
+function validMeasurement(rule) {
+  if (!rule || Object.keys(rule).sort().join()!=='expected,metric' || !id(rule.metric)) return false;
+  const target=rule.expected;
+  if (Number.isFinite(target)) return true;
+  return target && typeof target==='object' && Object.keys(target).length>0 &&
+    Object.entries(target).every(([key,value])=>['min','max'].includes(key) && Number.isFinite(value)) &&
+    (target.min ?? -Infinity)<=(target.max ?? Infinity);
+}
+
 export function validatePorts(policy) {
   records(policy.forbidden_patterns === undefined ? [] : policy.forbidden_patterns,'id,reason,regex,scope_glob',rule=>{
     if (!nonempty(rule.regex) || rule.regex.length>1024 || !nonempty(rule.reason)) return false;
@@ -48,10 +58,15 @@ export function validatePorts(policy) {
     return true;
   });
   records(policy.verify_commands === undefined ? [] : policy.verify_commands,'cmd,id,required,timeout_ms',rule=>{
+    if (rule.measurement!==undefined && !validMeasurement(rule.measurement)) return false;
+    if (rule.local_build_pattern!==undefined) {
+      if (!nonempty(rule.local_build_pattern) || rule.local_build_pattern.length>1024) return false;
+      new RegExp(rule.local_build_pattern,'u');
+    }
     const args=commandArgs(rule.cmd);
     return Array.isArray(args) && args.length && args.every(a=>nonempty(a) && !a.includes('\0')) &&
       Number.isSafeInteger(rule.timeout_ms) && rule.timeout_ms>0 && rule.timeout_ms<=2147483647 && typeof rule.required==='boolean';
-  });
+  },['measurement','local_build_pattern']);
   for (const glob of [...policy.protected_paths,...(policy.approval_paths ?? [])]) globPattern(glob);
   return policy;
 }
@@ -60,16 +75,45 @@ const testPattern=new Script("new RegExp(pattern,'u').test(text)");
 export function patternMatches(pattern,text) {
   return testPattern.runInNewContext({pattern,text},{timeout:150,contextCodeGeneration:{strings:false,wasm:false}});
 }
+// Capture the file produced by this invocation in the host verifier's sandbox.
+function measurementCommand(args) {
+  const script=[
+    'set -eu',
+    'dir=$(mktemp -d "${TMPDIR:-/tmp}/lubyanka-measure.XXXXXXXX")',
+    "trap 'rm -rf \"$dir\"' EXIT",
+    'export LUBYANKA_MEASUREMENT_FILE="$dir/value.json"',
+    '"$@" >&2',
+    'if [ ! -f "$LUBYANKA_MEASUREMENT_FILE" ] || [ -L "$LUBYANKA_MEASUREMENT_FILE" ]; then echo LUBYANKA_MISSING_MEASUREMENT; exit 120; fi',
+    'cat "$LUBYANKA_MEASUREMENT_FILE"'
+  ].join('\n');
+  return ['/bin/sh','-c',script,'lubyanka-measure',...args];
+}
+
 export function verifyCommands(rows,invoke,observations) {
   if (!rows.some(r=>r.required)) throw Error('필수 검증 명령이 필요합니다.');
   for (const row of rows) {
     let result;
-    try { result=invoke(row,commandArgs(row.cmd)); }
-    catch (error) { result={exitCode:null,stderr:error.message}; }
+    try {
+      let args=commandArgs(row.cmd);
+      if (row.measurement) args=measurementCommand(args);
+      result=invoke(row,args);
+    }
+    catch (error) { result={exitCode:null,stderr:error.message,runtimeCode:error.code ?? error.runtimeCode ?? 'VERIFY_LAUNCH'}; }
     const stderr=String(result.stderr ?? '').trim();
     const stdout=String(result.stdout ?? '').trim();
     const summary=stderr && stdout ? stderr.slice(0,199)+'\n'+stdout.slice(0,200) : (stderr || stdout).slice(0,400);
-    observations.push({id:row.id,exit_code:result.exitCode,summary});
-    if (result.exitCode!==0) throw Object.assign(Error(row.id+' · exit '+result.exitCode+' · '+summary),{ruleId:row.id});
+    const record={id:row.id,exit_code:result.exitCode,summary};
+    observations.push(record);
+    if (result.exitCode!==0) throw Object.assign(Error(row.id+' · exit '+result.exitCode+' · '+summary),{ruleId:row.id,runtimeCode:result.runtimeCode ?? (row.measurement && result.exitCode===120 && stdout==='LUBYANKA_MISSING_MEASUREMENT' ? 'MISSING_MEASUREMENT' : undefined),
+        localBuild:result.exitCode===1 && row.local_build_pattern!==undefined && patternMatches(row.local_build_pattern,stderr)});
+    if (row.measurement) {
+      let observed;
+      try { observed=JSON.parse(stdout); } catch { observed=null; }
+      if (!Number.isFinite(observed)) throw Object.assign(Error('유한한 수치 관측 파일이 필요합니다.'),{ruleId:row.id,runtimeCode:'INVALID_MEASUREMENT'});
+      const {metric,expected}=row.measurement;
+      record.measurement={metric,expected,observed,measurementHash:createHash('sha256').update(result.stdout).digest('hex')};
+      const ok=typeof expected==='number' ? observed===expected : observed>=(expected.min ?? -Infinity) && observed<=(expected.max ?? Infinity);
+      if (!ok) throw Object.assign(Error(row.id+' · '+metric+' 실측 '+observed),{ruleId:row.id,delta:record.measurement});
+    }
   }
 }

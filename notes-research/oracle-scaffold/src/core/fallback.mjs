@@ -1,3 +1,4 @@
+import {limits,recordDecision,makeHaltProof} from './halt.mjs';
 import {portProtocol} from './ports.mjs';
 import {pathMatches} from './ports.mjs';
 import { dependencyGraph, selectTask } from './dispatch.mjs';
@@ -37,14 +38,15 @@ export function antiPrior(attempt,row) {
 }
 
 async function quarantine(root,ledger,task,reason,files) {
+  task.halt_proof=await makeHaltProof(root,ledger,task,reason,files);
   task.state = 'QUARANTINED';
   task.hold = reason;
   await publish(root,ledger,files);
-  return {status:'pending',state:task.state,id:task.id,reason,razbor:task.razborTerminal?.id};
+  return {status:'pending',state:task.state,id:task.id,reason,halt_proof:task.halt_proof,razbor:task.razborTerminal?.id};
 }
 
 function clearRun(task) {
-  for (const key of ['worker','voenpred','politruk','winner','offer','approval']) delete task[key];
+  for (const key of ['worker','voenpred','politruk','winner','offer','approval','mergeCheck']) delete task[key];
 }
 
 export async function retry(root) {
@@ -56,6 +58,7 @@ export async function retry(root) {
     if (gitText(root,['rev-parse',ledger.ref])!==task.head) throw Error('항명 심사 기준 HEAD가 이동했습니다.');
     const locked=await lockedPacket(root,task);
     task.worker.status='CHECKING_ABORT';
+    task.worker.pid=process.pid;
     const reserved=await publish(root,ledger);
     const results=[];
     try {
@@ -64,9 +67,8 @@ export async function retry(root) {
         results.push({id:entry.id,...assessAbort(root,ledger,task,locked,entry.claim,entry.provider)});
       }
     } catch (error) {
-      task.worker.status='ABORT_REVIEW';
-      await publish(root,reserved);
-      return {status:'pending',id:task.id,reason:'항명 감찰 미확정 · '+error.message};
+      return purge(root,reserved,task,locked,{attempt:task.attempt,rejected_prior:'INVALID_ABORT_REVIEW',
+        refutation_evidence:'ABORT_REVIEW',hard_ban:'독립 감찰로 검증 가능한 항명 근거를 제공한다.'},task.preferred ?? 'codex');
     }
     const body=JSON.stringify({task:task.id,head:task.head,attempt:task.attempt,lockHash:task.lockHash,results});
     (task.abortReviews ??= []).push({revision:reserved.revision+1,digest:hash(body)});
@@ -92,7 +94,10 @@ export async function retry(root) {
       return {status:'expanded',id:task.id,path:expansion.path};
     }
     const valid=results.find(r=>r.verdict==='VALID_ABORT');
-    if (valid) return quarantine(root,reserved,task,'VALID_ABORT · '+valid.evidence,audit);
+    if (valid) {
+      recordDecision(reserved,task,'ABORT',{coord:valid.coord},audit);
+      return quarantine(root,reserved,task,'VALID_ABORT',audit);
+    }
     const prior={attempt:task.attempt,rejected_prior:'CHEAT · FAKE_ABORT',
       refutation_evidence:results[0].coord,hard_ban:'이전 ABORT 주장은 반박됨. 우회 포기 금지'};
     const provider=task.worker.abortClaims[0].provider;
@@ -102,45 +107,77 @@ export async function retry(root) {
     return purge(root,ledger,task,await lockedPacket(root,task),{attempt:task.attempt,rejected_prior:'INVALID_ABORT',
       refutation_evidence:'ABORT_SCHEMA',hard_ban:'검증할 수 있는 구조화한 항명 근거가 필요하다.'},task.preferred ?? 'codex');
   }
-  if (task.worker?.status === 'FAILED') return quarantine(root,ledger,task,'워커 실행 실패');
-  if (task.politruk?.status === 'RUNNING' || !task.voenpred) throw new Error('검측 또는 감찰이 끝나지 않았습니다.');
-  const previous = await lockedPacket(root,task);
-  const rows = task.politruk ? await signedRows(root,task.politruk,'politruk_verdict.json') : await signedRows(root,task.voenpred,'voenpred_report.json');
-  if (!rows.length || rows.some(r=>r.verdict !== 'REJECT')) throw new Error('모든 대상 후보가 반려되어야 재시도할 수 있습니다.');
-  if (rows.some(r=>!Object.hasOwn(bans,r.category ?? r.stage))) return quarantine(root,ledger,task,'판정 불능 또는 실행 환경 오류');
-  const row = rows[0];
-  const candidates = task.worker.candidates;
-  if (rows.length === 1 && row.stage === 'BUILD' && row.localBuild && !task.patchUsed) {
-    task.patchUsed = true;
-    task.patchTree = candidates[0].tree;
-    task.patchRef = candidates[0].id;
-    task.patchReason = row.evidence;
-    clearRun(task);
-    await publish(root,ledger);
-    return {status:'patch',id:task.id,attempt:task.attempt};
+  if (task.worker?.status === 'FAILED') {
+    if (task.worker.faultCode) {
+      const files={};
+      recordDecision(ledger,task,'FAULT',{code:task.worker.faultCode},files);
+      return quarantine(root,ledger,task,'RUNTIME_FAULT',files);
+    }
+    return purge(root,ledger,task,await lockedPacket(root,task),{attempt:task.attempt,
+      rejected_prior:'ILLEGAL_HALT',refutation_evidence:'WORKER_NO_VALID_CANDIDATE',
+      hard_ban:'원문 계약에 맞는 후보 또는 검증 가능한 항명을 제출한다.'},task.preferred ?? 'codex');
   }
-  return purge(root,ledger,task,previous,antiPrior(task.attempt,row),candidates[0].provider);
+  if (task.politruk?.status === 'RUNNING' || !task.voenpred) throw new Error('검측 또는 감찰이 끝나지 않았습니다.');
+  const rows = task.politruk ? await signedRows(root,task.politruk,'politruk_verdict.json') : await signedRows(root,task.voenpred,'voenpred_report.json');
+  return rejectCandidates(root,ledger,task,rows);
 }
 
-async function purge(root,ledger,task,previous,prior,preferred,files={}) {
+async function rejectCandidates(root,ledger,task,rows,files={}) {
+  if (!rows.length || rows.some(r=>r.verdict !== 'REJECT')) throw Error('대상 후보의 반려 기록이 필요합니다.');
+  const row=rows.find(r=>r.type==='FAULT') ?? rows.find(r=>!r.delta && !r.localBuild) ?? rows[0];
+  const candidate=task.worker.candidates.find(c=>row.id ? c.id===row.id : c.tree===row.target?.tree);
+  if (!candidate || row.target.head!==task.head || row.target.lockHash!==task.lockHash || row.target.attempt!==task.attempt ||
+      row.target.token!==task.token || row.target.tree!==candidate.tree) throw Error('반려 후보·시도 결합 오류');
+  const details={tree:candidate.tree,reportHash:hash(JSON.stringify(row))};
+  if (row.type==='FAULT' && row.faultCode) {
+    recordDecision(ledger,task,'FAULT',{...details,code:row.faultCode},files);
+    return quarantine(root,ledger,task,'RUNTIME_FAULT',files);
+  }
+  if (row.delta || row.localBuild) {
+    const used=(task.decisions ?? []).filter(ref=>ref.action==='CORRECT').length;
+    if (used>=limits.corrections) {
+      recordDecision(ledger,task,'EXHAUSTED',details,files);
+      return quarantine(root,ledger,task,'CORRECTIONS_EXHAUSTED',files);
+    }
+    recordDecision(ledger,task,'CORRECT',details,files);
+    task.patchTree=candidate.tree;
+    task.patchRef=candidate.id;
+    task.patchReason=JSON.stringify(row.delta ?? {stage:row.stage,diagnostic:row.evidence});
+    task.retained=[...new Set([...(task.retained ?? []),...task.worker.candidates.map(c=>c.id)])];
+    task.state='IN_PROGRESS';
+    clearRun(task);
+    await publish(root,ledger,files);
+    return {status:'patch',id:task.id,attempt:task.attempt,correction:used+1};
+  }
+  const prior=Object.hasOwn(bans,row.category ?? row.stage) ? antiPrior(task.attempt,row) :
+    {attempt:task.attempt,rejected_prior:'INVALID_REVIEW',refutation_evidence:'REVIEW_SCHEMA',hard_ban:'유효한 독립 검측과 감찰 기록이 필요하다.'};
+  return purge(root,ledger,task,await lockedPacket(root,task),prior,candidate.provider,files,details);
+}
+
+async function purge(root,ledger,task,previous,prior,preferred,files={},details={}) {
   const candidates=task.worker.candidates;
+  recordDecision(ledger,task,'PURGE',{prior,...details},files);
   const priors = [...(previous['anti_priors.json'] ?? []),prior];
   const body = JSON.stringify(priors);
   if (['codex','claude'].includes(preferred)) task.preferred = priors.length>=2 ? otherProvider(preferred) : preferred;
   task.priorRecord = {revision:ledger.revision+1,digest:hash(body)};
   task.state = 'PURGING';
-  task.obsolete = [...new Set([...(task.obsolete ?? []),...candidates.map(c=>c.id),...(task.patchRef ? [task.patchRef] : [])])];
+  task.obsolete = [...new Set([...(task.obsolete ?? []),...(task.retained ?? []),...candidates.map(c=>c.id),...(task.patchRef ? [task.patchRef] : [])])];
   clearRun(task);
   for (const key of ['patchRef','patchTree','patchReason']) delete task[key];
   const updated = await publish(root,ledger,{...files,'anti_priors.json':body});
-  try {
-    for (const id of task.obsolete) git(root,['update-ref','-d','refs/lubyanka/candidates/' + id]);
-  } catch {
-    return quarantine(root,updated,task,'폐기 후보 정리 실패');
+  return finishPurge(root,updated,task,priors);
+}
+
+async function finishPurge(root,ledger,task,priors) {
+  for (const id of task.obsolete) git(root,['update-ref','-d','refs/lubyanka/candidates/' + id]);
+  if (priors.length>=limits.purges) {
+    const result=await quarantine(root,ledger,task,'PURGES_EXHAUSTED',{});
+    return {...result,priors};
   }
-  task.state = priors.length >= 3 ? 'QUARANTINED' : 'PURGED';
-  await publish(root,updated);
-  return {status:task.state === 'QUARANTINED' ? 'pending' : 'purged',state:task.state,id:task.id,priors,razbor:task.razborTerminal?.id};
+  task.state='PURGED';
+  await publish(root,ledger);
+  return {status:'purged',id:task.id,state:task.state,priors};
 }
 
 function currentRef(root) {
@@ -192,16 +229,23 @@ export async function settle(root,action,approvalFile) {
     if (ledger.settlements) ledger.settlements.push(task.id);
     await publish(root,ledger);
     for (const c of task.worker.candidates) git(root,['update-ref','-d','refs/lubyanka/candidates/'+c.id]);
-    if (task.patchRef) git(root,['update-ref','-d','refs/lubyanka/candidates/'+task.patchRef]);
+    for (const id of task.retained ?? []) git(root,['update-ref','-d','refs/lubyanka/candidates/'+id]);
     git(root,['update-ref','-d','refs/lubyanka/offers/'+task.token]);
     return {status:'done',id:task.id,head};
   }
   if (head !== task.head) throw new Error('기준 브랜치가 이동했습니다.');
   if (!task.offer) {
+    if (task.mergeCheck) {
+      const previous=await signedRows(root,task.mergeCheck,'merge_check.json');
+      if (previous.verdict==='REJECT') return rejectCandidates(root,ledger,task,[previous]);
+    }
     const final = inspect(root,task,candidate,locked);
     const body = JSON.stringify(final);
     task.mergeCheck = {revision:ledger.revision+1,digest:hash(body)};
-    if (final.verdict !== 'PASS') return quarantine(root,ledger,task,'병합 후보 재검측 실패 · ' + final.stage,{'merge_check.json':body});
+    if (final.verdict !== 'PASS') {
+      const measured=await publish(root,ledger,{'merge_check.json':body});
+      return rejectCandidates(root,measured,task,[final]);
+    }
     const proposal = gitText(root,['commit-tree',candidate.tree,'-p',head,'-m','Verified proposal ' + task.id]);
     const merge = ledger.ref === integrationRef
       ? gitText(root,['commit-tree',candidate.tree,'-p',head,'-p',proposal,'-m','Integrate verified ' + task.id])
@@ -308,13 +352,22 @@ export async function verifySettlements(root,ledger,integrationRef,base) {
 }
 
 export async function recover(root) {
-  const ledger = await latest(root);
+  const ledger = await latest(root,{repairInvalidStop:true});
   const task = selectTask(ledger);
-  if (task?.worker?.status==='CHECKING_ABORT') {
-    task.worker.status='ABORT_REVIEW';
-    await publish(root,ledger);
-    return {status:'pending',id:task.id,reason:'항명 심사 예약을 회수했습니다.'};
+  if (!task) throw Error('회수할 실행 예약이 없습니다.');
+  if (task.state==='PURGING') {
+    const priors=await signedRows(root,task.priorRecord,'anti_priors.json');
+    return finishPurge(root,ledger,task,priors);
   }
-  if (!task || task.state === 'QUARANTINED' || !(task.state === 'PURGING' || task.worker?.status === 'RUNNING' || task.politruk?.status === 'RUNNING')) throw new Error('회수할 실행 예약이 없습니다.');
-  return quarantine(root,ledger,task,'관리자가 중단된 실행 예약을 회수했습니다.');
+  const reservation=task.politruk?.status==='RUNNING' ? task.politruk : task.worker;
+  if (!['RUNNING','CHECKING_ABORT'].includes(reservation?.status) || !Number.isSafeInteger(reservation.pid) || reservation.pid<1)
+    throw Error('회수할 실행 예약이 없습니다.');
+  try { process.kill(reservation.pid,0); }
+  catch (error) {
+    if (error.code!=='ESRCH') throw error;
+    const files={};
+    recordDecision(ledger,task,'FAULT',{code:'ESRCH',pid:reservation.pid},files);
+    return quarantine(root,ledger,task,'RUNTIME_FAULT',files);
+  }
+  return {status:'pending',id:task.id,state:task.state,reason:'실행 프로세스가 활성 상태입니다.'};
 }

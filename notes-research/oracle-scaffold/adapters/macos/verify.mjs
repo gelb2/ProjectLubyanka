@@ -50,5 +50,5 @@ try {
       child.once('close',status=>resolve(status ?? 1));
     });
   } finally {clearTimeout(timer);process.off('SIGTERM',interrupted);}
-  console.log(JSON.stringify({exitCode:failure?1:exitCode,stdout:Buffer.concat(output.stdout).toString(),stderr:failure || Buffer.concat(output.stderr).toString()}));
+  console.log(JSON.stringify({exitCode:failure?1:exitCode,...(failure?{runtimeCode:failure}:{}),stdout:Buffer.concat(output.stdout).toString(),stderr:failure || Buffer.concat(output.stderr).toString()}));
 } finally {rmSync(dir,{recursive:true,force:true});}

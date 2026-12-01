@@ -77,7 +77,7 @@ export function partialSummary(ledger,audit) {
     if (task.state==='QUARANTINED') {
       const event=task.razborTerminal?.id, saved=audit.events.find(e=>e.id===event);
       const ecn=(saved?.audits ?? []).flatMap(row=>(row.proposals ?? []).map(item=>item.id));
-      return {id:task.id,state:task.state,reason:task.hold ?? '서킷 브레이커',audit:{event,reports:saved?.audits ?? [],ecn,
+      return {id:task.id,state:task.state,halt_proof:task.halt_proof,reason:task.hold ?? '서킷 브레이커',audit:{event,reports:saved?.audits ?? [],ecn,
         status:saved?.audits?.length ? 'reported' : 'pending'}};
     }
     return {id:task.id,state:'BLOCKED',depends_on:ledger.dependencies[task.id].filter(id=>unfinished.has(id))};

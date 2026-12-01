@@ -76,7 +76,7 @@ export async function installSession(root, sessionWorkspace, allowWorkflow = fal
     const body = previousHooks.text ? JSON.parse(previousHooks.text) : {};
     body.hooks ??= {};
     const command = invoke + hookArgs + ' || exit 2';
-    for (const event of ['UserPromptSubmit', 'PreToolUse']) {
+    for (const event of ['UserPromptSubmit', 'PreToolUse', 'Stop']) {
       const rows = (body.hooks[event] ??= []);
       if (rows.some((row) => row.hooks?.some((hook) => hook.command === command))) continue;
       if (rows.some((row) => row.hooks?.some((hook) => hook.statusMessage === 'Lubyanka session')))
@@ -94,6 +94,8 @@ export async function installSession(root, sessionWorkspace, allowWorkflow = fal
     }
     await replace(config, prior, next);
     await replace(hooks, previousHooks, JSON.stringify(body, null, 2) + '\n');
+    const registration = join(stateDir(root), 'session-workspace.json');
+    await replace(registration, await existing(registration), JSON.stringify({root, workspace}));
     return {
       status: 'configured',
       host: 'codex',

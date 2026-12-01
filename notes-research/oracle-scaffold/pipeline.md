@@ -52,7 +52,8 @@
 
 ## 반려와 정산
 
-`lubyanka retry <Git 루트>`가 저장된 REJECT를 읽는다. 등록된 단일 국소 BUILD 오류에는 태스크당 최대 한 번 같은 후보에서 새 워커를 허용한다. 나머지 구조적 실패에서는 후보 참조를 폐기하고 금지 조건을 고정한다. 다음 `gosplan dispatch`는 원래 기준 커밋에서 다시 배차한다. 세 번 폐기하거나 판정 불능이면 QUARANTINED와 종료 코드 2를 반환한다. 실행 중 관리 프로세스가 끊기면 `lubyanka recover <Git 루트>`로 해당 예약을 격리한다.
+0.10.0에서 `lubyanka retry <Git 루트>`는 현재 후보의 독립 반려 기록을 읽는다. 수치 미달이나 호스트가 등록한 단순 빌드 오류는 직전 코드와 오차 한 줄을 새 워커에 넘긴다. 최초 제작 뒤 국소보정은 태스크당 최대 세 번이다. 구조적 위반은 처음부터 후보를 폐기하며 세 번째 폐기에서 차단한다. 각 예산은 원장에 따로 누적된다. 격리할 때는 예산 소진, 독립 감찰로 확인한 항명, 또는 런타임 장애를 과업·후보·시도에 연결한 `halt_proof`를 기록한다. `execute`는 중단된 예약의 소유 프로세스를 확인하고, 살아 있는 예약을 중복 실행하지 않는다.
+
 
 `lubyanka settle <Git 루트> offer`는 두 판정이 가리키는 트리로 기능 브랜치에는 한 부모의 제안 커밋을, main 이외의 통합 브랜치에는 두 부모의 병합 커밋을 준비한다. `integrate`는 깨끗한 작업 브랜치에서 그 커밋을 반영한다. 부모·트리를 다시 읽은 뒤 DONE을 기록하고 직렬 배차를 연다. 중단 후 같은 명령을 다시 실행할 수 있다. `checks.json`의 `risk: "high"`와 GOST의 `approval_paths`에 지정한 위험 경로는 별도 승인을 기다린다. 관리자는 응답의 task·token·tree와 `decision: "APPROVE"`를 파일에 기록해 `settle <Git 루트> approve <파일>`로 승인한다. main은 저장소의 정식 배포 절차를 거친다.
 
@@ -142,7 +143,7 @@ PENDING → IN_PROGRESS → VOENPRED_PASS → POLITRUK_PASS → DONE 순서로 �
 
 ### 0.7에서 옮길 때
 
-기존 정책에서 계속 쓸 코드 패턴은 `forbidden_patterns`로, 사용자 승인이 필요한 경로는 `approval_paths`로 등록한다. 과거 단일 빌드 오류의 국소 수정을 유지하려면 해당 태스크의 `checks.json`에 호스트 컴파일러의 `local_build_pattern`을 지정한다. 호스트 정답지가 시나리오 모드와 증거 종류를 정한다. 보고 문구 검사가 필요한 프로젝트는 `lubyanka.json`의 `reconsiderPhrases`, `recoveryPhrases`에 직접 지정한다.
+기존 정책에서 계속 쓸 코드 패턴은 `forbidden_patterns`로, 사용자 승인이 필요한 경로는 `approval_paths`로 등록한다. GOST v3에서 단순 빌드 오류를 보정하려면 해당 `verify_commands` 항목에 `local_build_pattern`을 등록한다. 검사 종료 코드가 1이고 표준 오류가 패턴과 일치하면 국소보정을 시작한다. 이전 GOST의 빌드 패턴은 과업별 `checks.json`에서 읽는다. 호스트 정답지가 시나리오 모드와 증거 종류를 정한다. 보고 문구 검사가 필요한 프로젝트는 `lubyanka.json`의 `reconsiderPhrases`, `recoveryPhrases`에 직접 지정한다.
 
 이미 발령된 0.7 원장은 기존 패키지에서 마치거나, 새 예심과 독립 계획을 승인한 후 `gosplan replace`로 재발령한다. 구버전의 암묵적 판정 조건이 새 코드로 조용히 바뀌지 않도록 진행 중인 구형 배차를 식별한다. 기존 호스트에서 `adopt`를 다시 실행하면 패키지가 그대로 생성했던 브라우저 지침 블록만 제거한다. 사용자가 편집한 블록은 보존한다.
 
@@ -153,3 +154,8 @@ PENDING → IN_PROGRESS → VOENPRED_PASS → POLITRUK_PASS → DONE 순서로 �
 - `verified_by`는 후보 검측에서 이미 등록된 검증 명령의 ID를 가리킨다. 고스플란의 기준 트리 사전 검증 후 보옌프레드는 후보마다 명령을 등록 순서로 한 번씩 실행한다. 최초 실패에서 ID·종료 코드·출력 요약을 남기고, 관할 문서가 있으면 문서 좌표와 DOC_DRIFT도 남긴다.
 - v3의 빌드·오라클·수치 검사는 모두 `verify_commands`에 등록한다. 별도 `checks.json`의 구형 build·oracle·metrics와 섞으면 예심에서 중단한다. 시각 과업의 `visual.command`도 선택한 검증 어댑터에서 실행한다.
 - 0.8.0에서 이미 발령된 원장은 당시 버전에서 마치거나 새 예심·승인 뒤 재발령한다. 기존 판정은 발령 당시 정책을 기준으로 보존한다.
+
+
+### 호스트 수치 검측
+
+GOST v3의 검증 명령에 `"measurement": {"metric": "offset", "expected": 0}`을 추가한다. 허용 범위가 있으면 `expected`에 `{"min": 0, "max": 1}`처럼 지정한다. 호스트 검측기는 현재 후보를 실행하고 유한한 수치 하나를 JSON으로 `$LUBYANKA_MEASUREMENT_FILE`에 쓴 뒤 코드 0으로 종료한다. 보옌프레드는 이 실행에서 생성한 일반 파일을 읽고 지문·실측·기대값을 보관한다. 파일 누락이나 읽을 수 없는 값은 검측 장애다. 값이 기준 밖이면 오차를 다음 워커에 전달한다. 병합 직전 재검측도 같은 기준을 사용한다.

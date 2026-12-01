@@ -141,7 +141,7 @@ export async function terminalPacket(root, task) {
   const touched = [...new Set(candidates.flatMap(c=>c.paths))];
   const relevant = docs.filter(doc=>[...touched,...locked['scope.json'].read,...locked['scope.json'].write].some(path=>governs(doc,path)));
   const dissent = [...candidates.map(c=>c.dissent),...attempts.flatMap(a=>a.aborts ?? [])].filter(Boolean);
-  return {event:task.razborTerminal,task_id:task.id,state:task.state,reason:task.hold,head:task.head,merged:task.merged,
+  return {event:task.razborTerminal,task_id:task.id,state:task.state,halt_proof:task.halt_proof,decisions:task.decisions,reason:task.hold,head:task.head,merged:task.merged,
     order:locked['raw_order.txt'],scope:locked['scope.json'],gost:locked['gost.json'],docs:relevant,anti_priors:priors,
     dissent,attempts,governed:docs.some(doc=>touched.some(path=>governs(doc,path))), simple:candidates.length===1,
     missing_stages:['voenpred','politruk'].filter(stage=>!reports.some(r=>r.ref.split('/')[3]===stage))};
