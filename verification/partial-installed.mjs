@@ -1,3 +1,4 @@
+import {controllerArgs} from './workflow-project.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {mkdtempSync,mkdirSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
@@ -11,7 +12,7 @@ const root=join(space,'repo'), control=join(space,'control'), providers=join(spa
 const env={...process.env,PATH:providers+':'+process.env.PATH,GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1'};
 const git=(...args)=>execFileSync('git',args,{cwd:root,env,encoding:'utf8'}).trim();
 function cli(action,args=[],exit=0) {
-  const r=spawnSync(process.execPath,[bin,action,root,...args],{env,encoding:'utf8'});
+  const r=spawnSync(process.execPath,controllerArgs(bin,action,root,...args),{env,encoding:'utf8'});
   assert.equal(r.status,exit,action+' '+r.stderr+' '+r.stdout);
   return r.stdout?JSON.parse(r.stdout):{};
 }
