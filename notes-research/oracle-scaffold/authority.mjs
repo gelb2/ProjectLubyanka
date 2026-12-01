@@ -41,7 +41,7 @@ async function serve() {
     throw Error('공유 Git 저장 경로를 분리하세요 · '+path);
   }
   const ledger = await latest(directory);
-  if (action === 'status') return {status:ledger?'registered':'unprepared', tasks:ledger?.tasks.map(({id,state})=>({id,state})) ?? []};
+  if (action === 'status') return {status:ledger?'registered':'unprepared', tasks:ledger?.tasks.map(({id,state,halt_proof})=>({id,state,halt_proof})) ?? []};
   if (!ledger?.intakeSeal || !ledger.plan) throw Error('제어 계층의 예심 승인·계획 검증·배차 준비가 필요합니다.');
   await requireDispatchPlan(directory,ledger);
   await integrationIssuer(directory);
@@ -49,7 +49,7 @@ async function serve() {
   const result = await execute(directory);
   if (!['done','partial','pending'].includes(result.status)) throw Error('배차 종료 상태를 확인할 수 없습니다.');
   const integration = result.status === 'done' ? await publishApproved(directory,result.head) : undefined;
-  return {status:result.status,integration,head:result.head,id:result.id ?? result.task,tasks:result.tasks?.map(({id,state,head})=>({id,state,head}))};
+  return {status:result.status,integration,head:result.head,id:result.id ?? result.task,state:result.state,halt_proof:result.halt_proof,tasks:result.tasks?.map(({id,state,head,halt_proof})=>({id,state,head,halt_proof}))};
 }
 
 try {

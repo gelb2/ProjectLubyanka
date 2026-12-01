@@ -46,21 +46,34 @@ try {
   fixture(reply('exports.value=(\n','assert.equal(p.files["calc.js"].text,"exports.value=0;\\n");'));
   assert.equal(cli('voenpred',[],1).reports[0].localBuild,true);
   assert.equal(cli('retry').status,'patch');
-  fixture(reply('exports.value=(!\n','assert.equal(p.files["calc.js"].text,"exports.value=(\\n");'));
-  assert.equal(cli('voenpred',[],1).reports[0].stage,'BUILD');
-  assert.equal(cli('retry').state,'PURGED');
-  for (const attempt of [2,3]) {
-    const current=cli('gosplan',['dispatch']);
-    assert.equal(current.attempt,attempt);
-    const guard='assert.equal(p.files["calc.js"].text,"exports.value=0;\\n"); assert.equal(p.anti_priors.length,' + (attempt-1) + '); assert.equal(p.build_failure,undefined);';
-    fixture(reply('exports.value=9;\n',guard));
-    assert.equal(cli('voenpred',[],1).reports[0].stage,'ORACLE');
-    const result=cli('retry',[],attempt === 3 ? 2 : 0);
-    assert.equal(result.state,attempt === 3 ? 'QUARANTINED' : 'PURGED');
+  for (const correction of [2,3]) {
+    fixture(reply('exports.value='+ '('.repeat(correction)+'\n','assert.ok(p.files["calc.js"].text.startsWith("exports.value=(")); assert.ok(p.delta);'));
+    assert.equal(cli('voenpred',[],1).reports[0].stage,'BUILD');
+    assert.equal(cli('retry').correction,correction);
   }
+  fixture(reply('exports.value=0.4;\n','assert.ok(p.delta);'));
+  const delta=cli('voenpred',[],1).reports[0];
+  assert.equal(delta.delta.observed,0.4);
+  const current=cli('gosplan',['status']);
+  const forged=structuredClone(current);
+  forged.revision++;
+  forged.tasks[0].state='QUARANTINED';
+  forged.tasks[0].halt_proof={reason:'CORRECTIONS_EXHAUSTED'};
+  const fakeDir=join(root,'.git','lubyanka','gosplan',String(forged.revision).padStart(12,'0'));
+  mkdirSync(fakeDir);writeFileSync(join(fakeDir,'ledger.json'),JSON.stringify(forged));
+  cli('gosplan',['status'],1);
+  const observed=cli('execute',[],2);
+  const halted=cli('gosplan',['status']).tasks[0];
+  assert.equal(observed.status,'partial');
+  const repairDir=join(fakeDir,'..',String(forged.revision+1).padStart(12,'0'));
+  assert.equal(JSON.parse(readFileSync(join(repairDir,'illegal-halt.json'))).restored,current.revision);
+  assert.equal(halted.halt_proof.reason,'CORRECTIONS_EXHAUSTED');
+  const history=cli('gosplan',['status']).tasks[0];
+  assert.equal(history.decisions.filter(d=>d.action==='CORRECT').length,3);
+  assert.equal(new Set(history.razborHistory.map(r=>r.session).filter(Boolean)).size,4);
   const tasks=cli('gosplan',['status']).tasks;
   assert.equal(tasks[1].attempt,0);
-  assert.equal(git('for-each-ref','--format=%(refname)','refs/lubyanka/candidates'),'');
+  assert.equal(git('rev-parse','HEAD'),history.head);
   assert.equal(readFileSync(join(root,'calc.js'),'utf8'),'exports.value=0;\n');
   cli('gosplan',['dispatch'],1);
   cli('execute',[],2);
@@ -70,7 +83,7 @@ try {
   const replacement=cli('gosplan',['replace',control]);
   assert.ok(replacement.supersedes);
   assert.equal(cli('gosplan',['dispatch']).attempt,1);
-  console.log('Installed fallback: one local patch, clean attempts 2 and 3, protected prior evidence, three purges, next task closed.');
+  console.log('Installed fallback: three corrections, fresh workers, numeric delta, verified budget exhaustion, next task closed.');
 } finally {
   rmSync(space,{recursive:true,force:true});
 }

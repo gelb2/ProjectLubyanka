@@ -49,6 +49,7 @@ try {
   for (const mode of ['normal','turn','timeout','abort']) process.stdout.write(run(process.execPath,[amendment,bin,image,mode],install).stdout);
   process.stdout.write(run(process.execPath,[fileURLToPath(new URL('./interface-installed.mjs',import.meta.url)),bin],install).stdout);
   process.stdout.write(run(process.execPath,[fileURLToPath(new URL('./partial-installed.mjs',import.meta.url)),bin,image],install).stdout);
+  process.stdout.write(run(process.execPath,[fileURLToPath(new URL('./partial-installed.mjs',import.meta.url)),bin,image,'portable'],install).stdout);
   process.stdout.write(run(process.execPath,[fileURLToPath(new URL('./portability-installed.mjs',import.meta.url)),bin,image],install).stdout);
   process.stdout.write(run(process.execPath,[fileURLToPath(new URL('./producer-boundary.mjs',import.meta.url)),bin,image],install).stdout);
   const pipeline = fileURLToPath(new URL('./pipeline.mjs', import.meta.url));
@@ -389,9 +390,7 @@ console.log(JSON.stringify(output));
   }
   const failureEvidence = await read(failed.evidence);
   await bindReport(task, { ...failed, tree: failureEvidence.tree }, { recover: true });
-  const failureReport = JSON.parse(cli(['finish', 'failure'], 1).stdout);
-  assert.equal(failureReport.verification.status, 'fail');
-  assert.equal(failureReport.verification.sharashka, failed.evidence);
+  assert.match(cli(['finish','failure'],1).stderr,/ILLEGAL_HALT/u);
   git(['restore', '--source=HEAD', '--staged', '--worktree', '--', 'service.mjs']);
   cli(['plan', planPath]);
   cli(['verify', 'plan']);

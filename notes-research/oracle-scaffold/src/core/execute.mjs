@@ -6,12 +6,15 @@ import { dispatch, latest, prepare } from './gosplan.mjs';
 import { worker } from './worker.mjs';
 import { voenpred } from './voenpred.mjs';
 import { politruk } from './politruk.mjs';
-import { completedCampaign, retry, settle } from './fallback.mjs';
+import { completedCampaign, recover, retry, settle } from './fallback.mjs';
 
 export async function execute(root, control) {
-  if (control) await prepare(root,control);
+  if (control) {
+    await latest(root,{repairInvalidStop:true});
+    await prepare(root,control);
+  }
   for (;;) {
-    const ledger = await latest(root);
+    const ledger = await latest(root,{repairInvalidStop:true});
     if (!ledger) throw new Error('먼저 지시 폴더를 지정하세요.');
     const task = selectTask(ledger);
     if (!task) {
@@ -21,8 +24,11 @@ export async function execute(root, control) {
       await completedCampaign(root,state,gitText(root,['rev-parse',head + '^{tree}']),head);
       return {status:'done',head,tasks:ledger.tasks.map(t=>({id:t.id,head:t.merged}))};
     }
-    if (['QUARANTINED','PURGING'].includes(task.state) || ['RUNNING','CHECKING_ABORT'].includes(task.worker?.status) || task.politruk?.status === 'RUNNING') {
-      return {status:'pending',id:task.id,state:task.state,razbor:task.razborTerminal?.id,reason:task.hold ?? '기존 실행 예약을 확인하세요.'};
+    if (task.state==='QUARANTINED') return {status:'pending',state:task.state,id:task.id,halt_proof:task.halt_proof,razbor:task.razborTerminal?.id};
+    if (task.state==='PURGING' || ['RUNNING','CHECKING_ABORT'].includes(task.worker?.status) || task.politruk?.status === 'RUNNING') {
+      const recovered=await recover(root);
+      if (recovered.status==='pending' && recovered.state!=='QUARANTINED') return recovered;
+      continue;
     }
     if (task.worker?.status === 'ABORT_REVIEW') {
       const judgment=await retry(root);

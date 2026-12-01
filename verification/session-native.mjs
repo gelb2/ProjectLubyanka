@@ -7,6 +7,7 @@ import { join } from 'node:path';
 
 const workspace = process.cwd(),
   root = join(workspace, 'project');
+const controlled=process.argv[2]==='controlled';
 const order = 'Update the example greeting.';
 mkdirSync(root);
 const git = (...args) => execFileSync('git', args, { cwd: root });
@@ -36,6 +37,7 @@ writeFileSync(
 );
 
 // The fixed responses ask the native client to edit a fixture, then submit a real MCP begin call.
+let client, continued=false;
 let step = 0,
   denied = false,
   started = false;
@@ -53,6 +55,12 @@ const server = createServer(async (req, res) => {
     if (result.call_id === 'call2') started ||= text.includes('selfCritique') && text.includes(order);
   }
   step++;
+  if (step>3 && raw.includes('ILLEGAL_HALT')) {
+    continued=true;
+    client.kill('SIGTERM');
+    res.end();
+    return;
+  }
   let item;
   if (step <= 2) {
     const key = step === 1 ? 'exec_command' : 'workflow';
@@ -94,10 +102,14 @@ const server = createServer(async (req, res) => {
 });
 await new Promise((resolve) => server.listen(19884, '127.0.0.1', resolve));
 try {
-  const client = spawn('codex', ['exec', '--skip-git-repo-check', '--ephemeral', '--json', order], {
-    stdio: ['ignore', 'ignore', 'pipe'],
+  const orderFile=join(workspace,'order.txt');
+  writeFileSync(orderFile,order);
+  client = spawn(controlled?'lubyanka':'codex', controlled?['session-run',root,orderFile]:['exec', '--skip-git-repo-check', '--ephemeral', '--json', order], {
+    stdio: ['ignore', 'pipe', 'pipe'],
     timeout: 60000,
   });
+  let delivered=false;
+  client.stdout.on('data',b=>{if (b.toString().includes('Probe finished.')) delivered=true;});
   let diagnostic = '';
   client.stderr.on('data', (bytes) => {
     diagnostic = (diagnostic + bytes).slice(-4000);
@@ -106,12 +118,14 @@ try {
     client.once('close', resolve);
     client.once('error', reject);
   });
-  assert.equal(exit, 0, diagnostic);
+  assert.equal(delivered,!controlled,'Premature answer visibility');
+  console.log('Native '+(controlled?'controlled runner':'raw JSON')+' emitted provisional text: '+delivered);
+  assert.ok(continued, 'Native Stop did not cause another model request · exit '+exit+' '+diagnostic);
   assert.equal(denied, true, 'Native client did not deny a direct edit');
   assert.equal(started, true, 'Native MCP did not begin the original order · ' + diagnostic);
   assert.equal(readFileSync(join(root, 'greeting.txt'), 'utf8'), 'old\n');
   console.log(
-    'Native Codex: nested host checkout, direct edit denied by the client, approved workflow accepted the original order.',
+    'Native Codex: nested host checkout, direct edit denied by the client, approved workflow accepted the original order, premature Stop caused a continuation.',
   );
 } finally {
   server.close();

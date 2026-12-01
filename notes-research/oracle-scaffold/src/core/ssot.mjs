@@ -1,6 +1,6 @@
 import {runVerification} from '../../verify-adapter.mjs';
 import {isDeepStrictEqual} from 'node:util';
-import {commandArgs,globPattern,protectedPath} from './ports.mjs';
+import {commandArgs,verifyCommands,globPattern,protectedPath} from './ports.mjs';
 import { baseFile } from './gosplan.mjs';
 import { git, gitText, runLab } from '../../lab.mjs';
 import { hash } from '../../project.mjs';
@@ -41,8 +41,7 @@ export function runBinding(root, tree, doc, checks, completedCommands) {
     const port=checks.verify_commands?.find(row=>row.id===id);
     if (port) {
       if (completedCommands?.has(id)) continue;
-      const run=runVerification(root,tree,checks,commandArgs(port.cmd),port.timeout_ms);
-      if (run.exitCode!==0) throw Error(doc.path+'#'+doc.section+':'+doc.start+' · '+id);
+      verifyCommands([{...port,required:true}],(rule,args)=>runVerification(root,tree,checks,args,rule.timeout_ms),[]);
       continue;
     }
     const cmd = checks.bindings?.[id];

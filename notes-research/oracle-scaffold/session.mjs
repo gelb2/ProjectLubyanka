@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { command, git, gitText } from './lab.mjs';
 import { latest } from './gosplan.mjs';
+import {selectTask} from './dispatch.mjs';
 import { signedRows } from './politruk.mjs';
 import { installHooks, requireHooks } from './hooks.mjs';
 import { hash, stateDir, withLock } from './project.mjs';
@@ -82,12 +83,73 @@ function ticket(root, args) {
   return join(sessionDir(root, args.session), 'tool-' + hash(JSON.stringify(canonical(args))) + '.json');
 }
 
+async function optionalRecord(path) {
+  try { return await jsonFile(path); }
+  catch (error) { if (error.code==='ENOENT') return undefined; throw error; }
+}
+
+// Only package-owned state may cross a reporting boundary. Model prose is never a receipt.
+export async function sessionOutcome(root,session) {
+  const dir=sessionDir(root,session);
+  const prompt=await optionalRecord(join(dir,'prompt.json'));
+  if (!prompt) return null;
+  const owner=await optionalRecord(join(dir,'owner.json'));
+  const state=await optionalRecord(join(stateDir(root),'task.json'));
+  if (!owner || !state || state.task!==owner.task) return null;
+  if (state.finished && owner.submission===prompt.submission) {
+    const report=await jsonFile(join(stateDir(root),'report-'+state.task+'-'+state.finished+'.json'));
+    return {status:'done',task:state.task,verification:report.verification};
+  }
+  if (owner.scan?.submission===prompt.submission) {
+    const draft=managed(root,'intake','status');
+    if (draft.status==='pending' && draft.record?.draft?.questions?.length)
+      return {status:'input_required',task:state.task,questions:draft.record.draft.questions};
+  }
+  const ledger=await latest(root);
+  if (ledger?.plan?.task!==state.task) return null;
+  if (owner.offer?.submission===prompt.submission && ledger.tasks.some(t=>t.state==='POLITRUK_PASS' &&
+      t.token===owner.offer.token && t.worker?.candidates.some(c=>c.id===t.winner && c.tree===owner.offer.tree)))
+    return {status:'approval_required',task:state.task,tree:owner.offer.tree,token:owner.offer.token};
+  const active=selectTask(ledger);
+  const held=ledger.tasks.filter(t=>t.state==='QUARANTINED');
+  if ((!active || active.state==='QUARANTINED') && held.length && held.every(t=>t.halt_proof))
+    return {status:'quarantined',task:state.task,proofs:held.map(t=>t.halt_proof),
+      completed:ledger.tasks.filter(t=>t.state==='DONE').map(t=>({id:t.id,head:t.merged}))};
+  return null;
+}
+
+async function stopDecision(root,session) {
+  const dir=sessionDir(root,session);
+  const prompt=await optionalRecord(join(dir,'prompt.json'));
+  if (!prompt || await sessionOutcome(root,session)) return {};
+  const owner=await optionalRecord(join(dir,'owner.json'));
+  const state=await optionalRecord(join(stateDir(root),'task.json'));
+  // A premature stop after plan verification itself dispatches the approved work.
+  if (owner && state?.task===owner.task && state.receipts?.plan && !state.finished) {
+    const ledger=await latest(root);
+    if (ledger?.plan?.task!==state.task || ledger.tasks.some(t=>t.state!=='DONE')) {
+      const result=managed(root,'execute',join(dir,owner.task));
+      if (result.status==='pending' && result.tree && result.token) {
+        owner.offer={task:result.task,tree:result.tree,token:result.token,submission:prompt.submission};
+        await atomic(join(dir,'owner.json'),JSON.stringify(owner));
+      }
+      if (await sessionOutcome(root,session)) return {};
+    }
+  }
+  const reason='ILLEGAL_HALT '+prompt.submission+' · Continue the original workflow. Use its current state; obtain the approved outcome or a verified halt.';
+  await atomic(join(dir,'illegal-halt.json'),JSON.stringify({submission:prompt.submission,task:owner?.task,reason}));
+  return {decision:'block',reason};
+}
+
 export async function hook(event, root) {
   if (!event.session_id) throw Error('세션 식별자가 없습니다.');
   const session = hash(event.session_id);
+  if (event.hook_event_name === 'Stop') return withLock(join(stateDir(root),'session-control'),()=>stopDecision(root,session));
   if (event.hook_event_name === 'UserPromptSubmit') {
     if (typeof event.prompt !== 'string' || !event.prompt.trim()) throw Error('사용자 원문이 없습니다.');
     const dir = sessionDir(root, session);
+    const continuation=await optionalRecord(join(dir,'illegal-halt.json'));
+    if (continuation && event.prompt===continuation.reason) return {};
     await mkdir(dir, { recursive: true, mode: 0o700 });
     await atomic(
       join(dir, 'prompt.json'),
@@ -319,7 +381,9 @@ async function workflow(root, args) {
     const record = await jsonFile(state.reviewPath);
     record.review = data;
     await atomic(state.reviewPath, JSON.stringify(record));
-    return managed(root, 'finish', 'feature');
+    const report=managed(root, 'finish', 'feature');
+    await atomic(owner,JSON.stringify({...current,submission:prompt.submission}));
+    return report;
   }
   if (action === 'status') {
     const ledger = await latest(root);
@@ -330,6 +394,7 @@ async function workflow(root, args) {
           id: row.id,
           state: row.state,
           head: row.merged,
+          halt_proof: row.halt_proof,
           workers: row.worker?.candidates?.map((c) => c.provider),
           machine: row.voenpred ? await signedRows(root, row.voenpred, 'voenpred_report.json') : undefined,
           auditors: row.politruk

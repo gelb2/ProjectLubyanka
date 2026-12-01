@@ -177,7 +177,13 @@ export function requestRun(root,binding) {
   const reply = command('ssh',['-T','-o','BatchMode=yes','-o','ClearAllForwardings=yes','--',alias,'run'],root,{timeout:0});
   if (![0,2].includes(reply.status)) throw Error(reply.stderr.toString().trim() || '승인된 실행 요청이 실패했습니다.');
   const result = JSON.parse(reply.stdout);
-  if (reply.status === 2 && ['partial','pending'].includes(result.status)) return result;
+  if (reply.status === 2 && ['partial','pending'].includes(result.status)) {
+    const tasks=result.status==='partial' ? result.tasks : [result];
+    if (!Array.isArray(tasks) || tasks.some(row=>row.state==='QUARANTINED' &&
+        (row.halt_proof?.type!=='FAULT' || row.halt_proof.task!==row.id || !row.halt_proof.evidence?.digest)))
+      throw Error('원격 실행의 격리 증명이 없습니다.');
+    return result;
+  }
   if (reply.status !== 0 || result.status !== 'done' || !result.integration?.proof?.startsWith(option)) throw Error('통합 서명이 없습니다.');
   const [encoded,signature,...extra] = result.integration.proof.slice(option.length).split('.');
   const bytes=Buffer.from(encoded,'base64url');

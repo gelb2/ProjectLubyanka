@@ -63,14 +63,21 @@ function checkPatterns(root, head, tree, rows, policy, gates) {
 function measure(root, tree, config, rule) {
   if (!rule || !Array.isArray(rule.command) || !rule.expected || Array.isArray(rule.expected) || !Object.keys(rule.expected).length) throw new Error('등록한 관측 기준이 비었습니다.');
   const run = runLab(root,tree,config.image,rule.command);
-  if (run.exitCode !== 0) throw new Error('관측기 실행 실패 · ' + String(run.exitCode));
-  const actual = json(run.stdout,'독립 관측');
-  if (!actual || Array.isArray(actual) || !isDeepStrictEqual(Object.keys(actual).sort(),Object.keys(rule.expected).sort())) throw new Error('관측 항목 누락·추가 또는 빈 실측');
+  if (run.exitCode !== 0) throw Object.assign(Error('관측기 실행 실패 · '+run.exitCode),{runtimeCode:'MEASURE_EXIT_'+run.exitCode});
+  let actual;
+  try { actual=json(run.stdout,'독립 관측'); } catch (error) { throw Object.assign(error,{runtimeCode:'MEASURE_PROTOCOL'}); }
+  if (!actual || Array.isArray(actual) || !isDeepStrictEqual(Object.keys(actual).sort(),Object.keys(rule.expected).sort())) throw Object.assign(Error('관측 항목 누락·추가 또는 빈 실측'),{runtimeCode:'MEASURE_PROTOCOL'});
   for (const [key, expected] of Object.entries(rule.expected)) {
     const bounded = expected && typeof expected === 'object' && Object.keys(expected).every(k=>['min','max'].includes(k)) && Object.keys(expected).length > 0;
     const ok = bounded ? Object.values(expected).every(Number.isFinite) && Number.isFinite(actual[key]) &&
       actual[key] >= (expected.min ?? -Infinity) && actual[key] <= (expected.max ?? Infinity) : isDeepStrictEqual(actual[key],expected);
-    if (!ok) throw new Error('관측 불일치 · ' + key + ' 실측 ' + JSON.stringify(actual[key]).slice(0,100));
+    if (!ok) {
+      const error=Error('관측 불일치 · ' + key + ' 실측 ' + JSON.stringify(actual[key]).slice(0,100));
+      if (Number.isFinite(actual[key]) && (Number.isFinite(expected) || bounded)) {
+        error.delta={metric:key,expected,observed:actual[key],measurementHash:hash(run.stdout)};
+      }
+      throw error;
+    }
   }
   return actual;
 }
@@ -113,6 +120,7 @@ export function inspect(root, task, candidate, locked) {
           stage='DOC_DRIFT';
           error.message=doc.path+'#'+doc.section+':'+doc.start+' · '+error.message;
         }
+        localBuild=Boolean(error.localBuild);
         throw error;
       }
     }
@@ -148,7 +156,10 @@ export function inspect(root, task, candidate, locked) {
     }
     return {target,verdict:'PASS',observations};
   } catch (error) {
-    return {target,verdict:'REJECT',stage,...(error.ruleId ? {rule_id:error.ruleId} : {}),localBuild,evidence:error.message.split(/\r?\n/u)[0].slice(0,400),observations};
+    return {target,verdict:'REJECT',stage,...(error.ruleId ? {rule_id:error.ruleId} : {}),localBuild,
+      type:error.code || error.runtimeCode ? 'FAULT' : 'DELTA',
+      ...(error.code || error.runtimeCode ? {faultCode:String(error.code ?? error.runtimeCode)} : {}),
+      ...(error.delta ? {delta:error.delta} : {}),evidence:error.message.split(/\r?\n/u)[0].slice(0,400),observations};
   }
 }
 
