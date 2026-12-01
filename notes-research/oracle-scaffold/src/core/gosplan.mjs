@@ -156,6 +156,27 @@ function validateBasis(basis) {
   throw new Error('basis.json에 정본 경로 또는 격리 관측기(image, command)를 지정하세요.');
 }
 
+async function followsQuarantinedOrder(root, previous, owner, ref, integrationRef, scopes) {
+  if (!previous.intakeSeal || !previous.tasks.every(task => task.state === 'QUARANTINED') ||
+      previous.ref === ref || previous.head === owner.head || previous.plan?.task === owner.task ||
+      ref === integrationRef || gitText(root,['rev-parse',integrationRef]) !== owner.head ||
+      gitText(root,['rev-parse',previous.ref]) !== previous.head || gitText(root,['status','--porcelain'])) return false;
+  const oldInput=recordDir(root,previous.inputRevision);
+  const original=await controlFile(oldInput,'original.txt');
+  if (hash(original)!==previous.digests['original.txt']) throw Error('격리된 원문의 지문이 다릅니다.');
+  const text=original.toString('utf8');
+  const addition=owner.instruction.slice(text.length);
+  if (!owner.instruction.startsWith(text) || !addition.trim() ||
+      !(/[\r\n]$/u.test(text) || /^[\r\n]/u.test(addition))) return false;
+  if (gitText(root,['merge-base',previous.head,owner.head]) !== previous.head) return false;
+  const priorBytes=await controlFile(oldInput,'scope.json');
+  if (hash(priorBytes)!==previous.digests['scope.json']) throw Error('격리된 작업 범위의 지문이 다릅니다.');
+  const priorScopes=json(priorBytes,'격리된 범위');
+  const productPaths=new Set([...Object.values(priorScopes),...Object.values(scopes)].flatMap(scope=>scope.write));
+  for (const task of previous.tasks) if (task.expandedScope) productPaths.add(task.expandedScope.path);
+  return gitText(root,['--literal-pathspecs','diff','--name-only',previous.head,owner.head,'--',...productPaths]) === '';
+}
+
 export async function prepare(root, control, replace = false) {
   const previous = await latest(root);
   const owner=await loadState(stateDir(root));
@@ -198,16 +219,16 @@ export async function prepare(root, control, replace = false) {
     }
     if (gitText(root,['status','--porcelain'])) throw new Error('기존 변경을 보존하고 깨끗한 작업 트리에서 재발령하세요.');
   }
-  if (!replace && held) throw new Error('미완료 원장이 있어 새 지시 묶음을 열 수 없습니다.');
+  const amended = !replace && held && await followsQuarantinedOrder(root,previous,owner,ref,approved.integrationRef,scopes);
+  if (!replace && held && !amended) throw new Error('미완료 원장이 있어 새 지시 묶음을 열 수 없습니다.');
   let rawOffset=0;
   for (const [index,task] of tasks.entries()) {
     const bytes=Buffer.from(intake.record.mapped.parts[index]);
     task.rawStart=rawOffset;
     rawOffset+=bytes.length;
     task.rawEnd=rawOffset;
-    const scope = validateScope(scopes[task.id], policy);
     const raw = bytes;
-    if (!scope.intentional_constraints.every(q => raw.toString('utf8').includes(q))) throw new Error('원문에 없는 명시적 제약입니다.');
+    const scope = validateScope(scopes[task.id], policy, raw.toString('utf8'));
     if (basis.contract && scope.write.some(path => pathsOverlap(path, basis.contract))) throw new Error('태스크가 기준 정본을 변경할 수 없습니다.');
     Object.assign(task, { state: 'PENDING', attempt: 0, rawHash: hash(raw) });
   }
@@ -255,7 +276,7 @@ export async function prepare(root, control, replace = false) {
   }
   const revision = previous?.revision ?? 0;
   return publish(root, { version: 1, portProtocol, revision, inputRevision: revision + 1, campaign, ref, head, originHead, dependencies,settlements:[],carry,plan:approved.binding, intakeSeal:intake.seal, digests, tasks,
-    invariants:previous?.invariants ?? [], supersedes:replace ? previous.campaign : undefined }, files);
+    invariants:previous?.invariants ?? [], supersedes:replace || amended ? previous.campaign : undefined }, files);
 }
 
 export function observe(root, head, basis, scope) {

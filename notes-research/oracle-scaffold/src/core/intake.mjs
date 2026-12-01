@@ -9,6 +9,7 @@ import { readRegularFile } from '../../lifecycle.mjs';
 import { current } from '../../plan-authority.mjs';
 import { hash, hasText, json, save, stateDir, withLock } from '../../project.mjs';
 import { sealDocuments } from './ssot.mjs';
+import { workerSpace } from './worker-space.mjs';
 import { validateGost, validateScope } from './pipeline-contract.mjs';
 import { assign, oneShot } from '../../provider.mjs';
 
@@ -128,8 +129,8 @@ async function makeDraft(root,state,control) {
   const keys=splitOrders(Buffer.from(mapped.orders)).map(row=>row.id);
   if (!shape(scopes,keys)) throw Error('태스크와 예심 범위가 다릅니다.');
   const paths=new Set(), writes=new Set();
-  for (const scope of Object.values(scopes)) {
-    validateScope(scope,policy);
+  for (const [index,key] of keys.entries()) {
+    const scope = validateScope(scopes[key],policy,mapped.parts[index]);
     for (const path of [...scope.read,...scope.write]) paths.add(path);
     for (const path of scope.write) writes.add(path);
   }
@@ -137,15 +138,23 @@ async function makeDraft(root,state,control) {
   const sections=new Map();
   const ownerConfig=json(baseFile(root,state.baseline,'lubyanka.json'),'기준 설정');
   const checks=files['checks.json'] ? json(files['checks.json'],'checks.json') : {};
-  for (const key of keys) validateCheckOwnership(policy,checks[key] ?? {});
-  if (policy.ssot_docs?.length) {
-    for (const task of keys) {
-      const validation=checks[task] ?? {};
-      const bound=sealDocuments(root,state.head,policy,scopes[task],{...validation,verify_commands:policy.verify_commands,verifyAdapter:ownerConfig.verifyAdapter,image:imageId(root,validation.image ?? ownerConfig.image)});
-      for (const document of bound) sections.set(document.path,document.text);
+  const basis=json(files['basis.json'],'basis.json');
+  for (const key of keys) {
+    const scope=scopes[key];
+    const validation=checks[key] ?? {};
+    validateCheckOwnership(policy,validation);
+    const bound=policy.ssot_docs?.length ? sealDocuments(root,state.head,policy,scope,{
+      ...validation,verify_commands:policy.verify_commands,verifyAdapter:ownerConfig.verifyAdapter,
+      image:imageId(root,validation.image ?? ownerConfig.image),
+    }) : [];
+    for (const document of bound) sections.set(document.path,document.text);
+    const space=workerSpace(root,state.head,scope,{
+      'gost.json':policy,'ssot.json':bound,'baseline.json':{baseline:basis},'checks.json':validation,
+    },{origin:state.baseline});
+    for (const path of [...scope.read,...(basis.contract ? [basis.contract] : [])]) {
+      if (!space.visible(path)) throw Error(key+' 워커가 읽을 수 없는 경로입니다 · '+path);
     }
   }
-  const basis=json(files['basis.json'],'basis.json');
   if (basis.contract) refs.push(basis.contract);
   const sources=Object.assign(Object.create(null),Object.fromEntries(sections));
   let creates=false;
@@ -176,7 +185,7 @@ async function makeDraft(root,state,control) {
       response=assign('codex',provider=>oneShot(provider,instruction,{...packet,extraction})).response;
     }
     const draft=auditAssumptions(response,large,state.instruction);
-    const record={task:state.task,head:state.head,rawHash:hash(state.instruction),inputs:digestsFor(files),mapped,draft,extraction};
+    const record={task:state.task,head:state.head,rawHash:hash(state.instruction),inputs:digestsFor(files),mapped,draft,extraction,scopeValidation:1};
     if (!draft.lazy || extraction===2) return record;
   }
 }
@@ -190,7 +199,7 @@ export async function intake(root, action, path) {
     if (action==='status' && !path) return previous ?? {status:'pending',task:state.task};
     if (action==='scan' && path) {
       const fingerprints=digestsFor(await inputFiles(root,state.head,path));
-      if (previous && isDeepStrictEqual(fingerprints,previous.record.inputs)) return previous;
+      if ((previous?.status==='approved' || previous?.record.scopeValidation===1) && isDeepStrictEqual(fingerprints,previous.record.inputs)) return previous;
       if (previous?.status==='approved') throw Error('확정된 입력을 변경하려면 새 원문 지시로 착수하세요.');
       const record=await makeDraft(root,state,path);
       const status=record.draft.lazy ? 'fail' : 'pending';
@@ -199,6 +208,7 @@ export async function intake(root, action, path) {
       return result;
     }
     if (action==='approve' && path && previous && previous.status!=='fail') {
+      if (previous.status==='pending' && previous.record.scopeValidation!==1) throw Error('봉인 전에 예심 범위를 다시 검사하세요.');
       const reply=json(await readFile(path),'예심 답변');
       if (reply.digest!==previous.digest || hash(JSON.stringify(previous.record))!==reply.digest) throw Error('승인 대상 예심이 다릅니다.');
       const decisions=decide(previous.record.draft,reply.decision);

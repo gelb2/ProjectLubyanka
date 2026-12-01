@@ -10,7 +10,7 @@ const previous = JSON.parse(readFileSync(new URL('../../migrations/containment-0
 const previousDocuments = new RegExp(previous.documents,'iu');
 const previousSuites = new RegExp(previous.suites,'iu');
 export const previousPacketDocuments = new RegExp(previous.packetDocuments,'iu');
-const denied=()=>Object.assign(Error('작업 공간 접근 거부'),{code:'EACCES'});
+const denied=(message='작업 공간 접근 거부')=>Object.assign(Error(message),{code:'EACCES'});
 const missing=()=>Object.assign(Error('해당 파일이 작업 공간에 없습니다.'),{code:'ENOENT'});
 
 export function workerSpace(root,tree,scope,locked,policy) {
@@ -50,7 +50,7 @@ export function workerSpace(root,tree,scope,locked,policy) {
     (!bound.has(path) && matches(locked['gost.json'].protected_paths,path)) ||
     (!bound.has(path) && !isSource(path)) ||
     (portable && !explicit.has(path) && !matches(boundary.readable_paths,path));
-  for (const path of writable) if (hidden(path) || bound.has(path)) throw denied();
+  for (const path of writable) if (hidden(path) || bound.has(path)) throw denied('워커가 쓸 수 없는 경로입니다 · '+path);
   const overlay=new Map();
   const tools=host.workerTools ?? {};
   for (const [name,args] of Object.entries(tools)) {
@@ -60,10 +60,10 @@ export function workerSpace(root,tree,scope,locked,policy) {
   }
 
   function visible(path) {
-    if (!repoPath(path) || hidden(path) || !(objects.has(path) || writable.has(path))) throw missing();
+    return repoPath(path) && !hidden(path) && (objects.has(path) || writable.has(path));
   }
   function read(path) {
-    visible(path);
+    if (!visible(path)) throw missing();
     if (registered.has(path)) return {text:registered.get(path)};
     const delta=overlay.get(path);
     if (delta?.remove) throw missing();
@@ -98,7 +98,7 @@ export function workerSpace(root,tree,scope,locked,policy) {
       }
     }
   }
-  return {read,write,materialize,tools,expandable:path=>objects.has(path) && !hidden(path) && !bound.has(path),changes:()=>[...overlay.values()]};
+  return {read,write,visible,materialize,tools,expandable:path=>objects.has(path) && !hidden(path) && !bound.has(path),changes:()=>[...overlay.values()]};
 }
 
 export function runWorkerTool(space, call, execute) {

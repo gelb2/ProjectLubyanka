@@ -111,8 +111,22 @@ try {
   const scope = {
     'TASK-01': { write: ['greeting.txt'], read: [], snapshots: [], intentional_constraints: [] },
   };
+  scope['TASK-01'].read = ['workflow-check.cjs'];
+  assert.throws(() => workflow('scan', { scope, basis: { contract: 'contract.md' } }), /워커.*workflow-check\.cjs/u);
+  scope['TASK-01'].read = [];
+  scope['TASK-01'].intentional_constraints = ['Keep the file untouched.'];
+  assert.throws(() => workflow('scan', { scope, basis: { contract: 'contract.md' } }), /원문에 없는 명시적 제약/u);
+  assert.throws(() => workflow('approve'));
+  assert.equal(workflow('begin').task, begun.task);
+  scope['TASK-01'].intentional_constraints = ['Preserve contract.md.'];
   const scanned = workflow('scan', { scope, basis: { contract: 'contract.md' } });
   assert.equal(scanned.status, 'pending');
+  scope['TASK-01'].intentional_constraints = ['Keep the file untouched.'];
+  assert.throws(() => workflow('scan', { scope, basis: { contract: 'contract.md' } }), /원문에 없는 명시적 제약/u);
+  event('UserPromptSubmit', { prompt: '승인' });
+  assert.throws(() => workflow('approve'), /마지막 예심/u);
+  scope['TASK-01'].intentional_constraints = ['Preserve contract.md.'];
+  assert.equal(workflow('scan', { scope, basis: { contract: 'contract.md' } }).digest, scanned.digest);
   assert.throws(() => workflow('approve'), /사용자 응답/u);
   assert.equal(git('rev-parse', 'HEAD'), before);
   event('UserPromptSubmit', { prompt: '승인' });
