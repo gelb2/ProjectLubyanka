@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 const [bin,root,...args] = process.argv.slice(2);
 try {
   const api = await import(pathToFileURL(join(dirname(realpathSync(bin)),'execute.mjs')));
-  const result = await api.execute(root,...args);
+  const result = await api.execute(realpathSync(root),...args);
   console.log(JSON.stringify(result));
   if (['partial','pending'].includes(result.status)) process.exitCode = 2;
 } catch (error) { console.error(error.message); process.exitCode = 1; }
