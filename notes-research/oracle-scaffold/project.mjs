@@ -121,7 +121,7 @@ export async function adopt(root) {
     ], root);
     if (result.status !== 0) throw new Error(result.stderr.toString().trim());
     await agents(root);
-    return { status: 'adopted', configuration: configName, pending: '사용자 요구와 시험 기준을 기입하고 시작하세요.' };
+    return { status: 'adopted', configuration: configName, authority: 'unverified', pending: '사용자 요구와 시험 기준을 기입하세요. 정본의 쓰기 권한 분리는 authority.md에 따라 별도로 검증하세요.' };
   });
 }
 

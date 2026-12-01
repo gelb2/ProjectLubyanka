@@ -1,0 +1,14 @@
+# Standalone sshd instance. Substitute administrator-owned paths and account.
+Port @PORT@
+HostKey @HOST_KEY@
+AuthorizedKeysFile @KEYS_FILE@
+AllowUsers @CONTROL_USER@
+AuthenticationMethods publickey
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+PermitUserEnvironment no
+DisableForwarding yes
+PermitUserRC no
+PermitTTY no
+ForceCommand @AUTHORITY_BIN@ @CANONICAL_ROOT@ @IMAGE_ID@
