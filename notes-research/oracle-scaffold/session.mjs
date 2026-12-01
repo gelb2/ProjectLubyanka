@@ -31,7 +31,7 @@ const tools = [
         data: {
           type: 'object',
           description:
-            'scan: {scope,basis:{contract},intake?}; scope maps TASK-01 etc. to {read,write,snapshots,intentional_constraints}. The tracked host GOST supplies verification commands. plan: {instruction,decisions}. verify: optional {scenario,manual}. finish: the host review object.',
+            'scan: {scope,basis:{contract},intake?}; scope maps TASK-01 etc. to {read,write,snapshots,intentional_constraints}. Each intentional constraint must quote that task verbatim. Set intake.kind to change for an existing behavior change. The tracked host GOST supplies verification commands. plan: {instruction,decisions}. verify: optional {scenario,manual}. finish: the host review object.',
         },
       },
     },
@@ -227,17 +227,18 @@ async function workflow(root, args) {
     )
       throw Error('세션 검측에는 기준 커밋에 등록한 GOST v3와 verify_commands가 필요합니다.');
     if (state.intake?.status === 'approved') throw Error('예심이 이미 봉인됐습니다.');
+    const lastScan = current.scan;
+    delete current.scan;
+    await atomic(owner, JSON.stringify(current));
     if (!Object.hasOwn(data, 'intake')) await rm(join(control, 'intake.json'), { force: true });
     for (const [key, value] of Object.entries(data))
       await atomic(join(control, key + '.json'), JSON.stringify(value));
     const draft = managed(root, 'intake', 'scan', control);
-    if (current.scan?.digest !== draft.digest) {
-      current.scan = {
-        digest: draft.digest,
-        submission: (await jsonFile(join(dir, 'prompt.json'))).submission,
-      };
-      await atomic(owner, JSON.stringify(current));
-    }
+    current.scan = lastScan?.digest === draft.digest ? lastScan : {
+      digest: draft.digest,
+      submission: (await jsonFile(join(dir, 'prompt.json'))).submission,
+    };
+    await atomic(owner, JSON.stringify(current));
     return draft;
   }
   if (action === 'approve') {
@@ -245,10 +246,11 @@ async function workflow(root, args) {
     if (draft.status === 'approved') return draft;
     const questions = draft.record?.draft?.questions;
     if (!questions || draft.status !== 'pending') throw Error('승인할 예심이 없습니다.');
+    if (current.scan?.digest !== draft.digest) throw Error('봉인하기 전에 마지막 예심 범위 검사를 통과하세요.');
     let decision = { approveDefaults: true };
     if (questions.length) {
       const response = prompt.prompt.trim();
-      if (current.scan?.digest !== draft.digest || current.scan.submission === prompt.submission)
+      if (current.scan.submission === prompt.submission)
         throw Error('예심 질문에 대한 사용자 응답이 필요합니다.');
       if (!/^(?:승인|기본값 승인|approve)$/iu.test(response)) {
         const answers = {};

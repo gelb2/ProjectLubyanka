@@ -205,9 +205,8 @@ export async function prepare(root, control, replace = false) {
     task.rawStart=rawOffset;
     rawOffset+=bytes.length;
     task.rawEnd=rawOffset;
-    const scope = validateScope(scopes[task.id], policy);
     const raw = bytes;
-    if (!scope.intentional_constraints.every(q => raw.toString('utf8').includes(q))) throw new Error('원문에 없는 명시적 제약입니다.');
+    const scope = validateScope(scopes[task.id], policy, raw.toString('utf8'));
     if (basis.contract && scope.write.some(path => pathsOverlap(path, basis.contract))) throw new Error('태스크가 기준 정본을 변경할 수 없습니다.');
     Object.assign(task, { state: 'PENDING', attempt: 0, rawHash: hash(raw) });
   }
