@@ -72,7 +72,9 @@ try {
   assert.equal(published.ref,'refs/heads/develop');
   assert.equal(server('rev-parse',published.ref),git('rev-parse','HEAD'));
   assert.equal(server('show',published.ref+':greeting.txt'),'hello');
-  assert.equal(request('run').status,0);
+  const repeated=request('run');
+  assert.equal(repeated.status,0,repeated.stderr);
+  assert.deepEqual(JSON.parse(repeated.stdout).integration,published);
   rejected('--force','origin','HEAD:refs/heads/develop');
   rejected('origin',':refs/heads/develop');
   rejected('origin','HEAD:refs/heads/other');
