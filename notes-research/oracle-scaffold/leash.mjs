@@ -27,7 +27,7 @@ export function supervised(module,input,limits,deadline) {
     const scratch=realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-worker-session-')));
     const container=input.container;
     const child=fork(module,['--worker-session',container],{detached:true,stdio:['ignore','ignore','ignore','ipc'],
-      env:{...process.env,TMPDIR:scratch},execArgv:[]});
+      env:{...process.env,TMPDIR:scratch,LUBYANKA_RESERVED_CONTAINER:container},execArgv:[]});
     let done=false,turns=0,checkpoint;
     const timer=setTimeout(()=>finish(Error('WALL_CLOCK_TIMEOUT')),remaining);
     function finish(error,value) {

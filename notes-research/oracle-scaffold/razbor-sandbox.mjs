@@ -14,7 +14,7 @@ export function confined(provider, args, options, config) {
   if (provider === 'codex' && existsSync(auth)) copyFileSync(auth,join(env.CODEX_HOME,'auth.json'));
   const keys = ['HOME','TMPDIR','CODEX_HOME','CLAUDE_CONFIG_DIR','DISABLE_AUTOUPDATER','CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC',
     ...(provider === 'claude' ? ['ANTHROPIC_API_KEY','CLAUDE_CODE_OAUTH_TOKEN'] : ['OPENAI_API_KEY','CODEX_API_KEY'])];
-  const name = 'lubyanka-razbor-' + basename(dir).toLowerCase();
+  const name = process.env.LUBYANKA_RESERVED_CONTAINER || 'lubyanka-razbor-' + basename(dir).toLowerCase();
   const command = ['run','--rm','-i','--name',name,'--pull=never','--read-only','--cap-drop=ALL',
     '--security-opt=no-new-privileges','--pids-limit=128','--memory=1g','--user',String(process.getuid())+':'+String(process.getgid()),
     '--tmpfs=/tmp:rw,mode=1777','--mount','type=bind,src='+dir+',dst='+dir,'--workdir',dir];

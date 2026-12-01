@@ -51,3 +51,8 @@ jobs:
       - run: npm --prefix notes-research/oracle-scaffold test --offline
       - run: node verification/standalone.mjs
       - run: node verification/release.mjs
+      - name: Verify independent SSH account boundaries on the installed package
+        run: |
+          image=$(docker build -q verification/authority)
+          file=$(cd notes-research/oracle-scaffold && npm pack --offline --silent --pack-destination "$RUNNER_TEMP")
+          bash verification/authority/test.sh "$RUNNER_TEMP/$file" "$image"
