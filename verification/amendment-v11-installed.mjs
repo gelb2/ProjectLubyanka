@@ -4,7 +4,7 @@ import {execFileSync,spawnSync} from 'node:child_process';
 import {mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {configureWorkflow} from './workflow-project.mjs';
+import {approveWorkflow,configureWorkflow} from './workflow-project.mjs';
 
 const [binary,image,mode='normal'] = process.argv.slice(2);
 const space=realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-v11-installed-')));
@@ -59,6 +59,17 @@ try {
   `];
   writeFileSync(join(host,'lubyanka.json'),JSON.stringify(config));
   git('add','.'); git('-c','user.name=Test','-c','user.email=t@example.invalid','commit','-qm','base');
+  const successor=join(space,'successor');
+  const amendment=raw+'사용자가 추가한 범위를 적용한다.';
+  const unrelated='승인된 대기열을 한 번만 전달하는 독립 요청이다.';
+  if (mode==='abort') {
+    git('worktree','add','-qb','audit/revised',successor,'HEAD');
+    writeFileSync(join(successor,'lubyanka.json'),JSON.stringify({...config,integrationBranch:'audit/revised'}));
+    writeFileSync(join(successor,'accepted-orders.json'),JSON.stringify([amendment,unrelated]));
+    git('-C',successor,'add','.');
+    git('-C',successor,'-c','user.name=Test','-c','user.email=t@example.invalid','commit','-qm','approve amended contract');
+    git('-C',successor,'switch','-qc','feature/amendment');
+  }
   const scope={read:[],write:['jobs.cjs'],snapshots:[],intentional_constraints:[]};
   put('scope.json',{'TASK-01':scope});
   put('gost.json',{version:1,method_locks:[],forbidden_shortcuts:[],protected_paths:['contract.md'],visual_tokens:{}});
@@ -132,6 +143,25 @@ try {
       if (n<3) cli('gosplan',['dispatch']);
     }
     assert.equal(new Set(readFileSync(join(space,'abort-auditor/sessions'),'utf8').trim().split('\n')).size,3);
+    const closed=cli('gosplan',['status']);
+    const oldDir=git('rev-parse','--path-format=absolute','--git-common-dir');
+    const archive=join(oldDir,'lubyanka','gosplan',String(closed.revision).padStart(12,'0'),'ledger.json');
+    const originalLedger=readFileSync(archive);
+    const runNext=(...args)=>execFileSync(process.execPath,[binary,args[0],successor,...args.slice(1)],{env,encoding:'utf8',stdio:'pipe'});
+    runNext('install-hooks');
+    put('orders.md',unrelated);
+    approveWorkflow(successor,binary,env,request,plan);
+    assert.throws(()=>runNext('gosplan','prepare',control),/미완료 원장/u);
+    put('orders.md',amendment);
+    approveWorkflow(successor,binary,env,request,plan);
+    const successorLedger=JSON.parse(runNext('gosplan','prepare',control));
+    assert.equal(successorLedger.supersedes,closed.campaign);
+    assert.equal(successorLedger.originHead,git('-C',successor,'rev-parse','HEAD'));
+    assert.equal(successorLedger.tasks[0].state,'PENDING');
+    assert.deepEqual(successorLedger.settlements,[]);
+    const successorLock=JSON.parse(runNext('gosplan','dispatch'));
+    assert.equal(readFileSync(join(successorLock.lock,'raw_order.txt'),'utf8'),amendment);
+    assert.deepEqual(readFileSync(archive),originalLedger);
     console.log('Installed ABORT: one direct dependency expansion, three fresh audit processes, fake claims purged and breaker reached.');
   } else if (mode==='timeout') {
     put('workspace.json',{image,command:['node','-e','setInterval(()=>{},60000)']});
