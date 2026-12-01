@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { gitText } from './lab.mjs';
 import { latest } from './gosplan.mjs';
 import { requireDispatchPlan } from './plan-authority.mjs';
+import { integrationIssuer, publishApproved } from './integration.mjs';
 import { execute } from './execute.mjs';
 
 // The administrator supplies both arguments in sshd's ForceCommand. The client
@@ -43,10 +44,12 @@ async function serve() {
   if (action === 'status') return {status:ledger?'registered':'unprepared', tasks:ledger?.tasks.map(({id,state})=>({id,state})) ?? []};
   if (!ledger?.intakeSeal || !ledger.plan) throw Error('제어 계층의 예심 승인·계획 검증·배차 준비가 필요합니다.');
   await requireDispatchPlan(directory,ledger);
+  await integrationIssuer(directory);
   process.env.LUBYANKA_AUTHORITY_MODEL_IMAGE = image;
   const result = await execute(directory);
   if (!['done','partial','pending'].includes(result.status)) throw Error('배차 종료 상태를 확인할 수 없습니다.');
-  return {status:result.status,head:result.head,id:result.id ?? result.task,tasks:result.tasks?.map(({id,state,head})=>({id,state,head}))};
+  const integration = result.status === 'done' ? await publishApproved(directory,result.head) : undefined;
+  return {status:result.status,integration,head:result.head,id:result.id ?? result.task,tasks:result.tasks?.map(({id,state,head})=>({id,state,head}))};
 }
 
 try {

@@ -16,7 +16,8 @@
   "bin": {
     "lubyanka-oracle": "./oracle.mjs",
     "lubyanka": "./managed.mjs",
-    "lubyanka-authority": "./authority.mjs"
+    "lubyanka-authority": "./authority.mjs",
+    "lubyanka-integration": "./integration.mjs"
   },
   "files": [
     "oracle.mjs",
@@ -26,6 +27,7 @@
     "engine.mjs",
     "managed.mjs",
     "authority.mjs",
+    "integration.mjs",
     "authority.md",
     "authority-sshd.conf.example",
     "project.mjs",

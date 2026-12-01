@@ -1,3 +1,4 @@
+import {controllerArgs} from './workflow-project.mjs';
 import { configureWorkflow, approveWorkflow } from './workflow-project.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -10,7 +11,7 @@ const space = realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-fallback-')));
 const root = join(space,'repo'), control = join(space,'control');
 const env = {...process.env,GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1'};
 function cli(action,args = [],expected = 0) {
-  const result = spawnSync(process.execPath,[binary,action,root,...args],{encoding:'utf8',env});
+  const result = spawnSync(process.execPath,controllerArgs(binary,action,root,...args),{encoding:'utf8',env});
   assert.equal(result.status,expected,result.stderr + result.stdout);
   return result.stdout ? JSON.parse(result.stdout) : {};
 }

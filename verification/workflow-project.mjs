@@ -1,3 +1,4 @@
+import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync, realpathSync, existsSync } from 'node:fs';
@@ -68,4 +69,8 @@ export function approveWorkflow(root,bin,env,orders,planFile) {
   cli('plan',planFile);
   assert.equal(cli('verify','plan').status,'pass');
   return begin;
+}
+
+export function controllerArgs(bin,action,root,...args) {
+  return action === 'execute' ? [fileURLToPath(new URL('./controller-execute.mjs',import.meta.url)),bin,root,...args] : [bin,action,root,...args];
 }
