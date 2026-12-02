@@ -20,7 +20,6 @@ import { voenpred } from './voenpred.mjs';
 import { politruk } from './politruk.mjs';
 import { recover, retry, settle } from './fallback.mjs';
 import { execute } from './execute.mjs';
-import { clientBinding, requestRun } from './integration.mjs';
 
 async function main() {
   if (process.argv[2] === '_razbor_drain' && process.argv.length===4) {
@@ -83,14 +82,6 @@ async function main() {
   if (action==='session-run' && arg) {
     const {runControlled}=await import('./session-run.mjs');
     return report(await runControlled(root,await readFile(arg,'utf8'),source));
-  }
-  const binding = await clientBinding(root);
-  if (action === 'execute' && binding) {
-    if (arg || source) throw Error('사용자 세션에서는 승인된 원장의 실행만 요청할 수 있습니다.');
-    return report(requestRun(root,binding));
-  }
-  if (['gosplan','worker','voenpred','politruk','retry','recover','settle','begin','plan','intake','install-hooks','session-install','razbor','verify','finish','permit','review-draft','adopt'].includes(action) && binding) {
-    throw Error('연결된 작업 사본에서는 lubyanka execute로 승인된 실행을 요청하세요.');
   }
   if (action === 'intake') return report(await intake(root,arg,source));
   if (action === 'razbor') return report(await razbor(root,arg,source));

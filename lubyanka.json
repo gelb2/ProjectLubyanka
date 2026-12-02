@@ -72,13 +72,6 @@
         "packages/lubyanka/managed.mjs",
         "packages/lubyanka/gate.mjs"
       ]
-    },
-    {
-      "path": "packages/lubyanka/authority.md",
-      "governs": [
-        "packages/lubyanka/authority.mjs",
-        "packages/lubyanka/integration.mjs"
-      ]
     }
   ]
 }
