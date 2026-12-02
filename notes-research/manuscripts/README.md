@@ -28,4 +28,4 @@
 | 0009 | [ADR-001 · 코어 아키텍처 경계 및 플랫폼 중립 규약](originals/0009/chat.txt) | 개발자 채팅 메시지 | 최초 원문 | `bb24a8b21d35a0724601bd1544397d08be9101cc8caf5f4865d66b9b8db2506f` |
 | 0010 | [ADR-002 · 종료권 비위임, 오차와 장애의 분리, 증명 휴대 정지](originals/0010/chat.txt) | 개발자 채팅 메시지 | 최초 원문 · 세션 재생성과 국소보정 범위 보충. [전 패키지·모듈 적용 추기 0011](originals/0011/chat.txt) | `cea517d2a458cc4a4eb66596011f6975ec8ce35afe09e04acb069a90b0672569` |
 | 0011 | [ADR-002 적용 범위 추기](originals/0011/chat.txt) | 개발자 채팅 메시지 | 0010에 추가 · 전 패키지와 각 모듈의 절대 강령 지정 및 기술 구현 계획 지시 | `062f21960940958feca0ad3840915c7118edca53bdabc41a25b165f8145faab3` |
-| 0012 | [ADR-003 · 라즈보르 변경안의 등급 분류와 비준](originals/0012/chat.txt) | 개발자 채팅 메시지 | 최초 원문 · [Gemini Neon 검토](reviews/ADR-003.md) | `f3c8677bb108a1928a4bb81d95fe09f39df69e5b5fde5964b5e03247f7045a6b` |
+| 0012 | [ADR-003 · 라즈보르 변경안의 등급 분류와 비준](originals/0012/chat.txt) | 개발자 채팅 메시지 | 최초 원문 · [첫 리뷰](reviews/ADR-003.md) · [전체 원고 대조 리뷰](reviews/ADR-003-full-corpus.md) | `f3c8677bb108a1928a4bb81d95fe09f39df69e5b5fde5964b5e03247f7045a6b` |
