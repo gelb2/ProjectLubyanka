@@ -11,6 +11,8 @@
 
 [개발자의 변 전문 · 이것은 하네스가 아니다.](docs/DEVELOPER-STATEMENT.md) · [English translation](docs/DEVELOPER-STATEMENT.en.md)
 
+[루비얀카 방법론의 이론적 근거 · 원고 전문과 ADR-001·002](docs/이론적-근거.md)
+
 ## 프로젝트 소개
 
 루비얀카는 사용자 요구, 자아비판문과 정답지를 대조해 계획을 검토한다. 샤라시카는 계획·기능·병합 후보를 격리해 시험한다. npm CLI는 시험 결과를 Git 후보와 연결한다. 정답지 API는 관측값을 기대값과 비교한다.
