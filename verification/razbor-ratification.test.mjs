@@ -6,11 +6,11 @@ import { execFileSync, spawn } from 'node:child_process';
 import { mkdtemp, readFile, realpath, rm, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { validateECN } from '../notes-research/oracle-scaffold/ecn.mjs';
-import { auditDir } from '../notes-research/oracle-scaffold/razbor-evidence.mjs';
-import { decisionMessage, decide } from '../notes-research/oracle-scaffold/razbor.mjs';
-import { exclusive, journal, pending } from '../notes-research/oracle-scaffold/razbor-store.mjs';
-import { hash } from '../notes-research/oracle-scaffold/project.mjs';
+import { validateECN } from '../packages/lubyanka/ecn.mjs';
+import { auditDir } from '../packages/lubyanka/razbor-evidence.mjs';
+import { decisionMessage, decide } from '../packages/lubyanka/razbor.mjs';
+import { exclusive, journal, pending } from '../packages/lubyanka/razbor-store.mjs';
+import { hash } from '../packages/lubyanka/project.mjs';
 
 const packet={task_id:'TASK-01',kind:'task',state:'QUARANTINED',anti_priors:[],dissent:[],governed:false,simple:true,
   docs:[{path:'guide.md',section:'Rule',start:1,end:2}],
@@ -44,7 +44,7 @@ test('journal repairs a partial projection, serializes writers and requires an e
   assert.deepEqual(pending((await journal(root)).rows).map(p=>p.id),[proposal.id,rejected.id]);
   assert.deepEqual(await readFile(file),intact);
   await exclusive(root,async()=>assert.deepEqual(await exclusive(root,async()=>assert.fail()),{status:'busy'}));
-  const moduleUrl=new URL('../notes-research/oracle-scaffold/razbor-store.mjs',import.meta.url).href;
+  const moduleUrl=new URL('../packages/lubyanka/razbor-store.mjs',import.meta.url).href;
   const code="import {exclusive} from "+JSON.stringify(moduleUrl)+"; await exclusive(process.argv[1],async()=>{console.log('locked'); await new Promise(()=>setInterval(()=>{},1000));});";
   const child=spawn(process.execPath,['--input-type=module','-e',code,root],{stdio:['ignore','pipe','pipe']});
   t.after(()=>child.kill('SIGKILL'));

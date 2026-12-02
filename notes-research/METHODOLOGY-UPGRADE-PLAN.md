@@ -28,8 +28,8 @@
 
 ## 2. 현행 코드와 출발점
 
-- `gate.mjs`의 `coversInstruction`은 검토기가 반환한 구절이 지시문 전체를 순서대로 덮는지 확인한다. `candidate`와 `receiptFor`는 시험 기록을 태스크·단계·트리에 연결한다. 이를 재사용하되 공백을 제거한 구절 비교는 무손실 원문 복원과 별도로 검증한다. `project.mjs`의 잠금과 파일 교체는 한 작업의 동시 쓰기를 다룬다. 새 원장은 여러 태스크의 순서와 장애 후 재시도를 소유해야 한다. [계획·후보 검사](oracle-scaffold/gate.mjs) · [상태 저장](oracle-scaffold/project.mjs)
-- `runLab`은 지정한 Git 트리를 네트워크가 닫힌 Docker 안에서 시험한다. 현재 전달 단위는 후보 트리 전체다. 워커에 허용 파일만 전달하는 경계와 감찰용 읽기 전용 입력을 별도로 시험한다. 시나리오 계약·원본 관측·보고 영수증은 보옌프레드와 최종 보고에 연결한다. [Docker 실행](oracle-scaffold/lab.mjs) · [시나리오 판정](oracle-scaffold/sharashka.mjs) · [보고 판정](oracle-scaffold/report.mjs)
+- `gate.mjs`의 `coversInstruction`은 검토기가 반환한 구절이 지시문 전체를 순서대로 덮는지 확인한다. `candidate`와 `receiptFor`는 시험 기록을 태스크·단계·트리에 연결한다. 이를 재사용하되 공백을 제거한 구절 비교는 무손실 원문 복원과 별도로 검증한다. `project.mjs`의 잠금과 파일 교체는 한 작업의 동시 쓰기를 다룬다. 새 원장은 여러 태스크의 순서와 장애 후 재시도를 소유해야 한다. [계획·후보 검사](../packages/lubyanka/gate.mjs) · [상태 저장](../packages/lubyanka/project.mjs)
+- `runLab`은 지정한 Git 트리를 네트워크가 닫힌 Docker 안에서 시험한다. 현재 전달 단위는 후보 트리 전체다. 워커에 허용 파일만 전달하는 경계와 감찰용 읽기 전용 입력을 별도로 시험한다. 시나리오 계약·원본 관측·보고 영수증은 보옌프레드와 최종 보고에 연결한다. [Docker 실행](../packages/lubyanka/lab.mjs) · [시나리오 판정](../packages/lubyanka/sharashka.mjs) · [보고 판정](../packages/lubyanka/report.mjs)
 - 패키지 점검에서 설치본의 시험 0건 성공, 독립 검토기 오류 원인 누락, 생산자 저장소의 관리 설정 부재, 브랜치 출처만 검사하는 CI를 확인했다. 고도화 1차 회귀 입력으로 사용한다. 자아비판문에 기록된 바사리 캡션 누락도 유지한다. 서식·파일 개수만 맞는 경우를 잡기 위해 원문 한 구절 누락, 실측 0건, 실행되지 않은 호스트 조작을 각각 반례로 둔다. [점검 기록](../verification/package-debug-readiness.md) · [자아비판문](../LUBYANKA-SELF-CRITIQUE.md) · [CI](../.github/workflows/branch-route.yml)
 
 ## 3. 원고 간 충돌과 적용안

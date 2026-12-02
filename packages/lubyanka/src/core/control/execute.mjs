@@ -1,0 +1,58 @@
+import { partialSummary, selectTask } from '../gosplan/dispatch.mjs';
+import { status as auditStatus } from '../razbor/razbor.mjs';
+import { gitText } from '../shared/lab.mjs';
+import { loadState, stateDir } from '../shared/project.mjs';
+import { dispatch, latest, prepare } from '../gosplan/gosplan.mjs';
+import { worker } from '../sharashka/worker.mjs';
+import { voenpred } from '../voenpred/voenpred.mjs';
+import { politruk } from '../politruk/politruk.mjs';
+import { completedCampaign, recover, retry, settle } from './fallback.mjs';
+
+export async function execute(root, control) {
+  if (control) {
+    await latest(root,{repairInvalidStop:true});
+    await prepare(root,control);
+  }
+  for (;;) {
+    const ledger = await latest(root,{repairInvalidStop:true});
+    if (!ledger) throw new Error('먼저 지시 폴더를 지정하세요.');
+    const task = selectTask(ledger);
+    if (!task) {
+      if (ledger.dependencies && ledger.tasks.some(t=>t.state!=='DONE')) return partialSummary(ledger,await auditStatus(root));
+      const state = await loadState(stateDir(root));
+      const head = gitText(root,['rev-parse',ledger.ref]);
+      await completedCampaign(root,state,gitText(root,['rev-parse',head + '^{tree}']),head);
+      return {status:'done',head,tasks:ledger.tasks.map(t=>({id:t.id,head:t.merged}))};
+    }
+    if (task.state==='QUARANTINED') return {status:'pending',state:task.state,id:task.id,halt_proof:task.halt_proof,razbor:task.razborTerminal?.id};
+    if (task.state==='PURGING' || ['RUNNING','CHECKING_ABORT'].includes(task.worker?.status) || task.politruk?.status === 'RUNNING') {
+      const recovered=await recover(root);
+      if (recovered.status==='pending' && recovered.state!=='QUARANTINED') return recovered;
+      continue;
+    }
+    if (task.worker?.status === 'ABORT_REVIEW') {
+      const judgment=await retry(root);
+      if (judgment.status==='pending' && judgment.state!=='QUARANTINED') return judgment;
+      continue;
+    }
+    if (task.worker?.status === 'FAILED') { await retry(root); continue; }
+    if (['PENDING','PURGED'].includes(task.state)) await dispatch(root);
+    else if (task.state === 'IN_PROGRESS' && !task.worker) {
+      try { await worker(root); }
+      catch (error) {
+        const after = await latest(root);
+        if (after.tasks.find(t=>t.id===task.id)?.worker?.status !== 'FAILED') throw error;
+        await retry(root);
+        continue;
+      }
+    } else if (task.state === 'IN_PROGRESS' && !task.voenpred) await voenpred(root);
+    else if (task.state === 'VOENPRED_PASS' && !task.politruk) await politruk(root);
+    else if (task.state === 'POLITRUK_PASS') {
+      const result = await settle(root,'integrate');
+      if (result.status === 'pending' && result.state!=='QUARANTINED') return result;
+    } else if (['IN_PROGRESS','VOENPRED_PASS'].includes(task.state)) {
+      const result = await retry(root);
+      if (result.status === 'pending' && result.state!=='QUARANTINED') return result;
+    } else throw new Error('알 수 없는 원장 상태 · ' + task.state);
+  }
+}

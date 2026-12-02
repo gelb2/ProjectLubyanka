@@ -50,12 +50,13 @@ try {
     const p=JSON.parse(require('node:fs').readFileSync(0));
     const axes={boundary:[],compatibility:[],ownership:[],method:[],acceptance:[]};
     const questions=[];
-    if (p.instruction.startsWith('승인')) {
+    if (p.phase!=='documents' && p.instruction.startsWith('승인')) {
       if (!p.sources['jobs.cjs'] || p.sources['contract.md']!=='Duplicates are discarded') process.exit(4);
       axes.boundary.push({id:'DUP',quote:'한 번만 전달',uncertainty:'이미 전달한 작업',question:'Q1'});
       questions.push({id:'Q1',prompt:'중복이라면?',A:'거부',B:'기록'});
     }
-    console.log(JSON.stringify({axes,questions}));
+    const documents=Object.fromEntries(Object.entries(p.documentTargets).map(([id,targets],i)=>[id,targets.map(t=>({path:t.path,old_text:t.current,new_text:p.orders[i].trim()+'\\n'}))]));
+    console.log(JSON.stringify({axes,questions,documents}));
   `];
   writeFileSync(join(host,'lubyanka.json'),JSON.stringify(config));
   git('add','.'); git('-c','user.name=Test','-c','user.email=t@example.invalid','commit','-qm','base');

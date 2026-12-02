@@ -11,6 +11,7 @@ const [bin, image, mode] = process.argv.slice(2);
 const entry = join(dirname(realpathSync(bin)), 'session.mjs');
 const temp = realpathSync(mkdtempSync(join(tmpdir(), 'lubyanka-session-')));
 const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+const productDoc='GUIDE.md';
 const root = join(temp, "host's files");
 const order = 'Set greeting.txt to hello followed by a newline. Preserve contract.md.';
 function run(exe, args, input) {
@@ -30,6 +31,12 @@ try {
   git('config', 'user.name', 'Fixture');
   configureWorkflow(root, bin, env, image, 'develop', [order]);
   const config = JSON.parse(readFileSync(join(root, 'lubyanka.json')));
+  config.intakeScout=[...config.intakeScout.slice(0,-1),config.intakeScout.at(-1).replace(
+    "old_text:t.current,new_text:p.orders[i].trim()", "old_text:'The greeting is old.',new_text:'The greeting is hello.'"
+  )];
+  if (mode === 'live-scout') delete config.intakeScout;
+  config.productDocuments=[{path:productDoc,governs:['greeting.txt']}];
+  writeFileSync(join(root,productDoc),'# Greeting\n\nThe greeting is old.\n\nUTF-8.\n');
   config.containment = { source_paths: ['greeting.txt'] };
   writeFileSync(join(root, 'lubyanka.json'), JSON.stringify(config));
   writeFileSync(join(root, 'contract.md'), 'Preserve the greeting file format.\n');
@@ -119,20 +126,26 @@ try {
   assert.throws(() => workflow('approve'));
   assert.equal(workflow('begin').task, begun.task);
   scope['TASK-01'].intentional_constraints = ['Preserve contract.md.'];
-  const scanned = workflow('scan', { scope, basis: { contract: 'contract.md' } });
-  assert.equal(scanned.status, 'pending');
-  assert.deepEqual(event('Stop', {}), {});
   const {sessionOutcome}=await import(entry);
-  const question=await sessionOutcome(root,session);
-  assert.equal(question.status,'input_required');
-  assert.ok(question.questions.length);
-  scope['TASK-01'].intentional_constraints = ['Keep the file untouched.'];
-  assert.throws(() => workflow('scan', { scope, basis: { contract: 'contract.md' } }), /원문에 없는 명시적 제약/u);
-  event('UserPromptSubmit', { prompt: '승인' });
-  assert.throws(() => workflow('approve'), /마지막 예심/u);
-  scope['TASK-01'].intentional_constraints = ['Preserve contract.md.'];
-  assert.equal(workflow('scan', { scope, basis: { contract: 'contract.md' } }).digest, scanned.digest);
-  assert.throws(() => workflow('approve'), /사용자 응답/u);
+  const scanned = workflow('scan', { scope, basis: { contract: 'contract.md' }, ...(mode==='live-scout' ? {intake:{kind:'change'}} : {}) });
+  assert.equal(scanned.status, 'pending');
+  if (mode === 'live-scout') {
+    const [edit] = scanned.record.documents['TASK-01'];
+    assert.equal(edit.path,productDoc);
+    assert.match(edit.new_text,/hello/u);
+  } else {
+    assert.deepEqual(event('Stop', {}), {});
+    const question=await sessionOutcome(root,session);
+    assert.equal(question.status,'input_required');
+    assert.ok(question.questions.length);
+    scope['TASK-01'].intentional_constraints = ['Keep the file untouched.'];
+    assert.throws(() => workflow('scan', { scope, basis: { contract: 'contract.md' } }), /원문에 없는 명시적 제약/u);
+    event('UserPromptSubmit', { prompt: '승인' });
+    assert.throws(() => workflow('approve'), /마지막 예심/u);
+    scope['TASK-01'].intentional_constraints = ['Preserve contract.md.'];
+    assert.equal(workflow('scan', { scope, basis: { contract: 'contract.md' } }).digest, scanned.digest);
+    assert.throws(() => workflow('approve'), /사용자 응답/u);
+  }
   assert.equal(git('rev-parse', 'HEAD'), before);
   event('UserPromptSubmit', { prompt: '승인' });
   assert.equal(workflow('approve').status, 'approved');
@@ -153,7 +166,7 @@ try {
     }).status,
     'pass',
   );
-  if (mode === 'live') {
+  if (mode === 'live' || mode === 'live-scout') {
     const readonly = spawnSync(
       'codex',
       [
@@ -174,7 +187,11 @@ try {
     const done = workflow('execute');
     assert.equal(done.status, 'done', JSON.stringify(done));
     assert.equal(done.head, git('rev-parse', 'HEAD'));
-    assert.equal(git('diff', '--name-only', before, 'HEAD'), 'greeting.txt');
+    assert.deepEqual(git('diff', '--name-only', before, 'HEAD').split('\n'), [productDoc,'greeting.txt']);
+    const guide=readFileSync(join(root,productDoc),'utf8');
+    assert.match(guide,/hello/u);
+    assert.match(guide,/UTF-8/u);
+    assert.doesNotMatch(guide,/The greeting is old/u);
     assert.equal(readFileSync(join(root, 'greeting.txt'), 'utf8'), 'hello\n');
     const [task] = workflow('status').tasks;
     assert.equal(task.machine[0].verdict, 'PASS');

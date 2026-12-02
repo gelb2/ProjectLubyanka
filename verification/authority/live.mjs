@@ -12,7 +12,7 @@ const gateway=join(dirname(cli),'authority.mjs');
 const temp=mkdtempSync(join(homedir(),'.lubyanka-test-'));
 const root=join(temp,'canonical'),control=join(temp,'control');
 const env={...process.env,GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1'};
-const order='1. Change only greeting.txt to the single line hello followed by a newline.\n';
+const order='1. Change greeting.txt to the single line hello followed by a newline.\n';
 function run(action,...args) {
   return JSON.parse(execFileSync(process.execPath,[cli,action,root,...args],{env,encoding:'utf8'}));
 }
@@ -66,7 +66,7 @@ try {
   const task=run('gosplan','status').tasks[0];
   assert.equal(completed.status,'done',JSON.stringify({worker:task.worker?.error,hold:task.hold}));
   assert.equal(readFileSync(join(root,'greeting.txt'),'utf8'),'hello\n');
-  assert.equal(git('diff','--name-only',before,'HEAD'),'greeting.txt');
+  assert.match(git('diff','--name-only',before,'HEAD'),/^docs\/behavior\/[0-9a-f]{20}\.md\ngreeting\.txt$/u);
   assert.equal(task.state,'DONE');
   const published=completed.integration;
   assert.equal(published.ref,'refs/heads/develop');

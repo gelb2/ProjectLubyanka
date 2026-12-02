@@ -1,5 +1,7 @@
 # 릴리스 검증
 
+모듈 이동, OpenSSH의 적용 범위, 문서와 코드의 동시 검증 결과는 [설치 후보 점검](module-layout-and-documents.md)에 있다.
+
 원고 0009의 코드·스크립트별 구현 순서, 0.8.0 기준선과 0.8.1 후보의 반증 결과는 [ADR-001 구현 계획](../notes-research/module-plans/ADR-001.md)에 있다.
 
 0.7.0의 보강 설치 시험은 예심·격리·실행 한도·항명, 공개 선언 인계와 부분 격리를 검사한다. 독립 후속 작업이 실제로 완료돼도 격리 건이 남으면 기능·병합 검증을 거부한다. 기본 실모델 조합은 Codex 작업자와 새 Claude 감찰관이다. 설치 CLI와 로컬 이미지 뒤에 `codex-outage`를 지정해 Codex 서비스 장애와 별도 Claude 프로세스의 대체 경로를 시험한다. [설치 시험](release.mjs) · [부분 격리 시험](partial-installed.mjs) · [실모델 시험](live-caption.mjs)
@@ -18,7 +20,7 @@
 ## 재현 명령
 
 ```sh
-npm --prefix notes-research/oracle-scaffold test --offline
+npm --prefix packages/lubyanka test --offline
 node verification/standalone.mjs
 node verification/release.mjs
 ```
@@ -49,7 +51,7 @@ Node 20.15.0·22.19.0의 단위·회귀 시험 18개와 설치본의 Docker·Git
 
 초기 이관 커밋 `520d1e8`에서는 기능 시험 없이 커밋과 `dev` 병합이 성공했다. `finish`는 정답지가 미판정이고 샤라시카 실행 기록이 없어도 문서 검토를 성공으로 출력했고, 실행용 API와 `verify`가 없었다. 위 판정은 새 CLI를 도입한 경로에서 같은 상황을 다시 시험한 결과다.
 
-도입 전 문서 스캐폴드의 출력과 관리형 종료 보고는 서로 다른 계약이다. [관리 CLI 적용 절차](../notes-research/oracle-scaffold/managed.md) · [프로젝트 정답지](../lubyanka-oracle.json)
+도입 전 문서 스캐폴드의 출력과 관리형 종료 보고는 서로 다른 계약이다. [관리 CLI 적용 절차](../packages/lubyanka/managed.md) · [프로젝트 정답지](../lubyanka-oracle.json)
 
 ## 0.2.0 종료 검증 후보
 
@@ -74,7 +76,7 @@ Node 20.15.0·22.19.0의 단위·회귀 시험 18개와 설치본의 Docker·Git
 
 소형 합성 프로젝트에서 덧셈 수정본과 고장난 기준을 실제 Codex·Claude로 대조했다. 세 숫자 사례에서 수정본은 PASS, 기준은 REJECT였다. 한쪽 실행 파일을 숨긴 두 방향 모두 남은 제공자가 해당 역할을 수행했다. 의미 감찰의 고정 예제 일곱 건에서 요구 누락·저장 생략·공개 API 파손·하드코딩·범위 밖 변경을 반려했고, 정상·이름 차이를 승인했다. 저장 생략과 범위 밖 변경의 원인 코드는 각각 MISSING_REQ와 REGRESSION이었다. 파란 기준과 빨간 후보 캡처는 VISUAL_DRIFT로 반려했다. 이 결과는 해당 입력에서 관측한 판정이다.
 
-`node verification/model-trial.mjs <missing|shrink|regression|cheat|overreach|valid|naming>`는 합성 코드 하나를 실제 감찰관에 보낸다. `node verification/live-caption.mjs <설치 CLI> <로컬 Docker 이미지>`는 메모리 저장 오답, 프로세스 재시작 후 한글 복원, 표시, 고위험 승인과 병합을 실행한다. main 공개 직전에는 같은 tarball의 CLI로 이 경로를 다시 실행한다. [입출력 계약](../notes-research/oracle-scaffold/pipeline.md)
+`node verification/model-trial.mjs <missing|shrink|regression|cheat|overreach|valid|naming>`는 합성 코드 하나를 실제 감찰관에 보낸다. `node verification/live-caption.mjs <설치 CLI> <로컬 Docker 이미지>`는 메모리 저장 오답, 프로세스 재시작 후 한글 복원, 표시, 고위험 승인과 병합을 실행한다. main 공개 직전에는 같은 tarball의 CLI로 이 경로를 다시 실행한다. [입출력 계약](../packages/lubyanka/pipeline.md)
 
 ## main 후보 설치 검증과 npm 공개
 

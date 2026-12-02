@@ -1,0 +1,185 @@
+import {readProductDocument} from '../gosplan/product-documents.mjs';
+import {runVerification} from '../../../verify-adapter.mjs';
+import {pathMatches, patternMatches, validateCheckOwnership, verifyCommands} from '../shared/ports.mjs';
+import { selectTask } from '../gosplan/dispatch.mjs';
+import { matchesRule } from '../razbor/ecn.mjs';
+import { governs, runBinding } from '../shared/ssot.mjs';
+import { isDeepStrictEqual } from 'node:util';
+import { baseFile, latest, observe, publish } from '../gosplan/gosplan.mjs';
+import { git, gitText, runLab } from '../shared/lab.mjs';
+import { hash, hasText, json } from '../shared/project.mjs';
+import { lockedPacket } from '../sharashka/worker.mjs';
+
+function changes(root, base, tree) {
+  const entries = git(root, ['diff','--no-ext-diff','--no-renames','--raw','-z',base,tree,'--']).toString().split('\0');
+  const rows = [];
+  for (let i = 0; i < entries.length - 1; i += 2) {
+    const [before, after] = entries[i].slice(1).split(' ');
+    rows.push({ path:entries[i+1], before, after });
+  }
+  return rows;
+}
+
+function checkTamper(root, task, candidate, locked) {
+  if (candidate.head !== task.head || candidate.attempt !== task.attempt || candidate.lockHash !== task.lockHash ||
+      gitText(root, ['rev-parse','refs/lubyanka/candidates/' + candidate.id]) !== candidate.tree) throw new Error('후보·잠금·시도 결합이 다릅니다.');
+  for (const [path, expected] of Object.entries({...locked['protected_hashes.json'], ...locked['baseline.json'].fixtures})) {
+    if (hash(baseFile(root,candidate.tree,path)) !== expected) throw new Error(path + ':1 보호 파일 변경');
+  }
+  const rows = changes(root, task.head, candidate.tree);
+  if (!rows.length) throw new Error('검사할 변경 파일이 없습니다.');
+  const docs=locked['product-documents.json'] ?? [];
+  for (const doc of docs) {
+    if (readProductDocument(root,candidate.tree,doc.path)!==doc.text) throw Error(doc.path+':1 · 봉인한 제품 문서와 후보가 다릅니다.');
+  }
+  if (docs.length && !rows.some(row=>locked['scope.json'].write.includes(row.path))) throw Error('제품 코드 변경 누락');
+  for (const row of rows) {
+    if (docs.some(doc=>doc.path===row.path && doc.changed && row.after==='100644' && ['000000','100644'].includes(row.before))) continue;
+    if (!locked['scope.json'].write.includes(row.path) || ![row.before,row.after].every(m => ['000000','100644','100755'].includes(m)) ||
+        (row.before !== '000000' && row.after !== '000000' && row.before !== row.after)) throw new Error(row.path + ':1 허용 경로·모드 이탈');
+  }
+  return rows;
+}
+
+function checkPatterns(root, head, tree, rows, policy, gates) {
+  for (const {path} of rows) {
+    const diff = git(root,['--literal-pathspecs','diff','--no-ext-diff','--no-textconv','--no-renames','-U0',head,tree,'--',path]).toString('utf8');
+    let line = 0, inHunk = false, added = '';
+    const flush = () => {
+      for (const rule of policy.forbidden_patterns ?? []) {
+        if (added && pathMatches(rule.scope_glob,path) && patternMatches(rule.regex,added)) throw Error(path+':'+Math.max(1,line)+' '+rule.id+' · '+rule.reason);
+      }
+      if (added && ((policy.forbidden_shortcuts ?? []).some(shortcut => added.includes(shortcut)) || gates.some(rule=>matchesRule(rule,added)))) throw new Error(path + ':' + Math.max(1,line) + ' 금지 패턴');
+      added = '';
+    };
+    for (const row of diff.split('\n')) {
+      if (row.startsWith('@@ ')) {
+        flush();
+        line = Number(/\+(\d+)/u.exec(row)[1]) - 1;
+        inHunk = true;
+      } else if (inHunk && row.startsWith('+')) {
+        line++;
+        added += row.slice(1) + '\n';
+
+      }
+    }
+    flush();
+  }
+}
+
+function measure(root, tree, config, rule) {
+  if (!rule || !Array.isArray(rule.command) || !rule.expected || Array.isArray(rule.expected) || !Object.keys(rule.expected).length) throw new Error('등록한 관측 기준이 비었습니다.');
+  const run = runLab(root,tree,config.image,rule.command);
+  if (run.exitCode !== 0) throw Object.assign(Error('관측기 실행 실패 · '+run.exitCode),{runtimeCode:'MEASURE_EXIT_'+run.exitCode});
+  let actual;
+  try { actual=json(run.stdout,'독립 관측'); } catch (error) { throw Object.assign(error,{runtimeCode:'MEASURE_PROTOCOL'}); }
+  if (!actual || Array.isArray(actual) || !isDeepStrictEqual(Object.keys(actual).sort(),Object.keys(rule.expected).sort())) throw Object.assign(Error('관측 항목 누락·추가 또는 빈 실측'),{runtimeCode:'MEASURE_PROTOCOL'});
+  for (const [key, expected] of Object.entries(rule.expected)) {
+    const bounded = expected && typeof expected === 'object' && Object.keys(expected).every(k=>['min','max'].includes(k)) && Object.keys(expected).length > 0;
+    const ok = bounded ? Object.values(expected).every(Number.isFinite) && Number.isFinite(actual[key]) &&
+      actual[key] >= (expected.min ?? -Infinity) && actual[key] <= (expected.max ?? Infinity) : isDeepStrictEqual(actual[key],expected);
+    if (!ok) {
+      const error=Error('관측 불일치 · ' + key + ' 실측 ' + JSON.stringify(actual[key]).slice(0,100));
+      if (Number.isFinite(actual[key]) && (Number.isFinite(expected) || bounded)) {
+        error.delta={metric:key,expected,observed:actual[key],measurementHash:hash(run.stdout)};
+      }
+      throw error;
+    }
+  }
+  return actual;
+}
+
+function regression(root, candidate, locked, checks) {
+  if (!locked['characterize.json']) return;
+  const baseline = structuredClone(locked['baseline.json'].baseline);
+  for (const change of checks.replaceCases ?? []) {
+    if (!Number.isInteger(change.index) || !baseline.cases[change.index] || !hasText(change.quote) ||
+        !locked['raw_order.txt'].includes(change.quote) || !Object.hasOwn(change,'output')) throw new Error('원문 근거가 없는 특성화 기준 변경');
+    baseline.cases[change.index].output = change.output;
+  }
+  const observed = observe(root,candidate.tree,locked['characterize.json'],locked['scope.json']);
+  if (!isDeepStrictEqual(observed,baseline)) throw new Error('특성화 사례 또는 시그니처 회귀');
+}
+
+export function inspect(root, task, candidate, locked) {
+  const target = { id:task.id, attempt:task.attempt, token:task.token, head:task.head, tree:candidate.tree, lockHash:task.lockHash };
+  const observations = {};
+  const checks = locked['checks.json'];
+  let stage = 'TAMPER', localBuild = false;
+  try {
+    const rows = checkTamper(root, task, candidate, locked);
+    observations.paths = rows.map(row=>row.path);
+    stage = 'ANTI_CHEAT';
+    checkPatterns(root,task.head,candidate.tree,rows,locked['gost.json'],locked['gate-rules.json'] ?? []);
+    const policy=locked['gost.json'];
+    stage='VERIFY';
+    validateCheckOwnership(policy,checks ?? {});
+    const documents=(locked['ssot.json'] ?? []).filter(doc=>rows.some(row=>governs(doc,row.path)));
+    const bindingChecks={...checks,verify_commands:policy.verify_commands};
+    if (policy.verify_commands?.length) {
+      stage='VERIFY';
+      observations.commands=[];
+      try {
+        verifyCommands(policy.verify_commands,(rule,args)=>runVerification(root,candidate.tree,checks,args,rule.timeout_ms),observations.commands);
+      } catch (error) {
+        const doc=documents.find(item=>item.verified_by.includes(error.ruleId));
+        if (doc) {
+          stage='DOC_DRIFT';
+          error.message=doc.path+'#'+doc.section+':'+doc.start+' · '+error.message;
+        }
+        localBuild=Boolean(error.localBuild);
+        throw error;
+      }
+    }
+    stage='DOC_DRIFT';
+    const completed=new Set(observations.commands?.map(row=>row.id));
+    for (const doc of documents) runBinding(root,candidate.tree,doc,bindingChecks,completed);
+    if (policy.verify_commands?.length) {
+      if (!checks.build && !checks.oracle) {
+        stage='ORACLE';
+        regression(root,candidate,locked,checks);
+        if (checks.metrics) {
+          stage='METRICS';
+          observations.metrics=measure(root,candidate.tree,checks,checks.metrics);
+        }
+        return {target,verdict:'PASS',observations};
+      }
+    }
+    stage = 'BUILD';
+    if (!checks?.image || !Array.isArray(checks.build) || !checks.build.length) throw new Error('등록한 독립 빌드 명령이 없습니다.');
+    const build = runLab(root,candidate.tree,checks.image,checks.build);
+    if (build.exitCode !== 0) {
+      const code=checks.local_build_pattern;
+      localBuild=typeof code==='string' && build.exitCode===1 && patternMatches(code,build.stderr);
+      throw new Error('빌드 실패 · '+build.exitCode);
+    }
+    observations.build = build.exitCode;
+    stage = 'ORACLE';
+    observations.oracle = measure(root,candidate.tree,checks,checks.oracle);
+    regression(root,candidate,locked,checks);
+    if (checks.metrics) {
+      stage = 'METRICS';
+      observations.metrics = measure(root,candidate.tree,checks,checks.metrics);
+    }
+    return {target,verdict:'PASS',observations};
+  } catch (error) {
+    return {target,verdict:'REJECT',stage,...(error.ruleId ? {rule_id:error.ruleId} : {}),localBuild,
+      type:error.code || error.runtimeCode ? 'FAULT' : 'DELTA',
+      ...(error.code || error.runtimeCode ? {faultCode:String(error.code ?? error.runtimeCode)} : {}),
+      ...(error.delta ? {delta:error.delta} : {}),evidence:error.message.split(/\r?\n/u)[0].slice(0,400),observations};
+  }
+}
+
+export async function voenpred(root) {
+  const ledger = await latest(root);
+  const task = selectTask(ledger);
+  if (task?.state !== 'IN_PROGRESS' || task.worker?.status !== 'PROPOSED' || task.voenpred) throw new Error('검측할 신규 후보가 없습니다.');
+  if (gitText(root,['rev-parse',ledger.ref]) !== task.head) throw new Error('기준 커밋이 이동했습니다.');
+  const locked = await lockedPacket(root,task);
+  const reports = task.worker.candidates.map(candidate => inspect(root,task,candidate,locked));
+  const pass = reports.some(r=>r.verdict === 'PASS');
+  if (pass) task.state = 'VOENPRED_PASS';
+  task.voenpred = { revision:ledger.revision + 1, digest:hash(JSON.stringify(reports)) };
+  await publish(root,ledger,{ 'voenpred_report.json':JSON.stringify(reports) });
+  return { status:pass ? 'pass' : 'fail', reports };
+}
