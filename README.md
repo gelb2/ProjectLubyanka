@@ -9,7 +9,7 @@
 정밀하고 우아한 하네스 이론이 궁금하다면, 이 저장소를 닫아라. 이것은 하네스가 아니다.
 이것은 "하네스에 대해 논하시오"라는 질문에 0점짜리 답변을 내놓은 인간이, 자기보다 수만 배 똑똑한 기계를 어떻게든 딴짓 못 하게 묶어 보려다 남긴 발악이자 바이트 쪼가리일 뿐이다.
 
-[개발자의 변 전문 · 이것은 하네스가 아니다.](docs/DEVELOPER-STATEMENT.md)
+[개발자의 변 전문 · 이것은 하네스가 아니다.](docs/DEVELOPER-STATEMENT.md) · [English translation](docs/DEVELOPER-STATEMENT.en.md)
 
 ## 프로젝트 소개
 
