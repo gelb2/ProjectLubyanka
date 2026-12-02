@@ -15,9 +15,7 @@
   "type": "module",
   "bin": {
     "lubyanka-oracle": "./oracle.mjs",
-    "lubyanka": "./managed.mjs",
-    "lubyanka-authority": "./authority.mjs",
-    "lubyanka-integration": "./integration.mjs"
+    "lubyanka": "./managed.mjs"
   },
   "files": [
     "oracle.mjs",
@@ -29,10 +27,6 @@
     "session-install.mjs",
     "session.mjs",
     "session-run.mjs",
-    "authority.mjs",
-    "integration.mjs",
-    "authority.md",
-    "authority-sshd.conf.example",
     "project.mjs",
     "lab.mjs",
     "gate.mjs",

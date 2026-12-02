@@ -15,7 +15,9 @@
 
 2026년 12월의 초기 구현은 일반 작업 계정에서 정본을 직접 쓸 수 없는 운영 형태를 채택했다. 정본과 실행 자격증명을 다른 계정에 두고, 작업자가 그 계정에 보낼 요청을 OpenSSH의 제한된 명령으로 전달했다. 후속 구현은 서명된 실행 결과를 받은 Git 수신기가 통합 브랜치를 갱신하게 했다. 별도 계정은 쓰기 권한을 나누고, SSH는 두 계정 사이에 요청을 전달하고, 수신기는 서명과 커밋을 대조한다. [제어 계정 도입](https://github.com/gelb2/ProjectLubyanka/commit/ee68845) · [수신기 서명 검사](https://github.com/gelb2/ProjectLubyanka/commit/018094e)
 
-사용자 요구는 현재 호스트 세션에 지시하면 예심부터 검증까지 진행하라는 것이었다. 이 요구에 SSH를 필수로 둘 근거는 없다. 현재 실행기는 관리자가 명시적으로 연결한 호스트에서만 SSH 경로를 선택한다. 로컬 설치 시험에서는 연결 설정이나 수신 저장소 없이 같은 호스트에서 승인된 작업이 끝났다. 별도 계정 시험에서는 Python·Swift 시험 정본에 대한 직접 쓰기를 거부했고, 연결된 원격 실모델 시험에서는 서명된 커밋을 수신했다. [로컬 실행 도입](https://github.com/gelb2/ProjectLubyanka/commit/c59f690) · [CLI 분기](../packages/lubyanka/managed.mjs) · [선택 설치](../packages/lubyanka/authority.md) · [원격 시험](authority/live.mjs)
+사용자는 기존 프로젝트 세션에서 예심부터 검증까지 진행하도록 지시했다. 정리 전 후보는 운영자가 연결한 작업 사본에서 SSH 경로를 선택했다. 0.12.0에서 원격 실행기와 수신기를 삭제했다. 개발 지시와 승인된 문서·코드 후보는 같은 작업 사본에서 처리한다. [호스트 세션 실행](../packages/lubyanka/managed.md#codex-세션에서-개발-지시-받기) · [로컬 설치 시험](session-installed.mjs)
+
+공개판 0.10.0이 설치된 시험 프로젝트에 0.12.0 후보를 설치했다. npm이 옛 원격 CLI 두 개를 제거했고, 설치 폴더에는 `lubyanka`와 `lubyanka-oracle`만 남았다. 후보의 파일 목록과 CLI 목록도 대조했다. 네이티브 세션 시험은 Git과 일반 사용자 계정으로 실행한다. [패키지 파일 시험](standalone.mjs) · [네이티브 시험 환경](session-native.Dockerfile)
 
 ## 문서에서 발견한 차이
 

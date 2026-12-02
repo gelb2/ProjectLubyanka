@@ -79,7 +79,7 @@ ADR-001에 따라 코드 분석·빌드·금지 규칙을 호출하는 위치와
 
 ## 승인 경로를 제공해도 수신 저장소가 직접 푸시를 받은 일
 
-제어 계정에서 승인된 원장만 실행하는 시험이 통과했다. 쓰기 권한이 있는 독립 사본에서 예심 없는 커밋을 만들자 일반 bare 저장소는 그 푸시를 받았다. 작업 폴더 접근 거부만으로 통합 경로 전체를 검증했다고 판단한 것이 오류였다. 수신 시점에 승인 서명·이전 커밋·새 커밋·트리·브랜치를 대조하고, 실행 요청을 보낸 클라이언트에서도 수신 참조를 읽는다. [Git pre-receive의 판정 시점](https://git-scm.com/docs/githooks#_pre_receive) · [실제 푸시 시험](verification/integration-receive.mjs) · [서명된 과업의 실행 시험](verification/authority/live.mjs)
+제어 계정에서 승인된 원장만 실행하는 시험이 통과했다. 쓰기 권한이 있는 독립 사본에서 예심 없는 커밋을 만들자 일반 bare 저장소는 그 푸시를 받았다. 작업 폴더 접근 거부만으로 통합 경로 전체를 검증했다고 판단한 것이 오류였다. 수신 시점에 승인 서명·이전 커밋·새 커밋·트리·브랜치를 대조하고, 실행 요청을 보낸 클라이언트에서도 수신 참조를 읽는다. [Git pre-receive의 판정 시점](https://git-scm.com/docs/githooks#_pre_receive) · [실제 푸시 시험](https://github.com/gelb2/ProjectLubyanka/blob/9464c116e06c76a41b2ee3fe4fb249b768a9da52/verification/integration-receive.mjs) · [서명된 과업의 실행 시험](https://github.com/gelb2/ProjectLubyanka/blob/9464c116e06c76a41b2ee3fe4fb249b768a9da52/verification/authority/live.mjs)
 
 ## 로컬 세션의 승인 절차에 원격 운영 조건을 붙인 일
 
