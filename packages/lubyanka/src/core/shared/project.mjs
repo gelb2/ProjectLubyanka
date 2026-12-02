@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { command, gitText } from './lab.mjs';
+import { command, git, gitText } from './lab.mjs';
 import { readRegularFile, resolveDocument } from './lifecycle.mjs';
 
 export const configName = 'lubyanka.json';
@@ -41,6 +41,31 @@ export function stateDir(root) {
   const actual = gitText(root, ['rev-parse', '--show-toplevel']);
   if (actual !== root) throw new Error('Git 저장소의 루트 경로를 지정하세요.');
   return join(gitText(root, ['rev-parse', '--absolute-git-dir']), 'lubyanka');
+}
+
+export async function hasWorktreeChanges(root, targetTree) {
+  const status = git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none']);
+  if (!status.length) return false;
+  const entries = status.toString().split('\0').slice(0, -1);
+  if (entries.some(row => !row.startsWith('?? '))) return true;
+  let receipt;
+  try {
+    receipt = JSON.parse(await readFile(join(stateDir(root), 'session-workspace.json'), 'utf8'));
+  } catch (error) {
+    if (error.code === 'ENOENT') return true;
+    throw error;
+  }
+  if (receipt.root !== root || receipt.workspace !== root) return true;
+  for (const row of entries) {
+    const name = row.slice(3);
+    const digest = receipt.generated?.[name];
+    if (!digest) return true;
+    const path = join(root, name);
+    if (await realpath(path) !== path || (await lstat(path)).mode & 0o111) return true;
+    if (hash((await readRegularFile(path, name)).content) !== digest) return true;
+    if (targetTree && git(root, ['ls-tree', '-z', targetTree, '--', name]).length) return true;
+  }
+  return false;
 }
 
 async function create(path, value) {
