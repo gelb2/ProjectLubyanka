@@ -2,10 +2,10 @@ import {existsSync,readdirSync,readFileSync} from 'node:fs';
 import {dirname,extname,join,relative,resolve,sep} from 'node:path';
 import {isBuiltin} from 'node:module';
 import {fileURLToPath} from 'node:url';
-import {parse} from '../notes-research/oracle-scaffold/vendor/acorn/acorn.mjs';
+import {parse} from '../packages/lubyanka/vendor/acorn/acorn.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
-const pkg=join(root,'notes-research/oracle-scaffold');
+const pkg=join(root,'packages/lubyanka');
 // Producer-owned policy for the runtime. Fixtures, manuscripts and explicit adapters have separate owners.
 const prohibited=/(?:react[-_ ]?native|(?:^|[^a-z])react(?:$|[^a-z])|next\.?js|xcode(?:build)?|ui(?:kit|view)|swift(?:ui|c)?|prisma|android|(?:^|[^a-z])ios(?:$|[^a-z])|(?:^|[^a-z])metro(?:$|[^a-z])|vasari|바사리|eslint-disable|ts2307|acorn|테스트용 복제본)/iu;
 // Match static paths, commands and source selectors, including shell strings and regex literals.
@@ -15,7 +15,7 @@ export function violations(source,file) {
   let ast;
   try { ast=parse(source,{ecmaVersion:'latest',sourceType:'module',locations:true,allowHashBang:true}); }
   catch (error) {return [file+':'+(error.loc?.line ?? 1)+' · parse'];}
-  const sourcePath=file.startsWith('notes-research/oracle-scaffold/') ? resolve(root,file) : resolve(pkg,file);
+  const sourcePath=file.startsWith('packages/lubyanka/') ? resolve(root,file) : resolve(pkg,file);
   function permittedModule(specifier) {
     if (isBuiltin(specifier)) return true;
     if (!/^\.\.?\//u.test(specifier) || /[%?#\\]/u.test(specifier)) return false;
@@ -57,7 +57,7 @@ export function scan() {
     const local=relative(pkg,path);
     return !/^(?:adapters|vendor)\//u.test(local) && /\.[cm]?js$/u.test(local) && !/\.test\.mjs$/u.test(local);
   });
-  const targets=[...new Set([...entries,...runtime,...files(join(pkg,'src/core')),...(existsSync(join(root,'src/core'))?files(join(root,'src/core')):[])])];
+  const targets=[...new Set([...entries,...runtime,...files(join(pkg,'src/core')).filter(path=>extname(path)!=='.md'),...(existsSync(join(root,'src/core'))?files(join(root,'src/core')):[])])];
   return targets.flatMap(path=>{
     if (!['.js','.mjs','.cjs'].includes(extname(path))) return [relative(root,path)+':1 · unregistered source format'];
     return violations(readFileSync(path,'utf8'),relative(root,path));

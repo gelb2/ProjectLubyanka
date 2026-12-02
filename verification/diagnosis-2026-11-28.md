@@ -12,7 +12,7 @@
 | 11월 24~25일 | Sass 커밋 `9e12d5d`와 이관 커밋 `520d1e8`에서 패키지 파일 일곱 개의 Git blob이 일치했다. 초기판의 문서 종료·Git 차단 결함 이후 관리형 CLI, Docker, npm 0.1.1이 나왔다. | 새 저장소 생성일보다 방법론의 역사가 길다. |
 | 11월 26~28일 | 바사리 v17의 시각 요구 누락, 정지 화면을 동작으로 보고한 사건, 다른 후보 링크를 전달한 사건에 따라 주장별 검토·시나리오·초안 재검증이 추가됐다. | 바사리는 유일한 사용 앱이라는 사용자 설명과 실제 의존성을 확인했다. 다른 프로젝트에 같은 효과가 있는지는 미측정이다. |
 
-Sass의 번호 원전은 14개, 독립 저장소에 이관한 원전은 8개다. 04·07·08·09·13·14는 Sass 기준 커밋에서 찾았다. 웹 소스에는 들어가기·이론·인간·소프트웨어·보안 다섯 Notes 항목이 있다. 운영 사이트 게시 상태는 이번 판정 범위 밖이다. 역사적 사용자 결정을 추적할 때 Sass의 `governance/history/claude-memory-2026-10-07/archive/control/project_notes_research_harness_lubyanka.md`와 `archive/web/feedback_lubyanka_is_umbrella.md`도 함께 읽는다. [이관 연구 색인](../notes-research/README.md) · [두 패키지 기획](../notes-research/06_두_패키지_아키텍처_설계_2026-07-13.md) · [11월 구현 계획](../notes-research/LUBYANKA-SHARASHKA-IMPLEMENTATION-PLAN.md)
+Sass의 번호 원전은 14개, 독립 저장소에 이관한 원전은 8개다. 04·07·08·09·13·14는 Sass 기준 커밋에서 찾았다. 웹 소스에는 들어가기·이론·인간·소프트웨어·보안 다섯 Notes 항목이 있다. 운영 사이트 게시 상태는 이번 판정 범위 밖이다. 역사적 사용자 결정을 추적할 때 Sass의 `governance/history/claude-memory-2026-10-07/archive/control/project_notes_research_harness_lubyanka.md`와 `archive/web/feedback_lubyanka_is_umbrella.md`도 함께 읽는다. [이관 연구 색인](../notes-research/README.md) · [두 패키지 기획](../research-history/06_두_패키지_아키텍처_설계_2026-07-13.md) · [11월 구현 계획](../notes-research/LUBYANKA-SHARASHKA-IMPLEMENTATION-PLAN.md)
 
 ## 진단을 시작했을 때의 배포 상태
 

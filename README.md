@@ -17,6 +17,7 @@
 
 루비얀카는 사용자 요구, 자아비판문과 정답지를 대조해 계획을 검토한다. 샤라시카는 계획·기능·병합 후보를 격리해 시험한다. npm CLI는 시험 결과를 Git 후보와 연결한다. 정답지 API는 관측값을 기대값과 비교한다.
 
+- [다섯 모듈의 파일과 승인·반려 지점](packages/lubyanka/src/core/README.md)
 - [최상위 기획 정본과 문서 변경 순서](governance/PROJECT-CHARTER.md)
 - [방법론 정본](governance/LUBYANKA.md)
 - [라이브러리 구현 계획](notes-research/LUBYANKA-SHARASHKA-IMPLEMENTATION-PLAN.md)
@@ -24,28 +25,20 @@
 - [이관 검증과 릴리스 판정](verification/README.md)
 - [프로젝트 자아비판문](LUBYANKA-SELF-CRITIQUE.md) · [프로젝트 정답지](lubyanka-oracle.json)
 
-고스플란의 배차부터 샤라시카 생산, 보옌프레드 검측, 폴리트루크 감찰과 병합까지 `lubyanka execute`로 실행한다. 정상 배정은 Codex 작업자와 Claude 감찰관이다. [실행 계약과 재개 절차](notes-research/oracle-scaffold/pipeline.md)
+고스플란의 배차부터 샤라시카 생산, 보옌프레드 검측, 폴리트루크 감찰과 병합까지 `lubyanka execute`로 실행한다. 정상 배정은 Codex 작업자와 Claude 감찰관이다. [실행 계약과 재개 절차](packages/lubyanka/pipeline.md)
 
 ## npm 설치
 
-공식 npm에서 릴리스 버전을 고정해 설치한다. `package-lock.json`의 tarball 주소와 무결성 값을 공식 레지스트리와 대조한다. 재설치에는 `npm ci`를 쓴다.
-
-```sh
-npm view lubyanka-oracle-scaffold@0.5.3 dist.integrity --registry=https://registry.npmjs.org/ &&
-  npm install --save-dev --save-exact --registry=https://registry.npmjs.org/ lubyanka-oracle-scaffold@0.5.3
-npm exec -- lubyanka adopt "$(git rev-parse --show-toplevel)"
-```
-
-[npm 패키지](https://www.npmjs.com/package/lubyanka-oracle-scaffold) · [프로젝트 설정과 시험](notes-research/oracle-scaffold/managed.md)
+공식 레지스트리에서 현재 공개판을 조회해 정확한 버전으로 설치한다. [npm 설치 명령과 요구 환경](packages/lubyanka/README.md#설치) · [로컬 세션 등록](packages/lubyanka/managed.md#codex-세션에서-개발-지시-받기)
 
 ## 로컬 실행
 
 ```sh
-npm --prefix notes-research/oracle-scaffold test --offline
+npm --prefix packages/lubyanka test --offline
 node verification/standalone.mjs
 node verification/release.mjs
 ```
 
-`lubyanka-oracle`은 양식과 문서 검토를 제공한다. `lubyanka`는 등록한 프로젝트의 사용자 지시, 계획, Docker 시험, 커밋·병합·보고 기록을 연결한다. 전체 검증에는 실행 중인 Docker와 로컬 `node:22-bookworm-slim` 이미지가 필요하다. [도입과 실행 절차](notes-research/oracle-scaffold/managed.md)
+`lubyanka-oracle`은 양식과 문서 검토를 제공한다. `lubyanka`는 등록한 프로젝트의 사용자 지시, 계획, Docker 시험, 커밋·병합·보고 기록을 연결한다. 전체 검증에는 실행 중인 Docker와 로컬 `node:22-bookworm-slim` 이미지가 필요하다. [도입과 실행 절차](packages/lubyanka/managed.md)
 
 독립 저장소는 Sass Control의 `docs/lubyanka-library-plan-20261123` 브랜치 `9e12d5dcf632573d01a38899de92c3216aa0e5cd`에서 시작했다. 당시 문서와 관련 연구 원고를 이관했다. 이관 당시 통합 브랜치는 `dev`였으며 현재는 `develop`이다.

@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const src = fileURLToPath(new URL('../notes-research/oracle-scaffold/', import.meta.url));
+const src = fileURLToPath(new URL('../packages/lubyanka/', import.meta.url));
 const temp = await realpath(await mkdtemp(join(tmpdir(), 'lubyanka-release-')));
 const env = {
   ...process.env,

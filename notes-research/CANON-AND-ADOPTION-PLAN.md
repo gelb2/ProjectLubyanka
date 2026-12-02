@@ -27,7 +27,7 @@
 
 ## 3. 다른 프로젝트에서 절차를 강제하는 지점
 
-기존의 `adopt`, `begin`, `plan`, `permit`, `verify`, `review-draft`, `finish` 및 Git 훅을 출발점으로 삼는다. 자아비판 기록에서는 기존 ID가 전부 있어도 새 사용자 요구가 사라졌고, 검사 CLI의 성공을 실제 호스트의 차단으로 확대해 보고했다. 그래서 아래 시험은 **등록된 요구 하나를 빼는 경우와 새 요구를 등록하지 않은 경우**, **CLI 호출과 실제 호스트 조작**을 각각 다룬다. [관리 CLI](oracle-scaffold/managed.md) · [설립·적용 진단](../verification/diagnosis-2026-11-28.md)
+기존의 `adopt`, `begin`, `plan`, `permit`, `verify`, `review-draft`, `finish` 및 Git 훅을 출발점으로 삼는다. 자아비판 기록에서는 기존 ID가 전부 있어도 새 사용자 요구가 사라졌고, 검사 CLI의 성공을 실제 호스트의 차단으로 확대해 보고했다. 그래서 아래 시험은 **등록된 요구 하나를 빼는 경우와 새 요구를 등록하지 않은 경우**, **CLI 호출과 실제 호스트 조작**을 각각 다룬다. [관리 CLI](../packages/lubyanka/managed.md) · [설립·적용 진단](../verification/diagnosis-2026-11-28.md)
 
 | 시점 | 실행 주체와 검사 | 허용 또는 반려를 입증할 관측 |
 | --- | --- | --- |

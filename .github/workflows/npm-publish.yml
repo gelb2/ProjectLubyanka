@@ -29,7 +29,7 @@ jobs:
           mkdir "$RUNNER_TEMP/source"
           git archive --format=tar --output="$RUNNER_TEMP/source.tar" HEAD
           tar -xf "$RUNNER_TEMP/source.tar" -C "$RUNNER_TEMP/source"
-          cd "$RUNNER_TEMP/source/notes-research/oracle-scaffold"
+          cd "$RUNNER_TEMP/source/packages/lubyanka"
           file=$(npm pack --offline --ignore-scripts --pack-destination "$RUNNER_TEMP" --silent)
           echo "ARCHIVE=$RUNNER_TEMP/$file" >> "$GITHUB_ENV"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4

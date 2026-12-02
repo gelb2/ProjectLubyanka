@@ -122,8 +122,10 @@ try {
       }
       assert.throws(()=>space.write({path:policyPath,text:'{}'}),{code:'EACCES'});
     }
+    const documentation=locked['product-documents.json'].filter(d=>d.changed).map(({path,text})=>({path,text}));
+    const documented=candidateTree(root,task.head,{write:documentation.map(d=>d.path)},documentation);
     function grade(text,extra={}) {
-      const tree=candidateTree(root,task.head,{write:[file]},[{path:file,text}]),id='portability';
+      const tree=candidateTree(root,documented,{write:[file]},[{path:file,text}]),id='portability';
       git('update-ref','refs/lubyanka/candidates/'+id,tree);
       return inspect(root,task,{id,tree,head:task.head,attempt:task.attempt,lockHash:task.lockHash},{...locked,...extra});
     }
@@ -166,7 +168,7 @@ try {
       write(control,'draft','이전 결과를 철회합니다.');assert.equal(cli('review-draft',[join(control,'draft')]).status,'clear');
     }
     if (name==='ios' && process.platform==='darwin') {
-      const tree=candidateTree(root,task.head,{write:[file]},[{path:file,text:good+'\n'}]);
+      const tree=candidateTree(root,documented,{write:[file]},[{path:file,text:good+'\n'}]);
       const visual=collectVisualEvidence(root,{tree,head:task.head},locked);
       assert.deepEqual(visual.map(item=>item.size),[[1,1],[1,1]]);
       assert.equal(visual[0].sha256,visual[1].sha256);
@@ -177,7 +179,7 @@ try {
         (process.arch==='arm64'?'arm64':'x86_64')+'-apple-ios17.0-simulator',sdk];
       const native=(t,cmd)=>runVerification(root,t,{verifyAdapter:'macos'},cmd,60000);
       const valid=native(tree,compile);assert.equal(valid.exitCode,0,valid.stderr);
-      const invalid=candidateTree(root,task.head,{write:[file]},[{path:file,text:'import UIKit\nfunc invalid( -> UIView { }'}]);
+      const invalid=candidateTree(root,documented,{write:[file]},[{path:file,text:'import UIKit\nfunc invalid( -> UIView { }'}]);
       assert.notEqual(native(invalid,compile).exitCode,0);
       assert.notEqual(native(tree,['/bin/sh','-c','echo bad > Feature.swift']).exitCode,0);
       assert.notEqual(native(tree,['/bin/cat',join(control,'orders.md')]).exitCode,0);

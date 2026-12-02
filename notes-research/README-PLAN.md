@@ -4,10 +4,10 @@ README는 프로젝트 소개 첫 절에 「이것은 하네스가 아니다.」
 
 | 항목 | README에 넣을 내용 | 확인할 근거 |
 | --- | --- | --- |
-| 작업 흐름 | 사용자 지시 원문과 변경 범위를 고정한다. 독립 계획 검토 후 후보를 격리해 만들고, 기계 검측과 독립 감찰을 거친 후보를 반영한다. 계획 직후, 기능 커밋 전, 통합 병합 전 시험을 표시한다. 고스플란·샤라시카·보옌프레드·폴리트루크를 실제 순서에 놓고, 라즈보르는 발동 조건이 있는 사후 감사로 설명한다. | [방법론](../governance/LUBYANKA.md#샤라시카-필수-시험) · [실행 계약](oracle-scaffold/pipeline.md#라즈보르-사후-감사와-gost-v2) |
-| 기술적 사항 | `lubyanka`가 관리하는 실행 기록과 Git 후보, `lubyanka-oracle`의 문서 도구, `evaluateOracle`의 관측값 판정을 설명한다. 공용 코어가 부르는 단계와 프로젝트가 등록하는 검사 명령·파일 범위·금지 규칙을 예로 보여준다. | [관리 CLI](oracle-scaffold/managed.md) · [호스트 정책](oracle-scaffold/pipeline.md#호스트-정책-포트) |
+| 작업 흐름 | 사용자 지시 원문과 변경 범위를 고정한다. 독립 계획 검토 후 후보를 격리해 만들고, 기계 검측과 독립 감찰을 거친 후보를 반영한다. 계획 직후, 기능 커밋 전, 통합 병합 전 시험을 표시한다. 고스플란·샤라시카·보옌프레드·폴리트루크를 실제 순서에 놓고, 라즈보르는 발동 조건이 있는 사후 감사로 설명한다. | [방법론](../governance/LUBYANKA.md#샤라시카-필수-시험) · [실행 계약](../packages/lubyanka/pipeline.md#라즈보르-사후-감사와-gost-v2) |
+| 기술적 사항 | `lubyanka`가 관리하는 실행 기록과 Git 후보, `lubyanka-oracle`의 문서 도구, `evaluateOracle`의 관측값 판정을 설명한다. 공용 코어가 부르는 단계와 프로젝트가 등록하는 검사 명령·파일 범위·금지 규칙을 예로 보여준다. | [관리 CLI](../packages/lubyanka/managed.md) · [호스트 정책](../packages/lubyanka/pipeline.md#호스트-정책-포트) |
 | 재현 사례 | 한글 캡션 저장을 첫 사례로 삼는다. 메모리 저장 후보와 파일 저장 후보에 같은 문자열을 쓰고 새 Node 프로세스에서 읽는다. 복원값, 누락 파일의 `null`, 표시 경로의 빈 문자열과 판정 기록을 연결한다. 실행 입력과 출력은 해당 판본에서 재현한 값을 싣는다. | [캡션 종단 시험](../verification/live-caption.mjs) · [실모델 시험 범위](../verification/README.md#050-방법론-검증) |
-| 설치와 프로젝트 설정 | 공개 직전에 공식 npm 버전을 조회해 정확한 버전으로 고정한다. Node.js 요구 버전, Git, Docker와 로컬 이미지의 용도를 적는다. `adopt`가 준비하는 파일과 도입자가 작성할 정답지·독립 계획 검토·시험 명령을 구분한다. Git 훅을 연결하는 순서도 포함한다. | [npm 패키지](https://www.npmjs.com/package/lubyanka-oracle-scaffold) · [설치 후 설정](oracle-scaffold/managed.md#방법론이-없는-프로젝트에-도입) |
+| 설치와 프로젝트 설정 | 공개 직전에 공식 npm 버전을 조회해 정확한 버전으로 고정한다. Node.js 요구 버전, Git, Docker와 로컬 이미지의 용도를 적는다. `adopt`가 준비하는 파일과 도입자가 작성할 정답지·독립 계획 검토·시험 명령을 구분한다. Git 훅을 연결하는 순서도 포함한다. | [npm 패키지](https://www.npmjs.com/package/lubyanka-oracle-scaffold) · [설치 후 설정](../packages/lubyanka/managed.md#방법론이-없는-프로젝트에-도입) |
 | 검증 범위와 정본 링크 | 설치본·합성 프로젝트·실제 사용 앱의 검증 결과에 판본과 환경을 붙인다. 사용 앱 사례는 공개할 수 있는 실행 근거가 확보된 범위만 인용한다. 최상위 기획, 방법론, 정답지, 자아비판문과 검증 기록을 연결한다. | [최상위 기획 정본](../governance/PROJECT-CHARTER.md) · [방법론 정본](../governance/LUBYANKA.md) · [정답지](../lubyanka-oracle.json) · [자아비판문](../LUBYANKA-SELF-CRITIQUE.md) · [검증 기록](../verification/README.md) |
 
 ## 확인 방법
