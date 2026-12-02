@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
 import { configureWorkflow } from './workflow-project.mjs';
 
 const [bin, image, mode] = process.argv.slice(2);
@@ -59,7 +60,11 @@ try {
       ],
     }),
   );
+  git('add', '--', '.', ':(exclude).codex');
+  git('commit', '-qm', 'host policy and baseline');
   run(process.execPath, [bin, 'session-install', root]);
+  assert.deepEqual(git('ls-files', '--others', '--exclude-standard').split('\n'),
+    ['.codex/config.toml', '.codex/hooks.json']);
   const hooks = JSON.parse(readFileSync(join(root, '.codex/hooks.json'))).hooks;
   const event = (type, fields, id = 'fixture') => {
     const handlers = hooks[type].flatMap((group) => group.hooks);
@@ -72,8 +77,7 @@ try {
       ),
     );
   };
-  git('add', '.');
-  git('commit', '-qm', 'host policy and baseline');
+
 
   const sibling = join(temp,'linked');
   git('worktree','add','--quiet','-b','feature/linked',sibling);
@@ -85,6 +89,13 @@ try {
   const siblingHooks = run('git',['-C',sibling,'config','--get','core.hooksPath']).trim();
   assert.notEqual(siblingHooks,hostHooks);
   const before = git('rev-parse', 'HEAD');
+  const { hasWorktreeChanges, stateDir } = await import(new URL('./src/core/shared/project.mjs', pathToFileURL(entry)));
+  const registration = join(stateDir(root), 'session-workspace.json');
+  // Migrate the previous release's registration, which carried no file digests.
+  writeFileSync(registration, JSON.stringify({root, workspace:root}));
+  assert.equal(await hasWorktreeChanges(root), true);
+  run(process.execPath, [bin, 'session-install', root]);
+  assert.equal(await hasWorktreeChanges(root), false);
   const original = event('UserPromptSubmit', { prompt: order });
   const session = original.hookSpecificOutput.additionalContext.match(/Session: ([a-f0-9]{64})/u)[1];
   const workflow = (action, data) => {
@@ -109,6 +120,19 @@ try {
     {},
   );
   assert.equal(call('inspect', { path: 'greeting.txt' }), 'old\n');
+  const configPath = join(root, '.codex/config.toml');
+  const registered = readFileSync(configPath);
+  writeFileSync(configPath, Buffer.concat([registered, Buffer.from('\n# user setting\n')]));
+  assert.throws(() => workflow('begin'), /기존 변경/u);
+  writeFileSync(configPath, registered);
+  git('add', '--', '.codex/config.toml');
+  assert.throws(() => workflow('begin'), /기존 변경/u);
+  const collisionTree = git('write-tree');
+  git('restore', '--staged', '--', '.codex/config.toml');
+  assert.equal(await hasWorktreeChanges(root, collisionTree), true);
+  writeFileSync(join(root, '.codex/user-note'), 'keep');
+  assert.throws(() => workflow('begin'), /기존 변경/u);
+  rmSync(join(root, '.codex/user-note'));
   const begun = workflow('begin');
   assert.equal(begun.instruction, order);
   assert.equal(run('git',['-C',sibling,'config','--get','core.hooksPath']).trim(),siblingHooks);

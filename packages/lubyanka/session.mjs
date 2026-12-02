@@ -10,7 +10,7 @@ import { latest } from './gosplan.mjs';
 import {selectTask} from './dispatch.mjs';
 import { signedRows } from './politruk.mjs';
 import { installHooks, requireHooks } from './hooks.mjs';
-import { hash, stateDir, withLock } from './src/core/shared/project.mjs';
+import { hasWorktreeChanges, hash, stateDir, withLock } from './src/core/shared/project.mjs';
 
 const entry = fileURLToPath(import.meta.url);
 const cli = join(dirname(entry), 'managed.mjs');
@@ -233,12 +233,13 @@ async function workflow(root, args) {
     const host = JSON.parse(gitText(root, ['show', 'HEAD:lubyanka.json']));
     const branch = gitText(root, ['symbolic-ref', '--short', 'HEAD']);
     if (branch === 'main' || branch === host.integrationBranch) {
-      if (gitText(root, ['status', '--porcelain']))
+      if (await hasWorktreeChanges(root, 'refs/heads/' + host.integrationBranch))
         throw Error(
           '기존 변경이 있는 통합 브랜치를 보존했습니다. 호스트의 깨끗한 기능 작업 트리에서 시작하세요.',
         );
       gitText(root, [
         'switch',
+        '--no-overwrite-ignore',
         '-c',
         'lubyanka/' + prompt.submission,
         'refs/heads/' + host.integrationBranch,

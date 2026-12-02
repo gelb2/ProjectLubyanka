@@ -17,7 +17,7 @@ import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { git, gitText, imageId, runLab } from '../shared/lab.mjs';
 import { readRegularFile } from '../shared/lifecycle.mjs';
-import { hash, hasText, json, loadState, stateDir } from '../shared/project.mjs';
+import { hasWorktreeChanges, hash, hasText, json, loadState, stateDir } from '../shared/project.mjs';
 import { pathsOverlap, repoPath, validateGost, validateScope } from '../shared/pipeline-contract.mjs';
 
 export function splitOrders(bytes) {
@@ -162,7 +162,7 @@ async function followsQuarantinedOrder(root, previous, owner, ref, integrationRe
   if (!previous.intakeSeal || !previous.tasks.every(task => task.state === 'QUARANTINED') ||
       previous.ref === ref || previous.head === owner.head || previous.plan?.task === owner.task ||
       ref === integrationRef || gitText(root,['rev-parse',integrationRef]) !== owner.head ||
-      gitText(root,['rev-parse',previous.ref]) !== previous.head || gitText(root,['status','--porcelain'])) return false;
+      gitText(root,['rev-parse',previous.ref]) !== previous.head || await hasWorktreeChanges(root)) return false;
   const oldInput=recordDir(root,previous.inputRevision);
   const original=await controlFile(oldInput,'original.txt');
   if (hash(original)!==previous.digests['original.txt']) throw Error('격리된 원문의 지문이 다릅니다.');
@@ -222,7 +222,7 @@ export async function prepare(root, control, replace = false) {
     if (binding.task === previous.plan?.task && (held.state !== 'QUARANTINED' || previous.campaign === campaign)) {
       throw new Error('격리 작업에는 변경한 지시와 새 계획 승인이 필요합니다.');
     }
-    if (gitText(root,['status','--porcelain'])) throw new Error('기존 변경을 보존하고 깨끗한 작업 트리에서 재발령하세요.');
+    if (await hasWorktreeChanges(root)) throw new Error('기존 변경을 보존하고 깨끗한 작업 트리에서 재발령하세요.');
   }
   const amended = !replace && held && await followsQuarantinedOrder(root,previous,owner,ref,approved.integrationRef,scopes);
   if (!replace && held && !amended) throw new Error('미완료 원장이 있어 새 지시 묶음을 열 수 없습니다.');
