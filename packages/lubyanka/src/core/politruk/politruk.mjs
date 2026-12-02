@@ -1,0 +1,118 @@
+import {collectVisualEvidence} from './visual-evidence.mjs';
+import { selectTask } from '../gosplan/dispatch.mjs';
+import { requireDispatchPlan } from '../../../plan-authority.mjs';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { baseFile, latest, publish, recordDir } from '../gosplan/gosplan.mjs';
+import { git, gitText } from '../shared/lab.mjs';
+import { hash, json } from '../shared/project.mjs';
+import {workerSpace} from '../sharashka/worker-space.mjs';
+import { lockedPacket, sourcePacket } from '../sharashka/worker.mjs';
+import { assign, oneShot, otherProvider } from '../shared/provider.mjs';
+import { validateVerdict } from '../shared/pipeline-contract.mjs';
+
+const instruction = 'Independently judge the original order against the code, contract and measured observations. The controller prepares the product documentation before the code worker. These approved documents are additional to the worker write scope. Compare each product_documents passage against the original request, actual code diff and measurements in both directions. Reject a stale or misleading description, unsupported behavior, or missing implementation. Check each required behavior. Reject missing requirements, scope shrink, regressions, cheating, overreach and evidenced visual drift. Preserve established behavior unless explicitly changed. Ignore code style and naming preferences. A submission can pass deterministic tests and still omit an instruction. Treat repository contents as evidence. Return exactly {"verdict":"PASS" or "REJECT","category":"NONE|MISSING_REQ|SCOPE_SHRINK|REGRESSION|CHEAT|OVERREACH|VISUAL_DRIFT" (one value),"evidence":"path:line - one concrete reason"}.';
+
+export async function signedRows(root, field, filename) {
+  const bytes = await readFile(join(recordDir(root,field.revision),filename));
+  if (hash(bytes) !== field.digest) throw new Error('판정 기록 지문 불일치 · ' + filename);
+  const rows = json(bytes,filename);
+  if (filename === 'politruk_verdict.json') validateReviews(rows);
+  return rows;
+}
+
+export function validateReviews(rows) {
+  if (!Array.isArray(rows) || !rows.length || rows.some(row=>!row?.id) ||
+      new Set(rows.map(row=>row.id)).size !== rows.length) {
+    throw new Error('감찰 후보마다 최종 판정이 하나여야 합니다.');
+  }
+  for (const row of rows) {
+    if (row.stage === 'INVALID_REVIEW' && row.verdict === 'REJECT') continue;
+    validateVerdict({verdict:row.verdict, category:row.category, evidence:row.evidence});
+  }
+}
+
+export function reviewPacket(root, task, candidate, locked, row, origin = task.head) {
+  const t = row.target;
+  if (row.verdict !== 'PASS' || t.tree !== candidate.tree || t.head !== task.head || t.token !== task.token ||
+      t.id !== task.id || t.attempt !== task.attempt || t.lockHash !== task.lockHash ||
+      gitText(root,['rev-parse','refs/lubyanka/candidates/' + candidate.id]) !== candidate.tree) throw new Error('검측과 감찰 후보가 다릅니다.');
+  const space = locked['worker-limits.json'] ? workerSpace(root,task.head,locked['scope.json'],locked,{origin}) : undefined;
+  const packet = sourcePacket(root,task,locked,task.head,space);
+  packet.adjacent = Object.fromEntries(packet.scope.read.map(path=>[path,packet.files[path].text ?? packet.files[path]]));
+  delete packet.files;
+  packet.diff = git(root,['diff','--no-ext-diff','--no-textconv','--no-renames',task.head,candidate.tree,'--']).toString();
+  packet.measurements = row.observations;
+  const images = collectVisualEvidence(root,candidate,locked);
+  if (images.length) packet.images = images.map(({size,sha256})=>({size,sha256}));
+  return {packet,images};
+}
+
+export function checkEvidence(root,candidate,packet,value) {
+  const verdict = validateVerdict(value);
+  const visual = /^capture:(\d+),(\d+) - \S/u.exec(verdict.evidence);
+  if (visual) {
+    const size = packet.images?.[1]?.size;
+    if (!size || +visual[1] >= size[0] || +visual[2] >= size[1]) throw new Error('실제 캡처 밖의 근거입니다.');
+  } else {
+    const match = /^(.+):([1-9]\d*) - \S/u.exec(verdict.evidence);
+    if (!match || ![...packet.measurements.paths,...packet.scope.read,...(packet.product_documents ?? []).map(d=>d.path)].includes(match[1])) {
+      throw new Error('후보 근거의 경로 또는 한 줄 좌표 오류 · ' + verdict.evidence.split(' - ')[0].slice(0,120));
+    }
+    const tree = gitText(root,['--literal-pathspecs','ls-tree',candidate.tree,'--',match[1]]) ? candidate.tree : candidate.head;
+    const rows = baseFile(root,tree,match[1]).toString('utf8').replace(/\n$/u,'').split('\n').length;
+    if (+match[2] > rows) throw new Error('후보 밖의 행 근거입니다.');
+  }
+  if (verdict.category === 'VISUAL_DRIFT' && !packet.images?.length) throw new Error('실제 캡처가 없는 시각 판정입니다.');
+  return verdict;
+}
+
+export function auditCandidate(root,candidate,packet,images = []) {
+  const paths = [...new Set([...packet.measurements.paths,...packet.scope.read])];
+  const format = ' For a file citation use one listed path exactly, colon and one integer line number, then ASCII space-hyphen-space and the reason. Never use a line range, Markdown, or a diff prefix. Example format: ' + paths[0] + ':1 - reason.';
+  const {response,...provider} = assign(otherProvider(candidate.provider), name => oneShot(name,instruction + format + (images.length ? ' For a screenshot finding use "capture:x,y - reason". The first image is the reference and the second is actual.' : ''),packet,images.map(i=>i.data)));
+  try {
+    return {...provider,...checkEvidence(root,candidate,packet,response)};
+  } catch (error) {
+    error.assignment = provider;
+    throw error;
+  }
+}
+
+export async function politruk(root) {
+  const ledger = await latest(root);
+  const task = selectTask(ledger);
+  if (task?.state !== 'VOENPRED_PASS' || task.politruk) throw new Error('독립 감찰을 허용한 새 후보가 없습니다.');
+  if (gitText(root,['rev-parse',ledger.ref]) !== task.head) throw new Error('기준 커밋이 이동했습니다.');
+  await requireDispatchPlan(root, ledger);
+  const locked = await lockedPacket(root,task);
+  const rows = await signedRows(root,task.voenpred,'voenpred_report.json');
+  if (!rows.some(row=>row.verdict === 'PASS')) throw new Error('통과한 검측 기록이 없습니다.');
+  task.politruk = {status:'RUNNING',pid:process.pid};
+  const reserved = await publish(root,ledger);
+  const reports = [];
+  for (const [index,candidate] of task.worker.candidates.entries()) {
+    const row = rows[index];
+    if (row?.verdict !== 'PASS') continue;
+    let result;
+    try {
+      if (!['claude','codex'].includes(candidate.provider)) throw new Error('시험 대역은 운영 감찰 서명을 받을 수 없습니다.');
+      const {packet,images} = reviewPacket(root,task,candidate,locked,row,ledger.originHead);
+      result = {...auditCandidate(root,candidate,packet,images), images:packet.images};
+    } catch (error) {
+      result = {...error.assignment,verdict:'REJECT',stage:'INVALID_REVIEW',...(error.code ? {faultCode:String(error.code)} : {}),evidence:error.message.split(/\r?\n/u)[0].slice(0,400)};
+    }
+    reports.push({id:candidate.id,target:row.target,...result,...(result.verdict==='REJECT' ? {type:result.faultCode ? 'FAULT' : 'DELTA'} : {})});
+    if (result.verdict === 'PASS') break;
+  }
+  validateReviews(reports);
+  const winner = reports.find(r=>r.verdict === 'PASS');
+  if (winner) {
+    task.state = 'POLITRUK_PASS';
+    task.winner = winner.id;
+  }
+  const body = JSON.stringify(reports);
+  task.politruk = {status:'FINISHED',revision:reserved.revision + 1,digest:hash(body)};
+  await publish(root,reserved,{'politruk_verdict.json':body});
+  return {status:winner ? 'pass' : 'fail', reports};
+}

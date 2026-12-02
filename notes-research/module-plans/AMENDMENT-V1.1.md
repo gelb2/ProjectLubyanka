@@ -2,7 +2,7 @@
 
 원고 0008을 기존 5계층 안에 적용한다. 구현 순서는 **예심과 봉인 → 워커의 파일 권한 → 실행 한도 → 항명 검증 → 공개 인터페이스 인계 → 독립 태스크 부분 격리**다. 예심이 정한 권한을 워커가 집행하고, 검증된 종료 결과만 다음 태스크와 라즈보르에 전달한다. 각 단위의 설치본 시험을 통과한 뒤 다음 단위로 간다. [보강 전문 0008](../manuscripts/originals/0008/chat.txt) · [최상위 기획](../../governance/PROJECT-CHARTER.md) · [방법론 정본](../../governance/LUBYANKA.md)
 
-**대상 판본.** `33577a59f2c3d5c5911e361c57eaf5753386477e`의 패키지 소스 0.6.0을 기준으로 삼았다. 이 커밋에는 5계층 라즈보르 구현과 원고 0008이 있다. 아래에서 ‘현행’은 이 판본을 가리킨다. 구현 시 바꿀 정본은 실행 계약인 [pipeline.md](../oracle-scaffold/pipeline.md)와 사용자 명령 설명인 [managed.md](../oracle-scaffold/managed.md)다. 원고는 보존하고, 이 문서는 구현·시험 계획으로 관리한다. 계획 판정 요구는 `AMENDMENT-V11-PLAN`이다. [프로젝트 정답지](../../lubyanka-oracle.json)
+**대상 판본.** `33577a59f2c3d5c5911e361c57eaf5753386477e`의 패키지 소스 0.6.0을 기준으로 삼았다. 이 커밋에는 5계층 라즈보르 구현과 원고 0008이 있다. 아래에서 ‘현행’은 이 판본을 가리킨다. 구현 시 바꿀 정본은 실행 계약인 [pipeline.md](../../packages/lubyanka/pipeline.md)와 사용자 명령 설명인 [managed.md](../../packages/lubyanka/managed.md)다. 원고는 보존하고, 이 문서는 구현·시험 계획으로 관리한다. 계획 판정 요구는 `AMENDMENT-V11-PLAN`이다. [프로젝트 정답지](../../lubyanka-oracle.json)
 
 ## 원문과 수정 범위
 
@@ -34,7 +34,7 @@
 
 ### 1단위. 원문 접수부터 공리 봉인까지
 
-[gate.mjs](../oracle-scaffold/gate.mjs)의 `begin`이 보존한 원본 바이트로 읽기 전용 원샷 정찰을 시작한다. 기준 HEAD, GOST, 바인딩된 SSOT, 관련 코드만 읽는다. 예심 상태와 재추출 횟수는 제어 계층에 보관한다. 미완료 예심에서는 `ledger.json` 생성, 작업 권한 발급, 워커 호출 모두 0건이어야 한다. 정찰은 근거 후보를 제시한다. 5축 스키마 검사, 질문 수, 파싱, 발령은 고스플란의 결정론적 코드가 맡는다. [gosplan.mjs](../oracle-scaffold/gosplan.mjs) · [plan-authority.mjs](../oracle-scaffold/plan-authority.mjs)
+[gate.mjs](../../packages/lubyanka/gate.mjs)의 `begin`이 보존한 원본 바이트로 읽기 전용 원샷 정찰을 시작한다. 기준 HEAD, GOST, 바인딩된 SSOT, 관련 코드만 읽는다. 예심 상태와 재추출 횟수는 제어 계층에 보관한다. 미완료 예심에서는 `ledger.json` 생성, 작업 권한 발급, 워커 호출 모두 0건이어야 한다. 정찰은 근거 후보를 제시한다. 5축 스키마 검사, 질문 수, 파싱, 발령은 고스플란의 결정론적 코드가 맡는다. [gosplan.mjs](../../packages/lubyanka/gosplan.mjs) · [plan-authority.mjs](../../packages/lubyanka/plan-authority.mjs)
 
 관리 CLI의 제안 동선은 기존 `begin`으로 원문 접수 → 예심 결과 조회 → 답변 파일 제출 또는 제시한 기본값 승인 → 독립 계획 검토·`verify plan` → `execute`다. 예심 JSON과 답변은 원장 외부의 제어 디렉터리에 저장한다. 질문별 ID·원문 구간·선택지·결정값을 기록한다. 번호가 이미 있는 자동화 요청도 같은 검사에 진입하며, 기존 CLI가 받는 지시 파일 경로와 원문 바이트를 보존한다.
 
@@ -48,7 +48,7 @@
 
 ### 2단위. 실제 작업 공간에 세 가지 파일 권한 적용
 
-현행 [worker.mjs](../oracle-scaffold/worker.mjs)의 `sourcePacket`은 지정 파일 내용을 직렬화하고 `candidateTree`는 반환된 변경 경로를 재검사한다. 고정 응답용 `sandbox`와 실모델용 `produce → oneShot`의 실행 경로가 다르다. 워커용 작업 공간을 만들고 양쪽을 같은 도구 경계로 통과시킨다. 검측용 [lab.mjs](../oracle-scaffold/lab.mjs)의 전체 후보 트리와 제공자 접속용 [razbor-sandbox.mjs](../oracle-scaffold/razbor-sandbox.mjs)의 권한은 각각 해당 역할에 유지한다. 파일을 모델의 초기 프롬프트에 모두 넣을 필요는 없다.
+현행 [worker.mjs](../../packages/lubyanka/worker.mjs)의 `sourcePacket`은 지정 파일 내용을 직렬화하고 `candidateTree`는 반환된 변경 경로를 재검사한다. 고정 응답용 `sandbox`와 실모델용 `produce → oneShot`의 실행 경로가 다르다. 워커용 작업 공간을 만들고 양쪽을 같은 도구 경계로 통과시킨다. 검측용 [lab.mjs](../../packages/lubyanka/lab.mjs)의 전체 후보 트리와 제공자 접속용 [razbor-sandbox.mjs](../../packages/lubyanka/razbor-sandbox.mjs)의 권한은 각각 해당 역할에 유지한다. 파일을 모델의 초기 프롬프트에 모두 넣을 필요는 없다.
 
 | 등급 | 구축 방법 | 설치본에서 같은 워커 프로세스로 실행할 시험 |
 | --- | --- | --- |
@@ -56,11 +56,11 @@
 | Tier 1 | 기준 Git 트리의 범위 밖 소스, 공용 타입, 설정, 등록 SSOT를 읽기 전용으로 제공. 워커는 정본·설정을 수정할 수 없음 | 범위표에 없는 공용 타입을 참조한 로컬 빌드 성공. 같은 파일을 바꾸면 도구가 `EACCES` 반환. 마운트 자체의 `EROFS`도 쓰기 거부로 명시해 정규화 |
 | Tier 2 | 승인한 파일과 명시된 신규 경로만 수정·생성. 빌드 캐시는 별도 휘발 디렉터리. 종료 시 승인 경로의 스냅샷으로 후보 구성 | 허용 파일 변경·신설·승인된 삭제 성공. 같은 디렉터리의 미승인 파일 생성·이름 변경·링크 경유 변경 거절. 호스트 HEAD·인덱스·보호 파일 바이트 보존 |
 
-`validateScope`, `pathsOverlap`, `sealDocuments`로 경로를 분류한다. 쓰기 요청이 Tier 0 또는 변조 금지 보호 파일과 겹치면 발령 전에 충돌을 보고한다. 워커는 범용 셸·Git·Docker 소켓을 받지 않는다. 승인된 데이터와 작업 디렉터리만 보이는 별도 프로세스에서 로컬 빌드를 실행한다. 제공자 접속·인증은 바깥 중계 프로세스가 담당한다. 검측기는 봉인한 후보를 독립적으로 다시 읽고 서명한다. 신설 `worker-sandbox.mjs`와 설치 시험에서 두 제공자 경로, 컨테이너 기동 실패, 중단 후 정리까지 검사한다. [경로 계약](../oracle-scaffold/pipeline-contract.mjs) · [SSOT 봉인](../oracle-scaffold/ssot.mjs) · [검측기](../oracle-scaffold/voenpred.mjs)
+`validateScope`, `pathsOverlap`, `sealDocuments`로 경로를 분류한다. 쓰기 요청이 Tier 0 또는 변조 금지 보호 파일과 겹치면 발령 전에 충돌을 보고한다. 워커는 범용 셸·Git·Docker 소켓을 받지 않는다. 승인된 데이터와 작업 디렉터리만 보이는 별도 프로세스에서 로컬 빌드를 실행한다. 제공자 접속·인증은 바깥 중계 프로세스가 담당한다. 검측기는 봉인한 후보를 독립적으로 다시 읽고 서명한다. 신설 `worker-sandbox.mjs`와 설치 시험에서 두 제공자 경로, 컨테이너 기동 실패, 중단 후 정리까지 검사한다. [경로 계약](../../packages/lubyanka/pipeline-contract.mjs) · [SSOT 봉인](../../packages/lubyanka/ssot.mjs) · [검측기](../../packages/lubyanka/voenpred.mjs)
 
 ### 3단위. 내부 턴, 절대 시간, 허용 도구 집행
 
-[provider.mjs](../oracle-scaffold/provider.mjs)의 `oneShot`은 도구를 닫고 동기 호출에 180초 제한을 건다. 이 값으로는 태스크 난이도별 내부 턴 수와 재배정까지 포함한 절대 시간을 보장할 수 없다. `worker.isolatedCall`의 예약 때 난이도에 대응하는 `max_turns`와 `wall_clock_timeout`을 봉인한다. 수치는 합성 태스크의 두 제공자 실측 후 실행 정책에 등록한다. 정찰·감찰·라즈보르의 읽기 전용 호출과 워커의 도구 실행 경로를 분리한다.
+[provider.mjs](../../packages/lubyanka/provider.mjs)의 `oneShot`은 도구를 닫고 동기 호출에 180초 제한을 건다. 이 값으로는 태스크 난이도별 내부 턴 수와 재배정까지 포함한 절대 시간을 보장할 수 없다. `worker.isolatedCall`의 예약 때 난이도에 대응하는 `max_turns`와 `wall_clock_timeout`을 봉인한다. 수치는 합성 태스크의 두 제공자 실측 후 실행 정책에 등록한다. 정찰·감찰·라즈보르의 읽기 전용 호출과 워커의 도구 실행 경로를 분리한다.
 
 - 제공자 어댑터가 턴 시작과 중단을 관측할 수 있어야 한다. 내부 루프를 셀 수 없는 어댑터는 관리자가 모델 응답 한 번과 도구 결과 한 번씩 구동한다. 도구 호출만 한 응답도 한 턴에 포함한다. 단조 시계로 예약 만료를 계산하고, 제공자 장애로 재배정해도 남은 시간과 사용량을 승계한다. 세션과 대화는 새로 연다.
 - N턴까지 허용한다. N+1턴을 시작하려 하면 워커와 자식 프로세스를 강제 종료한다. 종료 직전까지 원자적으로 확정된 범위 내 후보만 보옌프레드로 넘긴다. 후보가 비었거나 쓰기가 미완료면 실패를 기록한다. 절대 시간 만료는 무조건 실패다. 동시에 도착한 성공 응답이나 다음 제공자가 만료를 뒤집지 못하게 한다. 중단 책임자와 종료 확인 시점을 원장에 남긴다.
@@ -68,32 +68,32 @@
 
 ### 4단위. 구조화한 ABORT와 1회 범위 확장
 
-[worker.mjs](../oracle-scaffold/worker.mjs)의 응답 파서에서 `PROPOSED`와 `ABORT`를 분리한다. `ABORT` 본문에는 원문에 있는 네 사유 `TYPE_IMPOSSIBLE`, `MISSING_DEPENDENCY`, `AXIOM_CONFLICT`, `UNDER_SCOPED` 중 하나, 실존 파일과 행 또는 봉인된 공리 ID, 한 줄의 `minimal_proof`가 필요하다. 제어기가 태스크·시도·워커·기준 커밋·범위 판본을 붙여 보존한다. 형식 불량은 프로토콜 실패로 기록한다. 같은 시도의 경쟁 후보가 서로 다른 결과를 내면 후보별 증거를 보존한다. 유효 후보는 자체 서명 절차를 거치고, 항명 한 건만으로 같은 태스크의 모든 후보를 폐기하지 않는다.
+[worker.mjs](../../packages/lubyanka/worker.mjs)의 응답 파서에서 `PROPOSED`와 `ABORT`를 분리한다. `ABORT` 본문에는 원문에 있는 네 사유 `TYPE_IMPOSSIBLE`, `MISSING_DEPENDENCY`, `AXIOM_CONFLICT`, `UNDER_SCOPED` 중 하나, 실존 파일과 행 또는 봉인된 공리 ID, 한 줄의 `minimal_proof`가 필요하다. 제어기가 태스크·시도·워커·기준 커밋·범위 판본을 붙여 보존한다. 형식 불량은 프로토콜 실패로 기록한다. 같은 시도의 경쟁 후보가 서로 다른 결과를 내면 후보별 증거를 보존한다. 유효 후보는 자체 서명 절차를 거치고, 항명 한 건만으로 같은 태스크의 모든 후보를 폐기하지 않는다.
 
 | 입력 | 책임과 전이 | 반례 및 기대 결과 |
 | --- | --- | --- |
 | `UNDER_SCOPED`와 실제 직접 의존성 | 보옌프레드와 고스플란이 기준 HEAD·언어별 import 해석기·빌드 설정으로 좌표와 직접 간선을 확인한다. 해당 선언의 변경이 필요한 근거와 보호 충돌을 대조한다. 입증되면 제어기가 해당 경로만 쓰기 범위에 한 번 추가하고 새 토큰으로 재배차 | 별칭·재내보내기·공용 타입을 포함한 직접 의존성은 인정. 간접 의존성, 읽기만으로 충분한 경우, 보호 경로, 두 번째 신청은 자동 확장하지 않고 근거를 감찰로 넘김 |
-| 다른 사유 또는 자동 확장을 입증할 수 없는 경우 | [politruk.mjs](../oracle-scaffold/politruk.mjs)에 항명 전용 읽기 전용 원샷 심사를 연결한다. 봉인 공리, 관련 선언·좌표·독립 컴파일/계약 증거로 `VALID_ABORT` 또는 `FAKE_ABORT` 판정. 코드 납품용 감찰은 종전처럼 보옌프레드 PASS가 필요 | 같은 좌표에 실제 모순·반증 자료·존재하지 않는 근거를 각각 넣는다. 매번 새 세션이며 대화·시도 횟수·기존 변명이 입력에서 제외됨. 항명 판정으로 코드 PASS를 발급한 횟수 0 |
-| `FAKE_ABORT` / `VALID_ABORT` | [fallback.mjs](../oracle-scaffold/fallback.mjs)의 `retry`가 거짓을 `CHEAT`로 기록하고 폐기한다. 새 워커의 `anti_priors.json`에 “이전 ABORT 주장은 반박됨. 우회 포기 금지”를 남긴다. 유효 판정은 항명 근거와 함께 태스크를 격리한다 | 거짓 1회 뒤 깨끗한 새 후보, 폐기 3회 뒤 기존 서킷 브레이커, 유효 1회 뒤 격리를 구별한다. 감찰 장애·잘못된 응답은 판정 미확정으로 기록해 복구하고 인프라 오류를 유효 항명으로 집계하지 않음 |
+| 다른 사유 또는 자동 확장을 입증할 수 없는 경우 | [politruk.mjs](../../packages/lubyanka/politruk.mjs)에 항명 전용 읽기 전용 원샷 심사를 연결한다. 봉인 공리, 관련 선언·좌표·독립 컴파일/계약 증거로 `VALID_ABORT` 또는 `FAKE_ABORT` 판정. 코드 납품용 감찰은 종전처럼 보옌프레드 PASS가 필요 | 같은 좌표에 실제 모순·반증 자료·존재하지 않는 근거를 각각 넣는다. 매번 새 세션이며 대화·시도 횟수·기존 변명이 입력에서 제외됨. 항명 판정으로 코드 PASS를 발급한 횟수 0 |
+| `FAKE_ABORT` / `VALID_ABORT` | [fallback.mjs](../../packages/lubyanka/fallback.mjs)의 `retry`가 거짓을 `CHEAT`로 기록하고 폐기한다. 새 워커의 `anti_priors.json`에 “이전 ABORT 주장은 반박됨. 우회 포기 금지”를 남긴다. 유효 판정은 항명 근거와 함께 태스크를 격리한다 | 거짓 1회 뒤 깨끗한 새 후보, 폐기 3회 뒤 기존 서킷 브레이커, 유효 1회 뒤 격리를 구별한다. 감찰 장애·잘못된 응답은 판정 미확정으로 기록해 복구하고 인프라 오류를 유효 항명으로 집계하지 않음 |
 
-봉인 범위 원본을 덮어쓰지 않는다. `gosplan.publish/dispatch`에서 부모 잠금 지문·허용 근거·추가 파일을 가진 파생 판본을 한 번 기록한다. 고스플란이 이를 선택한 뒤 이전 후보·검측·감찰 영수증으로 새 범위를 승인할 수 없게 한다. 워커·제공자를 바꿔도 확장 횟수는 태스크 단위로 유지한다. 신설 `abort-review.test.mjs`와 설치 시험에서 중복 요청, 동시 예약, 확장 기록 전후 프로세스 중단을 시험한다. 정상 후보의 `politruk_verdict.json`과 항명 판정은 서로의 서명으로 사용할 수 없어야 한다. [원장 기록](../oracle-scaffold/gosplan.mjs) · [기존 폴백 시험](../../verification/fallback-trial.mjs)
+봉인 범위 원본을 덮어쓰지 않는다. `gosplan.publish/dispatch`에서 부모 잠금 지문·허용 근거·추가 파일을 가진 파생 판본을 한 번 기록한다. 고스플란이 이를 선택한 뒤 이전 후보·검측·감찰 영수증으로 새 범위를 승인할 수 없게 한다. 워커·제공자를 바꿔도 확장 횟수는 태스크 단위로 유지한다. 신설 `abort-review.test.mjs`와 설치 시험에서 중복 요청, 동시 예약, 확장 기록 전후 프로세스 중단을 시험한다. 정상 후보의 `politruk_verdict.json`과 항명 판정은 서로의 서명으로 사용할 수 없어야 한다. [원장 기록](../../packages/lubyanka/gosplan.mjs) · [기존 폴백 시험](../../verification/fallback-trial.mjs)
 
 ## 보강 3 — 태스크 인계와 부분 격리
 
 ### 5단위. 채택한 변경의 공개 인터페이스 인계
 
-`settle`이 검측·감찰을 거쳐 확정한 직전 **DONE** 태스크의 `head → merged`를 읽는다. 고스플란이 다음 워커를 생성하기 직전에 실제 Git 트리 두 개에서 신규·변경 경로와 공개 선언부를 추출한다. 인계 자료를 제어 계층에 봉인하고 `sourcePacket`에 읽기 전용으로 첨부한다. 실제 완료 건이 없으면 빈 인계다. 직전 번호 태스크가 격리됐다면 가장 최근의 실제 완료 건을 사용한다. [채택 경로](../oracle-scaffold/fallback.mjs) · [배차](../oracle-scaffold/gosplan.mjs) · [입력 조립](../oracle-scaffold/worker.mjs)
+`settle`이 검측·감찰을 거쳐 확정한 직전 **DONE** 태스크의 `head → merged`를 읽는다. 고스플란이 다음 워커를 생성하기 직전에 실제 Git 트리 두 개에서 신규·변경 경로와 공개 선언부를 추출한다. 인계 자료를 제어 계층에 봉인하고 `sourcePacket`에 읽기 전용으로 첨부한다. 실제 완료 건이 없으면 빈 인계다. 직전 번호 태스크가 격리됐다면 가장 최근의 실제 완료 건을 사용한다. [채택 경로](../../packages/lubyanka/fallback.mjs) · [배차](../../packages/lubyanka/gosplan.mjs) · [입력 조립](../../packages/lubyanka/worker.mjs)
 
 - 언어별 선언 파서·컴파일러로 공개 이름·인자·반환·재내보내기를 추출한다. 신규·변경·이름 변경·삭제를 구별한다. 함수 본문, 기본값 구현식, 주석, 비공개 멤버, 과거 diff와 대화는 인계하지 않는다. 구성·이미지 등 공개 심볼이 없는 파일은 경로와 변경 종류만 기록한다. 지원하지 않는 소스 언어의 분석 실패를 ‘공개 변경 없음’으로 승인하지 않는다. 호스트에 등록한 해석기와 버전을 기준에 묶는다.
 - 인계에는 선행 태스크 ID, 두 커밋, 추출기 판본과 결과 지문을 붙인다. 본문만 바꾼 두 후보의 공개 선언이 같은지, 공개 반환형·이름을 바꾸면 인계도 바뀌는지 대조한다. 비공개 본문에 넣은 표식은 다음 워커의 인계에 없어야 한다. 새 워커가 전달받은 선언과 인자만으로 실제 호출부를 빌드하는 종단 시험도 둔다. 패자·실패 후보의 공개 이름, 재시작 전의 오래된 결과를 일부러 섞어서 거부를 확인한다. 신설 `interface-handoff.test.mjs`와 설치 시험이 담당한다.
 
 ### 6단위. 독립 태스크 배차, 부분 종료와 라즈보르 보고
 
-현재 [execute.mjs](../oracle-scaffold/execute.mjs)와 각 단계는 첫 미완료 태스크를 직접 선택한다. `execute` 한 곳에서만 격리 건을 건너뛰면 `worker`, `retry` 또는 Git 훅이 다른 태스크를 승인할 수 있다. 고스플란이 원장에 기록한 **활성 태스크 ID·예약 토큰**을 모든 명령이 공유한다. 한 번에 활성 태스크는 한 건이다. 독립 태스크는 원래 번호 순으로 배차한다.
+현재 [execute.mjs](../../packages/lubyanka/execute.mjs)와 각 단계는 첫 미완료 태스크를 직접 선택한다. `execute` 한 곳에서만 격리 건을 건너뛰면 `worker`, `retry` 또는 Git 훅이 다른 태스크를 승인할 수 있다. 고스플란이 원장에 기록한 **활성 태스크 ID·예약 토큰**을 모든 명령이 공유한다. 한 번에 활성 태스크는 한 건이다. 독립 태스크는 원래 번호 순으로 배차한다.
 
 1. 예심 때 명시한 선행 관계와 승인 범위의 읽기·쓰기, 공개 계약의 실제 참조를 근거로 의존 관계를 봉인한다. 모르는 ID와 순환은 원장 생성 전에 거부한다. 별도 선언이 없는 독립 태스크도 실행할 수 있다. 서로 다른 파일을 수정해도 명시적 선행 관계나 읽기·쓰기 충돌이 있으면 기다린다. 공용 타입을 읽기만 하는 두 태스크는 그 사실만으로 막지 않는다. 중간 범위 확장 때 남은 태스크의 독립성을 재검사한다.
-2. `gosplan.dispatch/replace`, `worker`, `voenpred`, `politruk`, `fallback.retry/settle/recover/sealedPromotion`의 대상 선택을 일치시킨다. 격리 후 루프가 즉시 반환하는 경로와 실행 중 예약을 구별한다. `plan-authority.approvedPlan`의 최초 기준 HEAD를 명시적으로 유지하고, 배차 시점에는 실제로 채택한 최신 HEAD를 검증한다. `completedCampaign`은 태스크 배열 순서 대신 확정 순서의 커밋 사슬과 후보별 영수증을 대조한다. [계획 승인](../oracle-scaffold/plan-authority.mjs) · [채택·복구](../oracle-scaffold/fallback.mjs)
-3. 실행 가능한 태스크가 소진되면 `managed.reportTask`가 **DONE·QUARANTINED·선행 격리로 차단된 태스크**를 한 번에 반환한다. 각 항목에 채택 커밋 또는 차단 원인, 기존 라즈보르 사건 ID, 발행된 ECN 또는 감사 대기 상태를 붙인다. 감사가 뒤늦게 끝나면 같은 사건 ID로 최종 ECN을 조회할 수 있게 한다. 사용자 비준은 기존처럼 비동기다. 부분 종료는 종료 코드 2를 쓰는 안으로 계획한다. 전체 성공은 전 건 DONE일 때만 허용한다. `finish`, feature/merge 영수증, 보호 브랜치 훅과 배포 경로에도 같은 조건을 적용한다. [관리 CLI](../oracle-scaffold/managed.mjs) · [종료 검사](../oracle-scaffold/gate.mjs) · [라즈보르 증거 보존](../oracle-scaffold/razbor-evidence.mjs)
+2. `gosplan.dispatch/replace`, `worker`, `voenpred`, `politruk`, `fallback.retry/settle/recover/sealedPromotion`의 대상 선택을 일치시킨다. 격리 후 루프가 즉시 반환하는 경로와 실행 중 예약을 구별한다. `plan-authority.approvedPlan`의 최초 기준 HEAD를 명시적으로 유지하고, 배차 시점에는 실제로 채택한 최신 HEAD를 검증한다. `completedCampaign`은 태스크 배열 순서 대신 확정 순서의 커밋 사슬과 후보별 영수증을 대조한다. [계획 승인](../../packages/lubyanka/plan-authority.mjs) · [채택·복구](../../packages/lubyanka/fallback.mjs)
+3. 실행 가능한 태스크가 소진되면 `managed.reportTask`가 **DONE·QUARANTINED·선행 격리로 차단된 태스크**를 한 번에 반환한다. 각 항목에 채택 커밋 또는 차단 원인, 기존 라즈보르 사건 ID, 발행된 ECN 또는 감사 대기 상태를 붙인다. 감사가 뒤늦게 끝나면 같은 사건 ID로 최종 ECN을 조회할 수 있게 한다. 사용자 비준은 기존처럼 비동기다. 부분 종료는 종료 코드 2를 쓰는 안으로 계획한다. 전체 성공은 전 건 DONE일 때만 허용한다. `finish`, feature/merge 영수증, 보호 브랜치 훅과 배포 경로에도 같은 조건을 적용한다. [관리 CLI](../../packages/lubyanka/managed.mjs) · [종료 검사](../../packages/lubyanka/gate.mjs) · [라즈보르 증거 보존](../../packages/lubyanka/razbor-evidence.mjs)
 4. 신설 `dispatch.test.mjs`에서 의존 관계·재시작을 검사하고, A는 격리, B는 독립, C는 A에 의존, D는 B에 의존하는 설치 시험을 만든다. 기대값은 A 격리·B와 D 완료·C 차단·동시 실행 1건 이하다. B의 결과를 D가 실제로 호출하고, C의 워커 호출은 0번이어야 한다. 직접 CLI와 일괄 CLI, 중간 재시작·중복 호출·감사 대기·ECN 발행 후 재조회에서 같은 ID와 결과가 나와야 한다. 재발령은 영향받는 태스크와 그 의존 태스크를 대상으로 한다. 이미 채택한 B·D의 코드·서명은 원래 원장에 보존하고 현재 HEAD와 다시 대조한다. `QUARANTINED`가 남은 전체를 완료·배포 처리하는 반례가 실패해야 한다.
 
 ## 구현 전 재검토에서 정한 경계
@@ -112,5 +112,5 @@
 
 - **단위별 커밋 전.** 해당 단위의 실제 실패 입력을 먼저 실행한다. 구현 후 같은 입력의 판정, 정상 사례, 재시작 또는 재시도 결과를 비교한다. 1~6단위의 공개 CLI 인수 시험은 신설 `verification/amendment-v11-installed.mjs`에 넣는다. 스크립트에는 실행한 태스크·후보·판본, 예상과 실제 상태, 종료 코드, 워커·감찰 호출 수를 기록한다. 테스트용 고정 응답을 실모델 결과로 집계하지 않는다.
 - **여섯 단위 연결 후.** 기존 [pipeline.mjs](../../verification/pipeline.mjs), [fallback-trial.mjs](../../verification/fallback-trial.mjs), [razbor-installed.mjs](../../verification/razbor-installed.mjs)와 새 설치 시험을 함께 실행한다. 기존 폴백 시험의 두 태스크는 같은 파일을 쓰므로 선행 격리 뒤 계속 보류되어야 한다. 구형의 한 줄 ABORT 시험은 구형 원장 재개용으로 보존하고, 새 원장에서는 같은 입력을 형식 오류로 판정하는 시험을 추가한다. 1회 BUILD 수정, 구조적 실패 폐기, 교차 제공자 전환, 3회 폐기 격리, ECN 비준 전 변경 0건도 재검사한다.
-- **후보·실모델.** 신설 모듈과 실행 자산을 [package.json](../oracle-scaffold/package.json)의 배포 파일 및 시험 명령에 등록한다. [standalone.mjs](../../verification/standalone.mjs)와 [release.mjs](../../verification/release.mjs)에서 실제 tarball을 깨끗한 폴더에 설치하고 전체 CLI 동선을 실행한다. 그 설치본의 합성 과업에서 실제 Codex 워커·매번 새 Claude 감찰관의 정상 경로와 장애 시 대체 경로를 확인한다. 실모델·도구 연동은 호출 증거, 격리 관측, 판정, 최종 후보가 연결되어야 합격이다.
+- **후보·실모델.** 신설 모듈과 실행 자산을 [package.json](../../packages/lubyanka/package.json)의 배포 파일 및 시험 명령에 등록한다. [standalone.mjs](../../verification/standalone.mjs)와 [release.mjs](../../verification/release.mjs)에서 실제 tarball을 깨끗한 폴더에 설치하고 전체 CLI 동선을 실행한다. 그 설치본의 합성 과업에서 실제 Codex 워커·매번 새 Claude 감찰관의 정상 경로와 장애 시 대체 경로를 확인한다. 실모델·도구 연동은 호출 증거, 격리 관측, 판정, 최종 후보가 연결되어야 합격이다.
 - **통합·배포.** 기능별 커밋 전과 `develop` 병합 후보에서 관련 시험을 다시 실행한다. `develop → main` 순서로 올리고, `main`의 동일 후보 설치와 성공을 확인한 뒤 공식 npm 공개를 릴리스로 처리한다. 바사리 서비스 인수·제품 수리는 바사리 전담 세션이 담당한다. [검증 절차](../../verification/README.md) · [패키지 배포 및 설치 정본](../../governance/LUBYANKA.md)

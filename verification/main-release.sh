@@ -15,13 +15,14 @@ mkdir "$candidate/source"
 git archive --format=tar --output="$candidate/source.tar" HEAD
 tar -xf "$candidate/source.tar" -C "$candidate/source"
 cd "$candidate/source"
-pkg=notes-research/oracle-scaffold
+pkg=packages/lubyanka
 name=$(node -p "require('./$pkg/package.json').name")
 version=$(node -p "require('./$pkg/package.json').version")
 (tarball_dir="$candidate"; cd "$pkg"; npm pack --offline --ignore-scripts --pack-destination "$tarball_dir" --silent)
 archive="$candidate/$name-$version.tgz"
 hash_file() { node -e "const fs=require('node:fs'),c=require('node:crypto');console.log(c.createHash('sha512').update(fs.readFileSync(process.argv[1])).digest('base64'))" "$1"; }
 digest=$(hash_file "$archive")
+python3 verification/document-links.py
 bash verification/wait-npm-run-test.sh
 node --test verification/npm-candidate.test.mjs
 bash verification/branch-route-test.sh
@@ -31,12 +32,14 @@ node verification/release.mjs "$archive"
 mkdir "$candidate/live"
 (cd "$candidate/live"; npm install --offline --ignore-scripts --no-fund --no-audit "$archive")
 node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}" live
+node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}" live-scout
+for sample in staleDoc wrongCode alignedDoc; do
+  node verification/model-trial.mjs "$sample" "$candidate/live/node_modules/.bin/lubyanka"
+done
 node verification/live-caption.mjs "$candidate/live/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}"
-authority_image=$(docker build -q verification/authority)
-bash verification/authority/test.sh "$archive" "$authority_image"
-model_image=$(docker image inspect -f '{{.Id}}' "${LUBYANKA_AUTHORITY_TEST_MODEL_IMAGE:-lubyanka-razbor-providers:local}")
-bash verification/session-native.sh "$archive" "$authority_image" "$model_image"
-node verification/authority/live.mjs "$candidate/live/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}" "$model_image" "$authority_image"
+native_image=$(docker build -q - < verification/session-native.Dockerfile)
+model_image=$(docker image inspect -f '{{.Id}}' "${LUBYANKA_TEST_MODEL_IMAGE:-lubyanka-razbor-providers:local}")
+bash verification/session-native.sh "$archive" "$native_image" "$model_image"
 test "$(hash_file "$archive")" = "$digest"
 cd "$root"
 check_main

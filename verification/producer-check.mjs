@@ -7,12 +7,12 @@ const fromInput = () => JSON.parse(readFileSync(0,'utf8'));
 const mode = process.argv[2];
 const runner = {
   'PRODUCER-RAW':'notes-research/manuscripts/README.md',
-  'PRODUCER-UNIT':'notes-research/oracle-scaffold/package.json',
+  'PRODUCER-UNIT':'packages/lubyanka/package.json',
 };
 let output;
 if (mode === 'measure') {
   const intact=measureManuscripts('notes-research/manuscripts');
-  const unit = spawnSync('npm',['test','--offline'],{cwd:'notes-research/oracle-scaffold',encoding:'utf8',timeout:90000});
+  const unit = spawnSync('npm',['test','--offline'],{cwd:'packages/lubyanka',encoding:'utf8',timeout:90000});
   const count = /^# pass (\d+)$/mu.exec(unit.stdout ?? '');
   if (unit.status !== 0 || !count || !/^# fail 0$/mu.test(unit.stdout)) throw new Error('실제 패키지 회귀 시험 실패');
   output = {'PRODUCER-RAW':intact,'PRODUCER-UNIT':Number(count[1])};

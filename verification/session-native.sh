@@ -27,8 +27,8 @@ docker cp "$(dirname "$0")/session-native.mjs" "$client:/tmp/probe.mjs"
 docker exec "$client" sh -ec '
   ln -s /tmp/codex/bin/codex.js /usr/local/bin/codex
   npm install -g --offline --ignore-scripts --no-audit --no-fund /tmp/package.tgz
-  mkdir -p /etc/codex /home/observer/fixture
-  chown observer:observer /home/observer/fixture
+  mkdir -p /etc/codex /home/node/fixture
+  chown node:node /home/node/fixture
 '
 # Test-owned policy applies only inside this container.
 cat > "$temp/requirements.toml" <<'POLICY'
@@ -38,15 +38,15 @@ hooks = true
 [[hooks.UserPromptSubmit]]
 [[hooks.UserPromptSubmit.hooks]]
 type = "command"
-command = "/usr/local/bin/node /usr/local/lib/node_modules/lubyanka-oracle-scaffold/session.mjs hook /home/observer/fixture/project /home/observer/fixture || exit 2"
+command = "/usr/local/bin/node /usr/local/lib/node_modules/lubyanka-oracle-scaffold/session.mjs hook /home/node/fixture/project /home/node/fixture || exit 2"
 [[hooks.PreToolUse]]
 [[hooks.PreToolUse.hooks]]
 type = "command"
-command = "/usr/local/bin/node /usr/local/lib/node_modules/lubyanka-oracle-scaffold/session.mjs hook /home/observer/fixture/project /home/observer/fixture || exit 2"
+command = "/usr/local/bin/node /usr/local/lib/node_modules/lubyanka-oracle-scaffold/session.mjs hook /home/node/fixture/project /home/node/fixture || exit 2"
 [[hooks.Stop]]
 [[hooks.Stop.hooks]]
 type = "command"
-command = "/usr/local/bin/node /usr/local/lib/node_modules/lubyanka-oracle-scaffold/session.mjs hook /home/observer/fixture/project /home/observer/fixture || exit 2"
+command = "/usr/local/bin/node /usr/local/lib/node_modules/lubyanka-oracle-scaffold/session.mjs hook /home/node/fixture/project /home/node/fixture || exit 2"
 POLICY
 docker cp "$temp/requirements.toml" "$client:/etc/codex/requirements.toml"
-docker exec -u observer -w /home/observer/fixture -e HOME=/home/observer "$client" node /tmp/probe.mjs "$mode"
+docker exec -u node -w /home/node/fixture -e HOME=/home/node "$client" node /tmp/probe.mjs "$mode"

@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { auditAssumptions, deriveOrders, decide } from './intake.mjs';
+
+const axes = () => Object.fromEntries(['boundary','compatibility','ownership','method','acceptance'].map(key=>[key,[]]));
+test('다섯 축의 검토와 변경 규모를 각각 판정한다', () => {
+  assert.equal(auditAssumptions({axes:axes(),questions:[]},false,'원문').lazy,false);
+  assert.equal(auditAssumptions({axes:axes(),questions:[]},true,'원문').lazy,true);
+  const missing=axes(); delete missing.method;
+  assert.throws(()=>auditAssumptions({axes:missing,questions:[]},false,'원문'));
+});
+test('결정은 원문 구절·가정·질문과 결합되며 선택하지 않은 답은 확정하지 않는다', () => {
+  const audit=axes();
+  audit.boundary.push({id:'EMPTY',quote:'보관한다',uncertainty:'빈 입력 동작',question:'Q1'});
+  const draft=auditAssumptions({axes:audit,questions:[{id:'Q1',prompt:'빈 입력 처리',A:'거부',B:'보관'}]},true,'입력을 보관한다');
+  assert.throws(()=>decide(draft,{}));
+  assert.equal(decide(draft,{approveDefaults:true})[0].value,'거부');
+  assert.equal(decide(draft,{answers:{Q1:'B'}})[0].value,'보관');
+  assert.equal(decide(draft,{answers:{Q1:{text:'기록 후 거부'}}})[0].value,'기록 후 거부');
+  assert.throws(()=>auditAssumptions({axes:audit,questions:[]},true,'입력을 보관한다'));
+});
+test('줄글을 승인한 구간으로 복원하고 번호와 UTF-8 원문을 따로 보존한다', () => {
+  const parts=['  첫째\r\n\r\n','둘째\n'];
+  const raw=parts.join('');
+  const mapped=deriveOrders(raw,parts);
+  assert.equal(mapped.orders,'1. '+parts[0]+'2. '+parts[1]);
+  assert.deepEqual(mapped.parts,parts);
+  assert.throws(()=>deriveOrders(raw,['첫째','둘째']));
+  assert.equal(deriveOrders('가. 나.',['가. ','나.']).orders,'1. 가. \n2. 나.');
+  assert.deepEqual(deriveOrders('1. 첫째\r\n2. 둘째').parts,['1. 첫째\r\n','2. 둘째']);
+});
+
+test('번호의 누락·중복·고아 본문·열린 코드 블록을 거부한다', async () => {
+  const {splitOrders}=await import('./gosplan.mjs');
+  for (const raw of ['1. first\n3. missing','1. again\n1. again','orphan\n1. first','1. ok\n~~~\n2. hidden',Buffer.from([255])]) {
+    assert.throws(()=>splitOrders(Buffer.from(raw)));
+  }
+});
+
+test('seal unique approved passages and preserve surrounding product documentation',async()=>{
+  const {documentEdits,applyDocumentEdit}=await import('./src/core/gosplan/product-documents.mjs');
+  const current='# Range\n\nThe limit is 10.\n\nUse whole numbers.\n';
+  const targets={'TASK-01':[{path:'guide.md',governs:['range'],current}]};
+  const edit={path:'guide.md',old_text:'limit is 10',new_text:'limit is 20'};
+  const [sealed]=documentEdits(targets,{'TASK-01':[edit]})['TASK-01'];
+  assert.equal(applyDocumentEdit(current,sealed),current.replace('10','20'));
+  assert.throws(()=>documentEdits(targets,{'TASK-01':[]}),/누락/);
+  assert.throws(()=>documentEdits(targets,{'TASK-01':[{...edit,path:'other.md'}]}),/경로/);
+  assert.throws(()=>applyDocumentEdit(current+current,sealed),/중복/);
+  assert.throws(()=>applyDocumentEdit(current.replace('10','1000').replace('limit is','limit was'),sealed),/사라/);
+  assert.equal(applyDocumentEdit(current,{...edit,new_text:edit.old_text}),current);
+});

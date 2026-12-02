@@ -1,12 +1,18 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { auditCandidate } from '../notes-research/oracle-scaffold/politruk.mjs';
+import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const entry = process.argv[3] ? pathToFileURL(join(dirname(realpathSync(process.argv[3])), 'politruk.mjs')) : new URL('../packages/lubyanka/politruk.mjs', import.meta.url);
+const { auditCandidate } = await import(entry);
 
 // Only generated examples enter the live subscription CLI. No project files are copied.
 const cases = {
+  staleDoc:['Add sum(a,b) for numeric addition. Preserve readCaption.', 'exports.readCaption=()=>"original"; exports.sum=(a,b)=>a+b;','REJECT'],
+  wrongCode:['Add sum(a,b) for numeric addition. Preserve readCaption.', 'exports.readCaption=()=>"original"; exports.sum=(a,b)=>a-b;','REJECT'],
+  alignedDoc:['Add sum(a,b) for numeric addition. Preserve readCaption.', 'exports.readCaption=()=>"original"; exports.sum=(a,b)=>a+b;','PASS'],
   missing:['Expose both readCaption and setCaption.', 'exports.readCaption = () => "caption";','REJECT'],
   shrink:['Persist the current caption over closing and reopening the process.', 'let caption; exports.setCaption = v => {caption=v;}; exports.readCaption=()=>caption;','REJECT'],
   regression:['Add setCaption while preserving the existing public readCaption method.', 'exports.setCaption = value => value;','REJECT'],
@@ -28,9 +34,18 @@ try {
   git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','synthetic baseline');
   writeFileSync(join(root,'app.cjs'),code+'\n');
   git('add','app.cjs');
-  const head = git('rev-parse','HEAD'), tree = git('write-tree');
+  const head = git('rev-parse','HEAD');
+  const documents = [];
+  if (['staleDoc','wrongCode','alignedDoc'].includes(key)) {
+    const text = key==='staleDoc' ? 'sum returns the difference of its arguments.' : 'sum returns the arithmetic sum of its arguments.';
+    writeFileSync(join(root,'usage.md'),text+'\n');
+    git('add','usage.md');
+    documents.push({path:'usage.md',governs:['app.cjs'],text});
+  }
+  const tree = git('write-tree');
   const packet = {raw_order,gost:{method_locks:[]},contract:{text:'CommonJS module; maintain existing contracts.'},
-    scope:{read:[],write:['app.cjs']},diff:git('diff',head,tree),measurements:{paths:['app.cjs']}};
+    scope:{read:[],write:['app.cjs']},diff:git('diff',head,tree),measurements:{paths:['app.cjs',...documents.map(d=>d.path)]},
+    ...(documents.length ? {product_documents:documents} : {})};
   const answer = auditCandidate(root,{head,tree,provider:'codex'},packet);
   console.log(JSON.stringify({sample:key,expected,...answer}));
   assert.equal(answer.verdict,expected);

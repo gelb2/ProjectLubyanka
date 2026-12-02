@@ -18,7 +18,7 @@ const write=(path,obj)=>writeFileSync(path,JSON.stringify(obj));
 try {
   mkdirSync(root);
   for (const file of ['lubyanka.json','lubyanka-oracle.json','AGENTS.md','LUBYANKA-SELF-CRITIQUE.md','governance/LUBYANKA.md',
-    'notes-research/manuscripts','notes-research/oracle-scaffold','verification/producer-basis.json','verification/producer-check.mjs','verification/manuscript-inventory.mjs','verification/architecture-boundary.mjs','gost.json']) {
+    'notes-research/manuscripts','packages/lubyanka','verification/producer-basis.json','verification/producer-check.mjs','verification/manuscript-inventory.mjs','verification/architecture-boundary.mjs','gost.json']) {
     const dest=join(root,file); mkdirSync(dirname(dest),{recursive:true}); cpSync(join(src,file),dest,{recursive:true,filter:p=>!p.endsWith('/node_modules')});
   }
   const git=(...args)=>execFileSync('git',args,{cwd:root,env,encoding:'utf8'}).trim();
@@ -30,7 +30,7 @@ try {
   const task=cli('begin',[request,'--kind','answer']);
   assert.deepEqual(task.unresolved,[]);
   const rules=read(join(root,'lubyanka-oracle.json')).executionProfiles.producer.requirements;
-  const sources=['notes-research/manuscripts/README.md','notes-research/oracle-scaffold/package.json'];
+  const sources=['notes-research/manuscripts/README.md','packages/lubyanka/package.json'];
   const decisions=rules.map((r,i)=>({id:r.requirementId,orderQuote:instruction,path:'LUBYANKA-SELF-CRITIQUE.md',
     quote:'실제 행동을 검사하는 입력과 그 결론을 뒤집는 관측을 먼저 정한다.',decision:sources[i]+'의 기준에서 실측한다.',
     reason:r.inputs,falsifier:i?'회귀 시험 실패 또는 통과 0건':'원문 SHA-256 불일치'}));

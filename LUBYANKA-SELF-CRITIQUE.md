@@ -79,4 +79,8 @@ ADR-001에 따라 코드 분석·빌드·금지 규칙을 호출하는 위치와
 
 ## 승인 경로를 제공해도 수신 저장소가 직접 푸시를 받은 일
 
-제어 계정에서 승인된 원장만 실행하는 시험이 통과했다. 쓰기 권한이 있는 독립 사본에서 예심 없는 커밋을 만들자 일반 bare 저장소는 그 푸시를 받았다. 작업 폴더 접근 거부만으로 통합 경로 전체를 검증했다고 판단한 것이 오류였다. 수신 시점에 승인 서명·이전 커밋·새 커밋·트리·브랜치를 대조하고, 실행 요청을 보낸 클라이언트에서도 수신 참조를 읽는다. [Git pre-receive의 판정 시점](https://git-scm.com/docs/githooks#_pre_receive) · [실제 푸시 시험](verification/integration-receive.mjs) · [서명된 과업의 실행 시험](verification/authority/live.mjs)
+제어 계정에서 승인된 원장만 실행하는 시험이 통과했다. 쓰기 권한이 있는 독립 사본에서 예심 없는 커밋을 만들자 일반 bare 저장소는 그 푸시를 받았다. 작업 폴더 접근 거부만으로 통합 경로 전체를 검증했다고 판단한 것이 오류였다. 수신 시점에 승인 서명·이전 커밋·새 커밋·트리·브랜치를 대조하고, 실행 요청을 보낸 클라이언트에서도 수신 참조를 읽는다. [Git pre-receive의 판정 시점](https://git-scm.com/docs/githooks#_pre_receive) · [실제 푸시 시험](https://github.com/gelb2/ProjectLubyanka/blob/9464c116e06c76a41b2ee3fe4fb249b768a9da52/verification/integration-receive.mjs) · [서명된 과업의 실행 시험](https://github.com/gelb2/ProjectLubyanka/blob/9464c116e06c76a41b2ee3fe4fb249b768a9da52/verification/authority/live.mjs)
+
+## 로컬 세션의 승인 절차에 원격 운영 조건을 붙인 일
+
+호스트 세션에서 예심을 거쳐야 한다는 요구에 별도 제어 계정과 SSH 수신기를 설치하는 방안을 적용했다. 이 구성은 일반 계정이 별도 정본에 직접 쓰는 것을 제한한다. 사용자가 기존 프로젝트 세션에 지시했을 때 그 세션이 예심과 검증을 거치는지는 로컬 실행에서 따로 확인해야 한다. 원격 설치 시험에서는 서명과 수신 커밋을, 로컬 시험에서는 원격 연결 없이 지시를 받아 문서와 코드가 함께 반영된 커밋을 확인했다. [도입 경위와 두 시험](verification/module-layout-and-documents.md#openssh를-넣은-이유와-적용-범위)

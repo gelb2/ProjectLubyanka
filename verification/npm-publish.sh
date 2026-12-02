@@ -3,7 +3,7 @@ set -euo pipefail
 archive=$1
 registry=https://registry.npmjs.org/
 name=lubyanka-oracle-scaffold
-pkg=./notes-research/oracle-scaffold/package.json
+pkg=./packages/lubyanka/package.json
 test "$(node -p "require('$pkg').name")" = "$name"
 version=$(node -p "require('$pkg').version")
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]

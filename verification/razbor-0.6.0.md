@@ -1,6 +1,6 @@
 # 라즈보르 0.6.0 설치 후보 검증
 
-검증 대상은 npm pack으로 만든 `lubyanka-oracle-scaffold-0.6.0.tgz`다. 파일 39개를 포함한 후보를 임시 설치 경로에 오프라인 설치했다. SHA-512 무결성 값은 `sha512-0O8o5HR4om0zNA5iMUFW/P8oVOnyQ6l0YO5xqpD3xaceYKNjaM99+m2zs+B6ZlemQl97NTxxbKfdkIZEPrWOUA==`다. 실모델에는 새로 만든 합성 자료만 전달했다. [개발 계획](../notes-research/module-plans/RAZBOR.md) · [실행 계약](../notes-research/oracle-scaffold/pipeline.md#라즈보르-사후-감사와-gost-v2)
+검증 대상은 npm pack으로 만든 `lubyanka-oracle-scaffold-0.6.0.tgz`다. 파일 39개를 포함한 후보를 임시 설치 경로에 오프라인 설치했다. SHA-512 무결성 값은 `sha512-0O8o5HR4om0zNA5iMUFW/P8oVOnyQ6l0YO5xqpD3xaceYKNjaM99+m2zs+B6ZlemQl97NTxxbKfdkIZEPrWOUA==`다. 실모델에는 새로 만든 합성 자료만 전달했다. [개발 계획](../notes-research/module-plans/RAZBOR.md) · [실행 계약](../packages/lubyanka/pipeline.md#라즈보르-사후-감사와-gost-v2)
 
 | 경로 | 관측 |
 | --- | --- |

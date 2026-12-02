@@ -57,5 +57,21 @@
   ],
   "recoveryPhrases": [
     "자아비판"
+  ],
+  "productDocuments": [
+    {
+      "path": "packages/lubyanka/src/core/README.md",
+      "governs": [
+        "packages/lubyanka/src/core/**/*.mjs"
+      ]
+    },
+    {
+      "path": "packages/lubyanka/managed.md",
+      "governs": [
+        "packages/lubyanka/session*.mjs",
+        "packages/lubyanka/managed.mjs",
+        "packages/lubyanka/gate.mjs"
+      ]
+    }
   ]
 }

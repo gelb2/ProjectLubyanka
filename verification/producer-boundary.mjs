@@ -13,11 +13,11 @@ const producer=fileURLToPath(new URL('../',import.meta.url));
 const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8',env:{...process.env,GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1'}}).trim();
 try {
   mkdirSync(join(root,'verification'));mkdirSync(join(root,'notes-research'));
-  cpSync(pkg,join(root,'notes-research/oracle-scaffold'),{recursive:true});
+  cpSync(pkg,join(root,'packages/lubyanka'),{recursive:true});
   cpSync(join(producer,'verification/architecture-boundary.mjs'),join(root,'verification/architecture-boundary.mjs'));
   git('init','--template=','-q','-b','develop');git('add','.');
   git('-c','user.name=Fixture','-c','user.email=f@example.invalid','commit','-qm','producer baseline');
-  const head=git('rev-parse','HEAD'),path='notes-research/oracle-scaffold/src/core/probe.mjs';
+  const head=git('rev-parse','HEAD'),path='packages/lubyanka/src/core/probe.mjs';
   const scope={write:[path]},task={id:'TASK-01',head,token:'token',lockHash:'locked',attempt:1};
   const policy=JSON.parse(readFileSync(join(producer,'gost.json')));
   const locked={'gost.json':policy,'scope.json':scope,'protected_hashes.json':{},'baseline.json':{fixtures:{}},'checks.json':{image}};

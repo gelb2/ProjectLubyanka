@@ -1,16 +1,16 @@
 # 라즈보르(Razbor) 시스템 개발 계획
 
-라즈보르는 루비얀카의 5계층 사후 감사다. 태스크가 DONE 또는 QUARANTINED에 도달하면 관리 스크립트가 발동 조건을 판정한다. 감사 세션은 실패를 허용한 시스템 부품을 찾아 변경 제안서(ECN)를 제출한다. 실제 정책·문서·게이트를 바꿀 권한은 사용자에게 있다. 이 문서는 패키지 0.5.3 소스와 원고 보존 커밋 `8a0e4f5`를 기준으로 한 구현 계획이다. [원고 0007](../manuscripts/originals/0007/chat.txt) · [계층 간 실행 계약](../oracle-scaffold/pipeline.md) · [프로젝트 정답지](../../lubyanka-oracle.json)
+라즈보르는 루비얀카의 5계층 사후 감사다. 태스크가 DONE 또는 QUARANTINED에 도달하면 관리 스크립트가 발동 조건을 판정한다. 감사 세션은 실패를 허용한 시스템 부품을 찾아 변경 제안서(ECN)를 제출한다. 실제 정책·문서·게이트를 바꿀 권한은 사용자에게 있다. 이 문서는 패키지 0.5.3 소스와 원고 보존 커밋 `8a0e4f5`를 기준으로 한 구현 계획이다. [원고 0007](../manuscripts/originals/0007/chat.txt) · [계층 간 실행 계약](../../packages/lubyanka/pipeline.md) · [프로젝트 정답지](../../lubyanka-oracle.json)
 
 ## 현재 코드에서 바꿔야 할 지점
 
 | 현재 진입점 | 확인한 동작 | 개발 결정 |
 | --- | --- | --- |
-| [GOST 검사](../oracle-scaffold/pipeline-contract.mjs), [고스플란](../oracle-scaffold/gosplan.mjs) | v1은 필드 다섯 개만 허용한다. 기존 기준 문서 한 건의 해시는 문서별 관할 경로와 검증기 목록을 표현하지 못한다. | v1은 그대로 읽고 문서 바인딩은 v2로 도입한다. v1에서도 격리·폐기·이견 감사는 동작해야 한다. |
-| [후보 생성](../oracle-scaffold/worker.mjs), [폴백](../oracle-scaffold/fallback.mjs) | PROPOSED의 이견은 후보에 남지만 ABORT의 이견은 공통 오류로 바뀐다. 국소 BUILD 재시도는 같은 attempt를 쓴다. 폐기 과정에서 후보 참조를 삭제한다. | 각 후보와 실행을 식별하고 참조 삭제 전에 필요한 증거를 보존한다. ABORT에서도 실제 이견 한 줄을 남긴다. |
-| [기계 검측](../oracle-scaffold/voenpred.mjs), [독립 감찰](../oracle-scaffold/politruk.mjs) | 판정에는 후보와 판본 정보가 있다. 한 시도에 후보가 여러 개일 수 있다. | 보고서 한 건의 첫 행으로 대표시키지 않는다. 후보별 판정 항목과 근거의 위치를 안정된 ID로 묶는다. |
-| [CLI](../oracle-scaffold/managed.mjs), [폴백](../oracle-scaffold/fallback.mjs), [고스플란 원장](../oracle-scaffold/gosplan.mjs) | execute 외에 settle, retry, recover가 직접 종료 상태를 쓴다. 원장은 판본별로 보관된다. | 원장 판본을 확정하는 경로에서 종료 사건을 함께 기록한다. 모든 CLI 경로를 같은 감사 대상으로 삼는다. |
-| [모델 실행기](../oracle-scaffold/provider.mjs) | 기존 oneShot은 매번 임시 디렉터리에서 새 프로세스를 띄운다. 임시 디렉터리만으로는 호스트 파일의 접근 권한을 입증할 수 없다. | 실행기에서 제공자 선택을 재사용하고, 별도 권한 경계와 실제 읽기·쓰기 거부 시험을 추가한다. |
+| [GOST 검사](../../packages/lubyanka/pipeline-contract.mjs), [고스플란](../../packages/lubyanka/gosplan.mjs) | v1은 필드 다섯 개만 허용한다. 기존 기준 문서 한 건의 해시는 문서별 관할 경로와 검증기 목록을 표현하지 못한다. | v1은 그대로 읽고 문서 바인딩은 v2로 도입한다. v1에서도 격리·폐기·이견 감사는 동작해야 한다. |
+| [후보 생성](../../packages/lubyanka/worker.mjs), [폴백](../../packages/lubyanka/fallback.mjs) | PROPOSED의 이견은 후보에 남지만 ABORT의 이견은 공통 오류로 바뀐다. 국소 BUILD 재시도는 같은 attempt를 쓴다. 폐기 과정에서 후보 참조를 삭제한다. | 각 후보와 실행을 식별하고 참조 삭제 전에 필요한 증거를 보존한다. ABORT에서도 실제 이견 한 줄을 남긴다. |
+| [기계 검측](../../packages/lubyanka/voenpred.mjs), [독립 감찰](../../packages/lubyanka/politruk.mjs) | 판정에는 후보와 판본 정보가 있다. 한 시도에 후보가 여러 개일 수 있다. | 보고서 한 건의 첫 행으로 대표시키지 않는다. 후보별 판정 항목과 근거의 위치를 안정된 ID로 묶는다. |
+| [CLI](../../packages/lubyanka/managed.mjs), [폴백](../../packages/lubyanka/fallback.mjs), [고스플란 원장](../../packages/lubyanka/gosplan.mjs) | execute 외에 settle, retry, recover가 직접 종료 상태를 쓴다. 원장은 판본별로 보관된다. | 원장 판본을 확정하는 경로에서 종료 사건을 함께 기록한다. 모든 CLI 경로를 같은 감사 대상으로 삼는다. |
+| [모델 실행기](../../packages/lubyanka/provider.mjs) | 기존 oneShot은 매번 임시 디렉터리에서 새 프로세스를 띄운다. 임시 디렉터리만으로는 호스트 파일의 접근 권한을 입증할 수 없다. | 실행기에서 제공자 선택을 재사용하고, 별도 권한 경계와 실제 읽기·쓰기 거부 시험을 추가한다. |
 
 ## 구현 단위와 인수 순서
 

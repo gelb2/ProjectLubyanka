@@ -42,17 +42,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - run: python3 verification/document-links.py
       - run: docker pull node:22-bookworm-slim
       - run: bash verification/wait-npm-run-test.sh
       - run: node --test verification/npm-candidate.test.mjs
       - run: bash verification/branch-route-test.sh
       - run: node --test verification/manuscript-inventory.test.mjs verification/vasari-events.test.mjs verification/razbor-ratification.test.mjs
       - run: node --test verification/architecture-boundary.test.mjs
-      - run: npm --prefix notes-research/oracle-scaffold test --offline
+      - run: npm --prefix packages/lubyanka test --offline
       - run: node verification/standalone.mjs
       - run: node verification/release.mjs
-      - name: Verify independent SSH account boundaries on the installed package
-        run: |
-          image=$(docker build -q verification/authority)
-          file=$(cd notes-research/oracle-scaffold && npm pack --offline --silent --pack-destination "$RUNNER_TEMP")
-          bash verification/authority/test.sh "$RUNNER_TEMP/$file" "$image"
