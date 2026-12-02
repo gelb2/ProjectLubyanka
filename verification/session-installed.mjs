@@ -36,6 +36,7 @@ try {
     "old_text:t.current,new_text:p.orders[i].trim()", "old_text:'The greeting is old.',new_text:'The greeting is hello.'"
   )];
   if (mode === 'live-scout') delete config.intakeScout;
+  if (mode === 'live') config.intakeScout.push('no-questions');
   config.productDocuments=[{path:productDoc,governs:['greeting.txt']}];
   writeFileSync(join(root,productDoc),'# Greeting\n\nThe greeting is old.\n\nUTF-8.\n');
   config.containment = { source_paths: ['greeting.txt'] };
@@ -151,12 +152,14 @@ try {
   assert.equal(workflow('begin').task, begun.task);
   scope['TASK-01'].intentional_constraints = ['Preserve contract.md.'];
   const {sessionOutcome}=await import(entry);
-  const scanned = workflow('scan', { scope, basis: { contract: 'contract.md' }, ...(mode==='live-scout' ? {intake:{kind:'change'}} : {}) });
+  const scanned = workflow('scan', { scope, basis: { contract: 'contract.md' }, ...(['live','live-scout'].includes(mode) ? {intake:{kind:'change'}} : {}) });
   assert.equal(scanned.status, 'pending');
   if (mode === 'live-scout') {
     const [edit] = scanned.record.documents['TASK-01'];
     assert.equal(edit.path,productDoc);
     assert.match(edit.new_text,/hello/u);
+  } else if (mode === 'live') {
+    assert.deepEqual(scanned.record.draft.questions, []);
   } else {
     assert.deepEqual(event('Stop', {}), {});
     const question=await sessionOutcome(root,session);
@@ -171,7 +174,7 @@ try {
     assert.throws(() => workflow('approve'), /사용자 응답/u);
   }
   assert.equal(git('rev-parse', 'HEAD'), before);
-  event('UserPromptSubmit', { prompt: '승인' });
+  if (scanned.record.draft.questions.length) event('UserPromptSubmit', { prompt: '승인' });
   assert.equal(workflow('approve').status, 'approved');
   assert.throws(() => workflow('execute'));
   assert.equal(
@@ -223,8 +226,21 @@ try {
     console.log(
       JSON.stringify({ workers: task.workers, auditor: task.auditors[0].provider, head: done.head }),
     );
+    const promptFile = join(stateDir(root), 'sessions', session, 'prompt.json');
+    const submission = readFileSync(promptFile, 'utf8');
+    function expectContinuation(next) {
+      const stop = event('Stop', {});
+      assert.equal(stop.decision, 'block');
+      assert.ok(stop.reason.includes(next), stop.reason);
+      assert.ok(stop.reason.includes(begun.task));
+      assert.deepEqual(event('UserPromptSubmit', { prompt: stop.reason }), {});
+      assert.equal(readFileSync(promptFile, 'utf8'), submission);
+      assert.equal(git('rev-parse', 'HEAD'), done.head);
+    }
+    expectContinuation('workflow verify');
     const receipt = workflow('verify');
     assert.equal(receipt.status, 'pass');
+    expectContinuation('workflow finish');
     const result = workflow('finish', {
       instruction: order,
       oracle: { status: 'retained', summary: 'Pinned check', evidence: 'contract.md' },
