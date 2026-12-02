@@ -6,9 +6,10 @@ import { dirname, join } from 'node:path';
 export const scoutCommand = ['node','-e',`
 const p = JSON.parse(require('node:fs').readFileSync(0));
 const axes = {boundary:[],compatibility:[],ownership:[],method:[],acceptance:[]};
-axes.acceptance.push({id:'CONTRACT',quote:p.instruction,uncertainty:'Which independent observation counts?',question:'Q1'});
+const ask = process.argv[1] !== 'no-questions';
+if (ask) axes.acceptance.push({id:'CONTRACT',quote:p.instruction,uncertainty:'Which independent observation counts?',question:'Q1'});
 const documents=Object.fromEntries(Object.entries(p.documentTargets ?? {}).map(([id,targets],i)=>[id,targets.map(t=>({path:t.path,old_text:t.current,new_text:p.orders[i].trim()+'\\n'}))]));
-console.log(JSON.stringify({axes,...(p.documentTargets?{documents}:{}),questions:[{id:'Q1',prompt:'Acceptance evidence?',A:'Use the pinned host measurement',B:'Request a new specification'}]}));
+console.log(JSON.stringify({axes,...(p.documentTargets?{documents}:{}),questions:ask?[{id:'Q1',prompt:'Acceptance evidence?',A:'Use the pinned host measurement',B:'Request a new specification'}]:[]}));
 `];
 
 export function approveIntakeFixture(root, bin, env, control) {
