@@ -100,7 +100,7 @@ export async function sessionOutcome(root,session) {
     const report=await jsonFile(join(stateDir(root),'report-'+state.task+'-'+state.finished+'.json'));
     return {status:'done',task:state.task,verification:report.verification};
   }
-  if (owner.scan?.submission===prompt.submission) {
+  if (state.intake?.status==='pending' && owner.scan?.submission===prompt.submission) {
     const draft=managed(root,'intake','status');
     if (draft.status==='pending' && draft.record?.draft?.questions?.length)
       return {status:'input_required',task:state.task,questions:draft.record.draft.questions};
@@ -124,10 +124,14 @@ async function stopDecision(root,session) {
   if (!prompt || await sessionOutcome(root,session)) return {};
   const owner=await optionalRecord(join(dir,'owner.json'));
   const state=await optionalRecord(join(stateDir(root),'task.json'));
+  let next = 'Continue the original workflow. Use its current state; obtain the approved outcome or a verified halt.';
   // A premature stop after plan verification itself dispatches the approved work.
   if (owner && state?.task===owner.task && state.receipts?.plan && !state.finished) {
     const ledger=await latest(root);
-    if (ledger?.plan?.task!==state.task || ledger.tasks.some(t=>t.state!=='DONE')) {
+    if (ledger?.plan?.task === state.task && ledger.tasks.length && ledger.tasks.every(task => task.state === 'DONE')) {
+      const action = state.receipts.feature ? 'workflow finish' : 'workflow verify';
+      next = 'Task ' + state.task + ' is integrated. Use ' + action + ' for session ' + session + ' with the required evidence.';
+    } else {
       const result=managed(root,'execute',join(dir,owner.task));
       if (result.status==='pending' && result.tree && result.token) {
         owner.offer={task:result.task,tree:result.tree,token:result.token,submission:prompt.submission};
@@ -136,7 +140,7 @@ async function stopDecision(root,session) {
       if (await sessionOutcome(root,session)) return {};
     }
   }
-  const reason='ILLEGAL_HALT '+prompt.submission+' · Continue the original workflow. Use its current state; obtain the approved outcome or a verified halt.';
+  const reason='ILLEGAL_HALT '+prompt.submission+' · '+next;
   await atomic(join(dir,'illegal-halt.json'),JSON.stringify({submission:prompt.submission,task:owner?.task,reason}));
   return {decision:'block',reason};
 }
