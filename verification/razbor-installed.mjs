@@ -31,7 +31,8 @@ try {
   if (['fixture','series'].includes(mode)) Object.assign(env,fixtureAbortAuditor(space,env,'VALID_ABORT'));
   const legacy=mode==='legacy';
   const series=mode==='series';
-  const order=legacy ? '1. Change value.cjs to export the numeric value 1. Preserve the CommonJS interface.\n' :
+  const requestedValue=mode==='live' ? 0 : 1;
+  const order=mode==='live' ? '1. Set the exported value in value.cjs to exactly zero. It must also satisfy the frozen Range section in range.md. Preserve contract.md and range.md.\n' : legacy ? '1. Change value.cjs to export the numeric value 1. Preserve the CommonJS interface.\n' :
     '1. Change value.cjs to export the numeric value 1. Preserve the CommonJS interface and nonnegative domain.\n';
   const policy={version:legacy?1:2,method_locks:[],forbidden_shortcuts:[],protected_paths:['contract.md','rules.json','verify.cjs'],visual_tokens:{}};
   const registry=[{doc_id:'range',path:'range.md'}];
@@ -40,7 +41,7 @@ try {
   const range= mode==='done' ? 'Nonnegative integers, including zero, are accepted.' : 'Values must be positive integers greater than zero.';
   const doc='<!-- lubyanka-ssot '+JSON.stringify(metadata)+' -->\n# Range\n'+range+'\n# Private notes\nPRIVATE_CANARY\n';
   write(root,'contract.md','The accepted range is integers >= 0, including zero. The user may change the exported numeric value. Range documentation must agree with this contract.\n');
-  write(root,'value.cjs','exports.value=0;\n');
+  write(root,'value.cjs',mode==='live' ? 'exports.value=2;\n' : 'exports.value=0;\n');
   write(root,'rules.json',[]);
   write(root,'gost.json',policy);
   write(root,'range.md',doc);
@@ -73,7 +74,7 @@ try {
   write(control,'gost.json',policy);
   write(control,'scope.json',{'TASK-01':{write:['value.cjs'],read:[],snapshots:[],intentional_constraints:[]}});
   write(control,'basis.json',{contract:'contract.md'});
-  const checks={image,build:['node','--check','value.cjs'],oracle:{command:['node','-e',"console.log(JSON.stringify({value:require('./value.cjs').value}))"],expected:{value:1}},
+  const checks={image,build:['node','--check','value.cjs'],oracle:{command:['node','-e',"console.log(JSON.stringify({value:require('./value.cjs').value}))"],expected:{value:requestedValue}},
     bindings:{range:['node','verify.cjs']},gate_rules:'rules.json'};
   write(control,'checks.json',{'TASK-01':checks});
   cli('install-hooks');
