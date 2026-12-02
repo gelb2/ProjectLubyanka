@@ -9,7 +9,7 @@ import { readFile } from 'node:fs/promises';
 import { latest, publish, recordDir } from '../gosplan/gosplan.mjs';
 import { approvedPlan } from '../../../plan-authority.mjs';
 import { git, gitText } from '../shared/lab.mjs';
-import { hash } from '../shared/project.mjs';
+import { hasWorktreeChanges, hash } from '../shared/project.mjs';
 import { lockedPacket } from '../sharashka/worker.mjs';
 import { signedRows } from '../politruk/politruk.mjs';
 import { otherProvider } from '../shared/provider.mjs';
@@ -259,7 +259,7 @@ export async function settle(root,action,approvalFile) {
     return settle(root,'integrate');
   }
   if (action === 'offer') return {status:'ready',...task.offer};
-  if (gitText(root,['status','--porcelain']) || gitText(root,['rev-parse','--verify','HEAD']) !== task.head) throw new Error('기존 작업을 보존하기 위해 깨끗한 작업 트리가 필요합니다.');
+  if (await hasWorktreeChanges(root, candidate.tree) || gitText(root,['rev-parse','--verify','HEAD']) !== task.head) throw new Error('기존 작업을 보존하기 위해 깨끗한 작업 트리가 필요합니다.');
   try {
     git(root,['merge','--ff-only','--no-overwrite-ignore',task.offer.merge]);
   } catch (error) {
