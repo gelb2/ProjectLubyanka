@@ -113,12 +113,12 @@
     {
       "requirementId": "README-EDITORIAL-01",
       "source": "개발자 지시 · 헤비멕1과 같은 개발자의 변을 만들고 제공 원고를 싣는다. README 첫 소개에 ‘이것은 하네스가 아니다.’를 그대로 싣고 나머지 항목은 계획으로 둔다.",
-      "scope": "README.md의 첫 소개와 원고 링크, docs/DEVELOPER-STATEMENT.md, notes-research/README-PLAN.md",
-      "inputs": "사용자가 제공한 Markdown 전문, 헤비멕1 README의 개발자의 변 링크, 기존 루비얀카 README",
+      "scope": "README.md의 첫 소개와 원고 링크, docs/DEVELOPER-STATEMENT.md, docs/DEVELOPER-STATEMENT.en.md, notes-research/README-PLAN.md",
+      "inputs": "사용자가 제공한 Markdown 전문, 헤비멕1 README의 개발자의 변 링크, 기존 루비얀카 README, 개발자가 그대로 삽입하라고 지정한 루도비코 요법 문단 두 개",
       "comparator": "invariant",
-      "expectedOrRule": "개발자의 변 전문은 제공 원고와 일치한다. README 첫 소개는 원고의 첫 구분선 앞까지와 일치하고 바로 아래 상대 링크로 전문을 연다. 작업 흐름, 기술적 사항, 재현 사례, 설치와 프로젝트 설정, 검증 범위와 정본 링크는 별도 계획에 있다.",
+      "expectedOrRule": "개발자의 변은 기존 원고를 보존하고 지정한 루도비코 요법 원문 두 문단을 그대로 싣는다. 영문본에도 같은 위치에 대응 문단을 싣는다. README 첫 소개는 원고의 첫 구분선 앞까지와 일치하고 바로 아래 상대 링크로 전문을 연다. 작업 흐름, 기술적 사항, 재현 사례, 설치와 프로젝트 설정, 검증 범위와 정본 링크는 별도 계획에 있다.",
       "requiredEvidence": [
-        "사용자 원고와 저장 문서의 UTF-8 바이트 대조",
+        "루도비코 요법 두 문단과 사용자 원문의 UTF-8 바이트 대조, 삽입 구간 밖 기존 국문 원고의 보존, 영문 대응 문단과 언어 링크 확인",
         "원고 첫 절과 README 첫 소개의 UTF-8 바이트 대조, 직후 전문 링크의 도착 경로, 기존 README 본문의 보존",
         "계획의 다섯 항목과 각 근거 링크의 도착 파일 및 제목 확인"
       ],
