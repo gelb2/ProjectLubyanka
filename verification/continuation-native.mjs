@@ -1,0 +1,244 @@
+// The client, hooks, MCP, worker, auditor and gates are real. Only the outer
+// conversational model is scripted so its first Stop occurs at the same boundary.
+import assert from 'node:assert/strict';
+import {spawn,execFileSync} from 'node:child_process';
+import {createServer} from 'node:http';
+import {createInterface} from 'node:readline';
+import {createHash} from 'node:crypto';
+import {mkdirSync,realpathSync,readFileSync,writeFileSync,appendFileSync,readdirSync} from 'node:fs';
+import {join,dirname} from 'node:path';
+
+async function listedHooks(root,env) {
+  const client=spawn('codex',['app-server','--stdio'],{cwd:root,env,stdio:['pipe','pipe','ignore']});
+  const send=message=>client.stdin.write(JSON.stringify(message)+'\n');
+  try {
+    send({id:1,method:'initialize',params:{clientInfo:{name:'lubyanka-installation-test',version:'1'},capabilities:{experimentalApi:true}}});
+    for await (const line of createInterface({input:client.stdout})) {
+      const message=JSON.parse(line);
+      if (message.error) throw Error(JSON.stringify(message.error));
+      if (message.id===1) {
+        send({method:'initialized',params:{}});
+        send({id:2,method:'hooks/list',params:{cwds:[root]}});
+      }
+      if (message.id===2) return message.result.data[0].hooks;
+    }
+    throw Error('Client hook inventory missing');
+  } finally { client.kill(); }
+}
+
+export async function nativeCalibration(root,bin,order,env,mode,client) {
+  const temp=dirname(root),profile=join(temp,'client-profile'),commands=join(temp,'clients');
+  mkdirSync(profile);mkdirSync(commands);
+  const git=execFileSync('git',['rev-parse','--absolute-git-dir'],{cwd:root,encoding:'utf8'}).trim();
+  const directory=join(git,'lubyanka');
+  const read=path=>JSON.parse(readFileSync(path,'utf8'));
+  const ledger=()=>{
+    const revisions=join(directory,'gosplan');
+    const latest=readdirSync(revisions).filter(n=>/^\d{12}$/u.test(n)).sort().at(-1);
+    if (latest) return read(join(revisions,latest,'ledger.json'));
+  };
+  let step=0, failure, thread,overlap,clientEnv;
+  async function race(session) {
+    const expires=Date.now()+90000;
+    let state;
+    for (;;) {
+      try { state=ledger(); } catch(error) { if (error.code!=='ENOENT') throw error; }
+      if (state?.tasks[0].worker?.status==='RUNNING') break;
+      if (Date.now()>expires) throw Error('No live worker to test the control boundary');
+      await new Promise(r=>setTimeout(r,30));
+    }
+    const receipt=read(join(directory,'sessions',session,'stop.json'));
+    assert.equal(receipt.session,session);
+    const traces=readdirSync(join(profile,'sessions'),{recursive:true});
+    const trace=traces.find(path=>typeof path==='string' && path.endsWith('.jsonl'));
+    const first=JSON.parse(readFileSync(join(profile,'sessions',trace),'utf8').split('\n')[0]);
+    const id=first.payload.id;
+    assert.equal(createHash('sha256').update(id).digest('hex'),session);
+    if (client==='orphan-recover') {
+      const pid=state.tasks[0].worker.pid;
+      const command=execFileSync('ps',['-o','command=','-p',String(pid)],{encoding:'utf8'});
+      assert.ok(command.includes('managed.mjs') && command.includes('execute') && command.includes(root));
+      process.kill(pid,'SIGKILL');
+      return;
+    }
+    if (client==='cancel-race') {
+      const cancelRequest='취소 '+state.plan.task;
+      const path=join(temp,'cancel-order.txt');
+      writeFileSync(path,cancelRequest);
+      const child=spawn(process.execPath,[bin,'session-run',root,path,id],{cwd:root,env:clientEnv,stdio:['ignore','pipe','pipe']});
+      let out='',err='';
+      child.stdout.on('data',b=>out+=b);child.stderr.on('data',b=>err+=b);
+      const code=await new Promise((resolve,reject)=>{child.on('error',reject);child.on('close',resolve);});
+      assert.equal(code,2,err);assert.equal(JSON.parse(out).status,'cancelled');
+      return;
+    }
+    const stop=client==='duplicate-stop';
+    const evt=stop?{hook_event_name:'Stop'}:{hook_event_name:'UserPromptSubmit',prompt:'취소 '+state.plan.task};
+    const child=spawn(process.execPath,[join(dirname(realpathSync(bin)),'session.mjs'),'hook',root,root],
+      {cwd:root,env,stdio:['pipe','pipe','pipe']});
+    child.stdin.end(JSON.stringify({...evt,session_id:id,cwd:root}));
+    let out='',err='';child.stdout.on('data',b=>out+=b);child.stderr.on('data',b=>err+=b);
+    const code=await new Promise((resolve,reject)=>{child.on('error',reject);child.on('close',resolve);});
+    assert.equal(code,0,err);assert.ok(JSON.parse(out));
+  }
+  const actions=['begin','scan','approve','plan','execute',null,'verify','finish',null];
+  const server=createServer(async(req,res)=>{
+    try {
+      if (!req.url.endsWith('/responses')) { res.writeHead(404).end();return; }
+      const input=[];
+      for await (const bytes of req) input.push(bytes);
+      const body=JSON.parse(Buffer.concat(input));
+      const raw=JSON.stringify(body);
+      const session=raw.match(/Session: ([a-f0-9]{64})/u)?.[1];
+      assert.ok(session,'Native UserPromptSubmit context missing');
+      const action=actions[step++];
+      if (client==='baseline' && step===3) {
+        const scan=body.input.filter(row=>row.type==='function_call_output').at(-1);
+        assert.match(JSON.stringify(scan),/호스트 정책 형식 또는 중복 ID 오류/u);
+        res.writeHead(400).end('Recorded the old package intake refusal.');
+        return;
+      }
+      if (action==='verify' && client==='orphan-recover') {
+        res.writeHead(400).end('Client interrupted after loss of its controller process');
+        return;
+      }
+      if (action==='verify' && ['disconnect','disconnect-unbound'].includes(client)) {
+        assert.ok(raw.includes('ILLEGAL_HALT'));
+        assert.equal(ledger().tasks[0].state,'DONE');
+        res.writeHead(400).end('Client disconnected at the approved verification boundary');
+        return;
+      }
+      assert.ok(step<=actions.length,'Unexpected additional client turn');
+      if (step===6) {
+        assert.ok(raw.includes('stop_probe_required'),'Worker dispatch began before the native Stop probe');
+        assert.ok(!readdirSync(directory).includes('gosplan'),'A worker was dispatched before Stop ran');
+      }
+      if (step===6 && ['duplicate-stop','cancel-race','orphan-recover'].includes(client)) {
+        overlap=race(session);
+        overlap.catch(()=>{});
+      }
+      let item;
+      if (action) {
+        const args={action,session};
+        if (action==='scan') args.data={scope:{'TASK-01':{write:['greeting.txt'],read:[],snapshots:[],intentional_constraints:['Preserve contract.md.']}},
+          basis:{contract:'contract.md'},intake:{kind:'change'}};
+        if (action==='plan') {
+          const owner=read(join(directory,'sessions',session,'owner.json'));
+          const doc=owner.begin.selfCritique[0];
+          args.data={instruction:order,decisions:[{id:'CONTRACT',path:doc.path,quote:doc.content.trim().split('\n')[0],
+            decision:'Read contract.md',reason:'Preserve the contract.',falsifier:'The contract is empty.'}]};
+        }
+        if (action==='verify') {
+          assert.ok(raw.includes('ILLEGAL_HALT'),'Expected native Stop to request continuation');
+          assert.equal(ledger().tasks[0].state,'DONE','A single native Stop must drive the actual correction and integration');
+        }
+        if (action==='finish') {
+          const state=read(join(directory,'task.json'));
+          const tree=state.receipts.feature.tree;
+          args.data={instruction:order,remaining:[],oracle:{status:'retained',summary:'Measurement checked',evidence:'contract.md'},
+            selfCritique:{status:'retained',summary:'Baseline retained',evidence:'contract.md'},
+            codeReview:{result:'fixed',source:'greeting.txt',argument:'Calibrated greeting.',verification:'Measured the result.'},
+            target:{task:state.task,phase:'feature',tree},claims:[{id:'CONTRACT',case:'contract',outcome:'verified',target:'feature:'+tree,
+              statement:'Contract file is present',evidence:[{kind:'source',path:'contract.md',sha256:createHash('sha256').update(readFileSync(join(root,'contract.md'))).digest('hex')}]}]};
+        }
+        const namespace=body.tools.find(group=>group.tools?.some(tool=>tool.name==='workflow'));
+        item={type:'function_call',id:'fc'+step,call_id:'call'+step,name:'workflow',...(namespace?{namespace:namespace.name}:{}),arguments:JSON.stringify(args)};
+      } else item={type:'message',id:'message'+step,role:'assistant',content:[{type:'output_text',text:'End of trial turn.'}]};
+      res.writeHead(200,{'Content-Type':'text/event-stream'});
+      const response={id:'response-'+step,object:'response',status:'in_progress',output:[]};
+      const send=(type,event)=>res.write('data: '+JSON.stringify({type,...event})+'\n\n');
+      send('response.created',{response});send('response.output_item.added',{output_index:0,item});send('response.output_item.done',{output_index:0,item});
+      send('response.completed',{response:{...response,status:'completed',output:[item],usage:{input_tokens:20,output_tokens:10,total_tokens:30}}});
+      res.end();
+    } catch(error) { failure=error;res.writeHead(400).end('fixture failure'); }
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  try {
+    const config=join(profile,'config.toml');
+    writeFileSync(config,'model = "trial"\nmodel_provider = "fixture"\n[features]\nhooks = true\n[model_providers.fixture]\nname="fixture"\nwire_api="responses"\nbase_url="http://127.0.0.1:'+server.address().port+'/v1"\n[projects.'+JSON.stringify(root)+']\ntrust_level="trusted"\n');
+    const isolated={...env,CODEX_HOME:profile};
+    const hooks=(await listedHooks(root,isolated)).filter(h=>h.sourcePath===join(root,'.codex','hooks.json'));
+    assert.equal(hooks.length,3,'Test installation must expose exactly three project hooks');
+    const enabled=client==='missing-stop' ? hooks.filter(hook=>hook.eventName.toLowerCase()!=='stop') : hooks;
+    assert.equal(enabled.length,client==='missing-stop'?2:3);
+    for (const hook of enabled) appendFileSync(config,'\n[hooks.state.'+JSON.stringify(hook.key)+']\ntrusted_hash='+JSON.stringify(hook.currentHash)+'\n');
+    const trusted=(await listedHooks(root,isolated)).filter(h=>enabled.some(item=>item.key===h.key));
+    assert.ok(trusted.length===enabled.length && trusted.every(h=>h.enabled && h.trustStatus==='trusted'));
+    // Only the outer client uses the generated profile. Worker authentication
+    // stays in its normal local CLI and is never copied into the test workspace.
+    const codex=execFileSync('which',['codex'],{encoding:'utf8'}).trim();
+    const wrapper=join(commands,'codex');
+    writeFileSync(wrapper,'#!/bin/sh\nif [ "$2" = --ignore-user-config ]; then\n  if [ -n "$TRIAL_ORIGINAL_PROFILE" ]; then export CODEX_HOME="$TRIAL_ORIGINAL_PROFILE"; else unset CODEX_HOME; fi\nfi\nexec "$TRIAL_CODEX" "$@"\n',{mode:0o700});
+    const orderFile=join(temp,'only-user-order.txt');writeFileSync(orderFile,order);
+    clientEnv={...isolated,TRIAL_ORIGINAL_PROFILE:env.CODEX_HOME??'',TRIAL_CODEX:codex,PATH:commands+':'+env.PATH};
+    const child=spawn(process.execPath,[bin,'session-run',root,orderFile],{cwd:root,env:clientEnv,stdio:['ignore','pipe','pipe']});
+    let stdout='',stderr='';child.stdout.on('data',b=>stdout+=b);child.stderr.on('data',b=>stderr+=b);
+    const code=await new Promise((resolve,reject)=>{child.on('error',reject);child.on('close',resolve);});
+    if (overlap) await overlap;
+    if (failure) throw failure;
+    if (client==='disconnect-unbound') {
+      assert.equal(code,1,stderr);
+      assert.match(stderr,/recoveryReport/u);
+      assert.ok(!read(join(directory,'task.json')).finished);
+      console.log('Disconnected client with no original report: no completion receipt.');
+      return;
+    }
+    if (client==='cancel-race') {
+      assert.equal(code,2,stderr);const result=JSON.parse(stdout);
+      assert.equal(result.status,'cancelled');
+      const active=ledger().tasks[0];
+      assert.equal(active.worker.session.length,36);
+      assert.equal(active.voenpred,undefined);assert.equal(active.politruk,undefined);
+      assert.equal(readFileSync(join(root,'greeting.txt'),'utf8'),'old\n');
+      console.log('Cancellation during real native Stop: first worker retained for audit, zero new workers or merge.');
+      return;
+    }
+    if (client==='baseline') {
+      assert.notEqual(code,0);assert.equal(step,3);
+      assert.ok(!readdirSync(directory).includes('gosplan'));
+      console.log('Official 0.12.2 rejected the identical host goal at intake before any dispatch.');
+      return;
+    }
+    if (client==='missing-stop') {
+      assert.equal(code,1,stderr);
+      assert.match(stderr,/ILLEGAL_HALT/u);
+      assert.equal(step,6);
+      assert.ok(!readdirSync(directory).includes('gosplan'));
+      assert.equal(readFileSync(join(root,'greeting.txt'),'utf8'),'old\n');
+      console.log('Missing native Stop: approved plan present, execute requested, zero task dispatches; controlled runner rejected exit.');
+      return;
+    }
+    if (['wrong-reference','wrong-capture','missing-evidence','invalid-evidence'].includes(client)) {
+      assert.equal(code,2,stderr);
+      assert.equal(JSON.parse(stdout).status,'quarantined');
+      assert.equal(step,6);
+      const [task]=ledger().tasks;
+      assert.equal(task.halt_proof.reason,'RUNTIME_FAULT');
+      const actions=client==='wrong-capture'?['CORRECT','REMEASURE','FAULT']:['REMEASURE','FAULT'];
+      assert.deepEqual(task.decisions.map(row=>row.action),actions);
+      assert.equal(task.worker.candidates.length,1);
+      assert.equal(readFileSync(join(root,'greeting.txt'),'utf8'),'old\n');
+      console.log(client,'same candidate remeasured once, then verified quarantine; no product change.');
+      return;
+    }
+    assert.equal(code,0,stderr);const result=JSON.parse(stdout);thread=result.session;
+    assert.equal(result.status,'done');if (client==='orphan-recover') assert.ok([6,7].includes(step));
+    else assert.equal(step,client==='disconnect'?7:actions.length);
+    const [task]=ledger().tasks;
+    if (client==='orphan-recover') assert.equal(task.decisions.filter(r=>r.action==='RECOVER').length,1);
+    const corrections=task.decisions.filter(r=>r.action==='CORRECT');
+    assert.equal(corrections.length,1);
+    const rev=(n,file)=>read(join(directory,'gosplan',String(n).padStart(12,'0'),file));
+    const event=rev(corrections[0].revision,'control-event.json');
+    const first=rev(corrections[0].revision-1,'ledger.json').tasks[0];
+    const rejected=rev(first.voenpred.revision,'voenpred_report.json')[0];
+    const measured=rev(task.voenpred.revision,'voenpred_report.json')[0];
+    const review=rev(task.politruk.revision,'politruk_verdict.json')[0];
+    assert.notEqual(event.session,task.worker.session);assert.notEqual(event.tree,measured.target.tree);
+    assert.equal(rejected.delta.observed,12);assert.equal(measured.observations.commands[0].measurement.observed,18);
+    assert.deepEqual(measured.observations.commands[0].goal,rejected.observations.commands[0].goal);
+    if (mode==='visual') assert.equal(review.images[0].sha256,review.images[1].sha256);
+    console.log(JSON.stringify({mode,client,thread,inputs:1,id:task.id,workers:[event.session,task.worker.session],
+      workerProviders:[first.worker.candidates[0].provider,task.worker.candidates[0].provider],candidates:[event.tree,measured.target.tree],measurements:[rejected.delta.observed,measured.observations.commands[0].measurement.observed],provider:review.provider,verdict:result.status}));
+  } finally {server.closeAllConnections();server.close();}
+}

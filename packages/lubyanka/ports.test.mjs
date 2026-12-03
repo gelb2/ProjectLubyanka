@@ -3,7 +3,7 @@ import test from 'node:test';
 import {spawnSync} from 'node:child_process';
 import {validateGost,validateScope} from './pipeline-contract.mjs';
 import {selectTask} from './dispatch.mjs';
-import {validateCheckOwnership,verifyCommands} from './src/core/shared/ports.mjs';
+import {validateCheckOwnership,verifyCommands,verifyGoalReferences} from './src/core/shared/ports.mjs';
 
 const command={id:'owner',cmd:['check','item'],timeout_ms:3000,required:true};
 const policy={method_locks:[],protected_paths:['private/**/checks.*'],ssot_docs:[],forbidden_patterns:[],verify_commands:[command]};
@@ -47,4 +47,30 @@ test('measure only the file produced by the registered host command in this run'
   assert.throws(()=>measure('echo 0'),e=>e.runtimeCode==='MISSING_MEASUREMENT');
   assert.throws(()=>measure('exit 120'),e=>e.runtimeCode===undefined);
   assert.throws(()=>measure('echo null > "$LUBYANKA_MEASUREMENT_FILE"'),e=>e.runtimeCode==='INVALID_MEASUREMENT');
+});
+
+test('bound measurements reject a different environment or reference even at the exact target',()=>{
+  const sha256='a'.repeat(64);
+  const goal={reference:'baseline.png',sha256,environment:'fixed'};
+  const row={...command,goal,measurement:{metric:'width',expected:18}};
+  const policyWithGoal={...policy,protected_paths:['baseline.png'],verify_commands:[row]};
+  assert.doesNotThrow(()=>validateGost(policyWithGoal));
+  assert.throws(()=>verifyGoalReferences(policyWithGoal,()=>Buffer.from('different edition')),/지문/u);
+  assert.throws(()=>validateGost({...policyWithGoal,protected_paths:[]}));
+  const sample={reference_sha256:sha256,environment:'fixed',value:18};
+  const verify=data=>verifyCommands([row],()=>({exitCode:0,stdout:JSON.stringify(data)}),[]);
+  verify(sample);
+  for (const other of [{...sample,reference_sha256:'b'.repeat(64)},{...sample,environment:'different'},18])
+    assert.throws(()=>verify(other),e=>e.runtimeCode==='EVIDENCE_BINDING');
+  assert.throws(()=>verify({...sample,value:12}),e=>e.delta?.observed===12);
+});
+
+test('approved independent work can finish before a candidate needs new authority',()=>{
+  const tasks=['A','B','C'].map(id=>({id,state:'PENDING',requiresApproval:id==='A'}));
+  const ledger={tasks,dependencies:{A:[],B:['A'],C:[]}};
+  assert.equal(selectTask(ledger).id,'C');
+  tasks[2].state='DONE';
+  assert.equal(selectTask(ledger).id,'A');
+  tasks[0].state='QUARANTINED';
+  assert.equal(selectTask(ledger),undefined);
 });

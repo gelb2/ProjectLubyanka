@@ -1,5 +1,8 @@
 # 릴리스 검증
 
+[0.13.0 개발 후보의 자동 보정 시험 결과](continuation-producer.md)
+
+
 [모듈별 시험과 재현 경로](../packages/lubyanka/src/core/README.md) · [Verification by module](../packages/lubyanka/src/core/README.en.md#verification-scope)
 
 모듈 이동, OpenSSH 도입·제거 이력, 문서와 코드의 동시 검증 결과는 [설치 후보 점검](module-layout-and-documents.md)에 있다.

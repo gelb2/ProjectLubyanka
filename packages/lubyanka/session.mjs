@@ -5,12 +5,15 @@ import { createInterface } from 'node:readline';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { command, git, gitText } from './src/core/shared/lab.mjs';
-import { latest } from './gosplan.mjs';
+import { command, git, gitText,runLab } from './src/core/shared/lab.mjs';
+import {controlLease,admission,cancelled,recordCancellation} from './src/core/control/halt.mjs';
+import { baseFile,latest } from './gosplan.mjs';
+import {current,receiptFor} from './plan-authority.mjs';
+import {isDeepStrictEqual} from 'node:util';
 import {selectTask} from './dispatch.mjs';
 import { signedRows } from './politruk.mjs';
 import { installHooks, requireHooks } from './hooks.mjs';
-import { hasWorktreeChanges, hash, stateDir, withLock } from './src/core/shared/project.mjs';
+import { hasWorktreeChanges, hash, stateDir } from './src/core/shared/project.mjs';
 
 const entry = fileURLToPath(import.meta.url);
 const cli = join(dirname(entry), 'managed.mjs');
@@ -88,11 +91,32 @@ async function optionalRecord(path) {
   catch (error) { if (error.code==='ENOENT') return undefined; throw error; }
 }
 
+export const cancellationOrder=/^취소\s+([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.?$/iu;
+
+async function cancelSession(root,session,task,submission) {
+  const dir=sessionDir(root,session);
+  const owner=await jsonFile(join(dir,'owner.json'));
+  const active=await jsonFile(join(stateDir(root),'session-owner.json'));
+  const state=await jsonFile(join(stateDir(root),'task.json'));
+  if (state.finished || state.task!==task || owner.task!==task || active.task!==task || active.session!==session)
+    throw Error('현재 작업의 세션 ID와 과업 ID를 확인하세요.');
+  const ledger=await latest(root);
+  const campaign=ledger?.plan?.task===task ? ledger : null;
+  const row=campaign && selectTask(campaign);
+  if (row?.offer && gitText(root,['rev-parse',campaign.ref])===row.offer.merge || campaign?.tasks.every(t=>t.state==='DONE'))
+    throw Error('이미 반영된 과업의 정산이 진행 중입니다.');
+  const interrupted=await jsonFile(join(dir,'prompt.json'));
+  return recordCancellation(root,{status:'cancelled',task,session,submission,originalHash:hash(state.instruction),
+    interruptedSubmission:interrupted.submission,interruptedHash:hash(interrupted.prompt),
+    campaign:campaign?.campaign ?? null,revision:campaign?.revision ?? null,id:row?.id ?? null,attempt:row?.attempt ?? null});
+}
+
 // Only package-owned state may cross a reporting boundary. Model prose is never a receipt.
 export async function sessionOutcome(root,session) {
   const dir=sessionDir(root,session);
   const prompt=await optionalRecord(join(dir,'prompt.json'));
   if (!prompt) return null;
+  if (prompt.cancelError) return {status:'input_required',reason:prompt.cancelError,submission:prompt.submission};
   const owner=await optionalRecord(join(dir,'owner.json'));
   const state=await optionalRecord(join(stateDir(root),'task.json'));
   if (!owner || !state || state.task!==owner.task) return null;
@@ -100,6 +124,8 @@ export async function sessionOutcome(root,session) {
     const report=await jsonFile(join(stateDir(root),'report-'+state.task+'-'+state.finished+'.json'));
     return {status:'done',task:state.task,verification:report.verification};
   }
+  const cancellation=await cancelled(root,state.task);
+  if (cancellation?.session===session && cancellation.submission===prompt.submission) return cancellation;
   if (state.intake?.status==='pending' && owner.scan?.submission===prompt.submission) {
     const draft=managed(root,'intake','status');
     if (draft.status==='pending' && draft.record?.draft?.questions?.length)
@@ -121,7 +147,8 @@ export async function sessionOutcome(root,session) {
 async function stopDecision(root,session) {
   const dir=sessionDir(root,session);
   const prompt=await optionalRecord(join(dir,'prompt.json'));
-  if (!prompt || await sessionOutcome(root,session)) return {};
+  if (!prompt) return {};
+  if (await sessionOutcome(root,session)) return {};
   const owner=await optionalRecord(join(dir,'owner.json'));
   const state=await optionalRecord(join(stateDir(root),'task.json'));
   let next = 'Continue the original workflow. Use its current state; obtain the approved outcome or a verified halt.';
@@ -145,20 +172,111 @@ async function stopDecision(root,session) {
   return {decision:'block',reason};
 }
 
+// A dead client cannot supply new observations. Replay its saved inputs, then
+// let the existing independent finish verifier check the proposed claims.
+async function finishSettled(root,session,submission) {
+  const dir=sessionDir(root,session),directory=stateDir(root);
+  const owner=await optionalRecord(join(dir,'owner.json'));
+  const state=await optionalRecord(join(directory,'task.json'));
+  const ledger=await latest(root);
+  if (!owner || owner.task!==state?.task || ledger?.plan?.task!==state.task ||
+      !ledger.tasks.every(t=>t.state==='DONE') || await cancelled(root,state.task)) return null;
+  if (!state.receipts.feature) {
+    const args=[];
+    for (const name of ['manual','scenario']) {
+      const path=join(dir,state.task,name+'.json');
+      if (await optionalRecord(path)) args.push('--'+name+'-file',path);
+    }
+    managed(root,'verify','feature',...args);
+  }
+  const active=await current(root,directory);
+  const verified=await receiptFor(directory,active.state,'feature');
+  const record=await jsonFile(state.reviewPath);
+  if (record.review.instruction!==state.instruction || record.review.target?.tree!==verified.tree) {
+    const baseline=JSON.parse(baseFile(root,state.baseline,'lubyanka.json'));
+    const collector=baseline.recoveryReport;
+    if (!Array.isArray(collector) || !collector.length || !collector.every(arg=>typeof arg==='string' && arg.trim()) ||
+        !isDeepStrictEqual(collector,active.docs.config.recoveryReport))
+      throw Error('기능 검증은 통과했습니다. 저장된 종료 보고 원본 또는 통합 기준의 recoveryReport 수집기가 필요합니다.');
+    const tasks=[];
+    for (const task of ledger.tasks) {
+      const candidate=task.worker.candidates.find(c=>c.id===task.winner);
+      const machine=(await signedRows(root,task.voenpred,'voenpred_report.json')).find(r=>r.target.tree===candidate.tree && r.verdict==='PASS');
+      const auditor=(await signedRows(root,task.politruk,'politruk_verdict.json')).find(r=>r.id===candidate.id && r.verdict==='PASS');
+      if (!machine || !auditor) throw Error('같은 후보의 독립 실측과 감찰이 필요합니다.');
+      tasks.push({id:task.id,measured:machine,auditor,machineHash:task.voenpred.digest,auditHash:task.politruk.digest});
+    }
+    const output=runLab(root,state.baseline,verified.evidence.image,collector,undefined,{reportInput:{
+      instruction:state.instruction,task:state.task,tree:verified.tree,feature:verified.evidence,tasks}});
+    if (output.exitCode!==0) throw Error('호스트의 종료 보고 원본 수집 실패');
+    record.review=JSON.parse(output.stdout);
+    await atomic(state.reviewPath,JSON.stringify(record));
+  }
+  managed(root,'finish','feature');
+  await atomic(join(dir,'owner.json'),JSON.stringify({...owner,submission}));
+  return sessionOutcome(root,session);
+}
+
+// Only the native Stop handler can issue a Stop receipt. The outer runner may
+// complete approved work after client exit but cannot manufacture that receipt.
+export async function afterClientExit(root,session,submission) {
+  return controlLease(root,'session-control',async ()=>{
+    const dir=sessionDir(root,session);
+    const prompt=await jsonFile(join(dir,'prompt.json'));
+    const outcome=await sessionOutcome(root,session);
+    if (outcome?.status==='cancelled' && [outcome.submission,outcome.interruptedSubmission].includes(submission)) return outcome;
+    if (prompt.submission!==submission) throw Error('현재 사용자 지시가 달라졌습니다.');
+    const stop=await optionalRecord(join(dir,'stop.json'));
+    if (stop?.submission!==submission || stop.session!==session) throw Error('ILLEGAL_HALT · 현재 지시의 Stop 호출 기록이 없습니다.');
+    const activity=await optionalRecord(join(dir,'activity.json'));
+    if (outcome && activity?.id===stop.activity) return {...outcome,termination:'native_stop'};
+    if (outcome) return {...outcome,termination:'controller_recovery'};
+    await stopDecision(root,session);
+    const recovered=(await sessionOutcome(root,session)) ?? await finishSettled(root,session,submission);
+    return recovered && {...recovered,termination:'controller_recovery'};
+  });
+}
+
+// Both user entry points supply the original command. The MCP workflow exposes no cancel action.
+export async function submitCancellation(root,session,prompt) {
+  const request=cancellationOrder.exec(prompt.trim());
+  if (!request) throw Error('취소 명령에 현재 과업 UUID를 지정하세요.');
+  return admission(root,null,async ()=>{
+    const receipt=await cancelSession(root,session,request[1].toLowerCase(),randomUUID());
+    await atomic(join(sessionDir(root,session),'prompt.json'),JSON.stringify({prompt,submission:receipt.submission}));
+    return receipt;
+  });
+}
+
 export async function hook(event, root) {
   if (!event.session_id) throw Error('세션 식별자가 없습니다.');
   const session = hash(event.session_id);
-  if (event.hook_event_name === 'Stop') return withLock(join(stateDir(root),'session-control'),()=>stopDecision(root,session));
+  if (event.hook_event_name === 'Stop') return controlLease(root,'session-control',async ()=>{
+    const dir=sessionDir(root,session);
+    const prompt=await optionalRecord(join(dir,'prompt.json'));
+    if (prompt) {
+      const activity=await optionalRecord(join(dir,'activity.json'));
+      await atomic(join(dir,'stop.json'),JSON.stringify({session,submission:prompt.submission,id:randomUUID(),activity:activity?.id}));
+    }
+    return stopDecision(root,session);
+  });
   if (event.hook_event_name === 'UserPromptSubmit') {
     if (typeof event.prompt !== 'string' || !event.prompt.trim()) throw Error('사용자 원문이 없습니다.');
     const dir = sessionDir(root, session);
     const continuation=await optionalRecord(join(dir,'illegal-halt.json'));
     if (continuation && event.prompt===continuation.reason) return {};
     await mkdir(dir, { recursive: true, mode: 0o700 });
-    await atomic(
-      join(dir, 'prompt.json'),
-      JSON.stringify({ prompt: event.prompt, submission: randomUUID() }),
-    );
+    const submission=randomUUID();
+    const request=cancellationOrder.test(event.prompt.trim());
+    if (request || /^취소(?:\s+[a-f0-9-]+)?\.?$/iu.test(event.prompt.trim())) {
+      try {
+        const receipt=await submitCancellation(root,session,event.prompt);
+        return {hookSpecificOutput:{hookEventName:'UserPromptSubmit',additionalContext:'User cancelled task '+receipt.task}};
+      } catch (error) {
+        return {decision:'block',reason:error.message};
+      }
+    }
+    await atomic(join(dir,'prompt.json'),JSON.stringify({prompt:event.prompt,submission}));
     return {
       hookSpecificOutput: {
         hookEventName: 'UserPromptSubmit',
@@ -169,6 +287,7 @@ export async function hook(event, root) {
   if (event.hook_event_name !== 'PreToolUse') throw Error('지원하지 않는 세션 이벤트입니다.');
   if (event.tool_name === 'mcp__lubyanka__workflow' && event.tool_input?.session === session) {
     const prompt = await jsonFile(join(sessionDir(root, session), 'prompt.json'));
+    await atomic(join(sessionDir(root,session),'activity.json'),JSON.stringify({id:randomUUID(),submission:prompt.submission}));
     await atomic(
       ticket(root, event.tool_input),
       JSON.stringify({ submission: prompt.submission, issued: Date.now() }),
@@ -202,6 +321,7 @@ async function workflow(root, args) {
     throw error;
   });
   await rm(file);
+  if (prompt.cancelError) throw Error(prompt.cancelError);
   if (receipt.submission !== prompt.submission || Date.now() - receipt.issued > 120000)
     throw Error('도구 승인 기록이 만료됐습니다.');
   const owner = join(dir, 'owner.json');
@@ -218,13 +338,16 @@ async function workflow(root, args) {
     const ownership = await jsonFile(join(stateDir(root), 'session-owner.json')).catch((error) => {
       if (error.code !== 'ENOENT') throw error;
     });
-    if (active && !active.finished && ownership?.task === active.task && active.task !== prior?.task)
+    const priorCancelled=active && await cancelled(root,active.task);
+    if (priorCancelled?.session===session &&
+        (priorCancelled.submission===prompt.submission || prior?.submission===prompt.submission)) return priorCancelled;
+    if (active && !active.finished && !priorCancelled && ownership?.task === active.task && active.task !== prior?.task)
       throw Error('다른 세션의 과업이 진행 중입니다.');
     let original = prompt.prompt;
-    const resume = Boolean(prior && prior.task === active?.task && (active.failed || active.draftFailure));
+    const resume = Boolean(!priorCancelled && prior && prior.task === active?.task && (active.failed || active.draftFailure));
     if (resume) original = prior.begin.instruction;
     else if (
-      prior &&
+      prior && !priorCancelled &&
       ((prior.task === active?.task && !active.finished) || prior.submission === prompt.submission)
     )
       return prior.begin;
@@ -268,6 +391,8 @@ async function workflow(root, args) {
   const current = await jsonFile(owner);
   const state = await jsonFile(join(stateDir(root), 'task.json'));
   if (current.task !== state.task) throw Error('다른 지시가 활성화됐습니다.');
+  const cancellation=await cancelled(root,current.task);
+  if (cancellation) return cancellation;
   const control = join(dir, current.task);
   if (action === 'scan') {
     if (
@@ -344,6 +469,11 @@ async function workflow(root, args) {
     return managed(root, 'verify', 'plan');
   }
   if (action === 'execute') {
+    if (state.receipts?.plan) {
+      const probe=await optionalRecord(join(dir,'stop.json'));
+      if (probe?.session!==session || probe.submission!==prompt.submission)
+        return {status:'stop_probe_required',task:state.task,instruction:'End this turn now. The native Stop hook will dispatch the approved task.'};
+    }
     const result = managed(root, 'execute', control);
     if (result.status === 'pending' && result.token && result.tree) {
       const { task, token, tree } = result;
@@ -465,7 +595,7 @@ async function serve(root) {
             if (!tools.some((t) => t.name === name)) throw Error('지원하지 않는 도구입니다.');
             const value =
               name === 'workflow'
-                ? await withLock(join(stateDir(root), 'session-control'), () => workflow(root, args))
+                ? await controlLease(root,'session-control', () => workflow(root, args))
                 : inspect(root, args);
             result = { content: [{ type: 'text', text: JSON.stringify(value) }] };
           } catch (error) {

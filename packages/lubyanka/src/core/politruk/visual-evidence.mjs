@@ -15,6 +15,22 @@ function png(data) {
 export function collectVisualEvidence(root,candidate,locked) {
   const config = locked['checks.json'];
   const scope = locked['scope.json'];
+  const goals=(locked['gost.json']?.verify_commands ?? []).filter(rule=>rule.goal?.capture);
+  if (goals.length) {
+    if (config.visual) throw Error('기준 화면의 출처가 두 곳입니다.');
+    const images=[];
+    for (const rule of goals) {
+      const goal=rule.goal;
+      const reference=baseFile(root,candidate.head,goal.reference);
+      if (hash(reference)!==goal.sha256) throw Error('등록한 시각 기준 지문이 변경됐습니다.');
+      const run=runVerification(root,candidate.tree,config,goal.capture,rule.timeout_ms);
+      if (run.exitCode!==0) throw Error('후보 렌더러 실패');
+      const capture=json(run.stdout,'후보 화면 증거');
+      if (capture.environment!==goal.environment || capture.reference_sha256!==goal.sha256) throw Error('후보 화면이 봉인된 환경 또는 기준판과 다릅니다.');
+      images.push(png(reference.toString('base64')),png(capture.png));
+    }
+    return images;
+  }
   if (!scope.visual && !config.visual) return [];
   if (!scope.snapshots.includes(config.visual?.reference)) throw new Error('UI 기준 화면을 배차 전에 고정하세요.');
   const reference = baseFile(root,candidate.head,config.visual.reference);

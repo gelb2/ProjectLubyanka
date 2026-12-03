@@ -131,3 +131,46 @@ npm exec -- lubyanka session-run /path/to/git-root reply.txt <session-id>
 ```
 
 첫 명령은 네이티브 클라이언트 출력을 내부에서 읽는다. 사용자가 예심이나 고위험 후보 승인에 응답할 때는 첫 응답의 세션 ID와 응답 파일을 두 번째 명령에 전달한다. 설치한 패키지가 원장과 대조한 완료는 종료 코드 0, 사용자 입력·승인 요청과 증명 있는 격리는 코드 2다. 클라이언트 실행이나 증거 확인에 실패하면 코드 1을 반환한다.
+
+## 재시도 예산·복구·배차
+
+신규 원장(`retryVersion: 2`)은 국소 보정(`CORRECT`) 3회·파기(`PURGE`) 3회·워커 복구(`RECOVER`) 1회·증거 재측정(`REMEASURE`) 1회를 적용한다. v2는 보정 3회 소진 뒤 남은 파기 예산으로 재시도하고 파기 3회 소진 시 `PURGES_EXHAUSTED`로 격리한다. 구판(`retryVersion: 1`·미지정)은 보정·파기 각 3회이며 보정 3회 소진 시 `CORRECTIONS_EXHAUSTED`로 격리한다. 후보 없는 `IN_PROGRESS` 격리 워커의 `ESRCH`·`ETIMEDOUT` 장애는 1회 복구한다. 증거 재측정 1회는 `verifyAdapter` 없는 독립 검증 샌드박스에서 `MISSING_MEASUREMENT`·`INVALID_MEASUREMENT`·`EVIDENCE_BINDING` 오류를 대상으로 한다. 시각 감찰의 `CAPTURE_EVIDENCE` 오류도 같은 예산으로 같은 후보를 다시 캡처한다. 복구·재측정 소진 뒤에는 `RUNTIME_FAULT`로 격리한다. 배차 시 승인 불필요한 독립 과업이 고위험 승인 대상 과업보다 선행한다.
+
+## 호스트 목표 등록
+
+`gost.json`의 `verify_commands` 항목에 `goal`(`environment`, `reference`, `sha256`, 선택 `capture`)을 넣어 기준 파일과 환경을 봉인한다. `required: true`, `protected_paths` 등록, `measurement` 또는 `goal.capture` 지정이 필수이며 `goal.capture`는 1개만 허용되고 `checks.json`의 `visual`과 병행할 수 없다. 기준 파일 해시는 예심·배차·시각 검증 시 대조된다. 아래는 `gost.json` 부분 발췌다.
+
+```json
+{
+  "protected_paths": ["probe.cjs", "reference.png"],
+  "verify_commands": [{
+    "id": "width",
+    "cmd": ["node", "probe.cjs", "visual", "measure"],
+    "timeout_ms": 30000,
+    "required": true,
+    "measurement": {"metric": "width", "expected": 18},
+    "goal": {
+      "environment": "Chromium 120 400x300 @1",
+      "reference": "reference.png",
+      "sha256": "<64자리-소문자-sha256>",
+      "capture": ["node", "probe.cjs", "visual", "capture"]
+    }
+  }]
+}
+```
+
+`goal` 측정 명령은 `LUBYANKA_MEASUREMENT_FILE`에 `{"environment":"...","reference_sha256":"...","value":18}` JSON을, `goal.capture`는 종료 코드 0 표준출력으로 `{"environment":"...","reference_sha256":"...","png":"<base64>"}` JSON을 반환해야 하며 잠긴 `environment`·`sha256`과 일치해야 한다.
+
+## 과업 취소와 Stop 기록 요건
+
+진행 중인 과업을 취소하려면 활성 세션에 정확한 `취소 <과업 UUID>`(대소문자 UUID와 끝 마침표를 허용하며, 미종결 `task.json`의 `task`)를 보내거나 해당 문장 파일과 활성 세션 ID(`session-run` 응답의 `session` 또는 훅의 `session_id`)를 전달한다.
+
+```bash
+npm exec -- lubyanka session-run /path/to/git-root cancel.txt <session-id>
+```
+
+취소 시 `status: "cancelled"`와 종료 코드 2를 반환하며 새 워커를 기동하지 않는다. 승인 계획 배차 전 `execute`는 현재 `submission`·세션의 네이티브 `Stop` 사전 probe(`stop.json`)를 요구해 미존재 시 `stop_probe_required`를 반환한다. `session-run`은 `cancelled` 외 종료 시 일치하는 네이티브 `stop.json`이 없으면 `ILLEGAL_HALT`로 실패하며 이를 대신 생성하지 않는다.
+
+클라이언트가 중도 종료되더라도 해당 지시에 기록된 네이티브 `Stop`을 확인하면 패키지가 기존 승인 범위에서 잔여 실행을 이어갑니다. 모든 과업이 `DONE`이고 취소되지 않았다면 기능 영수증이 없을 때 선택 파일(`--manual-file`, `--scenario-file`)과 함께 `verify`를 재적용하고 `finish`로 마무리합니다.
+
+저장된 종료 보고의 `instruction`이나 `target.tree`가 검증 결과와 다르면 통합 기준 `lubyanka.json`과 현재 설정이 일치하며 실행 파일과 인자를 담은 문자열 배열인 `recoveryReport` 명령으로 원본을 재수집합니다. 명령은 표준입력 JSON(`instruction`, `task`, `tree`, `feature`와 각 과업의 `id`, `measured`, `auditor`, `machineHash`, `auditHash`를 담은 `tasks`)을 입력받아 종료 코드 `0`과 `stdout` JSON을 반환하며 결과는 `review`에 원자적으로 저장됩니다. 일치하는 수집기나 동일 승자 후보의 `PASS` 실측·감찰 증거가 없거나 수집 종료 코드가 `0`이 아니면 오류를 발생시키고 종료를 중단합니다.

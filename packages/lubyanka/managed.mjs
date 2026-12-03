@@ -138,7 +138,7 @@ async function main() {
 
 function report(value) {
   console.log(JSON.stringify(value, null, 2));
-  return value.status === 'fail' ? 1 : ['partial','pending','quarantined','approval_required','input_required'].includes(value.status) ? 2 : 0;
+  return value.status === 'fail' ? 1 : ['cancelled','partial','pending','quarantined','approval_required','input_required'].includes(value.status) ? 2 : 0;
 }
 
 try {

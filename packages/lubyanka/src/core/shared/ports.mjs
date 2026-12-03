@@ -22,6 +22,11 @@ export function protectedPath(pattern,path) {
   return parts.some((_,i)=>matches.test(parts.slice(0,i+1).join('/')));
 }
 
+export function requiresApproval(checks,policy,scope) {
+  return checks?.risk==='high' || (policy.approval_paths ?? []).some(pattern=>
+    scope.write.some(path=>protectedPath(pattern,path)));
+}
+
 function records(rows,fields,check,optional=[]) {
   if (!Array.isArray(rows)) throw Error('호스트 정책 배열이 필요합니다.');
   const ids=new Set();
@@ -58,6 +63,14 @@ export function validatePorts(policy) {
     return true;
   });
   records(policy.verify_commands === undefined ? [] : policy.verify_commands,'cmd,id,required,timeout_ms',rule=>{
+    if (rule.goal!==undefined) {
+      const goal=rule.goal;
+      if (!goal || !['environment,reference,sha256','capture,environment,reference,sha256'].includes(Object.keys(goal).sort().join()) ||
+          !nonempty(goal.environment) || !nonempty(goal.reference) || !/^[a-f0-9]{64}$/u.test(goal.sha256) ||
+          !policy.protected_paths.some(glob=>protectedPath(glob,goal.reference)) ||
+          !(rule.measurement || goal.capture) || !rule.required) return false;
+      if (goal.capture!==undefined && !(Array.isArray(goal.capture) && goal.capture.length && goal.capture.every(nonempty))) return false;
+    }
     if (rule.measurement!==undefined && !validMeasurement(rule.measurement)) return false;
     if (rule.local_build_pattern!==undefined) {
       if (!nonempty(rule.local_build_pattern) || rule.local_build_pattern.length>1024) return false;
@@ -66,9 +79,17 @@ export function validatePorts(policy) {
     const args=commandArgs(rule.cmd);
     return Array.isArray(args) && args.length && args.every(a=>nonempty(a) && !a.includes('\0')) &&
       Number.isSafeInteger(rule.timeout_ms) && rule.timeout_ms>0 && rule.timeout_ms<=2147483647 && typeof rule.required==='boolean';
-  },['measurement','local_build_pattern']);
+  },['measurement','local_build_pattern','goal']);
+  if ((policy.verify_commands ?? []).filter(row=>row.goal?.capture).length>1) throw Error('시각 감찰에 사용할 기준 화면 한 개를 지정하세요.');
   for (const glob of [...policy.protected_paths,...(policy.approval_paths ?? [])]) globPattern(glob);
   return policy;
+}
+
+export function verifyGoalReferences(policy,read) {
+  for (const rule of policy.verify_commands ?? []) {
+    if (rule.goal && createHash('sha256').update(read(rule.goal.reference)).digest('hex')!==rule.goal.sha256)
+      throw Error(rule.id+' · 등록된 목표와 기준 파일의 지문이 다릅니다.');
+  }
 }
 
 const testPattern=new Script("new RegExp(pattern,'u').test(text)");
@@ -109,6 +130,12 @@ export function verifyCommands(rows,invoke,observations) {
     if (row.measurement) {
       let observed;
       try { observed=JSON.parse(stdout); } catch { observed=null; }
+      if (row.goal) {
+        if (!observed || observed.environment!==row.goal.environment || observed.reference_sha256!==row.goal.sha256)
+          throw Object.assign(Error('등록한 환경과 기준판의 측정 증거가 필요합니다.'),{ruleId:row.id,runtimeCode:'EVIDENCE_BINDING'});
+        record.goal={id:row.id,environment:observed.environment,reference_sha256:observed.reference_sha256};
+        observed=observed.value;
+      }
       if (!Number.isFinite(observed)) throw Object.assign(Error('유한한 수치 관측 파일이 필요합니다.'),{ruleId:row.id,runtimeCode:'INVALID_MEASUREMENT'});
       const {metric,expected}=row.measurement;
       record.measurement={metric,expected,observed,measurementHash:createHash('sha256').update(result.stdout).digest('hex')};

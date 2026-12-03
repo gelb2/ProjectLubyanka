@@ -1,3 +1,4 @@
+import {admission} from '../control/halt.mjs';
 import { selectTask } from '../gosplan/dispatch.mjs';
 import { abortClaim } from './abort-review.mjs';
 import { performance } from 'node:perf_hooks';
@@ -214,7 +215,12 @@ export async function worker(root, fixturePath) {
     const workspace=ledger.intakeSeal ? {tree:workingTree,origin:ledger.originHead,locked,
       image:locked['checks.json']?.image ?? imageId(root,JSON.parse(baseFile(root,ledger.originHead,'lubyanka.json')).image)} : undefined;
     const input = { kind:'sharashka', root, fixture, packet, workspace, preferred:task.preferred ?? 'codex' };
-    const results = await Promise.allSettled(Array.from({length:count}, (_,i) => limits ? supervised(new URL(import.meta.url),{...input,container:task.worker.containers[i]},limits,deadline) : isolatedCall(input)));
+    const {running}=await admission(root,ledger.plan?.task,()=>({
+      running:Promise.allSettled(Array.from({length:count},(_,i)=>limits
+        ? supervised(new URL(import.meta.url),{...input,container:task.worker.containers[i]},limits,deadline)
+        : isolatedCall(input)))
+    }));
+    const results=await running;
     task.worker.aborts = ledger.intakeSeal ? [] : results.flatMap(result => {
       const value = result.status === 'fulfilled' && result.value.response;
       return value?.status === 'ABORT' && typeof value.dissent === 'string' && !/[\r\n]/u.test(value.dissent) && value.dissent.length <= 500 ? [value.dissent] : [];

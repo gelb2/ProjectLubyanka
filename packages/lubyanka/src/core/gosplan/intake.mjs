@@ -1,5 +1,5 @@
 import {documentEdits,documentInstruction,documentTargets,readProductDocument} from './product-documents.mjs';
-import {policyFiles,validateCheckOwnership} from '../shared/ports.mjs';
+import {policyFiles,validateCheckOwnership,verifyGoalReferences} from '../shared/ports.mjs';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -143,6 +143,7 @@ async function makeDraft(root,state,control) {
   const submitted=files['orders.md'];
   if (![mapped.orders,state.instruction].some(text=>Buffer.from(text).equals(submitted))) throw Error('지시 파일이 착수 원문과 다릅니다.');
   const policy=validateGost(json(files['gost.json'],'gost.json'));
+  verifyGoalReferences(policy,path=>baseFile(root,state.head,path));
   const scopes=json(files['scope.json'],'scope.json');
   const keys=splitOrders(Buffer.from(mapped.orders)).map(row=>row.id);
   if (!shape(scopes,keys)) throw Error('태스크와 예심 범위가 다릅니다.');

@@ -122,6 +122,15 @@ export async function terminalPacket(root, task) {
     const baseline=candidateProof(root,{id:'baseline',head:task.head,tree:task.head},{read:tracked});
     attempts.push({attempt:task.attempt,head:task.head,reports:[],candidates:[baseline],baseline:true});
   }
+  for (const decision of task.decisions ?? []) {
+    const bytes=await readFile(join(recordDir(root,decision.revision),'control-event.json'));
+    if (hash(bytes)!==decision.digest) throw Error('재시도 사건 지문 불일치');
+    const event=JSON.parse(bytes);
+    if (event.id!==task.id || event.action!==decision.action || event.revision!==decision.revision)
+      throw Error('재시도 사건의 과업 또는 판본 불일치');
+    attempts.push({attempt:event.attempt,head:event.head,revision:event.revision,session:event.session,
+      decision:event.action,code:event.code,tree:event.tree,reports:[]});
+  }
   const candidates = attempts.filter(a=>!a.baseline).flatMap(row=>row.candidates ?? []);
   const reports = attempts.flatMap(row=>row.reports);
   for (const report of reports) {
@@ -148,6 +157,7 @@ export async function terminalPacket(root, task) {
 }
 
 export function trigger(packet) {
+  if (packet.attempts?.some(row=>['RECOVER','REMEASURE'].includes(row.decision))) return 'AUDIT';
   if (packet.state==='QUARANTINED' || packet.anti_priors.length || packet.dissent.length || packet.governed) return 'AUDIT';
   return packet.simple ? 'SKIPPED' : 'UNCLASSIFIED';
 }

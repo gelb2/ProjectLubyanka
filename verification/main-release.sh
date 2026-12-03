@@ -33,6 +33,29 @@ mkdir "$candidate/live"
 (cd "$candidate/live"; npm install --offline --ignore-scripts --no-fund --no-audit "$archive")
 node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}" live
 node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}" live-scout
+browser_image=$(docker build -q - < verification/continuation-browser.Dockerfile)
+node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}" cancel
+node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}" numeric native
+node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" "$browser_image" visual native
+mkdir "$candidate/previous"
+npm install --prefix "$candidate/previous" --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org lubyanka-oracle-scaffold@0.12.2
+node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}" numeric disconnect
+node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}" numeric disconnect-unbound
+node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}" numeric orphan-recover
+node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}" numeric wrong-reference
+node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}" numeric missing-stop
+node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" "$browser_image" visual wrong-reference
+node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" "$browser_image" visual wrong-capture
+node verification/fallback-trial.mjs "$candidate/live/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}" "$candidate/previous/node_modules/.bin/lubyanka" historical
+node verification/partial-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}" approval
+for overlap in duplicate-stop cancel-race missing-evidence invalid-evidence; do
+  node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}" numeric "$overlap"
+done
+node verification/session-installed.mjs "$candidate/previous/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}" numeric baseline
+# release.mjs already checks the v2 correction and purge budgets on this archive.
+for fault in orphan timeout "$candidate/previous/node_modules/.bin/lubyanka"; do
+  node verification/fallback-trial.mjs "$candidate/live/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}" "$fault"
+done
 for sample in staleDoc wrongCode alignedDoc; do
   node verification/model-trial.mjs "$sample" "$candidate/live/node_modules/.bin/lubyanka"
 done

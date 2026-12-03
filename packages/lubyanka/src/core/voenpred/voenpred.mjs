@@ -1,3 +1,4 @@
+import {admission,cancelled} from '../control/halt.mjs';
 import {readProductDocument} from '../gosplan/product-documents.mjs';
 import {runVerification} from '../../../verify-adapter.mjs';
 import {pathMatches, patternMatches, validateCheckOwnership, verifyCommands} from '../shared/ports.mjs';
@@ -172,11 +173,15 @@ export function inspect(root, task, candidate, locked) {
 
 export async function voenpred(root) {
   const ledger = await latest(root);
+  const cancellation=await cancelled(root,ledger?.plan?.task);
+  if (cancellation) return cancellation;
   const task = selectTask(ledger);
   if (task?.state !== 'IN_PROGRESS' || task.worker?.status !== 'PROPOSED' || task.voenpred) throw new Error('검측할 신규 후보가 없습니다.');
   if (gitText(root,['rev-parse',ledger.ref]) !== task.head) throw new Error('기준 커밋이 이동했습니다.');
   const locked = await lockedPacket(root,task);
-  const reports = task.worker.candidates.map(candidate => inspect(root,task,candidate,locked));
+  const reports = [];
+  for (const candidate of task.worker.candidates)
+    reports.push(await admission(root,ledger.plan?.task,()=>inspect(root,task,candidate,locked)));
   const pass = reports.some(r=>r.verdict === 'PASS');
   if (pass) task.state = 'VOENPRED_PASS';
   task.voenpred = { revision:ledger.revision + 1, digest:hash(JSON.stringify(reports)) };

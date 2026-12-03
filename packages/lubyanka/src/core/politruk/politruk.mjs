@@ -1,3 +1,4 @@
+import {admission,cancelled} from '../control/halt.mjs';
 import {collectVisualEvidence} from './visual-evidence.mjs';
 import { selectTask } from '../gosplan/dispatch.mjs';
 import { requireDispatchPlan } from '../../../plan-authority.mjs';
@@ -43,7 +44,14 @@ export function reviewPacket(root, task, candidate, locked, row, origin = task.h
   delete packet.files;
   packet.diff = git(root,['diff','--no-ext-diff','--no-textconv','--no-renames',task.head,candidate.tree,'--']).toString();
   packet.measurements = row.observations;
-  const images = collectVisualEvidence(root,candidate,locked);
+  let images;
+  try {
+    images = collectVisualEvidence(root,candidate,locked);
+  } catch (error) {
+    if (locked['gost.json']?.verify_commands?.some(rule=>rule.goal?.capture))
+      throw Object.assign(new Error(error.message,{cause:error}),{code:'CAPTURE_EVIDENCE'});
+    throw error;
+  }
   if (images.length) packet.images = images.map(({size,sha256})=>({size,sha256}));
   return {packet,images};
 }
@@ -81,6 +89,8 @@ export function auditCandidate(root,candidate,packet,images = []) {
 
 export async function politruk(root) {
   const ledger = await latest(root);
+  const cancellation=await cancelled(root,ledger?.plan?.task);
+  if (cancellation) return cancellation;
   const task = selectTask(ledger);
   if (task?.state !== 'VOENPRED_PASS' || task.politruk) throw new Error('독립 감찰을 허용한 새 후보가 없습니다.');
   if (gitText(root,['rev-parse',ledger.ref]) !== task.head) throw new Error('기준 커밋이 이동했습니다.');
@@ -97,8 +107,8 @@ export async function politruk(root) {
     let result;
     try {
       if (!['claude','codex'].includes(candidate.provider)) throw new Error('시험 대역은 운영 감찰 서명을 받을 수 없습니다.');
-      const {packet,images} = reviewPacket(root,task,candidate,locked,row,ledger.originHead);
-      result = {...auditCandidate(root,candidate,packet,images), images:packet.images};
+      const {packet,images} = await admission(root,ledger.plan?.task,()=>reviewPacket(root,task,candidate,locked,row,ledger.originHead));
+      result = await admission(root,ledger.plan?.task,()=>({...auditCandidate(root,candidate,packet,images), images:packet.images}));
     } catch (error) {
       result = {...error.assignment,verdict:'REJECT',stage:'INVALID_REVIEW',...(error.code ? {faultCode:String(error.code)} : {}),evidence:error.message.split(/\r?\n/u)[0].slice(0,400)};
     }
