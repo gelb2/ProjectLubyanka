@@ -1,6 +1,6 @@
 # 기능 개발 등급 설계의 최종 독립 검토
 
-[검토한 설계안](../../module-plans/ADR-003.md) · SHA-256 `48add3c0112526b90eb0b5cdb7c9b06e69d6f1754b34eab0d1fef42a6edf6a29`
+[설계안 및 후속 계획](../../module-plans/ADR-003.md) · 검토 당시 판본은 커밋 `22a1b6e` · SHA-256 `48add3c0112526b90eb0b5cdb7c9b06e69d6f1754b34eab0d1fef42a6edf6a29`
 
 ## Gemini Neon High
 
