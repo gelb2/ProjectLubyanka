@@ -91,11 +91,11 @@ export async function start(root, documents, reviewPath, created, inspectOracle,
   console.log(`작업 검토 · ${reviewPath}`);
 }
 
-function invalidReview(message) {
+export function invalidReview(message) {
   return Object.assign(Error(message),{code:'INVALID_CLAIM'});
 }
 
-function validateReview(record, root) {
+export function validateReview(record, root) {
   if (record?.version !== 1 || record.root !== root || !record.before) {
     throw new Error('이 프로젝트의 start에서 생성한 작업 검토 파일이 필요합니다.');
   }
@@ -116,7 +116,7 @@ function validateReview(record, root) {
   }
 }
 
-function readCodeReview(review) {
+export function readCodeReview(review) {
   const { result, source = '', argument = '', verification = '', reread = '' } = review.codeReview ?? {};
   if (!codeReviewResults.has(result) || ![source, argument, verification, reread].every(value => typeof value === 'string')) {
     throw invalidReview('review.codeReview에 코드 검토 결과와 근거를 기록해야 합니다. 작성 절차를 확인하세요.');
@@ -159,7 +159,7 @@ export async function finish(root, reviewPath, json, procedureName, inspectOracl
     const changed = sha256 !== before[field].sha256;
     const { status, summary, evidence } = review[field];
     if (changed !== (status === 'updated')) {
-      throw new Error(`${label}의 기록과 실제 변경 여부가 다릅니다. 저장된 문서와 작업 검토를 대조하세요.`);
+      throw invalidReview(`${label}의 기록과 실제 변경 여부가 다릅니다. 저장된 문서와 작업 검토를 대조하세요.`);
     }
     if (field === 'oracle') report.oracleIssues = inspectOracle(document.name, content);
     report.documents[field] = { path: document.name, created: before[field].created, status, summary, evidence };

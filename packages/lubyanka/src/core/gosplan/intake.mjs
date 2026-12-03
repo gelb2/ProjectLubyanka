@@ -1,3 +1,4 @@
+import {withProjectLock} from '../control/halt.mjs';
 import {documentEdits,documentInstruction,documentTargets,readProductDocument} from './product-documents.mjs';
 import {policyFiles,validateCheckOwnership,verifyGoalReferences} from '../shared/ports.mjs';
 import { randomUUID } from 'node:crypto';
@@ -8,7 +9,7 @@ import { baseFile, splitOrders } from './gosplan.mjs';
 import { command, gitText, imageId } from '../shared/lab.mjs';
 import { readRegularFile } from '../shared/lifecycle.mjs';
 import { current } from '../../../plan-authority.mjs';
-import { hash, hasText, json, save, stateDir, withLock } from '../shared/project.mjs';
+import { hash, hasText, json, save, stateDir } from '../shared/project.mjs';
 import { sealDocuments } from '../shared/ssot.mjs';
 import { workerSpace } from '../sharashka/worker-space.mjs';
 import { validateGost, validateScope } from '../shared/pipeline-contract.mjs';
@@ -210,7 +211,7 @@ async function makeDraft(root,state,control) {
 
 export async function intake(root, action, path) {
   const directory=stateDir(root);
-  return withLock(directory,async()=>{
+  return withProjectLock(root,directory,async()=>{
     const {state}=await current(root,directory);
     if (state.kind!=='development' || !state.baseline || state.head!==gitText(root,['rev-parse','HEAD'])) throw Error('현재 개발 지시와 기준 HEAD가 필요합니다.');
     const previous=state.intake;

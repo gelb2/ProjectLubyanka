@@ -1,9 +1,10 @@
+import {withProjectLock} from './src/core/control/halt.mjs';
 import { constants } from 'node:fs';
 import { access, chmod, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { command, gitText } from './src/core/shared/lab.mjs';
-import { hash, json, readProject, save, stateDir, withLock } from './src/core/shared/project.mjs';
+import { hash, json, readProject, save, stateDir } from './src/core/shared/project.mjs';
 import { readRegularFile } from './src/core/shared/lifecycle.mjs';
 
 const required = ['pre-commit', 'reference-transaction'];
@@ -61,7 +62,7 @@ function hookConfigScope(root, common, directory) {
 
 export async function installHooks(root) {
   const directory = stateDir(root);
-  return withLock(directory, async () => {
+  return withProjectLock(root,directory, async () => {
     const { config } = await readProject(root);
     gitText(root, ['rev-parse', '--verify', `refs/heads/${config.integrationBranch}^{commit}`]);
     const target = join(directory, 'hooks');

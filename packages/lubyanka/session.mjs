@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { readFileSync } from 'node:fs';
-import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,13 +8,14 @@ import { randomUUID } from 'node:crypto';
 import { command, git, gitText,runLab } from './src/core/shared/lab.mjs';
 import {taskExecution,controlLease,admission,cancelled,drainedCancellation,recordCancellation} from './src/core/control/halt.mjs';
 import { baseFile,latest } from './gosplan.mjs';
-import {finish as finishRecovered} from './gate.mjs';
+import {completedReport,mayCorrectFinish,rejectOverlappingRequest,finish as finishRecovered, verify as verifyCandidate} from './gate.mjs';
+import {scenarioContract} from './src/core/sharashka/sharashka.mjs';
 import {current,receiptFor} from './plan-authority.mjs';
 import {isDeepStrictEqual} from 'node:util';
 import {selectTask} from './dispatch.mjs';
 import { signedRows } from './politruk.mjs';
 import { installHooks, requireHooks } from './hooks.mjs';
-import { hasWorktreeChanges, hash, stateDir } from './src/core/shared/project.mjs';
+import { hasWorktreeChanges, hash, readProject, stateDir } from './src/core/shared/project.mjs';
 
 const entry = fileURLToPath(import.meta.url);
 const cli = join(dirname(entry), 'managed.mjs');
@@ -36,7 +37,7 @@ const tools = [
         data: {
           type: 'object',
           description:
-            'scan: {scope,basis:{contract},intake?}; scope maps TASK-01 etc. to {read,write,snapshots,intentional_constraints}. Each intentional constraint must quote that task verbatim. Set intake.kind to change for an existing behavior change. The tracked host GOST supplies verification commands. plan: {instruction,decisions}. verify: optional {scenario,manual}. finish: the host review object.',
+            'scan: {scope,basis:{contract},intake?}; scope maps TASK-01 etc. to {read,write,snapshots,intentional_constraints}. Each intentional constraint must quote that task verbatim. Set intake.kind to change for an existing behavior change. The tracked host GOST supplies verification commands. plan: {instruction,decisions}. verify: omit scenario unless the host has registered a scenario inventory; supply original observations, never a stage name. finish: submit the host review with original instruction, target:{task,phase,tree}, claims and independent evidence. For missing fields call status and retry finish on this task.',
         },
       },
     },
@@ -123,8 +124,15 @@ export async function sessionOutcome(root,session) {
   const cancellation=owner && await cancelled(root,owner.task);
   if (cancellation?.session===session && cancellation.submission===prompt.submission) return drainedCancellation(root,cancellation);
   if (!owner || !state || state.task!==owner.task) return null;
-  if (state.finished && owner.submission===prompt.submission) {
-    const report=await jsonFile(join(stateDir(root),'report-'+state.task+'-'+state.finished+'.json'));
+  const binding = state.finishBinding;
+  if (state.finished && (owner.submission===prompt.submission || binding?.session===session && binding.submission===prompt.submission)) {
+    if (state.failed || state.draftFailure || state.pendingRequest || cancellation) return null;
+    const active = await optionalRecord(join(stateDir(root),'session-owner.json'));
+    if (active?.session !== session || active.task !== state.task) return null;
+    await current(root,stateDir(root));
+    const review=await jsonFile(state.reviewPath);
+    const report=await completedReport(root,stateDir(root),state,review,{session,submission:prompt.submission});
+    if (!report) return null;
     return {status:'done',task:state.task,verification:report.verification};
   }
   if (state.intake?.status==='pending' && owner.scan?.submission===prompt.submission) {
@@ -145,6 +153,16 @@ export async function sessionOutcome(root,session) {
   return null;
 }
 
+async function needsScenario(root,state) {
+  const docs=await readProject(root);
+  return scenarioContract(root,docs,state,gitText(root,['write-tree'])) !== null;
+}
+
+async function scenarioStatus(root,state) {
+  try { return {scenarioRequired: await needsScenario(root,state)}; }
+  catch (error) { return {scenarioRequired:null,scenarioError:error.message}; }
+}
+
 async function stopDecision(root,session) {
   const dir=sessionDir(root,session);
   const prompt=await optionalRecord(join(dir,'prompt.json'));
@@ -154,11 +172,19 @@ async function stopDecision(root,session) {
   const state=await optionalRecord(join(stateDir(root),'task.json'));
   let next = 'Continue the original workflow. Use its current state; obtain the approved outcome or a verified halt.';
   // A premature stop after plan verification itself dispatches the approved work.
-  if (owner && state?.task===owner.task && state.receipts?.plan && !state.finished) {
+  if (state?.pendingRequest) {
+    next=mayCorrectFinish(state.pendingRequest,session,prompt)
+      ? 'Use workflow finish to submit a corrected report for task '+state.task+'.'
+      : 'Recover the submitted '+state.pendingRequest.kind+' on the same task.';
+  } else if (owner && state?.task===owner.task && state.receipts?.plan && !state.finished) {
     const ledger=await latest(root);
     if (ledger?.plan?.task === state.task && ledger.tasks.length && ledger.tasks.every(task => task.state === 'DONE')) {
-      const action = state.receipts.feature ? 'workflow finish' : 'workflow verify';
-      next = 'Task ' + state.task + ' is integrated. Use ' + action + ' for session ' + session + ' with the required evidence.';
+      const ready = state.receipts.feature && state.pendingRequest?.kind !== 'verify';
+      const action = ready ? 'workflow finish' : 'workflow verify';
+      const registration=await scenarioStatus(root,state);
+      const hint = registration.scenarioError ?? (ready ? 'Read workflow status for instruction and target; supply claims with evidence, codeReview, oracle, selfCritique and remaining.'
+        : !registration.scenarioRequired ? 'Omit scenario; this host has no registered inventory.' : 'Supply the original registered observations.');
+      next = 'Task ' + state.task + ' is integrated. Use ' + action + ' for session ' + session + '. ' + hint;
     } else {
       const result=managed(root,'execute',join(dir,owner.task));
       if (result.status==='pending' && result.tree && result.token) {
@@ -180,32 +206,64 @@ async function finishSettled(root,session,submission) {
   const owner=await optionalRecord(join(dir,'owner.json'));
   const state=await optionalRecord(join(directory,'task.json'));
   const ledger=await latest(root);
-  if (!owner || owner.task!==state?.task || ledger?.plan?.task!==state.task ||
+  if (!owner || state?.failed || state?.draftFailure || owner.task!==state?.task || ledger?.plan?.task!==state.task ||
       !ledger.tasks.every(t=>t.state==='DONE') || await cancelled(root,state.task)) return null;
-  if (!state.receipts.feature) {
-    const args=[];
-    for (const name of ['manual','scenario']) {
-      const path=join(dir,state.task,name+'.json');
-      if (await optionalRecord(path)) args.push('--'+name+'-file',path);
-    }
-    managed(root,'verify','feature',...args);
+  const pending = state.pendingRequest;
+  const activeOwner=await optionalRecord(join(directory,'session-owner.json'));
+  if (activeOwner?.session !== session || activeOwner.task !== state.task) return null;
+  if (pending && (pending.request.session !== session || pending.request.submission !== submission)) {
+    const prompt=await jsonFile(join(dir,'prompt.json'));
+    if (prompt.submission === submission && mayCorrectFinish(pending,session,prompt)) return null;
+    throw Error('중단된 요청은 원래 세션과 제출에서만 재개할 수 있습니다.');
   }
-  await taskExecution(root,state.task,()=>finishFromEvidence(root,directory,state,ledger));
-  await atomic(join(dir,'owner.json'),JSON.stringify({...owner,submission}));
+  if (pending?.kind === 'verify') {
+    const result=await sessionVerification(root, state, pending.request, true);
+    if (result.status !== 'pass') throw Error(JSON.stringify(result));
+  } else if (!state.receipts.feature) {
+    const args=[];
+    const registered=await needsScenario(root,state);
+    for (const name of ['manual','scenario']) {
+      if (name==='scenario' && !registered) continue;
+      const path=join(dir,state.task,name+'.json');
+      const present=await lstat(path).then(()=>true,error=>{if(error.code==='ENOENT') return false; throw error;});
+      if (present) args.push('--'+name+'-file',path);
+    }
+    await taskExecution(root,state.task,()=>managed(root,'verify','feature',...args));
+  }
+  await taskExecution(root,state.task, async () => {
+    if (pending?.kind === 'finish') {
+      try {
+        await finishRecovered(root,'feature',{task:state.task,previousHash:pending.request.previousHash,
+          review:pending.request.data,request:pending.request,replay:true});
+        return;
+      } catch (error) {
+        if (error.code !== 'INVALID_CLAIM') throw error;
+      }
+    }
+    await finishFromEvidence(root,directory,state,ledger,{session,submission});
+  });
+  const latestOwner=await jsonFile(join(dir,'owner.json'));
+  if (latestOwner.task !== state.task) throw Error('종료 결과의 소유 과업이 변경됐습니다.');
+  await atomic(join(dir,'owner.json'),JSON.stringify({...latestOwner,submission}));
   return sessionOutcome(root,session);
 }
 
-async function finishFromEvidence(root,directory,state,ledger) {
+async function finishFromEvidence(root,directory,state,ledger,owner) {
   const active=await current(root,directory);
   const verified=await receiptFor(directory,active.state,'feature');
   const previous=await readFile(state.reviewPath);
   const record=JSON.parse(previous);
   const saved=record.review?.target;
+  const finishReport = data => {
+    const previousHash=hash(previous);
+    const request={id:randomUUID(),task:state.task,tree:verified.tree,baseline:state.baseline,...owner,data,previousHash};
+    return finishRecovered(root,'feature',{task:state.task,previousHash,review:data,request});
+  };
   let approved=false;
-  if (record.review?.instruction===state.instruction && saved?.tree===verified.tree &&
+  if (active.state.rejectedFinish?.tree !== verified.tree && record.review?.instruction?.trim()===state.instruction.trim() && saved?.tree===verified.tree &&
       saved.task===state.task && saved.phase==='feature') {
     try {
-      await finishRecovered(root,'feature',{task:state.task,previousHash:hash(previous)});
+      await finishReport(record.review);
       approved=true;
     }
     catch (error) {
@@ -230,7 +288,7 @@ async function finishFromEvidence(root,directory,state,ledger) {
     const output=runLab(root,state.baseline,verified.evidence.image,collector,undefined,{reportInput:{
       instruction:state.instruction,task:state.task,tree:verified.tree,feature:verified.evidence,tasks}});
     if (output.exitCode!==0) throw Error('호스트의 종료 보고 원본 수집 실패');
-    await finishRecovered(root,'feature',{task:state.task,previousHash:hash(previous),review:JSON.parse(output.stdout)});
+    await finishReport(JSON.parse(output.stdout));
   }
 }
 
@@ -276,7 +334,20 @@ export async function hook(event, root) {
       const activity=await optionalRecord(join(dir,'activity.json'));
       await atomic(join(dir,'stop.json'),JSON.stringify({session,submission:prompt.submission,id:randomUUID(),activity:activity?.id}));
     }
-    return stopDecision(root,session);
+    try {
+      const state=await optionalRecord(join(stateDir(root),'task.json'));
+      const pending=state?.pendingRequest;
+      if (pending?.request.session === session && pending.request.submission === prompt?.submission) {
+        if (pending.kind === 'finish') await finishSettled(root,session,prompt.submission);
+        else await sessionVerification(root,state,pending.request,true);
+      }
+      return await stopDecision(root,session);
+    } catch (error) {
+      if (!prompt) throw error;
+      const reason='ILLEGAL_HALT '+prompt.submission+' · '+error.message+' · Check workflow status and retry on this task.';
+      await atomic(join(dir,'illegal-halt.json'),JSON.stringify({submission:prompt.submission,reason}));
+      return {decision:'block',reason};
+    }
   });
   if (event.hook_event_name === 'UserPromptSubmit') {
     if (typeof event.prompt !== 'string' || !event.prompt.trim()) throw Error('사용자 원문이 없습니다.');
@@ -294,11 +365,37 @@ export async function hook(event, root) {
         return {decision:'block',reason:error.message};
       }
     }
-    await atomic(join(dir,'prompt.json'),JSON.stringify({prompt:event.prompt,submission}));
+    const nextPrompt={prompt:event.prompt,submission};
+    const blocked=await controlLease(root,'session-control',async ()=>{
+      const state=await optionalRecord(join(stateDir(root),'task.json'));
+      const pending=state?.pendingRequest;
+      if (pending?.request.session === session) {
+        const original=await jsonFile(join(dir,'prompt.json'));
+        if (mayCorrectFinish(pending,session,original)) {
+          nextPrompt.correctionOf=pending.digest;
+        } else {
+          if (pending.request.submission !== original.submission) return '접수된 요청의 제출자가 변경됐습니다.';
+          try {
+            if (pending.kind === 'verify') await sessionVerification(root,state,pending.request,true);
+            else await finishSettled(root,session,original.submission);
+          } catch (error) {
+            const latest=await jsonFile(join(stateDir(root),'task.json'));
+            if (latest.pendingRequest?.digest === pending.digest && mayCorrectFinish(latest.pendingRequest,session,original))
+              nextPrompt.correctionOf=pending.digest;
+            else if (latest.pendingRequest) return error.message;
+          }
+          if (!nextPrompt.correctionOf && (await jsonFile(join(stateDir(root),'task.json'))).pendingRequest)
+            return '기존 요청이 아직 정산되지 않았습니다.';
+        }
+      }
+      await atomic(join(dir,'prompt.json'),JSON.stringify(nextPrompt));
+    });
+    if (blocked) return {decision:'block',reason:blocked};
     return {
       hookSpecificOutput: {
         hookEventName: 'UserPromptSubmit',
-        additionalContext: help + ' Session: ' + session,
+        additionalContext: (nextPrompt.correctionOf
+          ? 'Read workflow status and submit a corrected workflow finish for the existing task. ' : '') + help + ' Session: ' + session,
       },
     };
   }
@@ -328,6 +425,13 @@ export async function hook(event, root) {
   };
 }
 
+async function sessionVerification(root, state, request, replay = false) {
+  const verdict = await taskExecution(root, state.task, () =>
+    verifyCandidate(root, 'feature', undefined, {request, replay}));
+  if (verdict.status === 'fail') throw Error(JSON.stringify(verdict));
+  return verdict;
+}
+
 async function workflow(root, args) {
   const { session, action, data = {} } = args;
   const dir = sessionDir(root, session);
@@ -342,6 +446,7 @@ async function workflow(root, args) {
   if (prompt.cancelError) throw Error(prompt.cancelError);
   if (receipt.submission !== prompt.submission || Date.now() - receipt.issued > 120000)
     throw Error('도구 승인 기록이 만료됐습니다.');
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error('data는 JSON 객체여야 합니다.');
   const owner = join(dir, 'owner.json');
   if (action === 'begin') {
     let prior;
@@ -359,6 +464,7 @@ async function workflow(root, args) {
     const priorCancelled=active && await cancelled(root,active.task);
     if (priorCancelled?.session===session &&
         (priorCancelled.submission===prompt.submission || prior?.submission===prompt.submission)) return priorCancelled;
+    if (active?.pendingRequest && !priorCancelled) throw Error('현재 과업에서 접수된 요청을 먼저 복구하세요.');
     if (active && !active.finished && !priorCancelled && ownership?.task === active.task && active.task !== prior?.task)
       throw Error('다른 세션의 과업이 진행 중입니다.');
     let original = prompt.prompt;
@@ -408,9 +514,12 @@ async function workflow(root, args) {
   }
   const current = await jsonFile(owner);
   const state = await jsonFile(join(stateDir(root), 'task.json'));
-  if (current.task !== state.task) throw Error('다른 지시가 활성화됐습니다.');
+  const activeOwner=await jsonFile(join(stateDir(root),'session-owner.json'));
+  if (activeOwner.session !== session || activeOwner.task !== state.task || current.task !== state.task) throw Error('다른 지시가 활성화됐습니다.');
   const cancellation=await cancelled(root,current.task);
   if (cancellation) return cancellation;
+  if (state.pendingRequest && !['verify','finish','status'].includes(action))
+    throw Error('접수된 검측 또는 종료 보고가 진행 중입니다.');
   const control = join(dir, current.task);
   if (action === 'scan') {
     if (
@@ -520,22 +629,24 @@ async function workflow(root, args) {
     managed(root, 'settle', 'approve', path);
     return managed(root, 'execute', control);
   }
-  if (action === 'verify') {
-    const args = [];
-    for (const key of ['manual', 'scenario']) {
-      if (data[key] === undefined) continue;
-      const path = join(control, key + '.json');
-      await atomic(path, JSON.stringify(data[key]));
-      args.push('--' + key + '-file', path);
-    }
-    return managed(root, 'verify', 'feature', ...args);
-  }
-  if (action === 'finish') {
-    const record = await jsonFile(state.reviewPath);
-    record.review = data;
-    await atomic(state.reviewPath, JSON.stringify(record));
-    const report=managed(root, 'finish', 'feature');
-    await atomic(owner,JSON.stringify({...current,submission:prompt.submission}));
+  if (action === 'verify' || action === 'finish') {
+    const request = {id:randomUUID(), task:state.task, baseline:state.baseline, tree:gitText(root,['write-tree']),
+      session, submission:prompt.submission, data};
+    const pending = state.pendingRequest;
+    const sameOwner = pending?.kind === action && pending.request.session === session &&
+      pending.request.submission === prompt.submission;
+    const replay = sameOwner && isDeepStrictEqual(pending.request.data,data);
+    if (pending && !replay && !(action === 'finish' && mayCorrectFinish(pending,session,prompt)))
+      return rejectOverlappingRequest(root,session,prompt.submission);
+    if (action === 'verify') return sessionVerification(root,state,replay ? pending.request : request,replay);
+    request.previousHash = hash(await readFile(state.reviewPath));
+    const input = replay ? pending.request : request;
+    const report = await taskExecution(root,state.task,() => finishRecovered(root,'feature',{
+      task:state.task, previousHash:input.previousHash, review:data, request:input, replay,
+    }));
+    const latestOwner = await jsonFile(owner);
+    if (latestOwner.task !== state.task) throw Error('종료 결과의 소유 과업이 변경됐습니다.');
+    await atomic(owner,JSON.stringify({...latestOwner,submission:prompt.submission}));
     return report;
   }
   if (action === 'status') {
@@ -558,6 +669,11 @@ async function workflow(root, args) {
     }
     return {
       task: state.task,
+      instruction: state.instruction,
+      finishFields: ['instruction','target','claims','codeReview','oracle','selfCritique','remaining'],
+      pending: state.pendingRequest?.kind,
+      target: state.pendingRequest?.kind !== 'verify' && state.receipts?.feature ? {task:state.task,phase:'feature',tree:state.receipts.feature.tree} : null,
+      ...await scenarioStatus(root,state),
       intake: state.intake?.status,
       branch: state.branch,
       tasks,
