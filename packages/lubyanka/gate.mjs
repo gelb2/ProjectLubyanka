@@ -9,7 +9,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { evaluateOracle, findUnresolved, phases, rulesForPhase } from './engine.mjs';
 import { command, git, gitText, imageId, runLab } from './src/core/shared/lab.mjs';
 import { requireHooks } from './hooks.mjs';
-import { finish as documentReport, validateReview, readCodeReview, readRegularFile, resolveDocuments, start } from './src/core/shared/lifecycle.mjs';
+import { finish as documentReport, invalidReview, validateReview, readCodeReview, readRegularFile, resolveDocuments, start } from './src/core/shared/lifecycle.mjs';
 import { configName, hasText, hash, json, projectOracle, readProject, save, stateDir } from './src/core/shared/project.mjs';
 import { checkFinishExtension, checkHarness, reportPolicy, verifyReport } from './report.mjs';
 import { auditMethod } from './method-audit.mjs';
@@ -536,7 +536,12 @@ async function failureReport(directory, state) {
 export async function completedReport(root,directory,state,review,caller) {
   const stage=state.finished;
   const receipt=await receiptFor(directory,state,stage);
-  if (receipt.tree !== gitText(root,['write-tree'])) return null;
+  if (stage === 'merge') {
+    const tip=integration(root,await readProject(root));
+    const merged=state.finishBinding?.mergedHead ?? tip;
+    if (!isTestedMerge(root,receipt,merged) || command('git',['merge-base','--is-ancestor',merged,tip],root).status !== 0)
+      return null;
+  } else if (receipt.tree !== gitText(root,['write-tree'])) return null;
   const bytes=await readFile(join(directory,`report-${state.task}-${stage}.json`));
   const report=json(bytes,'검증된 종료 보고');
   const saved=state.finishBinding;
@@ -640,9 +645,9 @@ export async function finish(root, stage, recovered) {
     }
     if (binding) {
       const missing = ['target', 'claims'].filter(key => !Object.hasOwn(fields, key));
-      if (missing.length) throw Error('같은 과업에서 finish를 다시 제출하세요. 누락 필드: ' + missing.join(', '));
+      if (missing.length) throw invalidReview('같은 과업에서 finish를 다시 제출하세요. 누락 필드: ' + missing.join(', '));
       if (!isDeepStrictEqual(fields.target, {task:state.task,phase:stage,tree:result.tree}) || !Array.isArray(fields.claims))
-        throw Error('현재 과업·후보의 target과 claims 배열이 필요합니다.');
+        throw invalidReview('현재 과업·후보의 target과 claims 배열이 필요합니다.');
       validateReview(review, root);
       readCodeReview(fields);
       // A syntactically complete report cannot reserve unfinished campaign work.
@@ -672,7 +677,7 @@ export async function finish(root, stage, recovered) {
         if (recovered?.review!==undefined) await save(dirname(state.reviewPath),basename(state.reviewPath),review);
         const reportHash = await save(directory, `report-${state.task}-${stage}.json`, approved);
         if (!failed) await save(directory, 'task.json', { ...state, pendingRequest: undefined, rejectedFinish: undefined, finished: stage,
-          finishBinding: { tree: result.tree, baseline: state.baseline,
+          finishBinding: { tree: result.tree, baseline: state.baseline, mergedHead: stage === 'merge' ? integration(root,latest) : undefined,
             session: submitted?.session ?? (stage === 'merge' ? state.finishBinding?.session : undefined),
             submission: submitted?.submission ?? (stage === 'merge' ? state.finishBinding?.submission : undefined), envelopeDigest: requestDigest(review), reportHash } });
       });

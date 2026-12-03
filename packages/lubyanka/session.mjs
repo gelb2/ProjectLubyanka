@@ -158,6 +158,11 @@ async function needsScenario(root,state) {
   return scenarioContract(root,docs,state,gitText(root,['write-tree'])) !== null;
 }
 
+async function scenarioStatus(root,state) {
+  try { return {scenarioRequired: await needsScenario(root,state)}; }
+  catch (error) { return {scenarioRequired:null,scenarioError:error.message}; }
+}
+
 async function stopDecision(root,session) {
   const dir=sessionDir(root,session);
   const prompt=await optionalRecord(join(dir,'prompt.json'));
@@ -174,8 +179,9 @@ async function stopDecision(root,session) {
     if (ledger?.plan?.task === state.task && ledger.tasks.length && ledger.tasks.every(task => task.state === 'DONE')) {
       const ready = state.receipts.feature && state.pendingRequest?.kind !== 'verify';
       const action = ready ? 'workflow finish' : 'workflow verify';
-      const hint = ready ? 'Read workflow status for instruction and target; supply claims with evidence, codeReview, oracle, selfCritique and remaining.'
-        : !await needsScenario(root,state) ? 'Omit scenario; this host has no registered inventory.' : 'Supply the original registered observations.';
+      const registration=await scenarioStatus(root,state);
+      const hint = registration.scenarioError ?? (ready ? 'Read workflow status for instruction and target; supply claims with evidence, codeReview, oracle, selfCritique and remaining.'
+        : !registration.scenarioRequired ? 'Omit scenario; this host has no registered inventory.' : 'Supply the original registered observations.');
       next = 'Task ' + state.task + ' is integrated. Use ' + action + ' for session ' + session + '. ' + hint;
     } else {
       const result=managed(root,'execute',join(dir,owner.task));
@@ -323,23 +329,20 @@ export async function hook(event, root) {
       const activity=await optionalRecord(join(dir,'activity.json'));
       await atomic(join(dir,'stop.json'),JSON.stringify({session,submission:prompt.submission,id:randomUUID(),activity:activity?.id}));
     }
-    const state=await optionalRecord(join(stateDir(root),'task.json'));
-    if (state?.pendingRequest && state.pendingRequest.request.session === session &&
-        state.pendingRequest.request.submission === prompt?.submission) {
-      try {
-        if (state.pendingRequest.kind === 'finish') {
-          await finishSettled(root,session,prompt.submission);
-        } else {
-          await sessionVerification(root,state,state.pendingRequest.request,true);
-        }
-      } catch (error) {
-        const retry=await stopDecision(root,session);
-        const reason=(retry.reason ?? 'ILLEGAL_HALT')+' · '+error.message;
-        await atomic(join(dir,'illegal-halt.json'),JSON.stringify({submission:prompt.submission,task:state.task,reason}));
-        return {decision:'block',reason};
+    try {
+      const state=await optionalRecord(join(stateDir(root),'task.json'));
+      const pending=state?.pendingRequest;
+      if (pending?.request.session === session && pending.request.submission === prompt?.submission) {
+        if (pending.kind === 'finish') await finishSettled(root,session,prompt.submission);
+        else await sessionVerification(root,state,pending.request,true);
       }
+      return await stopDecision(root,session);
+    } catch (error) {
+      if (!prompt) throw error;
+      const reason='ILLEGAL_HALT '+prompt.submission+' · '+error.message+' · Check workflow status and retry on this task.';
+      await atomic(join(dir,'illegal-halt.json'),JSON.stringify({submission:prompt.submission,reason}));
+      return {decision:'block',reason};
     }
-    return stopDecision(root,session);
   });
   if (event.hook_event_name === 'UserPromptSubmit') {
     if (typeof event.prompt !== 'string' || !event.prompt.trim()) throw Error('사용자 원문이 없습니다.');
@@ -654,7 +657,7 @@ async function workflow(root, args) {
       finishFields: ['instruction','target','claims','codeReview','oracle','selfCritique','remaining'],
       pending: state.pendingRequest?.kind,
       target: state.pendingRequest?.kind !== 'verify' && state.receipts?.feature ? {task:state.task,phase:'feature',tree:state.receipts.feature.tree} : null,
-      scenarioRequired: await needsScenario(root,state),
+      ...await scenarioStatus(root,state),
       intake: state.intake?.status,
       branch: state.branch,
       tasks,

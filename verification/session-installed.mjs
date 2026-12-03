@@ -336,6 +336,9 @@ try {
     git('add','scenarios.json');
     // Keep the working documents unchanged and corrupt only the tested Git candidate.
     writeFileSync(join(root,'scenarios.json'),original);
+    const corrupt=workflow('status');
+    assert.equal(corrupt.scenarioRequired,null);
+    assert.match(corrupt.scenarioError,/시나리오 원장/u);
     assert.throws(()=>run(process.execPath,[bin,'verify',root,'plan']));
     assert.equal(JSON.parse(readFileSync(taskPath)).failed.phase,'plan');
     writeFileSync(join(root,'scenarios.json'),original);
@@ -543,6 +546,11 @@ try {
       const merge=JSON.parse(run(process.execPath,[bin,'verify',root,'merge','HEAD']));
       assert.equal(merge.status,'pass');
       assert.equal(state().finished,'feature');
+      const evidencePath=join(directory,state().receipts.feature.filename);
+      const intact=readFileSync(evidencePath);
+      writeFileSync(evidencePath,'{}');
+      assert.equal(event('Stop',{}).decision,'block');
+      writeFileSync(evidencePath,intact);
       assert.deepEqual(state().finishBinding,JSON.parse(finished).finishBinding);
       git('update-ref','refs/heads/develop',done.head,before);
       assert.deepEqual(workflow('finish',report),result);

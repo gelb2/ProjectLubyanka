@@ -178,7 +178,9 @@ export async function nativeCalibration(root,bin,order,env,mode,client) {
           assert.ok(!read(join(directory,'task.json')).finished);
           assert.deepEqual(readFileSync(state.reviewPath),original);
           // Simulate a saved, unapproved draft from the previous implementation.
-          writeFileSync(state.reviewPath,JSON.stringify({...JSON.parse(original),review:bad}));
+          const incomplete={...bad};
+          delete incomplete.claims;
+          writeFileSync(state.reviewPath,JSON.stringify({...JSON.parse(original),review:incomplete}));
           recoverySample=session;
           res.writeHead(400).end('Client disconnected with its unapproved draft.');
           return;

@@ -91,7 +91,7 @@ export async function start(root, documents, reviewPath, created, inspectOracle,
   console.log(`작업 검토 · ${reviewPath}`);
 }
 
-function invalidReview(message) {
+export function invalidReview(message) {
   return Object.assign(Error(message),{code:'INVALID_CLAIM'});
 }
 
