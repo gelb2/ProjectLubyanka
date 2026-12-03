@@ -620,13 +620,16 @@ async function workflow(root, args) {
     const request = {id:randomUUID(), task:state.task, baseline:state.baseline, tree:gitText(root,['write-tree']),
       session, submission:prompt.submission, data};
     const pending = state.pendingRequest;
-    if (pending && (pending.kind !== action || pending.request.session !== session ||
-        pending.request.submission !== prompt.submission || !isDeepStrictEqual(pending.request.data,data)))
+    const sameOwner = pending?.kind === action && pending.request.session === session &&
+      pending.request.submission === prompt.submission;
+    const replay = sameOwner && isDeepStrictEqual(pending.request.data,data);
+    if (pending && !replay && !(action === 'finish' && sameOwner && pending.retryable))
       return rejectOverlappingRequest(root,session,prompt.submission);
-    if (action === 'verify') return sessionVerification(root,state,pending?.request ?? request,Boolean(pending));
+    if (action === 'verify') return sessionVerification(root,state,replay ? pending.request : request,replay);
     request.previousHash = hash(await readFile(state.reviewPath));
+    const input = replay ? pending.request : request;
     const report = await taskExecution(root,state.task,() => finishRecovered(root,'feature',{
-      task:state.task, previousHash:pending?.request.previousHash ?? request.previousHash, review:data, request:pending?.request ?? request, replay:Boolean(pending),
+      task:state.task, previousHash:input.previousHash, review:data, request:input, replay,
     }));
     const latestOwner = await jsonFile(owner);
     if (latestOwner.task !== state.task) throw Error('종료 결과의 소유 과업이 변경됐습니다.');

@@ -57,7 +57,7 @@ try {
   if (mode==='live') {
     const fixture=join(root,'workflow-check.cjs');
     const verifier=readFileSync(fixture,'utf8').replace('console.log(JSON.stringify(data.claims.map',
-      "if (data.claims.some(c=>c.statement==='reject by exit code')) process.exit(1);\n    console.log(JSON.stringify(data.claims.map");
+      "if (data.claims.some(c=>c.statement==='reject by exit code')) process.exit(1);\n    if (data.claims.some(c=>c.statement==='invalid JSON')) {console.log('broken');process.exit(0);}\n    if (data.claims.some(c=>c.statement==='runtime fault')) process.exit(137);\n    console.log(JSON.stringify(data.claims.map");
     writeFileSync(fixture,verifier);
     config.selfCritiqueFollowup=['node','host-followup.cjs'];
     config.checkSources.push('host-followup.cjs');
@@ -475,6 +475,27 @@ try {
       const badReview={...report.codeReview,argument:'reject by extension'};
       assert.throws(()=>workflow('finish',{...report,codeReview:badReview}),/호스트 종료 검증 실패 · 1/u);
       assert.equal(state().pendingRequest,undefined);
+      const malformed={...report.claims[0],statement:'invalid JSON'};
+      assert.throws(()=>workflow('finish',{...report,claims:[malformed]}));
+      assert.equal(state().pendingRequest,undefined);
+      const baseline=[[taskPath,readFileSync(taskPath)],[state().reviewPath,readFileSync(state().reviewPath)]];
+      const faulty={...report.claims[0],statement:'runtime fault'};
+      assert.throws(()=>workflow('finish',{...report,claims:[faulty]}),/137/u);
+      assert.equal(state().pendingRequest.retryable,true);
+      assert.equal(workflow('finish',report).verification.tree,receipt.tree);
+      baseline.forEach(([p,bytes])=>writeFileSync(p,bytes));
+      const draft=JSON.parse(reviewBefore);
+      writeFileSync(state().reviewPath,JSON.stringify({...draft,review:report}));
+      run(process.execPath,[bin,'finish',root,'feature']);
+      assert.equal(workflow('finish',report).verification.tree,receipt.tree);
+      const oldOwner=join(directory,'sessions',session,'owner.json');
+      const ownerBytes=readFileSync(oldOwner);
+      event('UserPromptSubmit',{prompt:'A new, different order.'});
+      assert.throws(()=>workflow('finish',report));
+      assert.equal(await sessionOutcome(root,session),null);
+      assert.deepEqual(readFileSync(oldOwner),ownerBytes);
+      writeFileSync(promptFile,submission);
+      baseline.forEach(([p,bytes])=>writeFileSync(p,bytes));
       // Preserve a genuine nonzero infrastructure exit until independent review can run.
       const fakeBin=join(temp,'unavailable-docker');
       mkdirSync(fakeBin);

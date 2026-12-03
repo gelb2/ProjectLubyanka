@@ -247,7 +247,7 @@ async function bindRequest(directory, state, tree, kind, request, replay) {
   const session = json(await readFile(join(sessionDir,'owner.json')),'세션 소유 과업');
   const prompt = json(await readFile(join(sessionDir,'prompt.json')),'현재 사용자 제출');
   if (owner.session !== request.session || owner.task !== state.task || session.task !== state.task ||
-      prompt.submission !== request.submission || (state.finished && !state.finishBinding && session.submission !== prompt.submission))
+      prompt.submission !== request.submission || (state.finished && !state.finishBinding?.session && session.submission !== prompt.submission))
     throw Error('현재 과업의 소유자·제출이 달라졌습니다.');
   const pending = { kind, phase: 'feature', request, digest: requestDigest(request) };
   if (replay && (state.pendingRequest?.kind !== kind || state.pendingRequest.digest !== pending.digest ||
@@ -532,6 +532,19 @@ async function failureReport(directory, state) {
   };
 }
 
+async function nativeOwner(directory,task) {
+  const optional=path=>readFile(path).then(bytes=>json(bytes,path),error=>{
+    if (error.code !== 'ENOENT') throw error;
+  });
+  const active=await optional(join(directory,'session-owner.json'));
+  if (active?.task !== task || !/^[a-f0-9]{64}$/u.test(active.session)) return {};
+  const dir=join(directory,'sessions',active.session);
+  const owner=await optional(join(dir,'owner.json'));
+  const prompt=await optional(join(dir,'prompt.json'));
+  return owner?.task===task && owner.submission && owner.submission===prompt?.submission
+    ? {session:active.session,submission:owner.submission} : {};
+}
+
 // Read a previously approved report without rerunning its independent reviewer.
 export async function completedReport(root,directory,state,review,caller) {
   const stage=state.finished;
@@ -547,7 +560,7 @@ export async function completedReport(root,directory,state,review,caller) {
   const saved=state.finishBinding;
   if (saved && (saved.tree !== receipt.tree || saved.baseline !== state.baseline ||
       saved.reportHash !== hash(bytes) || saved.envelopeDigest !== requestDigest(review) ||
-      (saved.session && caller && (saved.session !== caller.session || saved.submission !== caller.submission)))) return null;
+      (caller && (saved.session !== caller.session || saved.submission !== caller.submission)))) return null;
   const verification=report.verification;
   if (!hasText(report.instruction) || report.instruction.trim() !== state.instruction.trim() || verification?.tree !== receipt.tree ||
       verification.stage !== stage || verification.sharashka !== join(directory,receipt.filename) ||
@@ -576,7 +589,9 @@ export async function finish(root, stage, recovered) {
     const review = json(content, '작업 검토');
     const submitted = recovered?.request;
     const binding = submitted && await bindRequest(directory,state, gitText(root, ['write-tree']), 'finish', submitted, recovered.replay);
-    if (state.pendingRequest && !recovered?.replay)
+    const replace = state.pendingRequest?.retryable && binding && state.pendingRequest.kind === 'finish' &&
+      state.pendingRequest.request.session === submitted.session && state.pendingRequest.request.submission === submitted.submission;
+    if (state.pendingRequest && !recovered?.replay && !replace)
       throw Error('이미 접수한 요청을 같은 세션에서 먼저 복구하세요.');
     if (state.finished === 'merge' && stage === 'feature') throw Error('병합 완료 과업을 기능 단계로 되돌릴 수 없습니다.');
     if (state.finished === stage) {
@@ -675,16 +690,22 @@ export async function finish(root, stage, recovered) {
         if (binding && hash((await readRegularFile(state.reviewPath,'작업 검토')).content) !== hash(content))
           throw Object.assign(Error('종료 심사 중 원본이 변경됐습니다.'),{code:'REVIEW_CONFLICT'});
         if (recovered?.review!==undefined) await save(dirname(state.reviewPath),basename(state.reviewPath),review);
+        const owner = submitted ?? (stage === 'merge' && state.finishBinding?.session ? state.finishBinding :
+          await nativeOwner(directory,state.task));
         const reportHash = await save(directory, `report-${state.task}-${stage}.json`, approved);
         if (!failed) await save(directory, 'task.json', { ...state, pendingRequest: undefined, rejectedFinish: undefined, finished: stage,
           finishBinding: { tree: result.tree, baseline: state.baseline, mergedHead: stage === 'merge' ? integration(root,latest) : undefined,
-            session: submitted?.session ?? (stage === 'merge' ? state.finishBinding?.session : undefined),
-            submission: submitted?.submission ?? (stage === 'merge' ? state.finishBinding?.submission : undefined), envelopeDigest: requestDigest(review), reportHash } });
+            session: owner.session, submission: owner.submission, envelopeDigest: requestDigest(review), reportHash } });
       });
     } catch (error) {
-      if (binding && ['INVALID_CLAIM','REVIEW_CONFLICT'].includes(error.code)) {
-        await save(directory, 'task.json', { ...state, pendingRequest: undefined,
-          rejectedFinish: { tree: result.tree, digest: binding.digest } });
+      if (binding) {
+        const latest=json(await readFile(join(directory,'task.json')),'작업 상태');
+        if (latest.pendingRequest?.digest === binding.digest) {
+          if (['INVALID_CLAIM','REVIEW_CONFLICT'].includes(error.code))
+            await save(directory,'task.json',{...latest,pendingRequest:undefined,rejectedFinish:{tree:result.tree,digest:binding.digest}});
+          else if (error.code !== 'CANCELLED')
+            await save(directory,'task.json',{...latest,pendingRequest:{...latest.pendingRequest,retryable:true}});
+        }
       }
       throw error;
     }
