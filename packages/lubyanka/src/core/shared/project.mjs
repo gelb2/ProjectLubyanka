@@ -1,3 +1,4 @@
+import {withProjectLock} from '../control/halt.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
@@ -145,7 +146,7 @@ async function agents(root) {
 
 export async function adopt(root) {
   const dir = stateDir(root);
-  return withLock(dir, async () => {
+  return withProjectLock(root,dir, async () => {
     await create(join(root, configName), JSON.stringify(defaultConfig, null, 2) + '\n');
     const { config } = await configFor(root);
     const contract = await resolveDocument(root, config.contract);

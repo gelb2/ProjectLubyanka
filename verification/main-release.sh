@@ -32,6 +32,8 @@ node verification/release.mjs "$archive"
 mkdir "$candidate/live"
 (cd "$candidate/live"; npm install --offline --ignore-scripts --no-fund --no-audit "$archive")
 node verification/control-lease.mjs "$candidate/live/node_modules/.bin/lubyanka"
+node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}" registered
+node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}" upgrade original "$archive"
 node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}" live
 node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}" live-scout
 browser_image=$(docker build -q - < verification/continuation-browser.Dockerfile)

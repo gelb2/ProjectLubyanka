@@ -93,6 +93,10 @@ Docker 시험은 로컬 이미지의 ID를 고정하고 호스트 마운트와 �
 
 `scenarioInventory`를 등록한 프로젝트는 독립 검토 명령을 `scenarioReview`에 지정한다. 원장은 `version: 1`과 `scenarios` 배열을 갖는다. 항목마다 `id`, 시험 `mode`, 환경 `target`, 준비 조건 `input`, `assertions`가 필요하다. 비교는 `{metric, operator, expected}`이며 연산자는 `eq`, `gte`, `lte`다. 모드는 `normal`, `opened`, `denied`, `boundary`, `failure`, `recovery`, `parallel`, `layout`, `performance`, `memory`다.
 
+호스트에 시나리오 원장이 없으면 `scenario`를 생략한다. 이 호스트에 시나리오를 제출하면 검사 전에 요청 오류를 반환하고 현재 과업의 영수증과 증거를 보존한다. 등록된 원본이 손상됐거나 다른 후보의 관측을 제출했거나 실제 검사에 실패하면 실패를 기록한다.
+
+`workflow status`에서 지시 원문(`instruction`)과 검증 대상(`target`)을 확인한다. `workflow finish`에 원문, 과업·단계·후보를 지정한 대상, 주장(`claims`)과 독립 근거를 제출한다. 필드를 빠뜨렸으면 같은 과업에서 보완해 다시 제출한다. 검측이나 보고 심사 중 연결이 끊기면 같은 세션·제출·과업·후보에 접수한 입력으로 복구한다. 독립 검증이 통과하면 완료 영수증을 기록한다.
+
 프로젝트 실행기는 `verify … --scenario-file`에 `{target:{task, phase, tree}, observations, details}`를 전달한다. 관측마다 `id`, `mode`, `target`, `entry`, `actions`, `result`, `measurements`를 기록한다. 제한이 확인된 경우 `{id, blocked, attempt}`를 기록한다. 독립 검토기는 격리 실행에서 `{matrix, run}`을 표준 입력으로 받아 원본 관측으로 요약값을 다시 만들고 `{accepted, reasons}`를 응답한다. 선언만 있거나 누락·잘못된 후보·불일치가 발견되면 통과하지 않는다. 시나리오를 등록한 프로젝트에서 기능·병합 검사의 `--scenario-file` 옵션을 생략하면 종료 코드 1과 재시도 안내를 반환한다. 이때 검사 실행과 결과 기록을 시작하기 전이므로 작업 ID와 기존 통과 기록이 유지된다. 같은 작업·단계·후보의 원본을 지정해 다시 실행한다. 제출한 원본의 판정이 실패하거나 미판정이면 기존 재독·재계획 절차를 따른다. 계획에서는 범위를 검증하며 동일한 형식의 사전 실험을 제출할 수도 있다.
 
 `methodAudit`와 `methodReview`를 등록한 프로젝트는 `lubyanka audit <Git 루트>`로 문서·정답지를 검산할 수 있다. `verify` 각 단계도 이 검사를 실행한다. 검산 기준은 `version: 1`, `requirements`, `incidents`를 갖는다. 요구마다 `id`, 독립 근거 `basis`, 승인한 규칙 서술 `approved`, 실제 합격·탈락 입력 `accept`와 `reject`를 등록한다. 수동 판정은 독립 검토기의 조건을 따른다. 자아비판 사건은 `path`, `requirement`, `reason`, `technicalCause`, `correction`, `verification`에 원문과 연결한다. 독립 검토기는 `{oracle, critique, contract, basis}`를 받아 출처의 실제 의미와 실행 코드를 대조하고 `{accepted, reasons}`를 응답한다. 시나리오 원장, 검산 기준, 독립 검토기는 통합 브랜치에 둔다.

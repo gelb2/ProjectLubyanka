@@ -19,6 +19,8 @@ export async function current(root, directory) {
 }
 
 export async function receiptFor(directory, state, phase) {
+  if (state.pendingRequest?.kind === 'verify' && state.pendingRequest.phase === phase)
+    throw Error('접수한 재검측이 진행 중입니다.');
   const receipt = state.receipts[phase];
   const filename = `evidence-${state.task}-${phase}.json`;
   if (!receipt || receipt.filename !== filename) throw new Error(`${phase} 시험의 통과 기록이 없습니다.`);

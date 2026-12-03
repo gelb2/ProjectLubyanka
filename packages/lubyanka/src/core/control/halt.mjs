@@ -1,12 +1,12 @@
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {Worker,parentPort,workerData} from 'node:worker_threads';
-import {readFile,link,writeFile,rm,mkdir,access,rename} from 'node:fs/promises';
+import {readFile,link,writeFile,rm,mkdir,access,rename,symlink,readlink,unlink} from 'node:fs/promises';
 import {join} from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 import {recordDir,taskLock} from '../shared/ledger-paths.mjs';
 import {randomUUID} from 'node:crypto';
 import {executionContext,command,gitText} from '../shared/lab.mjs';
-import {hash,stateDir} from '../shared/project.mjs';
+import {hash,save,stateDir} from '../shared/project.mjs';
 
 const originalBudget = Object.freeze({version:1, corrections:3, purges:3});
 export const limits = Object.freeze({version:2, corrections:3, purges:3, recoveries:1, remeasurements:1});
@@ -94,6 +94,26 @@ export async function controlLease(root,purpose,action) {
   }
 }
 
+// Share the legacy lock name with other commands. Only the process holding the
+// recoverable Git lease can create or reclaim this kind of lock.
+export async function withProjectLock(root, directory, action) {
+  return controlLease(root, 'verification', async () => {
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    const path = join(directory, 'lock');
+    const marker = 'verification-lease';
+    try {
+      await symlink(marker, path);
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      if (await readlink(path).catch(() => null) !== marker) throw Error('다른 검증이 진행 중입니다.');
+      await unlink(path);
+      await symlink(marker, path);
+    }
+    try { return await action(); }
+    finally { await unlink(path); }
+  });
+}
+
 // Wait for the admitted command, including its child sessions and verification calls, to unwind.
 export async function drainedCancellation(root,receipt) {
   const existing=await cancelled(root,receipt.task);
@@ -124,6 +144,14 @@ export async function completeCancellation(root,receipt) {
       if (remaining.status!==0 || remaining.stdout.toString().trim()) throw Error('취소 컨테이너 정리 확인 실패');
     }
   }
+  const directory=stateDir(root);
+  await withProjectLock(root,directory,async ()=>{
+    const state=JSON.parse(await readFile(join(directory,'task.json')));
+    if (state.task === receipt.task && state.pendingRequest) {
+      delete state.pendingRequest;
+      await save(directory,'task.json',state);
+    }
+  });
   const result={...persisted,drained:true};
   const path=cancellationPath(root,receipt.task);
   const temp=path+'.'+randomUUID();
