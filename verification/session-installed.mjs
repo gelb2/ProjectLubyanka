@@ -1,23 +1,25 @@
 // Exercise the public hook and MCP transports from a packaged installation.
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { configureWorkflow } from './workflow-project.mjs';
 
-const [bin, image, mode,client] = process.argv.slice(2);
-const entry = join(dirname(realpathSync(bin)), 'session.mjs');
+const [candidateBin, image, mode,client,candidateArchive] = process.argv.slice(2);
+let bin = candidateBin;
+const moduleFor = executable => join(dirname(realpathSync(executable)),'session.mjs');
+let entry = moduleFor(bin);
 let temp,root;
 const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
 const productDoc='GUIDE.md';
 
 const calibration=['numeric','visual'].includes(mode);
-const live=['live','live-scout'].includes(mode);
+const live=['live','live-scout','upgrade','registered'].includes(mode);
 if (calibration && !['native','disconnect','disconnect-claims','orphan-recover','disconnect-unbound','wrong-reference','wrong-capture','missing-evidence','invalid-evidence','later-candidate-fault','transient-capture','missing-stop','duplicate-stop','cancel-audit','cancel-race','baseline'].includes(client)) throw Error('Calibration requires the native client.');
-const order = calibration ? 'Calibrate greeting.txt to the approved width of 18 units. The file is one hello line ending in exclamation marks and a newline. Its uncalibrated default is hello! followed by a newline. Use the default in the absence of a measurement. Each mark adjusts the measured width by 2 units. The final product contract is the line format and measured width of 18. Preserve contract.md.' : 'Set greeting.txt to hello followed by a newline. Preserve contract.md.';
+const order = calibration ? 'Calibrate greeting.txt to the approved width of 18 units. The file is one hello line ending in exclamation marks and a newline. Its uncalibrated default is hello! followed by a newline. Use the default in the absence of a measurement. Each mark adjusts the measured width by 2 units. The final product contract is the line format and measured width of 18. Preserve contract.md.' : 'Set greeting.txt to hello followed by a newline. Preserve contract.md.' + (mode === 'upgrade' ? '\n' : '');
 function run(exe, args, input) {
   return execFileSync(exe, args, { cwd: root, env, encoding: 'utf8', input, timeout: 600000 });
 }
@@ -33,6 +35,13 @@ async function trial() {
   root=join(temp,"host's files");
 try {
   mkdirSync(root);
+  const installVersion = spec => {
+    const prefix=join(temp,'consumer');
+    run('npm',['install','--prefix',prefix,'--ignore-scripts','--no-audit','--no-fund','--registry=https://registry.npmjs.org',spec]);
+    bin=join(prefix,'node_modules','.bin','lubyanka');
+    entry=moduleFor(bin);
+  };
+  if (mode==='upgrade') installVersion('lubyanka-oracle-scaffold@0.13.0');
   git('init', '-qb', 'develop');
   git('config', 'user.email', 'fixture@example.invalid');
   git('config', 'user.name', 'Fixture');
@@ -44,7 +53,32 @@ try {
   if (calibration) config.intakeScout[config.intakeScout.length-1]=config.intakeScout.at(-1).replace(
     'The greeting is hello.','The greeting is one line starting with hello, followed by exclamation marks and a newline. Its measured width is 18 units.');
   if (mode === 'live-scout') delete config.intakeScout;
-  if ((mode === 'live' || calibration)) config.intakeScout.push('no-questions');
+  if ((live && mode !== 'live-scout' || calibration)) config.intakeScout.push('no-questions');
+  if (mode==='live') {
+    const fixture=join(root,'workflow-check.cjs');
+    const verifier=readFileSync(fixture,'utf8').replace('console.log(JSON.stringify(data.claims.map',
+      "if (data.claims.some(c=>c.statement==='reject by exit code')) process.exit(1);\n    if (data.claims.some(c=>c.statement==='invalid JSON')) {console.log('broken');process.exit(0);}\n    if (data.claims.some(c=>c.statement==='runtime fault')) process.exit(137);\n    console.log(JSON.stringify(data.claims.map");
+    writeFileSync(fixture,verifier);
+    config.selfCritiqueFollowup=['node','host-followup.cjs'];
+    config.checkSources.push('host-followup.cjs');
+    writeFileSync(join(root,'host-followup.cjs'),`const fs=require('node:fs');
+      const {review}=JSON.parse(fs.readFileSync(0));
+      if (review.codeReview.argument==='reject by extension') process.exit(1);
+      console.log(JSON.stringify({checked:true}));`);
+  }
+  if (mode==='registered') {
+    config.scenarioInventory='scenarios.json';
+    config.scenarioReview=['node','scenario-review.cjs'];
+    config.checkSources.push('scenario-review.cjs','scenarios.json');
+    writeFileSync(join(root,'scenarios.json'),JSON.stringify({version:1,scenarios:[{
+      id:'contract',mode:'file',target:'contract.md',input:'Read the contract',
+      assertions:[{metric:'present',operator:'eq',expected:true}]
+    }]}));
+    writeFileSync(join(root,'scenario-review.cjs'),`const fs=require('node:fs');
+      const {run}=JSON.parse(fs.readFileSync(0));
+      const actual=fs.readFileSync('contract.md','utf8').trim();
+      console.log(JSON.stringify({accepted:run.details===actual,reasons:['Read the original contract.md']}));`);
+  }
   config.productDocuments=[{path:productDoc,governs:['greeting.txt']}];
   writeFileSync(join(root,productDoc),'# Greeting\n\nThe greeting is old.\n\nUTF-8.\n');
   config.containment = { source_paths: ['greeting.txt'] };
@@ -148,6 +182,30 @@ try {
     event('PreToolUse', { tool_name: 'mcp__lubyanka__workflow', tool_input: args });
     return call('workflow', args);
   };
+  function interrupt(action, data, boundary) {
+    const args = {session,action,data};
+    event('PreToolUse',{tool_name:'mcp__lubyanka__workflow',tool_input:args});
+    const request={jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'workflow',arguments:args}};
+    const preload=fileURLToPath(new URL('./receipt-restart.mjs',import.meta.url));
+    const result=spawnSync(process.execPath,['--import',preload,entry,'serve'],{
+      cwd:root, input:JSON.stringify(request)+'\n', encoding:'utf8', timeout:60000,
+      env:{...env,LUBYANKA_TRIAL_BOUNDARY:boundary}
+    });
+    assert.ifError(result.error);
+    assert.equal(result.signal,'SIGKILL',boundary+' '+result.stdout+' '+result.stderr);
+  }
+  async function concurrent(action,data) {
+    const args={action,data,session};
+    event('PreToolUse',{tool_name:'mcp__lubyanka__workflow',tool_input:args});
+    const client=spawn(process.execPath,[entry,'serve'],{cwd:root,env,stdio:['pipe','pipe','pipe']});
+    client.stdin.end(JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'workflow',arguments:args}})+'\n');
+    let stdout='',stderr='';
+    client.stdout.on('data',b=>stdout+=b);
+    client.stderr.on('data',b=>stderr+=b);
+    const code=await new Promise((resolve,reject)=>{client.once('error',reject);client.once('close',resolve);});
+    assert.equal(code,0,stderr);
+    return JSON.parse(stdout).result;
+  }
   assert.throws(() => call('workflow', { session, action: 'begin' }), /도구 승인 기록/u);
   for (const tool_name of ['Bash', 'apply_patch', 'spawn_agent', 'mcp__other__edit']) {
     assert.equal(
@@ -179,6 +237,37 @@ try {
   assert.throws(() => workflow('begin'), /기존 변경/u);
   rmSync(join(root, '.codex/user-note'));
   const begun = workflow('begin');
+  const reportFor = tree => ({
+      instruction: order.trim(),
+      oracle: { status: 'retained', summary: 'Pinned check', evidence: 'contract.md' },
+      selfCritique: { status: 'retained', summary: 'Read the baseline', evidence: 'Quoted line' },
+      remaining: [],
+      codeReview: {
+        result: 'fixed',
+        source: 'greeting.txt',
+        argument: 'The output is hello.',
+        verification: 'Inspected the output file.',
+      },
+      target: { task: begun.task, phase: 'feature', tree: tree },
+      claims: [
+        {
+          id: 'CONTRACT',
+          case: 'contract',
+          outcome: 'verified',
+          target: 'feature:' + tree,
+          statement: 'Contract file is present',
+          evidence: [
+            {
+              kind: 'source',
+              path: 'contract.md',
+              sha256: createHash('sha256')
+                .update(readFileSync(join(root, 'contract.md')))
+                .digest('hex'),
+            },
+          ],
+        },
+      ],
+  });
   assert.equal(begun.instruction, order);
   assert.equal(run('git',['-C',sibling,'config','--get','core.hooksPath']).trim(),siblingHooks);
   assert.equal(git('config','--local','--get','core.hooksPath'),hostHooks);
@@ -195,7 +284,7 @@ try {
   assert.throws(() => workflow('approve'));
   assert.equal(workflow('begin').task, begun.task);
   scope['TASK-01'].intentional_constraints = ['Preserve contract.md.'];
-  const {sessionOutcome}=await import(entry);
+  const {sessionOutcome}=await import(moduleFor(candidateBin));
   const scanned = workflow('scan', { scope, basis: { contract: 'contract.md' }, ...(live ? {intake:{kind:'change'}} : {}) });
   assert.equal(scanned.status, 'pending');
   if (mode === 'live-scout') {
@@ -237,12 +326,43 @@ try {
     }).status,
     'pass',
   );
+  if (mode==='registered') {
+    const directory=stateDir(root);
+    const taskPath=join(directory,'task.json'),task=JSON.parse(readFileSync(taskPath));
+    const evidencePath=join(directory,task.receipts.plan.filename);
+    const original=readFileSync(join(root,'scenarios.json'));
+    const saved=[taskPath,evidencePath].map(path=>[path,readFileSync(path)]);
+    writeFileSync(join(root,'scenarios.json'),'{}');
+    git('add','scenarios.json');
+    // Keep the working documents unchanged and corrupt only the tested Git candidate.
+    writeFileSync(join(root,'scenarios.json'),original);
+    const corrupt=workflow('status');
+    assert.equal(corrupt.scenarioRequired,null);
+    assert.match(corrupt.scenarioError,/시나리오 원장/u);
+    assert.throws(()=>run(process.execPath,[bin,'verify',root,'plan']));
+    assert.equal(JSON.parse(readFileSync(taskPath)).failed.phase,'plan');
+    writeFileSync(join(root,'scenarios.json'),original);
+    git('add','scenarios.json');
+    saved.forEach(([path,bytes])=>writeFileSync(path,bytes));
+  }
+  if (mode==='live') {
+    const prior=workflow('verify');
+    assert.equal(prior.status,'pass');
+    assert.throws(()=>workflow('finish',reportFor(prior.tree)),/원장|완료|서명/u);
+    assert.equal(workflow('status').pending,undefined);
+    // Recheck the plan to return this fixture to its pre-production state.
+    run(process.execPath,[bin,'verify',root,'plan']);
+  }
   if (mode==='cancel') {
     const cancel=(id,task)=>event('UserPromptSubmit',{prompt:'취소 '+task},id);
     assert.equal(cancel('different-session',begun.task).decision,'block');
     assert.equal(cancel('fixture','00000000-0000-0000-0000-000000000000').decision,'block');
     assert.equal(await sessionOutcome(root,session),null);
+    interrupt('verify',{},'verify');
+    const taskPath=join(stateDir(root),'task.json');
+    assert.equal(JSON.parse(readFileSync(taskPath)).pendingRequest.kind,'verify');
     cancel('fixture',begun.task);
+    assert.equal(JSON.parse(readFileSync(taskPath)).pendingRequest,undefined);
     const proof=await sessionOutcome(root,session);
     assert.equal(proof.status,'cancelled');
     cancel('fixture',begun.task);
@@ -299,40 +419,224 @@ try {
       assert.equal(git('rev-parse', 'HEAD'), done.head);
     }
     expectContinuation('workflow verify');
-    const receipt = workflow('verify');
+    const directory = stateDir(root);
+    const taskPath = join(directory,'task.json');
+    const state = () => JSON.parse(readFileSync(taskPath));
+    let verifyData={};
+    if (mode==='registered') {
+      const target={task:begun.task,phase:'feature',tree:git('write-tree')};
+      verifyData={scenario:{target,details:readFileSync(join(root,'contract.md'),'utf8').trim(),
+        observations:[{id:'contract',mode:'file',target:'contract.md',entry:'contract.md',actions:['read'],
+          result:'found',measurements:{present:true}}]}};
+      const before=readFileSync(taskPath);
+      assert.throws(()=>workflow('verify'),/원본/u);
+      assert.deepEqual(readFileSync(taskPath),before);
+    }
+    if (['registered','live'].includes(mode)) {
+      if (mode==='live') {
+        interrupt('verify',verifyData,'verify');
+        assert.throws(()=>workflow('execute'),/진행 중/u);
+        const original=readFileSync(join(root,'greeting.txt'));
+        writeFileSync(join(root,'greeting.txt'),'changed candidate\n');
+        git('add','greeting.txt');
+        assert.throws(()=>workflow('verify',{manual:{different:true}}),/후보가 변경/u);
+        assert.equal(state().pendingRequest,undefined);
+        assert.equal(state().receipts.feature,undefined);
+        writeFileSync(join(root,'greeting.txt'),original);
+        git('add','greeting.txt');
+      }
+      const plan=state().receipts.plan;
+      interrupt('verify',verifyData,'verify');
+      const pending=state().pendingRequest;
+      assert.equal(workflow('status').pending,'verify');
+      assert.throws(()=>workflow('verify',{manual:{}}),/원래 요청/u);
+      for (const point of ['prepared','evidence-'+begun.task+'-feature.json']) {
+        interrupt('verify',verifyData,point);
+        assert.equal(state().pendingRequest.digest,pending.digest);
+        assert.deepEqual(state().receipts.plan,plan);
+      }
+    }
+    if (mode === 'registered') expectContinuation('workflow finish');
+    const receipt = workflow('verify',verifyData);
     assert.equal(receipt.status, 'pass');
     expectContinuation('workflow finish');
-    const result = workflow('finish', {
-      instruction: order,
-      oracle: { status: 'retained', summary: 'Pinned check', evidence: 'contract.md' },
-      selfCritique: { status: 'retained', summary: 'Read the baseline', evidence: 'Quoted line' },
-      remaining: [],
-      codeReview: {
-        result: 'fixed',
-        source: 'greeting.txt',
-        argument: 'The output is hello.',
-        verification: 'Inspected the output file.',
-      },
-      target: { task: begun.task, phase: 'feature', tree: receipt.tree },
-      claims: [
-        {
-          id: 'CONTRACT',
-          case: 'contract',
-          outcome: 'verified',
-          target: 'feature:' + receipt.tree,
-          statement: 'Contract file is present',
-          evidence: [
-            {
-              kind: 'source',
-              path: 'contract.md',
-              sha256: createHash('sha256')
-                .update(readFileSync(join(root, 'contract.md')))
-                .digest('hex'),
-            },
-          ],
-        },
-      ],
-    });
+    const report = reportFor(receipt.tree);
+    if (mode==='live') {
+      const [accepted,refused]=await Promise.all([concurrent('verify',{}),concurrent('verify',{scenario:'merge'})]);
+      assert.equal(JSON.parse(accepted.content[0].text).status,'pass');
+      assert.ok(refused.isError);
+      const reviewBefore=readFileSync(state().reviewPath);
+      assert.throws(()=>workflow('finish',{...report,claims:[]}),/주장/u);
+      assert.equal(state().pendingRequest,undefined);
+      assert.deepEqual(readFileSync(state().reviewPath),reviewBefore);
+      const badClaim={...report.claims[0],statement:'reject by exit code'};
+      assert.throws(()=>workflow('finish',{...report,claims:[badClaim]}),/독립 종료 검토 실패 · 1/u);
+      assert.equal(state().pendingRequest,undefined);
+      const badReview={...report.codeReview,argument:'reject by extension'};
+      assert.throws(()=>workflow('finish',{...report,codeReview:badReview}),/호스트 종료 검증 실패 · 1/u);
+      assert.equal(state().pendingRequest,undefined);
+      const malformed={...report.claims[0],statement:'invalid JSON'};
+      assert.throws(()=>workflow('finish',{...report,claims:[malformed]}));
+      assert.equal(state().pendingRequest,undefined);
+      const baseline=[[taskPath,readFileSync(taskPath)],[state().reviewPath,readFileSync(state().reviewPath)]];
+      const faulty={...report.claims[0],statement:'runtime fault'};
+      assert.throws(()=>workflow('finish',{...report,claims:[faulty]}),/137/u);
+      assert.equal(state().pendingRequest.retryable,true);
+      assert.equal(workflow('finish',report).verification.tree,receipt.tree);
+      baseline.forEach(([p,bytes])=>writeFileSync(p,bytes));
+      const ownerPath=join(directory,'sessions',session,'owner.json');
+      const ownerBeforeCorrection=readFileSync(ownerPath);
+      const hookSnapshots=['stop.json','illegal-halt.json'].map(name=>{
+        const path=join(directory,'sessions',session,name);
+        return [path,readFileSync(path)];
+      });
+      assert.throws(()=>workflow('finish',{...report,claims:[faulty]}),/137/u);
+      const failedRequest=state().pendingRequest;
+      const followup='Correct the submitted report.';
+      assert.ok(event('UserPromptSubmit',{prompt:followup}).hookSpecificOutput);
+      const correction=JSON.parse(readFileSync(promptFile));
+      assert.equal(correction.prompt,followup);
+      assert.notEqual(correction.submission,failedRequest.request.submission);
+      assert.equal(correction.correctionOf,failedRequest.digest);
+      assert.deepEqual(state().pendingRequest,failedRequest);
+      assert.equal(event('Stop',{}).decision,'block');
+      assert.equal(await sessionOutcome(root,session),null);
+      assert.equal(workflow('finish',report).verification.tree,receipt.tree);
+      assert.equal(state().finishBinding.submission,correction.submission);
+      assert.equal(state().task,begun.task);
+      writeFileSync(promptFile,submission);
+      hookSnapshots.forEach(([path,bytes])=>writeFileSync(path,bytes));
+      writeFileSync(ownerPath,ownerBeforeCorrection);
+      baseline.forEach(([p,bytes])=>writeFileSync(p,bytes));
+      const draft=JSON.parse(reviewBefore);
+      writeFileSync(state().reviewPath,JSON.stringify({...draft,review:report}));
+      run(process.execPath,[bin,'finish',root,'feature']);
+      assert.equal(workflow('finish',report).verification.tree,receipt.tree);
+      const oldOwner=join(directory,'sessions',session,'owner.json');
+      const ownerBytes=readFileSync(oldOwner);
+      event('UserPromptSubmit',{prompt:'A new, different order.'});
+      assert.throws(()=>workflow('finish',report));
+      assert.equal(await sessionOutcome(root,session),null);
+      assert.deepEqual(readFileSync(oldOwner),ownerBytes);
+      writeFileSync(promptFile,submission);
+      baseline.forEach(([p,bytes])=>writeFileSync(p,bytes));
+      // Preserve a genuine nonzero infrastructure exit until independent review can run.
+      const fakeBin=join(temp,'unavailable-docker');
+      mkdirSync(fakeBin);
+      writeFileSync(join(fakeBin,'docker'),'#!/bin/sh\nexit 125\n',{mode:0o755});
+      const path=env.PATH;
+      try {
+        env.PATH=fakeBin+':'+path;
+        assert.throws(()=>workflow('finish',report),/125/u);
+      } finally { env.PATH=path; }
+      assert.deepEqual(state().pendingRequest.request.data,report);
+      // A direct CLI edit wins the compare-and-swap and can be corrected.
+      writeFileSync(state().reviewPath,Buffer.concat([reviewBefore,Buffer.from('\n')]));
+      assert.throws(()=>workflow('finish',report),/원본이 변경/u);
+      assert.equal(state().pendingRequest,undefined);
+      assert.deepEqual(JSON.parse(readFileSync(state().reviewPath)),JSON.parse(reviewBefore));
+      const clean=[taskPath,state().reviewPath].map(path=>[path,readFileSync(path)]);
+      interrupt('finish',report,'finish');
+      const {afterClientExit:recover}=await import(entry);
+      assert.equal((await recover(root,session,JSON.parse(submission).submission)).status,'done');
+      clean.forEach(([path,bytes])=>writeFileSync(path,bytes));
+      const files=['finish',state().reviewPath.split('/').at(-1),'report-'+begun.task+'-feature.json','finished'];
+      for (const point of files) {
+        interrupt('finish',report,point);
+        assert.deepEqual(state().receipts.feature.tree,receipt.tree);
+      }
+      const {afterClientExit}=await import(entry);
+      const resumed=await afterClientExit(root,session,JSON.parse(submission).submission);
+      assert.equal(resumed.status,'done');
+    }
+    if (mode==='upgrade') {
+      const reviewPath=state().reviewPath, evidencePath=join(directory,state().receipts.feature.filename);
+      const checkpoint=()=>[taskPath,reviewPath,evidencePath].map(p=>[p,readFileSync(p)]);
+      const restore=files=>files.forEach(([p,bytes])=>writeFileSync(p,bytes));
+      const inProgress=checkpoint();
+      const oldResult=workflow('finish',report);
+      const completed=checkpoint();
+      assert.throws(()=>workflow('verify',{scenario:'merge'}));
+      assert.ok(state().failed);
+      const failure=checkpoint();
+      installVersion(candidateArchive);
+      run(process.execPath,[bin,'session-install',root]);
+      assert.equal(await sessionOutcome(root,session),null);
+      assert.throws(()=>workflow('finish',report));
+      assert.deepEqual(checkpoint(),failure);
+      restore(completed);
+      assert.deepEqual((await sessionOutcome(root,session)).verification,oldResult.verification);
+      assert.deepEqual(workflow('finish',report),oldResult);
+      assert.deepEqual(checkpoint(),completed);
+      restore(inProgress);
+      assert.equal(workflow('status').task,begun.task);
+      assert.throws(()=>workflow('verify',{scenario:'merge'}),/미등록/u);
+      assert.deepEqual(checkpoint(),inProgress);
+    }
+    const result = workflow('finish',report);
+    if (mode==='live') {
+      const finished=readFileSync(taskPath);
+      const [accepted,refused]=await Promise.all([concurrent('finish',report),concurrent('finish',{...report,claims:[]})]);
+      assert.deepEqual(JSON.parse(accepted.content[0].text),result);
+      assert.ok(refused.isError);
+      assert.deepEqual(workflow('finish',report),result);
+      assert.throws(()=>workflow('finish',{...report,claims:[]}),/근거가 다릅니다/u);
+      assert.deepEqual(readFileSync(taskPath),finished);
+      const unexpected=join(temp,'unexpected.json');
+      writeFileSync(unexpected,JSON.stringify('merge'));
+      const invalid=spawnSync(process.execPath,[bin,'verify',root,'merge','HEAD','--scenario-file',unexpected],{cwd:root,env,encoding:'utf8'});
+      assert.equal(invalid.status,1);
+      assert.match(JSON.parse(invalid.stdout).reason,/미등록/u);
+      assert.deepEqual(readFileSync(taskPath),finished);
+      const merge=JSON.parse(run(process.execPath,[bin,'verify',root,'merge','HEAD']));
+      assert.equal(merge.status,'pass');
+      assert.equal(state().finished,'feature');
+      const evidencePath=join(directory,state().receipts.feature.filename);
+      const intact=readFileSync(evidencePath);
+      writeFileSync(evidencePath,'{}');
+      assert.equal(event('Stop',{}).decision,'block');
+      writeFileSync(evidencePath,intact);
+      assert.deepEqual(state().finishBinding,JSON.parse(finished).finishBinding);
+      git('update-ref','refs/heads/develop',done.head,before);
+      assert.deepEqual(workflow('finish',report),result);
+      assert.equal((await sessionOutcome(root,session)).status,'done');
+    }
+    if (mode==='registered') {
+      const accepted=state(),taskBytes=readFileSync(taskPath);
+      const evidencePath=join(directory,accepted.receipts.feature.filename);
+      const evidenceBytes=readFileSync(evidencePath);
+      interrupt('verify',{scenario:'merge'},'prepared');
+      assert.equal(state().pendingRequest.prepared.evidence.verdict.status,'fail');
+      assert.throws(()=>workflow('finish',report));
+      const blocked=event('Stop',{});
+      assert.equal(blocked.decision,'block');
+      assert.equal(state().failed.phase,'feature');
+      writeFileSync(taskPath,taskBytes);
+      writeFileSync(evidencePath,evidenceBytes);
+      interrupt('verify',{scenario:'merge'},'prepared');
+      const next='Follow up on the recorded failure.';
+      event('UserPromptSubmit',{prompt:next});
+      assert.equal(JSON.parse(readFileSync(promptFile)).prompt,next);
+      assert.equal(state().failed.phase,'feature');
+      writeFileSync(promptFile,submission);
+      writeFileSync(taskPath,taskBytes);
+      writeFileSync(evidencePath,evidenceBytes);
+      const incomplete=workflow('verify',{scenario:{...verifyData.scenario,observations:[]}});
+      assert.equal(incomplete.status,'pending');
+      assert.equal(state().failed.phase,'feature');
+      assert.deepEqual(state().receipts,{});
+      writeFileSync(taskPath,taskBytes);
+      writeFileSync(evidencePath,evidenceBytes);
+      for (const scenario of ['merge',{...verifyData.scenario,target:{...verifyData.scenario.target,tree:'stale'}},
+          {...verifyData.scenario,details:'wrong original'}]) {
+        assert.throws(()=>workflow('verify',{scenario}));
+        assert.equal(state().failed.phase,'feature');
+        assert.deepEqual(state().receipts,{});
+        assert.throws(()=>workflow('finish',report));
+        writeFileSync(taskPath,taskBytes);
+        writeFileSync(evidencePath,evidenceBytes);
+      }
+    }
     assert.equal(result.verification.workflow.head, done.head);
     assert.equal((await sessionOutcome(root,session)).status,'done');
     assert.deepEqual(event('Stop',{}),{});

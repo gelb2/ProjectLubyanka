@@ -9,9 +9,11 @@ import { requireHooks } from './hooks.mjs';
 
 export const reread = '자아비판문 전문을 다시 읽고 begin부터 시작하세요.';
 
-export async function current(root, directory) {
+export async function current(root, directory, checkPending) {
   const docs = await readProject(root);
   const state = await loadState(directory);
+  if (checkPending && state.root === root && state.pendingRequest && !state.failed && !state.draftFailure)
+    await checkPending(root,directory,state,docs);
   if (state.root !== root || !isDeepStrictEqual(state.hashes, docs.hashes) || state.failed || state.draftFailure) {
     throw new Error(`필수 문서가 바뀌었거나 시험을 통과하지 못했습니다. ${reread}`);
   }
@@ -19,6 +21,8 @@ export async function current(root, directory) {
 }
 
 export async function receiptFor(directory, state, phase) {
+  if (state.pendingRequest?.kind === 'verify' && state.pendingRequest.phase === phase)
+    throw Error('접수한 재검측이 진행 중입니다.');
   const receipt = state.receipts[phase];
   const filename = `evidence-${state.task}-${phase}.json`;
   if (!receipt || receipt.filename !== filename) throw new Error(`${phase} 시험의 통과 기록이 없습니다.`);

@@ -1,4 +1,4 @@
-import {admission,cancelled} from './src/core/control/halt.mjs';
+import {admission,cancelled,withProjectLock} from './src/core/control/halt.mjs';
 import {selectTask} from './dispatch.mjs';
 import {latest as latestLedger} from './gosplan.mjs';
 import { approvedIntake } from './intake.mjs';
@@ -9,8 +9,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { evaluateOracle, findUnresolved, phases, rulesForPhase } from './engine.mjs';
 import { command, git, gitText, imageId, runLab } from './src/core/shared/lab.mjs';
 import { requireHooks } from './hooks.mjs';
-import { finish as documentReport, readRegularFile, resolveDocuments, start } from './src/core/shared/lifecycle.mjs';
-import { configName, hasText, hash, json, projectOracle, readProject, save, stateDir, withLock } from './src/core/shared/project.mjs';
+import { finish as documentReport, invalidReview, validateReview, readCodeReview, readRegularFile, resolveDocuments, start } from './src/core/shared/lifecycle.mjs';
+import { configName, hasText, hash, json, projectOracle, readProject, save, stateDir } from './src/core/shared/project.mjs';
 import { checkFinishExtension, checkHarness, reportPolicy, verifyReport } from './report.mjs';
 import { auditMethod } from './method-audit.mjs';
 import { executeScenarioGate, scenarioContract } from './src/core/sharashka/sharashka.mjs';
@@ -54,7 +54,7 @@ function isTestedMerge(root, receipt, commit) {
 export async function begin(root, requestFile, { kind = 'development', resume = false } = {}) {
   if (!['development', 'answer'].includes(kind)) throw new Error('kind는 development 또는 answer여야 합니다.');
   const directory = stateDir(root);
-  return withLock(directory, async () => {
+  return withProjectLock(root, directory, async () => {
     const docs = await readProject(root);
     const instruction = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(await readFile(requestFile));
     if (!hasText(instruction)) throw new Error('사용자 지시 원문이 필요합니다.');
@@ -66,6 +66,10 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
     const prior = await readFile(join(directory, 'task.json')).then(bytes => json(bytes, '작업 상태'), error => {
       if (error.code !== 'ENOENT') throw error;
     });
+    if (prior?.pendingRequest && !await cancelled(root,prior.task)) {
+      await retireStaleRequest(root,directory,prior,docs);
+      throw Error('이미 접수한 요청을 같은 세션에서 먼저 복구하세요.');
+    }
     if (resume) {
       if (prior?.instruction.trim() !== instruction.trim() || prior.kind !== kind || prior.root !== root) {
         throw new Error('이어받을 사용자 지시 또는 작업 종류가 다릅니다.');
@@ -108,14 +112,14 @@ async function checkDraft(directory, state, texts) {
   const filename = `draft-recheck-${state.task}.json`;
   const evidenceHash = await save(directory, filename, failure);
   await save(directory, 'task.json', {
-    ...state, receipts: {}, draftFailure: { filename, evidenceHash }, finished: undefined,
+    ...state, pendingRequest: undefined, finishBinding: undefined, receipts: {}, draftFailure: { filename, evidenceHash }, finished: undefined,
   });
   return { status: 'fail', evidence: join(directory, filename), next: reread };
 }
 
 export async function reviewDraft(root, file) {
   const directory = stateDir(root);
-  return withLock(directory, async () => {
+  return withProjectLock(root, directory, async () => {
     const { state } = await current(root, directory);
     const { content } = await readRegularFile(file, '보고 초안');
     if (!hasText(content.toString('utf8'))) throw new Error('보고 초안이 비어 있습니다.');
@@ -125,7 +129,7 @@ export async function reviewDraft(root, file) {
 
 export async function plan(root, planFile) {
   const directory = stateDir(root);
-  return withLock(directory, async () => {
+  return withProjectLock(root, directory, async () => {
     const { state, docs } = await current(root, directory);
     if (docs.contract.content.includes('<!-- lubyanka-contract-pending -->')) {
       throw new Error('프로젝트 정본에 사용자 요구와 보존 범위를 기입하고 전문을 다시 읽으세요.');
@@ -229,100 +233,211 @@ export async function audit(root) {
   return result;
 }
 
-export async function verify(root, phase, source, { manualFile, scenarioFile } = {}) {
+function requestDigest(request) {
+  return hash(JSON.stringify(request));
+}
+
+export function mayCorrectFinish(pending, session, prompt) {
+  return pending?.kind === 'finish' && pending.retryable === true &&
+    pending.request.session === session && !!pending.digest &&
+    (pending.request.submission === prompt.submission || pending.digest === prompt.correctionOf);
+}
+
+async function bindRequest(directory, state, tree, kind, request, replay) {
+  if (request.task !== state.task || request.baseline !== state.baseline || request.tree !== tree ||
+      !/^[a-f0-9]{64}$/u.test(request.session) || !hasText(request.submission)) {
+    throw Error('현재 과업·후보에 결합된 요청이 필요합니다.');
+  }
+  const sessionDir = join(directory,'sessions',request.session);
+  const owner = json(await readFile(join(directory,'session-owner.json')),'현재 소유 세션');
+  const session = json(await readFile(join(sessionDir,'owner.json')),'세션 소유 과업');
+  const prompt = json(await readFile(join(sessionDir,'prompt.json')),'현재 사용자 제출');
+  if (owner.session !== request.session || owner.task !== state.task || session.task !== state.task ||
+      prompt.submission !== request.submission || (state.finished && !state.finishBinding?.session && session.submission !== prompt.submission))
+    throw Error('현재 과업의 소유자·제출이 달라졌습니다.');
+  const pending = { kind, phase: 'feature', request, digest: requestDigest(request) };
+  if (kind === 'finish' && !replay && mayCorrectFinish(state.pendingRequest, request.session, prompt))
+    pending.supersedes = state.pendingRequest.digest;
+  if (replay && (state.pendingRequest?.kind !== kind || state.pendingRequest.digest !== pending.digest ||
+      !isDeepStrictEqual(state.pendingRequest.request, request))) throw Error('재개할 요청 원본이 달라졌습니다.');
+  return pending;
+}
+
+// A changed candidate cannot inherit a pass from a verification that lost its client.
+async function retireStaleRequest(root,directory,state,docs) {
+  const pending=state.pendingRequest;
+  if (!pending || (pending.request.tree === gitText(root,['write-tree']) &&
+      pending.request.baseline === integration(root,docs) && isDeepStrictEqual(state.hashes,docs.hashes))) return;
+  await admission(root,state.task,async ()=>{
+    const next={...state,receipts:{...state.receipts}};
+    delete next.pendingRequest;
+    delete next.finished;
+    delete next.finishBinding;
+    delete next.receipts.feature;
+    delete next.receipts.merge;
+    const prepared=pending.prepared;
+    if (prepared && (prepared.hash !== requestDigest(prepared.evidence) ||
+        prepared.evidence.requestDigest !== pending.digest || prepared.evidence.tree !== pending.request.tree ||
+        prepared.evidence.task !== state.task || prepared.evidence.requestId !== pending.request.id))
+      throw Error('보관한 검측 결과의 과업·후보 지문이 다릅니다.');
+    if (prepared && prepared.evidence.verdict.status !== 'pass') {
+      const filename=`evidence-${state.task}-${pending.phase}.json`;
+      const evidenceHash=await save(directory,filename,prepared.evidence);
+      next.failed={task:state.task,phase:pending.phase,filename,evidenceHash};
+      next.receipts={};
+    }
+    await save(directory,'task.json',next);
+  });
+  throw Error('검측 도중 후보가 변경됐습니다. 현재 후보를 다시 검증하세요.');
+}
+
+// A different submission may retire a stale candidate, never replace a live one.
+export async function rejectOverlappingRequest(root,session,submission) {
+  const directory=stateDir(root);
+  return withProjectLock(root,directory,async ()=>{
+    await current(root,directory,async (root,directory,state,docs)=>{
+      const prior=state.pendingRequest.request;
+      if (prior.session === session && prior.submission === submission)
+        await retireStaleRequest(root,directory,state,docs);
+    });
+    throw Error('중단된 원래 요청을 먼저 복구하세요.');
+  });
+}
+
+async function measureCandidate(root, docs, state, evidence, matrix, manualFile, scenarioFile, request) {
+  const {phase,tree}=evidence;
+  const observations = Object.create(null);
+  rulesForPhase(docs.manifest, phase);
+  const checks = docs.config.checks?.[phase];
+  if (!Array.isArray(checks) || checks.length === 0) throw new Error(`${phase} 단계의 시험 명령을 설정하세요.`);
+  confirmTreeDocs(root, tree, state.hashes);
+  checkHarness(root, docs, state.baseline, phase, tree);
+  evidence.image = imageId(root, docs.config.image);
+  evidence.methodAudit = auditMethod(root, docs, state.baseline, tree, evidence.image);
+  if (evidence.methodAudit?.status === 'fail') throw new Error(evidence.methodAudit.issues.join('\n'));
+  if (phase === 'plan') {
+    if (state.intakeVersion) {
+      evidence.intakeSeal=approvedIntake(state).seal;
+      if (state.plan.intake?.seal !== evidence.intakeSeal) throw Error('계획의 예심 봉인이 다릅니다.');
+    }
+    const baseline = treeOf(root, state.head);
+    const baselineConfig = json(git(root, ['show', `${baseline}:${configName}`]), configName);
+    if (!isDeepStrictEqual(baselineConfig.reviewPlan, docs.config.reviewPlan)) {
+      throw new Error('후보에서 독립 계획 검토 명령을 바꿀 수 없습니다.');
+    }
+    const review = runLab(root, baseline, evidence.image, baselineConfig.reviewPlan, state.plan);
+    evidence.planReview = { ...review, tree: baseline };
+    if (review.exitCode !== 0) throw new Error('독립 계획 검토 명령 실패 · ' + review.exitCode + ' · ' + review.stderr.trim().slice(-800));
+    const output = json(review.stdout, '독립 계획 검토 결과');
+    if (!Array.isArray(output?.reasons) || !output.reasons.length || !output.reasons.every(hasText) ||
+        output.accepted !== true) {
+      throw new Error('독립 검토가 계획 근거의 90% 기준을 충족하지 못했거나 이유가 없습니다.');
+    }
+    if (!coversInstruction(state.plan, output.coverage)) {
+      throw new Error('독립 계획 검토에서 사용자 지시 원문에 대응하는 시험 범위가 빠졌습니다.');
+    }
+  }
+  for (const args of checks) {
+    const result = runLab(root, tree, evidence.image, args);
+    evidence.checks.push(result);
+    if (result.exitCode !== 0) throw new Error(`격리 시험 명령 실패 · 종료 코드 ${result.exitCode}`);
+    const output = json(result.stdout, '시험 출력');
+    if (!output || typeof output !== 'object' || Array.isArray(output)) {
+      throw new Error('시험 출력은 요구 ID를 키로 쓰는 JSON 객체여야 합니다.');
+    }
+    for (const [id, value] of Object.entries(output)) {
+      if (Object.hasOwn(observations, id)) throw new Error(`중복 관측 · ${id}`);
+      observations[id] = value;
+    }
+  }
+  const latest = await readProject(root);
+  if (!isDeepStrictEqual(state.hashes, latest.hashes)) throw new Error('실행 중 정본문서나 정답지가 바뀌었습니다.');
+  const verdict = evaluateOracle(docs.manifest, phase, observations);
+  if (manualFile || request?.data.manual !== undefined) {
+    const manual = manualFile ? json((await readRegularFile(manualFile, '수동 검토 증거')).content, '수동 검토 증거') : request.data.manual;
+    evidence.manual = await verifyReport(root, docs, state, manual,
+      { ...evidence, verdict }, { manual: true });
+    const approved = new Set(evidence.manual.claims.map(claim => claim.id));
+    verdict.results = verdict.results.map(row => approved.has(row.id)
+      ? { id: row.id, status: 'pass', reason: '독립 검토기의 원본 증거 판정' } : row);
+    verdict.status = verdict.results.some(row => row.status === 'fail') ? 'fail' :
+      verdict.results.some(row => row.status === 'pending') ? 'pending' : 'pass';
+  }
+  evidence.scenarios = await executeScenarioGate(root, docs, state, phase, tree, evidence.image, scenarioFile, matrix, request?.data.scenario);
+  if (evidence.scenarios?.status === 'fail' || (evidence.scenarios?.status === 'pending' && verdict.status !== 'fail')) {
+    verdict.status = evidence.scenarios.status;
+    verdict.reason = evidence.scenarios.results.filter(row => row.status !== 'pass')
+      .map(row => `${row.id} · ${row.reason ?? row.status}`).join('\n');
+  }
+  evidence.verdict = verdict;
+}
+
+export async function verify(root, phase, source, { manualFile, scenarioFile, request, replay = false } = {}) {
   if (!phases.includes(phase)) throw new Error('시험 단계는 plan, feature, merge 중 하나여야 합니다.');
   const directory = stateDir(root);
-  return withLock(directory, async () => {
-    const { state, docs } = await current(root, directory);
+  return withProjectLock(root, directory, async () => {
+    const { state, docs } = await current(root, directory, retireStaleRequest);
     if (state.kind === 'development') await requireHooks(root, directory);
+    if (await cancelled(root,state.task)) throw Error('취소된 과업입니다.');
     const snapshot = await candidate(root, directory, phase, state, docs, source);
     const filename = `evidence-${state.task}-${phase}.json`;
     const evidence = { task: state.task, phase, ...snapshot, checks: [] };
-    const observations = Object.create(null);
+    if (request && phase !== 'feature') throw Error('세션 검측 요청은 feature 단계에서만 지원합니다.');
+    const pending = request ? await bindRequest(directory,state, snapshot.tree, 'verify', request, replay) : undefined;
+    const providedScenario = Boolean(scenarioFile) || request?.data.scenario !== undefined;
+    if (state.pendingRequest && !replay)
+      throw Error('이 세션에서 접수한 검측을 복구한 뒤에 재시도하세요.');
+    const recorded = replay && state.pendingRequest.prepared;
+    if (recorded && (requestDigest(recorded.evidence) !== recorded.hash ||
+        recorded.evidence.task !== state.task || recorded.evidence.tree !== snapshot.tree ||
+        recorded.evidence.requestId !== request.id || recorded.evidence.requestDigest !== pending.digest))
+      throw Error('보관한 검측 결과가 현재 입력과 일치하지 않습니다.');
+    if (pending) {
+      evidence.requestId = request.id;
+      evidence.requestDigest = pending.digest;
+    }
     try {
-      if (phase !== 'plan' && !scenarioFile && scenarioContract(root, docs, state, snapshot.tree)) {
-        return {
-          status: 'fail', reason: '실제 시나리오 검증 원본을 --scenario-file로 제공하세요.',
-          next: '같은 작업과 후보의 원본 파일을 지정해 이 검사를 다시 실행하세요.',
+      if (!recorded) {
+        const matrix = scenarioContract(root, docs, state, snapshot.tree);
+        if (matrix === null && providedScenario) return {
+          status: 'fail', reason: '미등록 시나리오 요청입니다.', next: '같은 과업에서 scenario 옵션 없이 다시 호출하세요.',
         };
-      }
-      rulesForPhase(docs.manifest, phase);
-      const checks = docs.config.checks?.[phase];
-      if (!Array.isArray(checks) || checks.length === 0) throw new Error(`${phase} 단계의 시험 명령을 설정하세요.`);
-      confirmTreeDocs(root, snapshot.tree, state.hashes);
-      checkHarness(root, docs, state.baseline, phase, snapshot.tree);
-      evidence.image = imageId(root, docs.config.image);
-      evidence.methodAudit = auditMethod(root, docs, state.baseline, snapshot.tree, evidence.image);
-      if (evidence.methodAudit?.status === 'fail') throw new Error(evidence.methodAudit.issues.join('\n'));
-      if (phase === 'plan') {
-        if (state.intakeVersion) {
-          evidence.intakeSeal=approvedIntake(state).seal;
-          if (state.plan.intake?.seal !== evidence.intakeSeal) throw Error('계획의 예심 봉인이 다릅니다.');
+        if (phase !== 'plan' && !providedScenario && matrix) {
+          return {
+            status: 'fail', reason: '실제 시나리오 검증 원본을 --scenario-file로 제공하세요.',
+            next: '같은 작업과 후보의 원본 파일을 지정해 이 검사를 다시 실행하세요.',
+          };
         }
-        const baseline = treeOf(root, state.head);
-        const baselineConfig = json(git(root, ['show', `${baseline}:${configName}`]), configName);
-        if (!isDeepStrictEqual(baselineConfig.reviewPlan, docs.config.reviewPlan)) {
-          throw new Error('후보에서 독립 계획 검토 명령을 바꿀 수 없습니다.');
+        if (pending) {
+          await save(directory, 'task.json', { ...state, pendingRequest: pending });
         }
-        const review = runLab(root, baseline, evidence.image, baselineConfig.reviewPlan, state.plan);
-        evidence.planReview = { ...review, tree: baseline };
-        if (review.exitCode !== 0) throw new Error('독립 계획 검토 명령 실패 · ' + review.exitCode + ' · ' + review.stderr.trim().slice(-800));
-        const output = json(review.stdout, '독립 계획 검토 결과');
-        if (!Array.isArray(output?.reasons) || !output.reasons.length || !output.reasons.every(hasText) ||
-            output.accepted !== true) {
-          throw new Error('독립 검토가 계획 근거의 90% 기준을 충족하지 못했거나 이유가 없습니다.');
-        }
-        if (!coversInstruction(state.plan, output.coverage)) {
-          throw new Error('독립 계획 검토에서 사용자 지시 원문에 대응하는 시험 범위가 빠졌습니다.');
-        }
-      }
-      for (const args of checks) {
-        const result = runLab(root, snapshot.tree, evidence.image, args);
-        evidence.checks.push(result);
-        if (result.exitCode !== 0) throw new Error(`격리 시험 명령 실패 · 종료 코드 ${result.exitCode}`);
-        const output = json(result.stdout, '시험 출력');
-        if (!output || typeof output !== 'object' || Array.isArray(output)) {
-          throw new Error('시험 출력은 요구 ID를 키로 쓰는 JSON 객체여야 합니다.');
-        }
-        for (const [id, value] of Object.entries(output)) {
-          if (Object.hasOwn(observations, id)) throw new Error(`중복 관측 · ${id}`);
-          observations[id] = value;
-        }
-      }
-      const latest = await readProject(root);
-      if (!isDeepStrictEqual(state.hashes, latest.hashes)) throw new Error('실행 중 정본문서나 정답지가 바뀌었습니다.');
-      const verdict = evaluateOracle(docs.manifest, phase, observations);
-      if (manualFile) {
-        const { content } = await readRegularFile(manualFile, '수동 검토 증거');
-        evidence.manual = await verifyReport(root, docs, state, json(content, '수동 검토 증거'),
-          { ...evidence, verdict }, { manual: true });
-        const approved = new Set(evidence.manual.claims.map(claim => claim.id));
-        verdict.results = verdict.results.map(row => approved.has(row.id)
-          ? { id: row.id, status: 'pass', reason: '독립 검토기의 원본 증거 판정' } : row);
-        verdict.status = verdict.results.some(row => row.status === 'fail') ? 'fail' :
-          verdict.results.some(row => row.status === 'pending') ? 'pending' : 'pass';
-      }
-      evidence.scenarios = await executeScenarioGate(root, docs, state, phase, snapshot.tree, evidence.image, scenarioFile);
-      if (evidence.scenarios?.status === 'fail' || (evidence.scenarios?.status === 'pending' && verdict.status !== 'fail')) {
-        verdict.status = evidence.scenarios.status;
-        verdict.reason = evidence.scenarios.results.filter(row => row.status !== 'pass')
-          .map(row => `${row.id} · ${row.reason ?? row.status}`).join('\n');
-      }
-      evidence.verdict = verdict;
+        await measureCandidate(root, docs, state, evidence, matrix, manualFile, scenarioFile, request);
+      } else Object.assign(evidence, recorded.evidence);
     } catch (error) {
       evidence.verdict = { status: 'fail', reason: error.message };
     }
-    const evidenceHash = await save(directory, filename, evidence);
-    if (evidence.verdict.status !== 'pass') {
-      await save(directory, 'task.json', { ...state, receipts: {}, failed: { task: state.task, phase, filename, evidenceHash } });
-      return { ...evidence.verdict, evidence: join(directory, filename), next: reread };
+    if (pending && !recorded) {
+      const prepared = { evidence, hash: requestDigest(evidence) };
+      await save(directory,'task.json',{...state,pendingRequest:{...pending, prepared}});
     }
-    const receipts = { ...state.receipts };
-    for (const following of phases.slice(phases.indexOf(phase) + 1)) delete receipts[following];
-    receipts[phase] = { ...snapshot, filename, evidenceHash };
-    const previousFailure = state.previousFailure?.phase === phase ? undefined : state.previousFailure;
-    await save(directory, 'task.json', { ...state, receipts, previousFailure });
-    return { ...evidence.verdict, evidence: join(directory, filename), tree: snapshot.tree };
+    return admission(root,state.task,async () => {
+      const settled = { ...state, pendingRequest: undefined };
+      if (evidence.verdict.status !== 'pass' || phase !== 'merge' || state.finished !== 'feature') {
+        delete settled.finished;
+        delete settled.finishBinding;
+      }
+      const evidenceHash = await save(directory, filename, evidence);
+      if (evidence.verdict.status !== 'pass') {
+        await save(directory, 'task.json', { ...settled, receipts: {}, failed: { task: state.task, phase, filename, evidenceHash } });
+        return { ...evidence.verdict, evidence: join(directory, filename), next: reread };
+      }
+      const receipts = { ...state.receipts };
+      for (const following of phases.slice(phases.indexOf(phase) + 1)) delete receipts[following];
+      receipts[phase] = { ...snapshot, filename, evidenceHash };
+      const previousFailure = state.previousFailure?.phase === phase ? undefined : state.previousFailure;
+      await save(directory, 'task.json', { ...settled, receipts, previousFailure });
+      return { ...evidence.verdict, evidence: join(directory, filename), tree: snapshot.tree };
+    });
   });
 }
 
@@ -425,24 +540,87 @@ async function failureReport(directory, state) {
   };
 }
 
+async function nativeOwner(directory,task) {
+  const optional=path=>readFile(path).then(bytes=>json(bytes,path),error=>{
+    if (error.code !== 'ENOENT') throw error;
+  });
+  const active=await optional(join(directory,'session-owner.json'));
+  if (active?.task !== task || !/^[a-f0-9]{64}$/u.test(active.session)) return {};
+  const dir=join(directory,'sessions',active.session);
+  const owner=await optional(join(dir,'owner.json'));
+  const prompt=await optional(join(dir,'prompt.json'));
+  return owner?.task===task && owner.submission && owner.submission===prompt?.submission
+    ? {session:active.session,submission:owner.submission} : {};
+}
+
+// Read a previously approved report without rerunning its independent reviewer.
+export async function completedReport(root,directory,state,review,caller) {
+  const stage=state.finished;
+  const receipt=await receiptFor(directory,state,stage);
+  if (stage === 'merge') {
+    const tip=integration(root,await readProject(root));
+    const merged=state.finishBinding?.mergedHead ?? tip;
+    if (!isTestedMerge(root,receipt,merged) || command('git',['merge-base','--is-ancestor',merged,tip],root).status !== 0)
+      return null;
+  } else if (receipt.tree !== gitText(root,['write-tree'])) return null;
+  const bytes=await readFile(join(directory,`report-${state.task}-${stage}.json`));
+  const report=json(bytes,'검증된 종료 보고');
+  const saved=state.finishBinding;
+  if (saved && (saved.tree !== receipt.tree || saved.baseline !== state.baseline ||
+      saved.reportHash !== hash(bytes) || saved.envelopeDigest !== requestDigest(review) ||
+      (caller && (saved.session !== caller.session || saved.submission !== caller.submission)))) return null;
+  const verification=report.verification;
+  if (!hasText(report.instruction) || report.instruction.trim() !== state.instruction.trim() || verification?.tree !== receipt.tree ||
+      verification.stage !== stage || verification.sharashka !== join(directory,receipt.filename) ||
+      verification.report?.verifierCommit !== state.baseline ||
+      !isDeepStrictEqual(review.review?.target,{task:state.task,phase:stage,tree:receipt.tree}) ||
+      !isDeepStrictEqual(verification.report.claims,review.review.claims)) return null;
+  // 0.13.0 has no stored report hash. Match its approved record with the
+  // original inputs and current document evidence. Never overwrite it.
+  if (!saved) {
+    const docs=await readProject(root);
+    const expected=await documentReport(root,state.reviewPath,true,procedure,
+      (name,content)=>oracleIssues(name,content,docs.config.oracleProfile),verification,review);
+    if (!isDeepStrictEqual(JSON.parse(JSON.stringify(expected)),report)) return null;
+  }
+  return report;
+}
+
 export async function finish(root, stage, recovered) {
   const directory = stateDir(root);
-  return withLock(directory, async () => {
-    const { docs, state } = await current(root, directory);
+  return withProjectLock(root, directory, async () => {
+    const { docs, state } = await current(root, directory, retireStaleRequest);
     const receipt=await cancelled(root,state.task);
     if (receipt) throw Object.assign(Error('취소된 과업입니다.'),{code:'CANCELLED',receipt});
     if (state.kind === 'development') await requireHooks(root, directory);
     const { content } = await readRegularFile(state.reviewPath, '작업 검토');
     const review = json(content, '작업 검토');
+    const submitted = recovered?.request;
+    const binding = submitted && await bindRequest(directory,state, gitText(root, ['write-tree']), 'finish', submitted, recovered.replay);
+    const replace = binding?.supersedes && binding.supersedes === state.pendingRequest?.digest;
+    if (state.pendingRequest && !recovered?.replay && !replace)
+      throw Error('이미 접수한 요청을 같은 세션에서 먼저 복구하세요.');
+    if (state.finished === 'merge' && stage === 'feature') throw Error('병합 완료 과업을 기능 단계로 되돌릴 수 없습니다.');
+    if (state.finished === stage) {
+      if (submitted && !isDeepStrictEqual(submitted.data,review.review))
+        throw Error('기존 종료 결과와 재요청의 소유자·근거가 다릅니다.');
+      const approved=await completedReport(root,directory,state,review,submitted);
+      if (!approved) throw Error('기존 종료 결과와 재요청의 소유자·근거가 다릅니다.');
+      if (submitted) return approved;
+      if (!recovered) console.log(JSON.stringify(approved,null,2));
+      return 0;
+    }
     if (recovered) {
-      if (stage!=='feature' || state.task!==recovered.task || state.finished ||
-          hash(content)!==recovered.previousHash) throw Error('종료 보고 수집 중 원본이 변경됐습니다.');
+      if (stage !== 'feature' || state.task !== recovered.task || state.finished)
+        throw Error('종료 보고가 현재 과업·단계와 다릅니다.');
+      if (hash(content) !== recovered.previousHash &&
+          !(binding && recovered.replay && requestDigest(review) === state.pendingRequest.envelopeDigest)) {
+        if (binding && recovered.replay) await save(directory,'task.json',{...state,pendingRequest:undefined});
+        throw Error('종료 보고 수집 중 원본이 변경됐습니다.');
+      }
       if (recovered.review!==undefined) review.review=recovered.review;
     }
-    if (!hasText(review.review?.instruction) || review.review.instruction.trim() !== state.instruction.trim()) {
-      throw new Error('종료 기록은 현재 사용자 지시 원문과 일치해야 합니다.');
-    }
-    const fields = review.review;
+    const fields = review.review ?? {};
     const draft = await checkDraft(directory, state, [
       fields.draft, fields.codeReview?.argument, fields.codeReview?.verification, fields.codeReview?.reread, fields.codeReview?.source,
       fields.oracle?.summary, fields.oracle?.evidence, fields.selfCritique?.summary, fields.selfCritique?.evidence,
@@ -450,6 +628,8 @@ export async function finish(root, stage, recovered) {
       ...(Array.isArray(fields.claims) ? fields.claims.map(claim => claim?.statement) : []),
     ]);
     if (draft.status === 'fail') throw new Error(`보고 초안을 다시 검증해야 합니다. ${reread}`);
+    if (!hasText(fields.instruction) || fields.instruction.trim() !== state.instruction.trim())
+      throw Error('종료 기록은 현재 사용자 지시 원문과 일치해야 합니다. 같은 과업에서 instruction을 확인하고 finish를 다시 제출하세요.');
     if (review.review?.codeReview?.result === 'no-fix-found' && !state.resumed) {
       throw new Error('고칠 코드가 없어 보이면 begin --resume으로 전문을 다시 읽고 재검증하세요.');
     }
@@ -485,24 +665,58 @@ export async function finish(root, stage, recovered) {
         throw Error('ILLEGAL_HALT · 현재 과업의 독립 정지 증명이 없습니다.');
       result.summary.halt_proof=held.map(task=>task.halt_proof);
     }
-    const report = await verifyReport(root, docs, state, review.review, result.evidence, { failed });
-    const extension = await checkFinishExtension(root, directory, docs, state, review.review, result.evidence.phase, result.evidence.tree);
-    const latest = await readProject(root);
-    if (!isDeepStrictEqual(state.hashes, latest.hashes)) throw new Error('종료 검토 중 정본이 바뀌었습니다.');
-    if (stage === 'merge' ? !isTestedMerge(root, result, integration(root, latest)) :
-        !failed && (result.tree !== gitText(root, ['write-tree']) || integration(root, latest) !== state.baseline)) {
-      throw new Error('종료 검토 중 보고 후보가 바뀌었습니다.');
+    if (binding) {
+      const missing = ['target', 'claims'].filter(key => !Object.hasOwn(fields, key));
+      if (missing.length) throw invalidReview('같은 과업에서 finish를 다시 제출하세요. 누락 필드: ' + missing.join(', '));
+      if (!isDeepStrictEqual(fields.target, {task:state.task,phase:stage,tree:result.tree}) || !Array.isArray(fields.claims))
+        throw invalidReview('현재 과업·후보의 target과 claims 배열이 필요합니다.');
+      validateReview(review, root);
+      readCodeReview(fields);
+      // A syntactically complete report cannot reserve unfinished campaign work.
+      await completedCampaign(root,state,result.tree,head(root));
+      binding.envelopeDigest = requestDigest(review);
+      await save(directory, 'task.json', { ...state, pendingRequest: binding });
+
     }
-    const summary = failed ? result.summary : { stage, tree: result.tree, sharashka: join(directory, result.filename) };
-    if (!failed && state.kind === 'development') {
-      summary.workflow = await completedCampaign(root,state,result.tree,stage === 'merge' ? result.source : head(root));
+    let approved, summary;
+    try {
+      const report = await verifyReport(root, docs, state, review.review, result.evidence, { failed });
+      const extension = await checkFinishExtension(root, directory, docs, state, review.review, result.evidence.phase, result.evidence.tree);
+      const latest = await readProject(root);
+      if (!isDeepStrictEqual(state.hashes, latest.hashes)) throw Object.assign(Error('종료 검토 중 정본이 바뀌었습니다.'),{code:'REVIEW_CONFLICT'});
+      if (stage === 'merge' ? !isTestedMerge(root, result, integration(root, latest)) :
+          !failed && (result.tree !== gitText(root, ['write-tree']) || integration(root, latest) !== state.baseline)) {
+        throw Object.assign(Error('종료 검토 중 보고 후보가 바뀌었습니다.'),{code:'REVIEW_CONFLICT'});
+      }
+      summary = failed ? result.summary : { stage, tree: result.tree, sharashka: join(directory, result.filename) };
+      if (!failed && state.kind === 'development') {
+        summary.workflow = await completedCampaign(root,state,result.tree,stage === 'merge' ? result.source : head(root));
+      }
+      approved = await documentReport(root, state.reviewPath, true, procedure, (name,content)=>oracleIssues(name,content,docs.config.oracleProfile), { ...summary, report, extension }, review);
+      await admission(root,state.task,async ()=>{
+        if (binding && hash((await readRegularFile(state.reviewPath,'작업 검토')).content) !== hash(content))
+          throw Object.assign(Error('종료 심사 중 원본이 변경됐습니다.'),{code:'REVIEW_CONFLICT'});
+        if (recovered?.review!==undefined) await save(dirname(state.reviewPath),basename(state.reviewPath),review);
+        const owner = submitted ?? (stage === 'merge' && state.finishBinding?.session ? state.finishBinding :
+          await nativeOwner(directory,state.task));
+        const reportHash = await save(directory, `report-${state.task}-${stage}.json`, approved);
+        if (!failed) await save(directory, 'task.json', { ...state, pendingRequest: undefined, rejectedFinish: undefined, finished: stage,
+          finishBinding: { tree: result.tree, baseline: state.baseline, mergedHead: stage === 'merge' ? integration(root,latest) : undefined,
+            session: owner.session, submission: owner.submission, envelopeDigest: requestDigest(review), reportHash } });
+      });
+    } catch (error) {
+      if (binding) {
+        const latest=json(await readFile(join(directory,'task.json')),'작업 상태');
+        if (latest.pendingRequest?.digest === binding.digest) {
+          if (['INVALID_CLAIM','REVIEW_CONFLICT'].includes(error.code))
+            await save(directory,'task.json',{...latest,pendingRequest:undefined,rejectedFinish:{tree:result.tree,digest:binding.digest}});
+          else if (error.code !== 'CANCELLED')
+            await save(directory,'task.json',{...latest,pendingRequest:{...latest.pendingRequest,retryable:true}});
+        }
+      }
+      throw error;
     }
-    const approved = await documentReport(root, state.reviewPath, true, procedure, (name,content)=>oracleIssues(name,content,docs.config.oracleProfile), { ...summary, report, extension }, review);
-    await admission(root,state.task,async ()=>{
-      if (recovered?.review!==undefined) await save(dirname(state.reviewPath),basename(state.reviewPath),review);
-      await save(directory, `report-${state.task}-${stage}.json`, approved);
-      if (!failed) await save(directory, 'task.json', { ...state, finished: stage });
-    });
+    if (submitted) return approved;
     if (!recovered) console.log(JSON.stringify(approved, null, 2));
     if (failed) return summary.status === 'pending' ? 2 : 1;
   });

@@ -73,6 +73,18 @@ export function checkHarness(root, docs, baseline, phase, tree) {
   }
 }
 
+// An executed host check can reject a submission. Launcher, signal and
+// runtime failures keep the original input available for recovery.
+function commandFailure(label, code, detail) {
+  const message = label+' · '+code+' · '+detail.trim().slice(-800);
+  return Number.isInteger(code) && code > 0 && code < 125 ? rejectedClaim(message) : Error(message);
+}
+
+function reviewOutput(bytes,label) {
+  try { return json(bytes,label); }
+  catch (error) { throw rejectedClaim(error.message); }
+}
+
 export async function checkFinishExtension(root, directory, docs, state, review, phase, tree) {
   const entry = docs.config.selfCritiqueFollowup;
   if (entry === undefined) return undefined;
@@ -85,8 +97,8 @@ export async function checkFinishExtension(root, directory, docs, state, review,
     const result=runLab(root,state.baseline,docs.config.image,entry,undefined,{
       reportInput:{task:state.task,phase,tree,review},
     });
-    if (result.exitCode!==0) throw Error('호스트 종료 검증 실패 · '+result.exitCode+' · '+result.stderr.trim().slice(0,400));
-    return json(result.stdout,'호스트 종료 검증 결과');
+    if (result.exitCode!==0) throw commandFailure('호스트 종료 검증 실패',result.exitCode,result.stderr);
+    return reviewOutput(result.stdout,'호스트 종료 검증 결과');
   }
   const module=await resolveDocument(root,entry);
   const adapter=fileURLToPath(new URL('./adapters/followup-0.8.0.mjs',import.meta.url));
@@ -94,8 +106,8 @@ export async function checkFinishExtension(root, directory, docs, state, review,
     input:JSON.stringify({entry:module.path,root,state,review,docs,directory}),
     stdio:['pipe','pipe','pipe','pipe'],timeout:120000,
   });
-  if (child.status!==0) throw Error('기존 종료 확장 실패 · '+child.stderr.toString().trim().slice(0,400));
-  const receipt=json(child.output[3],'기존 종료 확장 결과');
+  if (child.status!==0) throw commandFailure('기존 종료 확장 실패',child.status,child.stderr.toString());
+  const receipt=reviewOutput(child.output[3],'기존 종료 확장 결과');
   return receipt.value;
 }
 
@@ -192,8 +204,8 @@ export async function verifyReport(root, docs, state, review, receipt, { failed 
     files: Object.fromEntries([...files].map(([path, file]) => [path, file.content.toString('base64')])),
   };
   const result = runLab(root, baseline, image, policy.verifier, undefined, { reportInput });
-  if (result.exitCode !== 0) throw new Error('독립 종료 검토 실패 · ' + result.exitCode + ' · ' + result.stderr.trim().slice(-800));
-  const decisions = json(result.stdout, '독립 종료 검토 결과');
+  if (result.exitCode !== 0) throw commandFailure('독립 종료 검토 실패',result.exitCode,result.stderr);
+  const decisions = reviewOutput(result.stdout, '독립 종료 검토 결과');
   if (!Array.isArray(decisions) || decisions.length !== cases.length || cases.some(({ id, name }) => {
     const matches = decisions.filter(item => item?.id === id && item.case === name);
     return matches.length !== 1 || matches[0].accepted !== true || !hasText(matches[0].reason);

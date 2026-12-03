@@ -94,7 +94,15 @@ export async function nativeCalibration(root,bin,order,env,mode,client) {
     const code=await new Promise((resolve,reject)=>{child.on('error',reject);child.on('close',resolve);});
     assert.equal(code,0,err);assert.ok(JSON.parse(out));
   }
-  const actions=['begin','scan','approve','plan','execute',null,'verify','finish',null];
+  const malformed = client === 'native' && mode === 'numeric';
+  const actions=['begin','scan','approve','plan','execute',null,'verify',
+    ...(malformed ? ['missing-instruction','missing-target','unexpected-scenario'] : []),'finish',null];
+  let acceptedFiles;
+  const captureAccepted = () => {
+    const state=read(join(directory,'task.json'));
+    return [join(directory,'task.json'),state.reviewPath,join(directory,state.receipts.feature.filename)]
+      .map(path=>readFileSync(path,'utf8'));
+  };
   const server=createServer(async(req,res)=>{
     try {
       if (!req.url.endsWith('/responses')) { res.writeHead(404).end();return; }
@@ -133,6 +141,14 @@ export async function nativeCalibration(root,bin,order,env,mode,client) {
       let item;
       if (action) {
         const args={action,session};
+        if (malformed && ['missing-instruction','missing-target','unexpected-scenario','finish'].includes(action)) {
+          if (acceptedFiles) assert.deepEqual(captureAccepted(),acceptedFiles);
+          else acceptedFiles=captureAccepted();
+          if (action==='missing-instruction') {args.action='finish';args.data={};}
+          if (action==='missing-target') {args.action='finish';args.data={instruction:order,codeReview:{result:'fixed'}};}
+          if (action==='unexpected-scenario') {args.action='verify';args.data={scenario:'merge'};}
+          if (action==='finish') assert.match(raw,/미등록 시나리오/u);
+        }
         if (action==='scan') args.data={scope:{'TASK-01':{write:['greeting.txt'],read:[],snapshots:[],intentional_constraints:['Preserve contract.md.']}},
           basis:{contract:'contract.md'},intake:{kind:'change'}};
         if (action==='plan') {
@@ -162,7 +178,9 @@ export async function nativeCalibration(root,bin,order,env,mode,client) {
           assert.ok(!read(join(directory,'task.json')).finished);
           assert.deepEqual(readFileSync(state.reviewPath),original);
           // Simulate a saved, unapproved draft from the previous implementation.
-          writeFileSync(state.reviewPath,JSON.stringify({...JSON.parse(original),review:bad}));
+          const incomplete={...bad};
+          delete incomplete.claims;
+          writeFileSync(state.reviewPath,JSON.stringify({...JSON.parse(original),review:incomplete}));
           recoverySample=session;
           res.writeHead(400).end('Client disconnected with its unapproved draft.');
           return;

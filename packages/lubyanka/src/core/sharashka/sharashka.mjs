@@ -84,14 +84,12 @@ export function scenarioContract(root, docs, state, tree) {
   return contract.value;
 }
 
-export async function executeScenarioGate(root, docs, state, phase, tree, image, file) {
-  const matrix = scenarioContract(root, docs, state, tree);
-  if (!matrix && !file) return undefined;
+export async function executeScenarioGate(root, docs, state, phase, tree, image, file, matrix = scenarioContract(root, docs, state, tree), submitted) {
+  if (!matrix && !file && submitted === undefined) return undefined;
   if (!matrix) throw new Error('통합 브랜치에 시나리오 원장을 먼저 등록하세요.');
-  if (phase === 'plan' && !file) return { status: 'planned', cases: matrix.scenarios.map(row => row.id) };
-  if (!file) throw new Error('실제 시나리오 검증 원본을 --scenario-file로 제공하세요.');
-  const { content } = await readRegularFile(file, '샤라시카 원본');
-  const run = json(content, '샤라시카 원본');
+  if (phase === 'plan' && !file && submitted === undefined) return { status: 'planned', cases: matrix.scenarios.map(row => row.id) };
+  if (!file && submitted === undefined) throw new Error('실제 시나리오 검증 원본을 --scenario-file로 제공하세요.');
+  const run = file ? json((await readRegularFile(file, '샤라시카 원본')).content, '샤라시카 원본') : submitted;
   const verdict = judgeScenarios(matrix, run, { task: state.task, phase, tree });
   const config = json(git(root, ['show', `${state.baseline}:${configName}`]), configName);
   if (!Array.isArray(config.scenarioReview) || !config.scenarioReview.length || !config.scenarioReview.every(hasText) ||
