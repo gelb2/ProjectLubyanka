@@ -18,8 +18,8 @@ export function assign(preferred, invoke) {
   }
 }
 
-function unavailable(reason) {
-  if (/rate.limit|quota|usage.limit|out of extra usage/i.test(reason)) return 'quota';
+export function unavailable(reason) {
+  if (/rate.limit|quota|usage.limit|out of extra usage|hit your \d+[- ]hour limit/i.test(reason)) return 'quota';
   if (/not logged in|login required|unauthorized|authentication failed|invalid.*token|please run.*login/i.test(reason)) return 'authentication';
   if (/connection refused|connection reset|could not connect|service unavailable|server overloaded|stream disconnected|unable to connect|\b(?:502|503|504)\b/i.test(reason)) return 'service';
 }

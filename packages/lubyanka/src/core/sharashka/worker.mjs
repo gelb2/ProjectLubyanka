@@ -222,48 +222,50 @@ export async function worker(root, fixturePath) {
         : isolatedCall(input)))};
     });
     const results=await running;
-    task.worker.aborts = ledger.intakeSeal ? [] : results.flatMap(result => {
-      const value = result.status === 'fulfilled' && result.value.response;
-      return value?.status === 'ABORT' && typeof value.dissent === 'string' && !/[\r\n]/u.test(value.dissent) && value.dissent.length <= 500 ? [value.dissent] : [];
+    return await admission(root,ledger.plan?.task,async ()=>{
+      task.worker.aborts = ledger.intakeSeal ? [] : results.flatMap(result => {
+        const value = result.status === 'fulfilled' && result.value.response;
+        return value?.status === 'ABORT' && typeof value.dissent === 'string' && !/[\r\n]/u.test(value.dissent) && value.dissent.length <= 500 ? [value.dissent] : [];
+      });
+      task.worker.abortClaims=[];
+      const errors=[];
+      let invalidAbort=false;
+      for (const result of results) {
+        try {
+          if (result.status === 'rejected') throw result.reason;
+          const answer = result.value;
+          const { response, ...assignment } = answer;
+          if (ledger.intakeSeal && response?.status==='ABORT') {
+            let claim;
+            try { claim=abortClaim(response); } catch (error) { invalidAbort=true; throw error; }
+            task.worker.abortClaims.push({id:randomUUID(),provider:assignment.provider,head:task.head,attempt:task.attempt,lockHash:task.lockHash,claim});
+            task.worker.aborts.push(claim.minimal_proof);
+            continue;
+          }
+          if (typeof response?.dissent !== 'string' || /[\r\n]/u.test(response.dissent) || response.dissent.length > 500) throw new Error('이견은 한 줄로 기록하세요.');
+          if (response.status === 'ABORT' && Object.keys(response).sort().join(',') === 'dissent,status') throw new Error('워커가 실행 불가를 반환했습니다.');
+          if (response.status !== 'PROPOSED' || Object.keys(response).sort().join(',') !== 'changes,dissent,status') throw new Error('후보 응답 형식 오류');
+          const tree = candidateTree(root, workingTree, locked['scope.json'], response.changes);
+          const id = randomUUID();
+          git(root, ['update-ref','refs/lubyanka/candidates/' + id,tree,'']);
+          task.worker.candidates.push({ id, tree, head:task.head, lockHash:task.lockHash, attempt:task.attempt, ...assignment, dissent:response.dissent });
+        } catch (error) { errors.push(error); }
+      }
+      if (errors.length) task.worker.failures=errors.map(error=>error.message);
+      if (errors.length && !task.worker.candidates.length && !task.worker.abortClaims.length) {
+        if (invalidAbort) task.worker.invalidAbort=true;
+        throw errors[0];
+      }
+      task.worker.status = task.worker.abortClaims.length ? 'ABORT_REVIEW' : 'PROPOSED';
+      await publish(root,reserved);
+      return task.worker;
     });
-    task.worker.abortClaims=[];
-    const errors=[];
-    let invalidAbort=false;
-    for (const result of results) {
-      try {
-        if (result.status === 'rejected') throw result.reason;
-        const answer = result.value;
-        const { response, ...assignment } = answer;
-        if (ledger.intakeSeal && response?.status==='ABORT') {
-          let claim;
-          try { claim=abortClaim(response); } catch (error) { invalidAbort=true; throw error; }
-          task.worker.abortClaims.push({id:randomUUID(),provider:assignment.provider,head:task.head,attempt:task.attempt,lockHash:task.lockHash,claim});
-          task.worker.aborts.push(claim.minimal_proof);
-          continue;
-        }
-        if (typeof response?.dissent !== 'string' || /[\r\n]/u.test(response.dissent) || response.dissent.length > 500) throw new Error('이견은 한 줄로 기록하세요.');
-        if (response.status === 'ABORT' && Object.keys(response).sort().join(',') === 'dissent,status') throw new Error('워커가 실행 불가를 반환했습니다.');
-        if (response.status !== 'PROPOSED' || Object.keys(response).sort().join(',') !== 'changes,dissent,status') throw new Error('후보 응답 형식 오류');
-        const tree = candidateTree(root, workingTree, locked['scope.json'], response.changes);
-        const id = randomUUID();
-        git(root, ['update-ref','refs/lubyanka/candidates/' + id,tree,'']);
-        task.worker.candidates.push({ id, tree, head:task.head, lockHash:task.lockHash, attempt:task.attempt, ...assignment, dissent:response.dissent });
-      } catch (error) { errors.push(error); }
-    }
-    if (errors.length) task.worker.failures=errors.map(error=>error.message);
-    if (errors.length && !task.worker.candidates.length && !task.worker.abortClaims.length) {
-      if (invalidAbort) task.worker.invalidAbort=true;
-      throw errors[0];
-    }
-    task.worker.status = task.worker.abortClaims.length ? 'ABORT_REVIEW' : 'PROPOSED';
   } catch (error) {
     if (!reserved || error.code==='CANCELLED') throw error;
     task.worker.status = 'FAILED';
     task.worker.error = error.message;
     if (error.code) task.worker.faultCode=String(error.code);
-    await publish(root, reserved);
+    await admission(root,ledger.plan?.task,()=>publish(root,reserved));
     throw error;
   }
-  await publish(root, reserved);
-  return task.worker;
 }

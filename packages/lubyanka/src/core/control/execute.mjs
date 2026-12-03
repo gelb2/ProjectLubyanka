@@ -46,6 +46,7 @@ export async function execute(root, control) {
     else if (task.state === 'IN_PROGRESS' && !task.worker) {
       try { await worker(root); }
       catch (error) {
+        if (error.code==='CANCELLED') return error.receipt;
         const after = await latest(root);
         if (after.tasks.find(t=>t.id===task.id)?.worker?.status !== 'FAILED') throw error;
         await retry(root);

@@ -192,7 +192,12 @@ export async function nativeCalibration(root,bin,order,env,mode,client) {
       if (client==='cancel-audit') {
         assert.equal(active.politruk.status,'RUNNING');assert.equal(active.politruk.digest,undefined);
         assert.ok(active.voenpred.digest);
-      } else { assert.equal(active.voenpred,undefined);assert.equal(active.politruk,undefined); }
+      } else {
+        assert.equal(active.worker.status,'RUNNING');assert.equal(active.worker.candidates.length,0);
+        assert.equal(active.voenpred,undefined);assert.equal(active.politruk,undefined);
+      }
+      assert.equal(ledger().revision,result.revision);
+      assert.deepEqual(active.decisions ?? [],client==='cancel-audit'?active.decisions.filter(d=>d.action==='CORRECT'):[]);
       assert.equal(readFileSync(join(root,'greeting.txt'),'utf8'),'old\n');
       console.log(client,'user cancellation returned by both runners, no later verdict or merge.');
       return;
@@ -225,7 +230,17 @@ export async function nativeCalibration(root,bin,order,env,mode,client) {
       console.log(client,'same candidate remeasured once, then verified quarantine; no product change.');
       return;
     }
-    assert.equal(code,0,stderr);const result=JSON.parse(stdout);thread=result.session;
+    if (code!==0) {
+      const rejections=[];
+      for (const dir of readdirSync(join(directory,'gosplan')).filter(n=>/^\d{12}$/u.test(n)).sort()) {
+        for (const file of ['voenpred_report.json','politruk_verdict.json']) {
+          try { for (const row of read(join(directory,'gosplan',dir,file))) if (row.verdict==='REJECT') rejections.push([dir,row.stage,row.evidence]); }
+          catch (error) { if (error.code!=='ENOENT') throw error; }
+        }
+      }
+      assert.fail(JSON.stringify({code,stderr,result:stdout,rejections}).slice(0,8000));
+    }
+    const result=JSON.parse(stdout);thread=result.session;
     assert.equal(result.status,'done');if (client==='orphan-recover') assert.ok([6,7].includes(step));
     else assert.equal(step,client==='disconnect'?7:actions.length);
     const [task]=ledger().tasks;

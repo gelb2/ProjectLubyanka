@@ -82,7 +82,7 @@ export async function admittedCheck(root,task,operation,args) {
     const thread=new Worker(new URL(import.meta.url),{workerData:{kind:'candidate-check',operation,args}});
     const result=new Promise((resolve,reject)=>{
       thread.once('message',answer=>{
-        if (answer.error) reject(Object.assign(Error(answer.error),{code:answer.code,assignment:answer.assignment}));
+        if ('error' in answer) reject(Object.assign(Error(answer.error),{code:answer.code,assignment:answer.assignment}));
         else resolve(answer.value);
       });
       thread.once('error',reject);
