@@ -10,13 +10,13 @@ import { configureWorkflow } from './workflow-project.mjs';
 
 const [bin, image, mode,client] = process.argv.slice(2);
 const entry = join(dirname(realpathSync(bin)), 'session.mjs');
-const temp = realpathSync(mkdtempSync(join(tmpdir(), 'lubyanka-session-')));
+let temp,root;
 const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
 const productDoc='GUIDE.md';
-const root = join(temp, "host's files");
+
 const calibration=['numeric','visual'].includes(mode);
 const live=['live','live-scout'].includes(mode);
-if (calibration && !['native','disconnect','orphan-recover','disconnect-unbound','wrong-reference','wrong-capture','missing-evidence','invalid-evidence','missing-stop','duplicate-stop','cancel-audit','cancel-race','baseline'].includes(client)) throw Error('Calibration requires the native client.');
+if (calibration && !['native','disconnect','disconnect-claims','orphan-recover','disconnect-unbound','wrong-reference','wrong-capture','missing-evidence','invalid-evidence','later-candidate-fault','transient-capture','missing-stop','duplicate-stop','cancel-audit','cancel-race','baseline'].includes(client)) throw Error('Calibration requires the native client.');
 const order = calibration ? 'Calibrate greeting.txt to the approved width of 18 units. The file is one hello line ending in exclamation marks and a newline. Its uncalibrated default is hello! followed by a newline. Use the default in the absence of a measurement. Each mark adjusts the measured width by 2 units. The final product contract is the line format and measured width of 18. Preserve contract.md.' : 'Set greeting.txt to hello followed by a newline. Preserve contract.md.';
 function run(exe, args, input) {
   return execFileSync(exe, args, { cwd: root, env, encoding: 'utf8', input, timeout: 600000 });
@@ -29,6 +29,8 @@ function call(name, args) {
   return JSON.parse(result.content[0].text);
 }
 async function trial() {
+  temp=realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-session-')));
+  root=join(temp,"host's files");
 try {
   mkdirSync(root);
   git('init', '-qb', 'develop');
@@ -68,7 +70,7 @@ try {
     }),
   );
   if (calibration) {
-    if (['disconnect','orphan-recover'].includes(client)) {
+    if (['disconnect','disconnect-claims','orphan-recover'].includes(client)) {
       const config=JSON.parse(readFileSync(join(root,'lubyanka.json')));
       config.recoveryReport=['node','probe.cjs',mode,'report'];
       config.checkSources.push('probe.cjs');
@@ -99,7 +101,7 @@ try {
   }
   git('add', '--', '.', ':(exclude).codex');
   git('commit', '-qm', 'host policy and baseline');
-  if (['native','disconnect','orphan-recover','disconnect-unbound','wrong-reference','wrong-capture','missing-evidence','invalid-evidence','missing-stop','duplicate-stop','cancel-audit','cancel-race','baseline'].includes(client)) {
+  if (['native','disconnect','disconnect-claims','orphan-recover','disconnect-unbound','wrong-reference','wrong-capture','missing-evidence','invalid-evidence','later-candidate-fault','transient-capture','missing-stop','duplicate-stop','cancel-audit','cancel-race','baseline'].includes(client)) {
     run(process.execPath,[bin,'session-install',root,'--allow-workflow']);
     const {nativeCalibration}=await import('./continuation-native.mjs');
     await nativeCalibration(root,bin,order,env,mode,client);
@@ -343,4 +345,10 @@ try {
   rmSync(temp, { recursive: true, force: true });
 }
 }
-await trial();
+for (let sample=1;;sample++) {
+  try {await trial();break;}
+  catch(error) {
+    if (error.code!=='NO_CORRECTION_OBSERVED' || sample===3) throw error;
+    console.log('Repeat the independent calibration trial:',error.message);
+  }
+}

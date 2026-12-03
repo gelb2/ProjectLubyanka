@@ -91,13 +91,17 @@ export async function start(root, documents, reviewPath, created, inspectOracle,
   console.log(`작업 검토 · ${reviewPath}`);
 }
 
+function invalidReview(message) {
+  return Object.assign(Error(message),{code:'INVALID_CLAIM'});
+}
+
 function validateReview(record, root) {
   if (record?.version !== 1 || record.root !== root || !record.before) {
     throw new Error('이 프로젝트의 start에서 생성한 작업 검토 파일이 필요합니다.');
   }
   const { review } = record;
   if (!hasText(review?.instruction) || !Array.isArray(review?.remaining) || !review.remaining.every(hasText)) {
-    throw new Error('review에 적용한 사용자 지시와 남은 항목 배열을 기록해야 합니다.');
+    throw invalidReview('review에 적용한 사용자 지시와 남은 항목 배열을 기록해야 합니다.');
   }
   for (const [field, label] of Object.entries(reviewFields)) {
     const before = record.before[field];
@@ -107,7 +111,7 @@ function validateReview(record, root) {
       throw new Error(`${label}의 착수 기록을 확인할 수 없습니다.`);
     }
     if (!['updated', 'retained'].includes(note?.status) || !hasText(note.summary) || !hasText(note.evidence)) {
-      throw new Error(`${label}의 수정·유지 상태와 변경 내용 또는 유지 이유, 확인 근거를 기록해야 합니다.`);
+      throw invalidReview(`${label}의 수정·유지 상태와 변경 내용 또는 유지 이유, 확인 근거를 기록해야 합니다.`);
     }
   }
 }
@@ -115,19 +119,19 @@ function validateReview(record, root) {
 function readCodeReview(review) {
   const { result, source = '', argument = '', verification = '', reread = '' } = review.codeReview ?? {};
   if (!codeReviewResults.has(result) || ![source, argument, verification, reread].every(value => typeof value === 'string')) {
-    throw new Error('review.codeReview에 코드 검토 결과와 근거를 기록해야 합니다. 작성 절차를 확인하세요.');
+    throw invalidReview('review.codeReview에 코드 검토 결과와 근거를 기록해야 합니다. 작성 절차를 확인하세요.');
   }
   if (result === 'no-fix-found' && !hasText(reread)) {
-    throw new Error('고칠 코드가 없어 보이면 이번 자아비판이 잘못됐다고 간주합니다. 자아비판문 전문을 다시 읽고 다른 입력이나 관측으로 재검토한 내용을 기록하세요.');
+    throw invalidReview('고칠 코드가 없어 보이면 이번 자아비판이 잘못됐다고 간주합니다. 자아비판문 전문을 다시 읽고 다른 입력이나 관측으로 재검토한 내용을 기록하세요.');
   }
   if (['fixed', 'no-fix-found'].includes(result) && ![source, argument, verification].every(hasText)) {
-    throw new Error('외부 베스트 프랙티스의 출처, 기존 코드와 대조한 논증, 실제 재검증 결과를 기록해야 합니다.');
+    throw invalidReview('외부 베스트 프랙티스의 출처, 기존 코드와 대조한 논증, 실제 재검증 결과를 기록해야 합니다.');
   }
   if (['no-fix-found', 'pending'].includes(result) && (!hasText(argument) || review.remaining.length === 0)) {
-    throw new Error('미입증 범위 또는 미해결 이유와 남은 확인을 기록해야 합니다.');
+    throw invalidReview('미입증 범위 또는 미해결 이유와 남은 확인을 기록해야 합니다.');
   }
   if (result === 'not-applicable' && !hasText(argument)) {
-    throw new Error('소스코드가 검토 대상에 포함되지 않는 이유를 기록해야 합니다.');
+    throw invalidReview('소스코드가 검토 대상에 포함되지 않는 이유를 기록해야 합니다.');
   }
   return { result, source, argument, verification, reread };
 }

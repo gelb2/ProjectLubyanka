@@ -6,8 +6,9 @@ import { dirname, isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { command, git, gitText,runLab } from './src/core/shared/lab.mjs';
-import {controlLease,admission,cancelled,recordCancellation} from './src/core/control/halt.mjs';
+import {taskExecution,controlLease,admission,cancelled,drainedCancellation,recordCancellation} from './src/core/control/halt.mjs';
 import { baseFile,latest } from './gosplan.mjs';
+import {finish as finishRecovered} from './gate.mjs';
 import {current,receiptFor} from './plan-authority.mjs';
 import {isDeepStrictEqual} from 'node:util';
 import {selectTask} from './dispatch.mjs';
@@ -119,13 +120,13 @@ export async function sessionOutcome(root,session) {
   if (prompt.cancelError) return {status:'input_required',reason:prompt.cancelError,submission:prompt.submission};
   const owner=await optionalRecord(join(dir,'owner.json'));
   const state=await optionalRecord(join(stateDir(root),'task.json'));
+  const cancellation=owner && await cancelled(root,owner.task);
+  if (cancellation?.session===session && cancellation.submission===prompt.submission) return drainedCancellation(root,cancellation);
   if (!owner || !state || state.task!==owner.task) return null;
   if (state.finished && owner.submission===prompt.submission) {
     const report=await jsonFile(join(stateDir(root),'report-'+state.task+'-'+state.finished+'.json'));
     return {status:'done',task:state.task,verification:report.verification};
   }
-  const cancellation=await cancelled(root,state.task);
-  if (cancellation?.session===session && cancellation.submission===prompt.submission) return cancellation;
   if (state.intake?.status==='pending' && owner.scan?.submission===prompt.submission) {
     const draft=managed(root,'intake','status');
     if (draft.status==='pending' && draft.record?.draft?.questions?.length)
@@ -189,11 +190,29 @@ async function finishSettled(root,session,submission) {
     }
     managed(root,'verify','feature',...args);
   }
+  await taskExecution(root,state.task,()=>finishFromEvidence(root,directory,state,ledger));
+  await atomic(join(dir,'owner.json'),JSON.stringify({...owner,submission}));
+  return sessionOutcome(root,session);
+}
+
+async function finishFromEvidence(root,directory,state,ledger) {
   const active=await current(root,directory);
   const verified=await receiptFor(directory,active.state,'feature');
-  const record=await jsonFile(state.reviewPath);
-  if (record.review.instruction!==state.instruction || record.review.target?.tree!==verified.tree ||
-      record.review.target.task!==state.task || record.review.target.phase!=='feature') {
+  const previous=await readFile(state.reviewPath);
+  const record=JSON.parse(previous);
+  const saved=record.review?.target;
+  let approved=false;
+  if (record.review?.instruction===state.instruction && saved?.tree===verified.tree &&
+      saved.task===state.task && saved.phase==='feature') {
+    try {
+      await finishRecovered(root,'feature',{task:state.task,previousHash:hash(previous)});
+      approved=true;
+    }
+    catch (error) {
+      if (error.code!=='INVALID_CLAIM' || !active.docs.config.recoveryReport) throw error;
+    }
+  }
+  if (!approved) {
     const baseline=JSON.parse(baseFile(root,state.baseline,'lubyanka.json'));
     const collector=baseline.recoveryReport;
     if (!Array.isArray(collector) || !collector.length || !collector.every(arg=>typeof arg==='string' && arg.trim()) ||
@@ -201,7 +220,8 @@ async function finishSettled(root,session,submission) {
       throw Error('기능 검증은 통과했습니다. 저장된 종료 보고 원본 또는 통합 기준의 recoveryReport 수집기가 필요합니다.');
     const tasks=[];
     for (const task of ledger.tasks) {
-      const candidate=task.worker.candidates.find(c=>c.id===task.winner);
+      const candidate=task.worker?.candidates?.find(c=>c.id===task.winner);
+      if (!candidate) throw Error('정산된 승자 후보의 증거가 없습니다.');
       const machine=(await signedRows(root,task.voenpred,'voenpred_report.json')).find(r=>r.target.tree===candidate.tree && r.verdict==='PASS');
       const auditor=(await signedRows(root,task.politruk,'politruk_verdict.json')).find(r=>r.id===candidate.id && r.verdict==='PASS');
       if (!machine || !auditor) throw Error('같은 후보의 독립 실측과 감찰이 필요합니다.');
@@ -210,12 +230,8 @@ async function finishSettled(root,session,submission) {
     const output=runLab(root,state.baseline,verified.evidence.image,collector,undefined,{reportInput:{
       instruction:state.instruction,task:state.task,tree:verified.tree,feature:verified.evidence,tasks}});
     if (output.exitCode!==0) throw Error('호스트의 종료 보고 원본 수집 실패');
-    record.review=JSON.parse(output.stdout);
-    await atomic(state.reviewPath,JSON.stringify(record));
+    await finishRecovered(root,'feature',{task:state.task,previousHash:hash(previous),review:JSON.parse(output.stdout)});
   }
-  managed(root,'finish','feature');
-  await atomic(join(dir,'owner.json'),JSON.stringify({...owner,submission}));
-  return sessionOutcome(root,session);
 }
 
 // Only the native Stop handler can issue a Stop receipt. The outer runner may
@@ -242,11 +258,12 @@ export async function afterClientExit(root,session,submission) {
 export async function submitCancellation(root,session,prompt) {
   const request=cancellationOrder.exec(prompt.trim());
   if (!request) throw Error('취소 명령에 현재 과업 UUID를 지정하세요.');
-  return admission(root,null,async ()=>{
+  const receipt=await admission(root,null,async ()=>{
     const receipt=await cancelSession(root,session,request[1].toLowerCase(),randomUUID());
     await atomic(join(sessionDir(root,session),'prompt.json'),JSON.stringify({prompt,submission:receipt.submission}));
     return receipt;
   });
+  return drainedCancellation(root,receipt);
 }
 
 export async function hook(event, root) {

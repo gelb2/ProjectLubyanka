@@ -31,6 +31,7 @@ node verification/standalone.mjs
 node verification/release.mjs "$archive"
 mkdir "$candidate/live"
 (cd "$candidate/live"; npm install --offline --ignore-scripts --no-fund --no-audit "$archive")
+node verification/control-lease.mjs "$candidate/live/node_modules/.bin/lubyanka"
 node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}" live
 node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}" live-scout
 browser_image=$(docker build -q - < verification/continuation-browser.Dockerfile)
@@ -45,10 +46,11 @@ node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubya
 node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}" numeric wrong-reference
 node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}" numeric missing-stop
 node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" "$browser_image" visual wrong-reference
+node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" "$browser_image" visual transient-capture
 node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" "$browser_image" visual wrong-capture
 node verification/fallback-trial.mjs "$candidate/live/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}" "$candidate/previous/node_modules/.bin/lubyanka" historical
 node verification/partial-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}" approval
-for overlap in duplicate-stop cancel-race cancel-audit missing-evidence invalid-evidence; do
+for overlap in disconnect-claims duplicate-stop cancel-race cancel-audit missing-evidence invalid-evidence later-candidate-fault; do
   node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}" numeric "$overlap"
 done
 node verification/session-installed.mjs "$candidate/previous/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}" numeric baseline

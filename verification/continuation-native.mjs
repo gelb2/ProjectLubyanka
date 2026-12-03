@@ -1,3 +1,4 @@
+import {checkHistory} from './halt-history.mjs';
 // The client, hooks, MCP, worker, auditor and gates are real. Only the outer
 // conversational model is scripted so its first Stop occurs at the same boundary.
 import assert from 'node:assert/strict';
@@ -37,7 +38,7 @@ export async function nativeCalibration(root,bin,order,env,mode,client) {
     const latest=readdirSync(revisions).filter(n=>/^\d{12}$/u.test(n)).sort().at(-1);
     if (latest) return read(join(revisions,latest,'ledger.json'));
   };
-  let step=0, failure, thread,overlap,clientEnv;
+  let step=0, failure, thread,overlap,clientEnv,recoverySample,cancelDecisions;
   async function race(session) {
     const expires=Date.now()+90000;
     let state;
@@ -63,6 +64,7 @@ export async function nativeCalibration(root,bin,order,env,mode,client) {
       return;
     }
     if (['cancel-race','cancel-audit'].includes(client)) {
+      cancelDecisions=state.tasks[0].decisions ?? [];
       const cancelRequest='취소 '+state.plan.task;
       const path=join(temp,'cancel-order.txt');
       writeFileSync(path,cancelRequest);
@@ -70,7 +72,17 @@ export async function nativeCalibration(root,bin,order,env,mode,client) {
       let out='',err='';
       child.stdout.on('data',b=>out+=b);child.stderr.on('data',b=>err+=b);
       const code=await new Promise((resolve,reject)=>{child.on('error',reject);child.on('close',resolve);});
-      assert.equal(code,2,err);assert.equal(JSON.parse(out).status,'cancelled');
+      assert.equal(code,2,err);
+      const outcome=JSON.parse(out);
+      assert.equal(outcome.status,'cancelled');assert.equal(outcome.drained,true);
+      const key=createHash('sha256').update(join(directory,'cancel-'+createHash('sha256').update(outcome.task).digest('hex')+'.json')).digest('hex');
+      const containers=execFileSync('docker',['ps','-aq','--filter','label=lubyanka.task='+key],{encoding:'utf8'});
+      assert.equal(containers.trim(),'');
+      // Begin a separate task immediately, while the first client still owns its final response.
+      const next=join(temp,'next-order.txt');
+      writeFileSync(next,'Check the existing contract.');
+      const started=JSON.parse(execFileSync(process.execPath,[bin,'begin',root,next,'--kind','answer'],{env,cwd:root,encoding:'utf8'}));
+      assert.notEqual(started.task,outcome.task);
       return;
     }
     const stop=client==='duplicate-stop';
@@ -111,7 +123,7 @@ export async function nativeCalibration(root,bin,order,env,mode,client) {
       }
       assert.ok(step<=actions.length,'Unexpected additional client turn');
       if (step===6) {
-        assert.ok(raw.includes('stop_probe_required'),'Worker dispatch began before the native Stop probe');
+        assert.ok(raw.includes('stop_probe_required'),'Missing Stop probe response: '+JSON.stringify(body.input.filter(item=>item.type==='function_call_output').at(-1)).slice(-1200));
         assert.ok(!readdirSync(directory).includes('gosplan'),'A worker was dispatched before Stop ran');
       }
       if (step===6 && ['duplicate-stop','cancel-race','cancel-audit','orphan-recover'].includes(client)) {
@@ -141,6 +153,19 @@ export async function nativeCalibration(root,bin,order,env,mode,client) {
             codeReview:{result:'fixed',source:'greeting.txt',argument:'Calibrated greeting.',verification:'Measured the result.'},
             target:{task:state.task,phase:'feature',tree},claims:[{id:'CONTRACT',case:'contract',outcome:'verified',target:'feature:'+tree,
               statement:'Contract file is present',evidence:[{kind:'source',path:'contract.md',sha256:createHash('sha256').update(readFileSync(join(root,'contract.md'))).digest('hex')}]}]};
+        }
+        if (action==='finish' && client==='disconnect-claims') {
+          const {finish}=await import(join(dirname(realpathSync(bin)),'gate.mjs'));
+          const state=read(join(directory,'task.json')),original=readFileSync(state.reviewPath);
+          const bad={...args.data,claims:[]};
+          await assert.rejects(()=>finish(root,'feature',{task:state.task,previousHash:createHash('sha256').update(original).digest('hex'),review:bad}),/종료 주장/u);
+          assert.ok(!read(join(directory,'task.json')).finished);
+          assert.deepEqual(readFileSync(state.reviewPath),original);
+          // Simulate a saved, unapproved draft from the previous implementation.
+          writeFileSync(state.reviewPath,JSON.stringify({...JSON.parse(original),review:bad}));
+          recoverySample=session;
+          res.writeHead(400).end('Client disconnected with its unapproved draft.');
+          return;
         }
         const namespace=body.tools.find(group=>group.tools?.some(tool=>tool.name==='workflow'));
         item={type:'function_call',id:'fc'+step,call_id:'call'+step,name:'workflow',...(namespace?{namespace:namespace.name}:{}),arguments:JSON.stringify(args)};
@@ -172,11 +197,51 @@ export async function nativeCalibration(root,bin,order,env,mode,client) {
     writeFileSync(wrapper,'#!/bin/sh\nif [ "$2" = --ignore-user-config ]; then\n  if [ -n "$TRIAL_ORIGINAL_PROFILE" ]; then export CODEX_HOME="$TRIAL_ORIGINAL_PROFILE"; else unset CODEX_HOME; fi\nfi\nexec "$TRIAL_CODEX" "$@"\n',{mode:0o700});
     const orderFile=join(temp,'only-user-order.txt');writeFileSync(orderFile,order);
     clientEnv={...isolated,TRIAL_ORIGINAL_PROFILE:env.CODEX_HOME??'',TRIAL_CODEX:codex,PATH:commands+':'+env.PATH};
+    if (['later-candidate-fault','transient-capture'].includes(client)) {
+      clientEnv.TRIAL_DOCKER=execFileSync('which',['docker'],{encoding:'utf8'}).trim();
+      clientEnv.TRIAL_COUNTER=join(temp,'measurement-count');
+      const shellQuote=value=>"'"+value.replaceAll("'","'\\''")+"'";
+      // Drop only the first and third synthetic measurement. The second uses the actual candidate and host oracle.
+      writeFileSync(join(commands,'docker'),`#!/bin/sh
+TRIAL_DOCKER=${shellQuote(clientEnv.TRIAL_DOCKER)}
+TRIAL_COUNTER=${shellQuote(clientEnv.TRIAL_COUNTER)}
+if [ "$1" = run ]; then
+  measured=0
+  for arg do
+    case "$arg" in *LUBYANKA_MISSING_MEASUREMENT*) measured=1 ;; esac
+    last=$arg
+  done
+  if [ ${client==='transient-capture'?1:0} = 1 ] && [ "$last" = capture ]; then
+    if [ ! -f "$TRIAL_COUNTER" ]; then echo 1 > "$TRIAL_COUNTER"; exit 1; fi
+  elif [ ${client==='later-candidate-fault'?1:0} = 1 ] && [ "$measured" = 1 ] && [ "$last" = measure ]; then
+    count=0
+    if [ -f "$TRIAL_COUNTER" ]; then read -r count < "$TRIAL_COUNTER"; fi
+    count=$((count+1))
+    echo "$count" > "$TRIAL_COUNTER"
+    if [ "$count" = 1 ] || [ "$count" = 3 ]; then echo LUBYANKA_MISSING_MEASUREMENT; exit 120; fi
+  fi
+fi
+exec "$TRIAL_DOCKER" "$@"
+`,{mode:0o700});
+    }
     const child=spawn(process.execPath,[bin,'session-run',root,orderFile],{cwd:root,env:clientEnv,stdio:['ignore','pipe','pipe']});
     let stdout='',stderr='';child.stdout.on('data',b=>stdout+=b);child.stderr.on('data',b=>stderr+=b);
     const code=await new Promise((resolve,reject)=>{child.on('error',reject);child.on('close',resolve);});
     if (overlap) await overlap;
     if (failure) throw failure;
+    if (client==='disconnect-claims') {
+      assert.ok(recoverySample);
+      assert.equal(code,0,stderr);
+      const state=read(join(directory,'task.json'));
+      assert.equal(state.finished,'feature');
+      const {afterClientExit}=await import(join(dirname(realpathSync(bin)),'session.mjs'));
+      const {submission}=read(join(directory,'sessions',recoverySample,'prompt.json'));
+      const repeated=await afterClientExit(root,recoverySample,submission);
+      assert.deepEqual(repeated.verification,JSON.parse(stdout).verification);
+      assert.equal(read(state.reviewPath).review.claims.length,1);
+      console.log('Invalid collected and saved claims rejected; original preserved, fresh collection verified, repeated completion idempotent.');
+      return;
+    }
     if (client==='disconnect-unbound') {
       assert.equal(code,1,stderr);
       assert.match(stderr,/recoveryReport/u);
@@ -186,7 +251,7 @@ export async function nativeCalibration(root,bin,order,env,mode,client) {
     }
     if (['cancel-race','cancel-audit'].includes(client)) {
       assert.equal(code,2,stderr);const result=JSON.parse(stdout);
-      assert.equal(result.status,'cancelled');
+      assert.equal(result.status,'cancelled');assert.equal(result.drained,true);
       const active=ledger().tasks[0];
       assert.equal(active.worker.session.length,36);
       if (client==='cancel-audit') {
@@ -197,7 +262,7 @@ export async function nativeCalibration(root,bin,order,env,mode,client) {
         assert.equal(active.voenpred,undefined);assert.equal(active.politruk,undefined);
       }
       assert.equal(ledger().revision,result.revision);
-      assert.deepEqual(active.decisions ?? [],client==='cancel-audit'?active.decisions.filter(d=>d.action==='CORRECT'):[]);
+      assert.deepEqual(active.decisions ?? [],cancelDecisions);
       assert.equal(readFileSync(join(root,'greeting.txt'),'utf8'),'old\n');
       console.log(client,'user cancellation returned by both runners, no later verdict or merge.');
       return;
@@ -217,17 +282,33 @@ export async function nativeCalibration(root,bin,order,env,mode,client) {
       console.log('Missing native Stop: approved plan present, execute requested, zero task dispatches; controlled runner rejected exit.');
       return;
     }
-    if (['wrong-reference','wrong-capture','missing-evidence','invalid-evidence'].includes(client)) {
+    if (['wrong-reference','wrong-capture','missing-evidence','invalid-evidence','later-candidate-fault'].includes(client)) {
       assert.equal(code,2,stderr);
       assert.equal(JSON.parse(stdout).status,'quarantined');
       assert.equal(step,6);
       const [task]=ledger().tasks;
       assert.equal(task.halt_proof.reason,'RUNTIME_FAULT');
-      const actions=client==='wrong-capture'?['CORRECT','REMEASURE','FAULT']:['REMEASURE','FAULT'];
-      assert.deepEqual(task.decisions.map(row=>row.action),actions);
+      await checkHistory(bin,root,ledger());
+      const actions=client==='later-candidate-fault'?['REMEASURE','CORRECT','FAULT']:client==='wrong-capture'?['CORRECT','REMEASURE','FAULT']:['REMEASURE','FAULT'];
+      const decisions=task.decisions.map(row=>row.action);
+      const prior=task.decisions.slice(0,decisions.length-actions.length);
+      assert.deepEqual(decisions.slice(-actions.length),actions);
+      assert.ok(prior.length<3 && prior.every(ref=>ref.action==='PURGE'));
+      for (const ref of prior) {
+        const event=read(join(directory,'gosplan',String(ref.revision).padStart(12,'0'),'control-event.json'));
+        assert.ok(event.prior?.refutation_evidence);
+        console.log(client,'prior worker rejected',ref.revision,event.prior.refutation_evidence);
+      }
       assert.equal(task.worker.candidates.length,1);
       assert.equal(readFileSync(join(root,'greeting.txt'),'utf8'),'old\n');
-      console.log(client,'same candidate remeasured once, then verified quarantine; no product change.');
+      if (client==='later-candidate-fault') {
+        assert.equal(readFileSync(clientEnv.TRIAL_COUNTER,'utf8').trim(),'3');
+        const events=task.decisions.slice(-3).map(ref=>read(join(directory,'gosplan',String(ref.revision).padStart(12,'0'),'control-event.json')));
+        assert.equal(events[0].tree,events[1].tree);
+        assert.notEqual(events[1].session,events[2].session);
+        assert.notEqual(events[1].tree,events[2].tree);
+      }
+      console.log(client,actions.join(' -> '),'verified from independent records; no product change.');
       return;
     }
     if (code!==0) {
@@ -235,6 +316,12 @@ export async function nativeCalibration(root,bin,order,env,mode,client) {
       for (const dir of readdirSync(join(directory,'gosplan')).filter(n=>/^\d{12}$/u.test(n)).sort()) {
         const attempt=read(join(directory,'gosplan',dir,'ledger.json')).tasks[0];
         if (attempt.worker?.status==='FAILED') rejections.push([dir,'WORKER',attempt.worker.error]);
+        for (const file of ['control-event.json','abort-review.json']) {
+          try {
+            const event=read(join(directory,'gosplan',dir,file));
+            rejections.push([dir,file,event.action ?? 'ABORT_REVIEW',event.code ?? event.prior?.refutation_evidence ?? event.results?.map(row=>row.verdict)]);
+          } catch(error) {if(error.code!=='ENOENT') throw error;}
+        }
         for (const file of ['voenpred_report.json','politruk_verdict.json']) {
           try { for (const row of read(join(directory,'gosplan',dir,file))) if (row.verdict==='REJECT') rejections.push([dir,row.stage,row.evidence]); }
           catch (error) { if (error.code!=='ENOENT') throw error; }
@@ -248,8 +335,24 @@ export async function nativeCalibration(root,bin,order,env,mode,client) {
     const [task]=ledger().tasks;
     if (client==='orphan-recover') assert.equal(task.decisions.filter(r=>r.action==='RECOVER').length,1);
     const corrections=task.decisions.filter(r=>r.action==='CORRECT');
-    assert.equal(corrections.length,1);
     const rev=(n,file)=>read(join(directory,'gosplan',String(n).padStart(12,'0'),file));
+    if (!corrections.length && !task.decisions?.some(d=>d.action==='PURGE')) {
+      const winner=task.worker.candidates.find(c=>c.id===task.winner);
+      const measured=rev(task.voenpred.revision,'voenpred_report.json').find(row=>row.target.tree===winner.tree);
+      const audit=rev(task.politruk.revision,'politruk_verdict.json').find(row=>row.id===winner.id);
+      assert.equal(measured.verdict,'PASS');assert.equal(audit.verdict,'PASS');
+      assert.equal(measured.observations.commands[0].measurement.observed,18);
+      throw Object.assign(Error('First candidate reached 18 without correction: '+thread+' '+winner.tree),{code:'NO_CORRECTION_OBSERVED'});
+    }
+    assert.equal(corrections.length,1);
+    if (client==='transient-capture') {
+      const retries=task.decisions.filter(item=>item.action==='REMEASURE');
+      assert.equal(retries.length,1);
+      const event=rev(retries[0].revision,'control-event.json');
+      assert.equal(event.code,'CAPTURE_EVIDENCE');
+      assert.equal(event.tree,task.worker.candidates[0].tree);
+      assert.ok(task.politruk.revision>event.revision);
+    }
     const event=rev(corrections[0].revision,'control-event.json');
     const first=rev(corrections[0].revision-1,'ledger.json').tasks[0];
     const rejected=rev(first.voenpred.revision,'voenpred_report.json')[0];

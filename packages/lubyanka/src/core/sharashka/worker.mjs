@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { Worker, parentPort, workerData } from 'node:worker_threads';
 import { baseFile, latest, publish, taskLock } from '../gosplan/gosplan.mjs';
-import { command, git, gitText, imageId } from '../shared/lab.mjs';
+import { checkCancellation,containerLabels,command, git, gitText, imageId } from '../shared/lab.mjs';
 import { hash, json } from '../shared/project.mjs';
 import { assign, oneShot, otherProvider, Unavailable } from '../shared/provider.mjs';
 
@@ -98,7 +98,8 @@ function sandbox(root, fixture, packet, name = 'lubyanka-worker-' + randomUUID()
   if (!Array.isArray(fixture.command) || !fixture.command.length || !fixture.command.every(v => typeof v === 'string' && v.length)) throw new Error('격리 시험 명령이 필요합니다.');
   const image = imageId(root, fixture.image);
   try {
-    const result = command('docker',['run','--rm','-i','--name',name,'--pull=never','--network=none','--read-only',
+    checkCancellation();
+    const result = command('docker',['run','--rm',...containerLabels(),'-i','--name',name,'--pull=never','--network=none','--read-only',
       '--cap-drop=ALL','--security-opt=no-new-privileges','--pids-limit=64','--memory=256m','--cpus=1',
       '--user=65532:65532','--tmpfs=/work:rw,mode=1777,size=32m','--workdir=/work','--entrypoint',fixture.command[0],image,...fixture.command.slice(1)],
     root, { input: JSON.stringify(packet), maxBuffer: 8 * 1024 * 1024 });
@@ -114,7 +115,8 @@ function localCheck(root,space,image,args,name) {
   try {
     space.materialize(dir);
     chmodSync(dir,0o755);
-    const result=command('docker',['run','--rm','--name',name,'--pull=never','--network=none','--read-only',
+    checkCancellation();
+    const result=command('docker',['run','--rm',...containerLabels(),'--name',name,'--pull=never','--network=none','--read-only',
       '--cap-drop=ALL','--security-opt=no-new-privileges','--user=65532:65532','--pids-limit=128','--memory=512m',
       '--mount','type=bind,src='+dir+',dst=/src,readonly','--tmpfs=/tmp:rw,mode=1777,size=64m',
       '--workdir=/src','--entrypoint',args[0],image,...args.slice(1)],root,{maxBuffer:1024*1024});

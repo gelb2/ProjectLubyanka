@@ -1,3 +1,4 @@
+import { checkCancellation } from './lab.mjs';
 import { confined } from '../../../razbor-sandbox.mjs';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -49,6 +50,7 @@ export function oneShot(provider, instruction, packet, images = [], isolation) {
       input = JSON.stringify({type:'user',message:{role:'user',content}}) + '\n';
     }
     const options = { cwd: dir, input, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, timeout: 180000, killSignal: 'SIGKILL' };
+    checkCancellation();
     const run = isolation ? confined(provider,args,options,isolation) : spawnSync(provider,args,options);
     if (['ENOENT', 'EACCES', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH'].includes(run.error?.code)) throw Object.assign(new Unavailable(provider + '/' + run.error.code),{code:run.error.code});
     if (run.error) throw run.error;

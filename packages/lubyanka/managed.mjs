@@ -19,6 +19,8 @@ import { worker } from './worker.mjs';
 import { voenpred } from './voenpred.mjs';
 import { politruk } from './politruk.mjs';
 import { recover, retry, settle } from './fallback.mjs';
+import {taskExecution,controlLease,completeCancellation,cancelled,cancellationPath} from './src/core/control/halt.mjs';
+import {hash,stateDir} from './src/core/shared/project.mjs';
 import { execute } from './execute.mjs';
 
 async function main() {
@@ -83,7 +85,6 @@ async function main() {
     const {runControlled}=await import('./session-run.mjs');
     return report(await runControlled(root,await readFile(arg,'utf8'),source));
   }
-  if (action === 'intake') return report(await intake(root,arg,source));
   if (action === 'razbor') return report(await razbor(root,arg,source));
   async function reportTask(value) {
     if (value.state==='QUARANTINED' && value.razbor) {
@@ -94,26 +95,48 @@ async function main() {
     return report(value);
   }
   if (['execute','gosplan','worker','voenpred','politruk','retry','recover','settle'].includes(action)) wakeDrain(root);
-  if (action === 'execute' && !source) return reportTask(await execute(root,arg));
-  if (action === 'gosplan') return report(await gosplan(root, arg, source));
-  if (action === 'worker' && arg === 'run') return report(await worker(root, source));
-  if (action === 'voenpred' && !arg) return report(await voenpred(root));
-  if (action === 'politruk' && !arg) return report(await politruk(root));
-  if (action === 'retry' && !arg) return reportTask(await retry(root));
-  if (action === 'recover' && !arg) return reportTask(await recover(root));
-  if (action === 'settle' && (['offer','integrate'].includes(arg) && !source || arg === 'approve' && source)) return reportTask(await settle(root,arg,source));
+  if (action==='intake' && arg==='status') return report(await intake(root,arg,source));
+  if (action==='gosplan' && arg==='status') return report(await gosplan(root,arg,source));
+  if (['execute','gosplan','worker','voenpred','politruk','retry','recover','settle','verify','finish','intake','plan','permit','review-draft'].includes(action)) {
+    const directory=stateDir(root);
+    const activeTask=async ()=>JSON.parse(await readFile(join(directory,'task.json'))).task;
+    const task=await activeTask();
+    return taskExecution(root,task,async ()=>{
+      if (await activeTask()!==task) throw Error('대기 중 승인 과업이 변경됐습니다.');
+      process.env.LUBYANKA_ACTIVE_CANCEL_FILE=cancellationPath(root,task);
+      process.env.LUBYANKA_CONTAINER_OWNER=hash(process.env.LUBYANKA_ACTIVE_CANCEL_FILE);
+      if (action === 'execute' && !source) return reportTask(await execute(root,arg));
+      if (action === 'worker' && arg === 'run') return report(await worker(root, source));
+      if (action === 'voenpred' && !arg) return report(await voenpred(root));
+      if (action === 'politruk' && !arg) return report(await politruk(root));
+      if (action === 'retry' && !arg) return reportTask(await retry(root));
+      if (action === 'recover' && !arg) return reportTask(await recover(root));
+      if (action === 'settle' && (['offer','integrate'].includes(arg) && !source || arg === 'approve' && source)) return reportTask(await settle(root,arg,source));
+      if (action === 'permit' && arg && !source) return report(await permit(root, arg));
+      if (action === 'review-draft' && arg && !source) return report(await reviewDraft(root, arg));
+      if (action==='intake') return report(await intake(root,arg,source));
+      if (action==='plan' && arg && !source) return report(await plan(root,arg));
+      if (action === 'verify' && arg && (!source || arg === 'merge')) {
+        return report(await verify(root, arg, source, { manualFile: values['manual-file'], scenarioFile: values['scenario-file'] }));
+      }
+      if (action === 'finish' && arg && !source) return finish(root, arg);
+      if (action==='gosplan') return report(await gosplan(root,arg,source));
+      throw Error('지원하지 않는 실행 인수입니다.');
+    });
+  }
   if (action === 'adopt' && !arg) return report({ ...await adopt(root), session: await installSession(root) });
   if (action === 'session-install' && !arg) return report(await installSession(root,values.workspace,values['allow-workflow']));
   if (action === 'audit' && !arg) return report(await audit(root));
   if (action === 'install-hooks' && !arg) return report(await installHooks(root));
-  if (action === 'begin' && arg && !source) return report(await begin(root, arg, values));
-  if (action === 'permit' && arg && !source) return report(await permit(root, arg));
-  if (action === 'plan' && arg && !source) return report(await plan(root, arg));
-  if (action === 'review-draft' && arg && !source) return report(await reviewDraft(root, arg));
-  if (action === 'verify' && arg && (!source || arg === 'merge')) {
-    return report(await verify(root, arg, source, { manualFile: values['manual-file'], scenarioFile: values['scenario-file'] }));
-  }
-  if (action === 'finish' && arg && !source) return finish(root, arg);
+  if (action === 'begin' && arg && !source) return controlLease(root,'active-work',async ()=>{
+    const prior=await readFile(join(stateDir(root),'task.json'),'utf8').then(JSON.parse,error=>{
+      if (error.code!=='ENOENT') throw error;
+    });
+    const receipt=prior && await cancelled(root,prior.task);
+    if (receipt) await completeCancellation(root,receipt);
+    return report(await begin(root,arg,values));
+  });
+
   throw new Error([
     'lubyanka <adopt|audit|install-hooks|session-install> <Git 루트>',
     'lubyanka session-run <Git 루트> <지시 파일> [승인 대기 중인 세션 ID]',

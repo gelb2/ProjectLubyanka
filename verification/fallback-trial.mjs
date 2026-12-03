@@ -1,3 +1,4 @@
+import {checkHistory} from './halt-history.mjs';
 import { configureWorkflow, approveWorkflow } from './workflow-project.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync, spawn } from 'node:child_process';
@@ -77,6 +78,7 @@ try {
       } else assert.equal(result.halt_proof.reason,'RUNTIME_FAULT');
     }
     assert.equal(sessions.size,2);
+    await checkHistory(binary,root,cli('gosplan',['status']));
     assert.deepEqual(cli('gosplan',['status']).tasks[0].decisions.map(row=>row.action),['RECOVER','FAULT']);
     console.log(source,'two distinct real worker reservations, one recovery, verified runtime halt');
     return;

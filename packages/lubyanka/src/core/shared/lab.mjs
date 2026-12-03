@@ -1,10 +1,33 @@
+import {AsyncLocalStorage} from 'node:async_hooks';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync,closeSync, mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const maxBuffer = 64 * 1024 * 1024;
+
+export const executionContext=new AsyncLocalStorage();
+
+// Set by the task controller before launching its isolated children.
+export function checkCancellation() {
+  const path=executionContext.getStore()?.marker ?? process.env.LUBYANKA_ACTIVE_CANCEL_FILE;
+  if (!path) return;
+  let body;
+  try { body=readFileSync(path,'utf8'); }
+  catch (error) { if (error.code==='ENOENT') return; throw error; }
+  const receipt=JSON.parse(body);
+  if (receipt.status!=='cancelled') throw Error('취소 영수증 형식 오류');
+  throw Object.assign(Error('사용자가 취소한 과업입니다.'),{code:'CANCELLED',receipt});
+}
+
+export function containerLabels() {
+  const context=executionContext.getStore();
+  const owner=context?.owner ?? process.env.LUBYANKA_CONTAINER_OWNER;
+  const marker=context?.marker ?? process.env.LUBYANKA_ACTIVE_CANCEL_FILE;
+  if (owner && marker) writeFileSync(marker+'.containers','',{flag:'a',mode:0o600});
+  return owner ? ['--label','lubyanka.task='+owner] : [];
+}
 
 export function command(program, args, cwd, options = {}) {
   const result = spawnSync(program, args, { cwd, maxBuffer, timeout: 120_000, ...options });
@@ -85,8 +108,9 @@ export function runLab(root, tree, image, args, planInput, { reportInput, timeou
     const setup = report
       ? 'IFS= read -r bytes && head -c "$bytes" > /tmp/lubyanka-report.json && tar -xf - -C /work && cd /work && exec "$@" < /tmp/lubyanka-report.json'
       : 'tar -xf - -C /work && cd /work && exec "$@"';
+    checkCancellation();
     const result = command('docker', [
-      'run', '--rm', '-i', '--name', name, '--pull=never', '--network=none', '--read-only',
+      'run', '--rm', ...containerLabels(), '-i', '--name', name, '--pull=never', '--network=none', '--read-only',
       '--cap-drop=ALL', '--security-opt=no-new-privileges', '--pids-limit=128',
       '--memory=512m', '--cpus=2', '--user=65532:65532',
       '--tmpfs=/work:rw,exec,mode=1777,size=128m', '--tmpfs=/tmp:rw,mode=1777,size=32m',

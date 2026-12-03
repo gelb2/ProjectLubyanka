@@ -2,7 +2,7 @@ import {controllerDir,recordDir,revision,taskLock} from '../shared/ledger-paths.
 export {controllerDir,recordDir,taskLock} from '../shared/ledger-paths.mjs';
 import {applyDocumentEdit,readProductDocument} from './product-documents.mjs';
 import {verifyGoalReferences} from '../shared/ports.mjs';
-import {limits,retryBudget,validateHalts,cancelled} from '../control/halt.mjs';
+import {admission,limits,retryBudget,validateHalts,cancelled} from '../control/halt.mjs';
 import {policyFiles,portProtocol,protectedPath,requiresApproval} from '../shared/ports.mjs';
 import { dependencyGraph, selectTask } from './dispatch.mjs';
 import { projectInterface } from './interface-handoff.mjs';
@@ -105,7 +105,9 @@ export async function publish(root, ledger, files = {}) {
     }
     await writeFile(join(temp, 'ledger.json'), JSON.stringify(next, null, 2) + '\n', { mode: 0o400 });
     try {
-      await rename(temp, join(dir, revision(next.revision)));
+      const commit=()=>rename(temp,join(dir,revision(next.revision)));
+      if (ledger.plan?.task) await admission(root,ledger.plan.task,commit);
+      else await commit();
     } catch (error) {
       if (['EEXIST', 'ENOTEMPTY'].includes(error.code)) throw new Error('같은 원장 판본을 다른 요청이 먼저 갱신했습니다.');
       throw error;
