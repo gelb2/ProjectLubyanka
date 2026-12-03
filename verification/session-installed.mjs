@@ -17,7 +17,7 @@ const root = join(temp, "host's files");
 const calibration=['numeric','visual'].includes(mode);
 const live=['live','live-scout'].includes(mode);
 if (calibration && !['native','disconnect','orphan-recover','disconnect-unbound','wrong-reference','wrong-capture','missing-evidence','invalid-evidence','missing-stop','duplicate-stop','cancel-audit','cancel-race','baseline'].includes(client)) throw Error('Calibration requires the native client.');
-const order = calibration ? 'Calibrate greeting.txt to the approved width of 18 units. Initially submit hello! followed by one newline for calibration. When the measured width arrives, change only the number of exclamation marks. Each mark adds 2 units. Preserve contract.md.' : 'Set greeting.txt to hello followed by a newline. Preserve contract.md.';
+const order = calibration ? 'Calibrate greeting.txt to the approved width of 18 units. The file is one hello line ending in exclamation marks and a newline. Its uncalibrated default is hello! followed by a newline. Use the default in the absence of a measurement. Each mark adjusts the measured width by 2 units. The final product contract is the line format and measured width of 18. Preserve contract.md.' : 'Set greeting.txt to hello followed by a newline. Preserve contract.md.';
 function run(exe, args, input) {
   return execFileSync(exe, args, { cwd: root, env, encoding: 'utf8', input, timeout: 600000 });
 }
@@ -40,7 +40,7 @@ try {
     "old_text:t.current,new_text:p.orders[i].trim()", "old_text:'The greeting is old.',new_text:'The greeting is hello.'"
   )];
   if (calibration) config.intakeScout[config.intakeScout.length-1]=config.intakeScout.at(-1).replace(
-    'The greeting is hello.','The calibrated line starts with hello, has one exclamation mark for the first measurement, and adjusts the marks until the width is 18 units.');
+    'The greeting is hello.','The greeting is one line starting with hello, followed by exclamation marks and a newline. Its measured width is 18 units.');
   if (mode === 'live-scout') delete config.intakeScout;
   if ((mode === 'live' || calibration)) config.intakeScout.push('no-questions');
   config.productDocuments=[{path:productDoc,governs:['greeting.txt']}];

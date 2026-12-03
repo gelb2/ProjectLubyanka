@@ -233,6 +233,8 @@ export async function nativeCalibration(root,bin,order,env,mode,client) {
     if (code!==0) {
       const rejections=[];
       for (const dir of readdirSync(join(directory,'gosplan')).filter(n=>/^\d{12}$/u.test(n)).sort()) {
+        const attempt=read(join(directory,'gosplan',dir,'ledger.json')).tasks[0];
+        if (attempt.worker?.status==='FAILED') rejections.push([dir,'WORKER',attempt.worker.error]);
         for (const file of ['voenpred_report.json','politruk_verdict.json']) {
           try { for (const row of read(join(directory,'gosplan',dir,file))) if (row.verdict==='REJECT') rejections.push([dir,row.stage,row.evidence]); }
           catch (error) { if (error.code!=='ENOENT') throw error; }

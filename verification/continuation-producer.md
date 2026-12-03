@@ -8,6 +8,10 @@
 - **직접 시험한 경계**: Stop 훅 비활성은 워커 0, 취소 경합은 재기동 0, 워커 실종·시간초과는 각 1회 복구 뒤 증명 격리, 불일치 측정 기준판은 재측정 뒤 격리를 확인했다. 앞선 고위험 보류 중 독립 과업 진행과 과거 승인 재사용 거부도 시험했다.
 - **비교 소스**: [verification/continuation-native.mjs](./continuation-native.mjs), [verification/session-installed.mjs](./session-installed.mjs), [verification/fallback-trial.mjs](./fallback-trial.mjs), [verification/partial-installed.mjs](./partial-installed.mjs)
 
+## 검증 보고서 보충
+
+Claude 5시간 사용량 한도로 Codex 독립 세션이 대신 감찰한 수치 과업에서, 첫 시도와 최종 산출물을 모두 설명하던 합성 원문은 첫 측정의 증거가 감찰 입력에 없다는 사유로 기각되었다. 최종 제품의 합격 기준(줄 형식·폭 18)과 초기 보정 기본값을 구분한 시험 원문에서도 한 실행은 파기 예산을 소진했으나, 첫 측정과 재지시 0회의 시험 스크립트 단언을 유지한 별도 실행은 지시 한 번, 서로 다른 두 Codex 워커, 동일 과업(12→18), 독립 Codex 감찰로 완료되었다. 미통과 실행은 삭제하지 않고 보존했으며, 이번 결과는 기존 교차 모델 성공과 구분하여 기록하고 단발 통과만으로 재현성이 보장된다고 보지 않는다.
+
 ## 2. 나중에 할 일 (패키지 공개 및 호스트 수신 후)
 
 패키지 공개와 두 호스트 앱의 실사용 검증은 아직 완료되지 않았으며, 신규 버전 수신 뒤 각 담당이 진행한다.
