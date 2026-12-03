@@ -1,3 +1,4 @@
+import {Worker,parentPort,workerData} from 'node:worker_threads';
 import {readFile,link,writeFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
@@ -68,10 +69,41 @@ export async function controlLease(root,purpose,action) {
 
 export async function admission(root,task,action) {
   return controlLease(root,'admission',async ()=>{
-    if (task && await cancelled(root,task)) throw Error('사용자가 취소한 과업입니다.');
+    const receipt=task && await cancelled(root,task);
+    if (receipt) throw Object.assign(Error('사용자가 취소한 과업입니다.'),{code:'CANCELLED',receipt});
     return action();
   });
 }
+
+// Start the check under the short admission lock, then release it while the
+// renderer or auditor is running. Publishing its verdict requires a new admission.
+export async function admittedCheck(root,task,operation,args) {
+  const {result}=await admission(root,task,()=>{
+    const thread=new Worker(new URL(import.meta.url),{workerData:{kind:'candidate-check',operation,args}});
+    const result=new Promise((resolve,reject)=>{
+      thread.once('message',answer=>{
+        if (answer.error) reject(Object.assign(Error(answer.error),{code:answer.code,assignment:answer.assignment}));
+        else resolve(answer.value);
+      });
+      thread.once('error',reject);
+      thread.once('exit',()=>reject(Error('검사 프로세스가 결과 없이 종료했습니다.')));
+    });
+    result.catch(()=>{});
+    return {result};
+  });
+  return result;
+}
+
+if (parentPort && workerData?.kind==='candidate-check') setImmediate(async ()=>{
+  try {
+    const {operation,args}=workerData;
+    let value;
+    if (operation==='measure') value=(await import('../voenpred/voenpred.mjs')).inspect(...args);
+    else if (operation==='audit') value=(await import('../politruk/politruk.mjs')).reviewCandidate(...args);
+    else throw Error('알 수 없는 검사 단계입니다.');
+    parentPort.postMessage({value});
+  } catch (error) { parentPort.postMessage({error:error.message,code:error.code,assignment:error.assignment}); }
+});
 
 export async function recordCancellation(root,receipt) {
   const path=cancellationPath(root,receipt.task);

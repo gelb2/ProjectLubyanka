@@ -192,7 +192,8 @@ async function finishSettled(root,session,submission) {
   const active=await current(root,directory);
   const verified=await receiptFor(directory,active.state,'feature');
   const record=await jsonFile(state.reviewPath);
-  if (record.review.instruction!==state.instruction || record.review.target?.tree!==verified.tree) {
+  if (record.review.instruction!==state.instruction || record.review.target?.tree!==verified.tree ||
+      record.review.target.task!==state.task || record.review.target.phase!=='feature') {
     const baseline=JSON.parse(baseFile(root,state.baseline,'lubyanka.json'));
     const collector=baseline.recoveryReport;
     if (!Array.isArray(collector) || !collector.length || !collector.every(arg=>typeof arg==='string' && arg.trim()) ||

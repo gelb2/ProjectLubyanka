@@ -1,4 +1,4 @@
-import {admission,cancelled} from '../control/halt.mjs';
+import {admission,admittedCheck,cancelled} from '../control/halt.mjs';
 import {readProductDocument} from '../gosplan/product-documents.mjs';
 import {runVerification} from '../../../verify-adapter.mjs';
 import {pathMatches, patternMatches, validateCheckOwnership, verifyCommands} from '../shared/ports.mjs';
@@ -181,10 +181,10 @@ export async function voenpred(root) {
   const locked = await lockedPacket(root,task);
   const reports = [];
   for (const candidate of task.worker.candidates)
-    reports.push(await admission(root,ledger.plan?.task,()=>inspect(root,task,candidate,locked)));
+    reports.push(await admittedCheck(root,ledger.plan?.task,'measure',[root,task,candidate,locked]));
   const pass = reports.some(r=>r.verdict === 'PASS');
   if (pass) task.state = 'VOENPRED_PASS';
   task.voenpred = { revision:ledger.revision + 1, digest:hash(JSON.stringify(reports)) };
-  await publish(root,ledger,{ 'voenpred_report.json':JSON.stringify(reports) });
+  await admission(root,ledger.plan?.task,()=>publish(root,ledger,{ 'voenpred_report.json':JSON.stringify(reports) }));
   return { status:pass ? 'pass' : 'fail', reports };
 }

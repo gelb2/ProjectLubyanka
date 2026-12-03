@@ -1,4 +1,4 @@
-import {admission,cancelled} from '../control/halt.mjs';
+import {admission,admittedCheck,cancelled} from '../control/halt.mjs';
 import {collectVisualEvidence} from './visual-evidence.mjs';
 import { selectTask } from '../gosplan/dispatch.mjs';
 import { requireDispatchPlan } from '../../../plan-authority.mjs';
@@ -87,6 +87,11 @@ export function auditCandidate(root,candidate,packet,images = []) {
   }
 }
 
+export function reviewCandidate(root,task,candidate,locked,row,origin) {
+  const {packet,images}=reviewPacket(root,task,candidate,locked,row,origin);
+  return {...auditCandidate(root,candidate,packet,images),images:packet.images};
+}
+
 export async function politruk(root) {
   const ledger = await latest(root);
   const cancellation=await cancelled(root,ledger?.plan?.task);
@@ -99,7 +104,7 @@ export async function politruk(root) {
   const rows = await signedRows(root,task.voenpred,'voenpred_report.json');
   if (!rows.some(row=>row.verdict === 'PASS')) throw new Error('통과한 검측 기록이 없습니다.');
   task.politruk = {status:'RUNNING',pid:process.pid};
-  const reserved = await publish(root,ledger);
+  const reserved = await admission(root,ledger.plan?.task,()=>publish(root,ledger));
   const reports = [];
   for (const [index,candidate] of task.worker.candidates.entries()) {
     const row = rows[index];
@@ -107,9 +112,9 @@ export async function politruk(root) {
     let result;
     try {
       if (!['claude','codex'].includes(candidate.provider)) throw new Error('시험 대역은 운영 감찰 서명을 받을 수 없습니다.');
-      const {packet,images} = await admission(root,ledger.plan?.task,()=>reviewPacket(root,task,candidate,locked,row,ledger.originHead));
-      result = await admission(root,ledger.plan?.task,()=>({...auditCandidate(root,candidate,packet,images), images:packet.images}));
+      result=await admittedCheck(root,ledger.plan?.task,'audit',[root,task,candidate,locked,row,ledger.originHead]);
     } catch (error) {
+      if (error.code==='CANCELLED') throw error;
       result = {...error.assignment,verdict:'REJECT',stage:'INVALID_REVIEW',...(error.code ? {faultCode:String(error.code)} : {}),evidence:error.message.split(/\r?\n/u)[0].slice(0,400)};
     }
     reports.push({id:candidate.id,target:row.target,...result,...(result.verdict==='REJECT' ? {type:result.faultCode ? 'FAULT' : 'DELTA'} : {})});
@@ -123,6 +128,6 @@ export async function politruk(root) {
   }
   const body = JSON.stringify(reports);
   task.politruk = {status:'FINISHED',revision:reserved.revision + 1,digest:hash(body)};
-  await publish(root,reserved,{'politruk_verdict.json':body});
+  await admission(root,ledger.plan?.task,()=>publish(root,reserved,{'politruk_verdict.json':body}));
   return {status:winner ? 'pass' : 'fail', reports};
 }

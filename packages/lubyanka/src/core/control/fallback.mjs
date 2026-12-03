@@ -304,6 +304,7 @@ export async function settle(root,action,approvalFile) {
   try {
     await admission(root,ledger.plan?.task,()=>git(root,['merge','--ff-only','--no-overwrite-ignore',task.offer.merge]));
   } catch (error) {
+    if (error.code==='CANCELLED') throw error;
     // A reference hook may refuse after Git has checked out the offered tree.
     if (currentRef(root) === ledger.ref && gitText(root,['rev-parse','HEAD']) === head &&
         gitText(root,['write-tree']) === candidate.tree) {

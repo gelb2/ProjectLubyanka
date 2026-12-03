@@ -16,7 +16,7 @@ const productDoc='GUIDE.md';
 const root = join(temp, "host's files");
 const calibration=['numeric','visual'].includes(mode);
 const live=['live','live-scout'].includes(mode);
-if (calibration && !['native','disconnect','orphan-recover','disconnect-unbound','wrong-reference','wrong-capture','missing-evidence','invalid-evidence','missing-stop','duplicate-stop','cancel-race','baseline'].includes(client)) throw Error('Calibration requires the native client.');
+if (calibration && !['native','disconnect','orphan-recover','disconnect-unbound','wrong-reference','wrong-capture','missing-evidence','invalid-evidence','missing-stop','duplicate-stop','cancel-audit','cancel-race','baseline'].includes(client)) throw Error('Calibration requires the native client.');
 const order = calibration ? 'Calibrate greeting.txt to the approved width of 18 units. Initially submit hello! followed by one newline for calibration. When the measured width arrives, change only the number of exclamation marks. Each mark adds 2 units. Preserve contract.md.' : 'Set greeting.txt to hello followed by a newline. Preserve contract.md.';
 function run(exe, args, input) {
   return execFileSync(exe, args, { cwd: root, env, encoding: 'utf8', input, timeout: 600000 });
@@ -99,7 +99,7 @@ try {
   }
   git('add', '--', '.', ':(exclude).codex');
   git('commit', '-qm', 'host policy and baseline');
-  if (['native','disconnect','orphan-recover','disconnect-unbound','wrong-reference','wrong-capture','missing-evidence','invalid-evidence','missing-stop','duplicate-stop','cancel-race','baseline'].includes(client)) {
+  if (['native','disconnect','orphan-recover','disconnect-unbound','wrong-reference','wrong-capture','missing-evidence','invalid-evidence','missing-stop','duplicate-stop','cancel-audit','cancel-race','baseline'].includes(client)) {
     run(process.execPath,[bin,'session-install',root,'--allow-workflow']);
     const {nativeCalibration}=await import('./continuation-native.mjs');
     await nativeCalibration(root,bin,order,env,mode,client);

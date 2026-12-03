@@ -43,7 +43,8 @@ export async function nativeCalibration(root,bin,order,env,mode,client) {
     let state;
     for (;;) {
       try { state=ledger(); } catch(error) { if (error.code!=='ENOENT') throw error; }
-      if (state?.tasks[0].worker?.status==='RUNNING') break;
+      const task=state?.tasks[0];
+      if ((client==='cancel-audit'?task?.politruk:task?.worker)?.status==='RUNNING') break;
       if (Date.now()>expires) throw Error('No live worker to test the control boundary');
       await new Promise(r=>setTimeout(r,30));
     }
@@ -61,7 +62,7 @@ export async function nativeCalibration(root,bin,order,env,mode,client) {
       process.kill(pid,'SIGKILL');
       return;
     }
-    if (client==='cancel-race') {
+    if (['cancel-race','cancel-audit'].includes(client)) {
       const cancelRequest='취소 '+state.plan.task;
       const path=join(temp,'cancel-order.txt');
       writeFileSync(path,cancelRequest);
@@ -113,7 +114,7 @@ export async function nativeCalibration(root,bin,order,env,mode,client) {
         assert.ok(raw.includes('stop_probe_required'),'Worker dispatch began before the native Stop probe');
         assert.ok(!readdirSync(directory).includes('gosplan'),'A worker was dispatched before Stop ran');
       }
-      if (step===6 && ['duplicate-stop','cancel-race','orphan-recover'].includes(client)) {
+      if (step===6 && ['duplicate-stop','cancel-race','cancel-audit','orphan-recover'].includes(client)) {
         overlap=race(session);
         overlap.catch(()=>{});
       }
@@ -183,14 +184,17 @@ export async function nativeCalibration(root,bin,order,env,mode,client) {
       console.log('Disconnected client with no original report: no completion receipt.');
       return;
     }
-    if (client==='cancel-race') {
+    if (['cancel-race','cancel-audit'].includes(client)) {
       assert.equal(code,2,stderr);const result=JSON.parse(stdout);
       assert.equal(result.status,'cancelled');
       const active=ledger().tasks[0];
       assert.equal(active.worker.session.length,36);
-      assert.equal(active.voenpred,undefined);assert.equal(active.politruk,undefined);
+      if (client==='cancel-audit') {
+        assert.equal(active.politruk.status,'RUNNING');assert.equal(active.politruk.digest,undefined);
+        assert.ok(active.voenpred.digest);
+      } else { assert.equal(active.voenpred,undefined);assert.equal(active.politruk,undefined); }
       assert.equal(readFileSync(join(root,'greeting.txt'),'utf8'),'old\n');
-      console.log('Cancellation during real native Stop: first worker retained for audit, zero new workers or merge.');
+      console.log(client,'user cancellation returned by both runners, no later verdict or merge.');
       return;
     }
     if (client==='baseline') {

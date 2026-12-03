@@ -202,7 +202,7 @@ export async function worker(root, fixturePath) {
   const limits=locked['worker-limits.json'];
   const deadline=limits ? performance.now()+limits.wall_clock_timeout : null;
   task.worker = { session, status:'RUNNING', pid:process.pid, candidates: [], ...(limits?{limits,reservedAt:Date.now(),containers:Array.from({length:count},(_,i)=>'lubyanka-worker-'+session+'-'+i)}:{}) };
-  const reserved = await publish(root, ledger);
+  let reserved;
   try {
     const changes=(locked['product-documents.json'] ?? []).filter(d=>d.changed).map(({path,text})=>({path,text}));
     const documented=changes.length ? candidateTree(root,task.head,{write:changes.map(c=>c.path)},changes) : task.head;
@@ -215,11 +215,12 @@ export async function worker(root, fixturePath) {
     const workspace=ledger.intakeSeal ? {tree:workingTree,origin:ledger.originHead,locked,
       image:locked['checks.json']?.image ?? imageId(root,JSON.parse(baseFile(root,ledger.originHead,'lubyanka.json')).image)} : undefined;
     const input = { kind:'sharashka', root, fixture, packet, workspace, preferred:task.preferred ?? 'codex' };
-    const {running}=await admission(root,ledger.plan?.task,()=>({
-      running:Promise.allSettled(Array.from({length:count},(_,i)=>limits
+    const {running}=await admission(root,ledger.plan?.task,async ()=>{
+      reserved=await publish(root,ledger);
+      return {running:Promise.allSettled(Array.from({length:count},(_,i)=>limits
         ? supervised(new URL(import.meta.url),{...input,container:task.worker.containers[i]},limits,deadline)
-        : isolatedCall(input)))
-    }));
+        : isolatedCall(input)))};
+    });
     const results=await running;
     task.worker.aborts = ledger.intakeSeal ? [] : results.flatMap(result => {
       const value = result.status === 'fulfilled' && result.value.response;
@@ -256,6 +257,7 @@ export async function worker(root, fixturePath) {
     }
     task.worker.status = task.worker.abortClaims.length ? 'ABORT_REVIEW' : 'PROPOSED';
   } catch (error) {
+    if (!reserved || error.code==='CANCELLED') throw error;
     task.worker.status = 'FAILED';
     task.worker.error = error.message;
     if (error.code) task.worker.faultCode=String(error.code);

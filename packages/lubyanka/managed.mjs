@@ -144,6 +144,6 @@ function report(value) {
 try {
   process.exitCode = (await main()) ?? 0;
 } catch (error) {
-  console.error(error.message);
-  process.exitCode = 1;
+  if (error.code==='CANCELLED' && error.receipt?.status==='cancelled') process.exitCode=report(error.receipt);
+  else { console.error(error.message); process.exitCode=1; }
 }

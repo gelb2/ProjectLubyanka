@@ -48,7 +48,7 @@ node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubya
 node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" "$browser_image" visual wrong-capture
 node verification/fallback-trial.mjs "$candidate/live/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}" "$candidate/previous/node_modules/.bin/lubyanka" historical
 node verification/partial-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}" approval
-for overlap in duplicate-stop cancel-race missing-evidence invalid-evidence; do
+for overlap in duplicate-stop cancel-race cancel-audit missing-evidence invalid-evidence; do
   node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}" numeric "$overlap"
 done
 node verification/session-installed.mjs "$candidate/previous/node_modules/.bin/lubyanka" "${LUBYANKA_TEST_IMAGE:-node:22-bookworm-slim}" numeric baseline
