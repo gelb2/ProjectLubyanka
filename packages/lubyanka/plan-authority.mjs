@@ -1,3 +1,4 @@
+import {cancelled} from './src/core/control/halt.mjs';
 import { approvedIntake } from './intake.mjs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -34,6 +35,7 @@ export async function receiptFor(directory, state, phase) {
 export async function approvedPlan(root, ledger) {
   const directory = stateDir(root);
   const {state, docs} = await current(root, directory);
+  if (await cancelled(root,state.task)) throw Error('사용자가 취소한 과업입니다.');
   await requireHooks(root, directory);
   const receipt = await receiptFor(directory, state, 'plan');
   const base = ledger.originHead ?? ledger.tasks[0].head ?? ledger.head;

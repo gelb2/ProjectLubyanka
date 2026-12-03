@@ -1,9 +1,10 @@
+import {admission,cancelled} from './src/core/control/halt.mjs';
 import {selectTask} from './dispatch.mjs';
 import {latest as latestLedger} from './gosplan.mjs';
 import { approvedIntake } from './intake.mjs';
 import { randomUUID } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { evaluateOracle, findUnresolved, phases, rulesForPhase } from './engine.mjs';
 import { command, git, gitText, imageId, runLab } from './src/core/shared/lab.mjs';
@@ -424,13 +425,20 @@ async function failureReport(directory, state) {
   };
 }
 
-export async function finish(root, stage) {
+export async function finish(root, stage, recovered) {
   const directory = stateDir(root);
   return withLock(directory, async () => {
     const { docs, state } = await current(root, directory);
+    const receipt=await cancelled(root,state.task);
+    if (receipt) throw Object.assign(Error('취소된 과업입니다.'),{code:'CANCELLED',receipt});
     if (state.kind === 'development') await requireHooks(root, directory);
     const { content } = await readRegularFile(state.reviewPath, '작업 검토');
     const review = json(content, '작업 검토');
+    if (recovered) {
+      if (stage!=='feature' || state.task!==recovered.task || state.finished ||
+          hash(content)!==recovered.previousHash) throw Error('종료 보고 수집 중 원본이 변경됐습니다.');
+      if (recovered.review!==undefined) review.review=recovered.review;
+    }
     if (!hasText(review.review?.instruction) || review.review.instruction.trim() !== state.instruction.trim()) {
       throw new Error('종료 기록은 현재 사용자 지시 원문과 일치해야 합니다.');
     }
@@ -490,9 +498,12 @@ export async function finish(root, stage) {
       summary.workflow = await completedCampaign(root,state,result.tree,stage === 'merge' ? result.source : head(root));
     }
     const approved = await documentReport(root, state.reviewPath, true, procedure, (name,content)=>oracleIssues(name,content,docs.config.oracleProfile), { ...summary, report, extension }, review);
-    await save(directory, `report-${state.task}-${stage}.json`, approved);
-    if (!failed) await save(directory, 'task.json', { ...state, finished: stage });
-    console.log(JSON.stringify(approved, null, 2));
+    await admission(root,state.task,async ()=>{
+      if (recovered?.review!==undefined) await save(dirname(state.reviewPath),basename(state.reviewPath),review);
+      await save(directory, `report-${state.task}-${stage}.json`, approved);
+      if (!failed) await save(directory, 'task.json', { ...state, finished: stage });
+    });
+    if (!recovered) console.log(JSON.stringify(approved, null, 2));
     if (failed) return summary.status === 'pending' ? 2 : 1;
   });
 }

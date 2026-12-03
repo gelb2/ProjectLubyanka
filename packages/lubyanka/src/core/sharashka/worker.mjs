@@ -1,3 +1,4 @@
+import {admission} from '../control/halt.mjs';
 import { selectTask } from '../gosplan/dispatch.mjs';
 import { abortClaim } from './abort-review.mjs';
 import { performance } from 'node:perf_hooks';
@@ -12,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { Worker, parentPort, workerData } from 'node:worker_threads';
 import { baseFile, latest, publish, taskLock } from '../gosplan/gosplan.mjs';
-import { command, git, gitText, imageId } from '../shared/lab.mjs';
+import { checkCancellation,containerLabels,command, git, gitText, imageId } from '../shared/lab.mjs';
 import { hash, json } from '../shared/project.mjs';
 import { assign, oneShot, otherProvider, Unavailable } from '../shared/provider.mjs';
 
@@ -97,7 +98,8 @@ function sandbox(root, fixture, packet, name = 'lubyanka-worker-' + randomUUID()
   if (!Array.isArray(fixture.command) || !fixture.command.length || !fixture.command.every(v => typeof v === 'string' && v.length)) throw new Error('격리 시험 명령이 필요합니다.');
   const image = imageId(root, fixture.image);
   try {
-    const result = command('docker',['run','--rm','-i','--name',name,'--pull=never','--network=none','--read-only',
+    checkCancellation();
+    const result = command('docker',['run','--rm',...containerLabels(),'-i','--name',name,'--pull=never','--network=none','--read-only',
       '--cap-drop=ALL','--security-opt=no-new-privileges','--pids-limit=64','--memory=256m','--cpus=1',
       '--user=65532:65532','--tmpfs=/work:rw,mode=1777,size=32m','--workdir=/work','--entrypoint',fixture.command[0],image,...fixture.command.slice(1)],
     root, { input: JSON.stringify(packet), maxBuffer: 8 * 1024 * 1024 });
@@ -113,7 +115,8 @@ function localCheck(root,space,image,args,name) {
   try {
     space.materialize(dir);
     chmodSync(dir,0o755);
-    const result=command('docker',['run','--rm','--name',name,'--pull=never','--network=none','--read-only',
+    checkCancellation();
+    const result=command('docker',['run','--rm',...containerLabels(),'--name',name,'--pull=never','--network=none','--read-only',
       '--cap-drop=ALL','--security-opt=no-new-privileges','--user=65532:65532','--pids-limit=128','--memory=512m',
       '--mount','type=bind,src='+dir+',dst=/src,readonly','--tmpfs=/tmp:rw,mode=1777,size=64m',
       '--workdir=/src','--entrypoint',args[0],image,...args.slice(1)],root,{maxBuffer:1024*1024});
@@ -201,7 +204,7 @@ export async function worker(root, fixturePath) {
   const limits=locked['worker-limits.json'];
   const deadline=limits ? performance.now()+limits.wall_clock_timeout : null;
   task.worker = { session, status:'RUNNING', pid:process.pid, candidates: [], ...(limits?{limits,reservedAt:Date.now(),containers:Array.from({length:count},(_,i)=>'lubyanka-worker-'+session+'-'+i)}:{}) };
-  const reserved = await publish(root, ledger);
+  let reserved;
   try {
     const changes=(locked['product-documents.json'] ?? []).filter(d=>d.changed).map(({path,text})=>({path,text}));
     const documented=changes.length ? candidateTree(root,task.head,{write:changes.map(c=>c.path)},changes) : task.head;
@@ -214,48 +217,57 @@ export async function worker(root, fixturePath) {
     const workspace=ledger.intakeSeal ? {tree:workingTree,origin:ledger.originHead,locked,
       image:locked['checks.json']?.image ?? imageId(root,JSON.parse(baseFile(root,ledger.originHead,'lubyanka.json')).image)} : undefined;
     const input = { kind:'sharashka', root, fixture, packet, workspace, preferred:task.preferred ?? 'codex' };
-    const results = await Promise.allSettled(Array.from({length:count}, (_,i) => limits ? supervised(new URL(import.meta.url),{...input,container:task.worker.containers[i]},limits,deadline) : isolatedCall(input)));
-    task.worker.aborts = ledger.intakeSeal ? [] : results.flatMap(result => {
-      const value = result.status === 'fulfilled' && result.value.response;
-      return value?.status === 'ABORT' && typeof value.dissent === 'string' && !/[\r\n]/u.test(value.dissent) && value.dissent.length <= 500 ? [value.dissent] : [];
+    const {running}=await admission(root,ledger.plan?.task,async ()=>{
+      reserved=await publish(root,ledger);
+      return {running:Promise.allSettled(Array.from({length:count},(_,i)=>limits
+        ? supervised(new URL(import.meta.url),{...input,container:task.worker.containers[i]},limits,deadline)
+        : isolatedCall(input)))};
     });
-    task.worker.abortClaims=[];
-    const errors=[];
-    let invalidAbort=false;
-    for (const result of results) {
-      try {
-        if (result.status === 'rejected') throw result.reason;
-        const answer = result.value;
-        const { response, ...assignment } = answer;
-        if (ledger.intakeSeal && response?.status==='ABORT') {
-          let claim;
-          try { claim=abortClaim(response); } catch (error) { invalidAbort=true; throw error; }
-          task.worker.abortClaims.push({id:randomUUID(),provider:assignment.provider,head:task.head,attempt:task.attempt,lockHash:task.lockHash,claim});
-          task.worker.aborts.push(claim.minimal_proof);
-          continue;
-        }
-        if (typeof response?.dissent !== 'string' || /[\r\n]/u.test(response.dissent) || response.dissent.length > 500) throw new Error('이견은 한 줄로 기록하세요.');
-        if (response.status === 'ABORT' && Object.keys(response).sort().join(',') === 'dissent,status') throw new Error('워커가 실행 불가를 반환했습니다.');
-        if (response.status !== 'PROPOSED' || Object.keys(response).sort().join(',') !== 'changes,dissent,status') throw new Error('후보 응답 형식 오류');
-        const tree = candidateTree(root, workingTree, locked['scope.json'], response.changes);
-        const id = randomUUID();
-        git(root, ['update-ref','refs/lubyanka/candidates/' + id,tree,'']);
-        task.worker.candidates.push({ id, tree, head:task.head, lockHash:task.lockHash, attempt:task.attempt, ...assignment, dissent:response.dissent });
-      } catch (error) { errors.push(error); }
-    }
-    if (errors.length) task.worker.failures=errors.map(error=>error.message);
-    if (errors.length && !task.worker.candidates.length && !task.worker.abortClaims.length) {
-      if (invalidAbort) task.worker.invalidAbort=true;
-      throw errors[0];
-    }
-    task.worker.status = task.worker.abortClaims.length ? 'ABORT_REVIEW' : 'PROPOSED';
+    const results=await running;
+    return await admission(root,ledger.plan?.task,async ()=>{
+      task.worker.aborts = ledger.intakeSeal ? [] : results.flatMap(result => {
+        const value = result.status === 'fulfilled' && result.value.response;
+        return value?.status === 'ABORT' && typeof value.dissent === 'string' && !/[\r\n]/u.test(value.dissent) && value.dissent.length <= 500 ? [value.dissent] : [];
+      });
+      task.worker.abortClaims=[];
+      const errors=[];
+      let invalidAbort=false;
+      for (const result of results) {
+        try {
+          if (result.status === 'rejected') throw result.reason;
+          const answer = result.value;
+          const { response, ...assignment } = answer;
+          if (ledger.intakeSeal && response?.status==='ABORT') {
+            let claim;
+            try { claim=abortClaim(response); } catch (error) { invalidAbort=true; throw error; }
+            task.worker.abortClaims.push({id:randomUUID(),provider:assignment.provider,head:task.head,attempt:task.attempt,lockHash:task.lockHash,claim});
+            task.worker.aborts.push(claim.minimal_proof);
+            continue;
+          }
+          if (typeof response?.dissent !== 'string' || /[\r\n]/u.test(response.dissent) || response.dissent.length > 500) throw new Error('이견은 한 줄로 기록하세요.');
+          if (response.status === 'ABORT' && Object.keys(response).sort().join(',') === 'dissent,status') throw new Error('워커가 실행 불가를 반환했습니다.');
+          if (response.status !== 'PROPOSED' || Object.keys(response).sort().join(',') !== 'changes,dissent,status') throw new Error('후보 응답 형식 오류');
+          const tree = candidateTree(root, workingTree, locked['scope.json'], response.changes);
+          const id = randomUUID();
+          git(root, ['update-ref','refs/lubyanka/candidates/' + id,tree,'']);
+          task.worker.candidates.push({ id, tree, head:task.head, lockHash:task.lockHash, attempt:task.attempt, ...assignment, dissent:response.dissent });
+        } catch (error) { errors.push(error); }
+      }
+      if (errors.length) task.worker.failures=errors.map(error=>error.message);
+      if (errors.length && !task.worker.candidates.length && !task.worker.abortClaims.length) {
+        if (invalidAbort) task.worker.invalidAbort=true;
+        throw errors[0];
+      }
+      task.worker.status = task.worker.abortClaims.length ? 'ABORT_REVIEW' : 'PROPOSED';
+      await publish(root,reserved);
+      return task.worker;
+    });
   } catch (error) {
+    if (!reserved || error.code==='CANCELLED') throw error;
     task.worker.status = 'FAILED';
     task.worker.error = error.message;
     if (error.code) task.worker.faultCode=String(error.code);
-    await publish(root, reserved);
+    await admission(root,ledger.plan?.task,()=>publish(root,reserved));
     throw error;
   }
-  await publish(root, reserved);
-  return task.worker;
 }
