@@ -1,5 +1,5 @@
-import {checkCancellation,executionContext} from '../shared/lab.mjs';
-import { fork, spawnSync } from 'node:child_process';
+import {checkCancellation,command,executionContext} from '../shared/lab.mjs';
+import { execFile, fork, spawnSync } from 'node:child_process';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -30,12 +30,12 @@ export function supervised(module,input,limits,deadline) {
     const context=executionContext.getStore();
     const child=fork(module,['--worker-session',container],{detached:true,stdio:['ignore','ignore','ignore','ipc'],
       env:{...process.env,...(context?{LUBYANKA_ACTIVE_CANCEL_FILE:context.marker,LUBYANKA_CONTAINER_OWNER:context.owner}:{}),TMPDIR:scratch,LUBYANKA_RESERVED_CONTAINER:container},execArgv:[]});
-    let done=false,turns=0,checkpoint;
+    let done=false,turns=0,checkpoint,creating;
     const timer=setTimeout(()=>finish(Object.assign(Error('WALL_CLOCK_TIMEOUT'),{code:'ETIMEDOUT'})),remaining);
     const cancelTimer=setInterval(()=>{
       try { checkCancellation(); } catch (error) { finish(error); }
     },100);
-    function finish(error,value) {
+    async function finish(error,value) {
       if (done) return;
       done=true;
       clearTimeout(timer);
@@ -44,6 +44,9 @@ export function supervised(module,input,limits,deadline) {
         try { process.kill(-child.pid,'SIGKILL'); }
         catch (signalError) { if (signalError.code!=='ESRCH') error=signalError; }
       }
+      // Docker may commit a creation after its requesting worker has died.
+      // The supervisor owns that request and waits for its acknowledgement before cleanup.
+      if (creating) await creating;
       const cleanup=spawnSync('docker',['rm','-f',container],{encoding:'utf8',timeout:5000});
       if (cleanup.error || cleanup.status!==0 && !/No such container/i.test(cleanup.stderr ?? '')) error=Error('워커 컨테이너 정리 실패');
       try { rmSync(scratch,{recursive:true,force:true}); } catch (cleanupError) { error=cleanupError; }
@@ -55,7 +58,19 @@ export function supervised(module,input,limits,deadline) {
       if (done) return;
       if (performance.now()>=deadline) return finish(Object.assign(Error('WALL_CLOCK_TIMEOUT'),{code:'ETIMEDOUT'}));
       try { checkCancellation(); } catch (error) { return finish(error); }
-      if (event.kind==='turn') {
+      if (event.kind==='create-container') {
+        if (creating || !Array.isArray(event.args) || event.args[event.args.indexOf('--name')+1]!==container)
+          return finish(Error('컨테이너 생성 예약 불일치'));
+        creating=new Promise(resolveCreate=>{
+          execFile('docker',['create',...event.args],{cwd:input.root,timeout:120000},(error)=>{
+            resolveCreate();
+            creating=undefined;
+            if (done) return;
+            if (error) return finish(error);
+            child.send({kind:'container-created'});
+          });
+        });
+      } else if (event.kind==='turn') {
         if (turns>=limits.max_turns) {
           if (!checkpoint?.changes.length) return finish(Error('MAX_TURNS · 확정된 후보 없음'));
           return finish(null,{provider:checkpoint.provider,cutoff:'MAX_TURNS',
@@ -78,4 +93,15 @@ export function requestTurn() {
     process.once('message',message=>message.kind==='go' ? resolve() : reject(Error('워커 실행 예약 불일치')));
     process.send({kind:'turn'});
   });
+}
+
+export async function runWorkerContainer(root,args,options={}) {
+  if (!process.send || process.argv[2]!=='--worker-session')
+    return command('docker',['run',...args],root,options);
+  await new Promise((resolve,reject)=>{
+    process.once('message',message=>message.kind==='container-created' ? resolve() : reject(Error('컨테이너 생성 확인 실패')));
+    process.send({kind:'create-container',args});
+  });
+  const name=process.env.LUBYANKA_RESERVED_CONTAINER;
+  return command('docker',['start','--attach',...(options.input!==undefined?['--interactive']:[]),name],root,options);
 }

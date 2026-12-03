@@ -2,7 +2,7 @@ import {admission} from '../control/halt.mjs';
 import { selectTask } from '../gosplan/dispatch.mjs';
 import { abortClaim } from './abort-review.mjs';
 import { performance } from 'node:perf_hooks';
-import { supervised, requestTurn } from './leash.mjs';
+import { supervised, requestTurn, runWorkerContainer } from './leash.mjs';
 import { workerSpace, runWorkerTool, previousPacketDocuments } from './worker-space.mjs';
 import { governs } from '../shared/ssot.mjs';
 import { requireDispatchPlan } from '../../../plan-authority.mjs';
@@ -94,15 +94,15 @@ export function candidateTree(root, base, scope, changes) {
   }
 }
 
-function sandbox(root, fixture, packet, name = 'lubyanka-worker-' + randomUUID()) {
+async function sandbox(root, fixture, packet, name = 'lubyanka-worker-' + randomUUID()) {
   if (!Array.isArray(fixture.command) || !fixture.command.length || !fixture.command.every(v => typeof v === 'string' && v.length)) throw new Error('격리 시험 명령이 필요합니다.');
   const image = imageId(root, fixture.image);
   try {
     checkCancellation();
-    const result = command('docker',['run','--rm',...containerLabels(),'-i','--name',name,'--pull=never','--network=none','--read-only',
+    const result = await runWorkerContainer(root,['--rm',...containerLabels(),'-i','--name',name,'--pull=never','--network=none','--read-only',
       '--cap-drop=ALL','--security-opt=no-new-privileges','--pids-limit=64','--memory=256m','--cpus=1',
       '--user=65532:65532','--tmpfs=/work:rw,mode=1777,size=32m','--workdir=/work','--entrypoint',fixture.command[0],image,...fixture.command.slice(1)],
-    root, { input: JSON.stringify(packet), maxBuffer: 8 * 1024 * 1024 });
+    { input: JSON.stringify(packet), maxBuffer: 8 * 1024 * 1024 });
     if (result.status !== 0) throw new Error('격리 시험 프로세스 실패');
     return json(result.stdout, '격리 시험 응답');
   } finally {
@@ -110,16 +110,16 @@ function sandbox(root, fixture, packet, name = 'lubyanka-worker-' + randomUUID()
   }
 }
 
-function localCheck(root,space,image,args,name) {
+async function localCheck(root,space,image,args,name) {
   const dir=realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-worker-build-')));
   try {
     space.materialize(dir);
     chmodSync(dir,0o755);
     checkCancellation();
-    const result=command('docker',['run','--rm',...containerLabels(),'--name',name,'--pull=never','--network=none','--read-only',
+    const result=await runWorkerContainer(root,['--rm',...containerLabels(),'--name',name,'--pull=never','--network=none','--read-only',
       '--cap-drop=ALL','--security-opt=no-new-privileges','--user=65532:65532','--pids-limit=128','--memory=512m',
       '--mount','type=bind,src='+dir+',dst=/src,readonly','--tmpfs=/tmp:rw,mode=1777,size=64m',
-      '--workdir=/src','--entrypoint',args[0],image,...args.slice(1)],root,{maxBuffer:1024*1024});
+      '--workdir=/src','--entrypoint',args[0],image,...args.slice(1)],{maxBuffer:1024*1024});
     return {exitCode:result.status,output:Buffer.concat([result.stdout,result.stderr]).toString().slice(-8000)};
   } finally {
     command('docker',['rm','-f',name],root,{timeout:5000});
@@ -132,7 +132,7 @@ const toolContract=' For ABORT return exactly {status:"ABORT",abort_reason:"TYPE
 const measurementContract = ' An independent verifier measures the candidate after you submit it. In submit_candidate, implement the order using its specified initial or default behavior when supplied, then submit the candidate for measurement. In correct_candidate, use the current candidate and supplied delta. A pending post-submission measurement alone does not prevent a proposal. Report a separate genuine blocker through ABORT.';
 
 async function produce({root,fixture,packet,preferred,workspace,container}) {
-  if (!workspace) return fixture ? {provider:'fixture',response:sandbox(root,fixture,packet)}
+  if (!workspace) return fixture ? {provider:'fixture',response:await sandbox(root,fixture,packet,container)}
     : assign(preferred,name=>oneShot(name,instruction,packet));
   async function drive(provider) {
     process.send({kind:'checkpoint',provider,changes:[]});
@@ -149,7 +149,7 @@ async function produce({root,fixture,packet,preferred,workspace,container}) {
     for (;;) {
       await requestTurn();
       input.exchanges=exchanges;
-      const response=fixture ? sandbox(root,fixture,input,container) : oneShot(provider,instruction+toolContract+(input.measurement_stage ? measurementContract : ''),input);
+      const response=fixture ? await sandbox(root,fixture,input,container) : oneShot(provider,instruction+toolContract+(input.measurement_stage ? measurementContract : ''),input);
       if (response.status!=='TOOLS') {
         if (response.status==='PROPOSED') {
           if (!Array.isArray(response.changes) || new Set(response.changes.map(c=>c.path)).size!==response.changes.length) throw Error('후보 변경 중복 또는 형식 오류');
@@ -159,7 +159,9 @@ async function produce({root,fixture,packet,preferred,workspace,container}) {
         return response;
       }
       if (!Array.isArray(response.calls) || !response.calls.length) throw Error('워커 도구 요청이 비었습니다.');
-      const results=response.calls.map(call=>runWorkerTool(space,call,args=>localCheck(root,space,workspace.image,args,container)));
+      const results=[];
+      for (const call of response.calls)
+        results.push(await runWorkerTool(space,call,args=>localCheck(root,space,workspace.image,args,container)));
       exchanges.push({calls:response.calls,results});
       process.send({kind:'checkpoint',provider,changes:space.changes()});
     }
