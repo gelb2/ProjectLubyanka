@@ -129,6 +129,8 @@ function localCheck(root,space,image,args,name) {
 
 const toolContract=' For ABORT return exactly {status:"ABORT",abort_reason:"TYPE_IMPOSSIBLE|MISSING_DEPENDENCY|AXIOM_CONFLICT|UNDER_SCOPED" (choose one),blocking_coord:"path:line or axiom ID",minimal_proof:"one line"}. To use the workspace send {"status":"TOOLS","calls":[{"tool":"read","path":"..."},{"tool":"write","change":{"path":"...","text":"..."}},{"tool":"build"}]}. Read and write use exact repository paths. Only registered build/lint tools exist. Output PROPOSED with changes, or an empty changes array to submit staged writes.';
 
+const measurementContract = ' An independent verifier measures the candidate after you submit it. In submit_candidate, implement the order using its specified initial or default behavior when supplied, then submit the candidate for measurement. In correct_candidate, use the current candidate and supplied delta. A pending post-submission measurement alone does not prevent a proposal. Report a separate genuine blocker through ABORT.';
+
 async function produce({root,fixture,packet,preferred,workspace,container}) {
   if (!workspace) return fixture ? {provider:'fixture',response:sandbox(root,fixture,packet)}
     : assign(preferred,name=>oneShot(name,instruction,packet));
@@ -139,11 +141,15 @@ async function produce({root,fixture,packet,preferred,workspace,container}) {
     const {protected_paths, verify_commands, ...publicGost}=packet.gost;
     const {snapshots,...publicScope}=packet.scope;
     const input={...packet,gost:publicGost,scope:publicScope,files,tools:['read','write',...Object.keys(space.tools)]};
+    // The independent gate runs after submission. Its command and reference stay private.
+    if (verify_commands?.some(rule => rule.measurement)) {
+      input.measurement_stage = packet.delta ? 'correct_candidate' : 'submit_candidate';
+    }
     const exchanges=[];
     for (;;) {
       await requestTurn();
       input.exchanges=exchanges;
-      const response=fixture ? sandbox(root,fixture,input,container) : oneShot(provider,instruction+toolContract,input);
+      const response=fixture ? sandbox(root,fixture,input,container) : oneShot(provider,instruction+toolContract+(input.measurement_stage ? measurementContract : ''),input);
       if (response.status!=='TOOLS') {
         if (response.status==='PROPOSED') {
           if (!Array.isArray(response.changes) || new Set(response.changes.map(c=>c.path)).size!==response.changes.length) throw Error('후보 변경 중복 또는 형식 오류');
