@@ -283,6 +283,22 @@ try {
     }).status,
     'pass',
   );
+  if (mode==='registered') {
+    const directory=stateDir(root);
+    const taskPath=join(directory,'task.json'),task=JSON.parse(readFileSync(taskPath));
+    const evidencePath=join(directory,task.receipts.plan.filename);
+    const original=readFileSync(join(root,'scenarios.json'));
+    const saved=[taskPath,evidencePath].map(path=>[path,readFileSync(path)]);
+    writeFileSync(join(root,'scenarios.json'),'{}');
+    git('add','scenarios.json');
+    // Keep the working documents unchanged and corrupt only the tested Git candidate.
+    writeFileSync(join(root,'scenarios.json'),original);
+    assert.throws(()=>run(process.execPath,[bin,'verify',root,'plan']));
+    assert.equal(JSON.parse(readFileSync(taskPath)).failed.phase,'plan');
+    writeFileSync(join(root,'scenarios.json'),original);
+    git('add','scenarios.json');
+    saved.forEach(([path,bytes])=>writeFileSync(path,bytes));
+  }
   if (mode==='cancel') {
     const cancel=(id,task)=>event('UserPromptSubmit',{prompt:'취소 '+task},id);
     assert.equal(cancel('different-session',begun.task).decision,'block');
@@ -363,6 +379,18 @@ try {
       assert.deepEqual(readFileSync(taskPath),before);
     }
     if (['registered','live'].includes(mode)) {
+      if (mode==='live') {
+        interrupt('verify',verifyData,'verify');
+        assert.throws(()=>workflow('execute'),/진행 중/u);
+        const original=readFileSync(join(root,'greeting.txt'));
+        writeFileSync(join(root,'greeting.txt'),'changed candidate\n');
+        git('add','greeting.txt');
+        assert.throws(()=>workflow('verify',verifyData),/후보가 변경/u);
+        assert.equal(state().pendingRequest,undefined);
+        assert.equal(state().receipts.feature,undefined);
+        writeFileSync(join(root,'greeting.txt'),original);
+        git('add','greeting.txt');
+      }
       const plan=state().receipts.plan;
       interrupt('verify',verifyData,'verify');
       const pending=state().pendingRequest;
@@ -432,6 +460,11 @@ try {
       assert.throws(()=>workflow('finish',report),/원본이 변경/u);
       assert.equal(state().pendingRequest,undefined);
       assert.deepEqual(JSON.parse(readFileSync(state().reviewPath)),JSON.parse(reviewBefore));
+      const clean=[taskPath,state().reviewPath].map(path=>[path,readFileSync(path)]);
+      interrupt('finish',report,'finish');
+      const {afterClientExit:recover}=await import(entry);
+      assert.equal((await recover(root,session,JSON.parse(submission).submission)).status,'done');
+      clean.forEach(([path,bytes])=>writeFileSync(path,bytes));
       const files=['finish',state().reviewPath.split('/').at(-1),'report-'+begun.task+'-feature.json','finished'];
       for (const point of files) {
         interrupt('finish',report,point);
@@ -458,7 +491,8 @@ try {
       assert.deepEqual(checkpoint(),failure);
       restore(completed);
       assert.deepEqual((await sessionOutcome(root,session)).verification,oldResult.verification);
-      assert.equal(workflow('finish',report).verification.tree,receipt.tree);
+      assert.deepEqual(workflow('finish',report),oldResult);
+      assert.deepEqual(checkpoint(),completed);
       restore(inProgress);
       assert.equal(workflow('status').task,begun.task);
       assert.throws(()=>workflow('verify',{scenario:'merge'}),/미등록/u);
@@ -490,6 +524,14 @@ try {
       assert.throws(()=>workflow('finish',report));
       assert.throws(()=>workflow('verify',{scenario:'merge'}));
       assert.equal(state().failed.phase,'feature');
+      writeFileSync(taskPath,taskBytes);
+      writeFileSync(evidencePath,evidenceBytes);
+      interrupt('verify',{scenario:'merge'},'prepared');
+      const next='Follow up on the recorded failure.';
+      event('UserPromptSubmit',{prompt:next});
+      assert.equal(JSON.parse(readFileSync(promptFile)).prompt,next);
+      assert.equal(state().failed.phase,'feature');
+      writeFileSync(promptFile,submission);
       writeFileSync(taskPath,taskBytes);
       writeFileSync(evidencePath,evidenceBytes);
       for (const scenario of ['merge',{...verifyData.scenario,target:{...verifyData.scenario.target,tree:'stale'}},

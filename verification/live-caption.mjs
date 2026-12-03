@@ -164,6 +164,8 @@ console.log(JSON.stringify({accepted,reasons:['Compared the measured caption wit
     git('merge','--no-ff','-qm','Verified caption workflow','feature/caption');
     assert.equal(git('show','-s','--format=%P','main'),initialMain+' '+source);
     finish('merge',merge);
+    assert.equal(run('finish',['merge']).verification.tree,merge.tree);
+    run('finish',['feature'],1);
     assert.ok(run('begin',[join(control,'orders.md')]).task !== managed.task);
     run('execute',[],1);
   }

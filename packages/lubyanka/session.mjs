@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { readFileSync } from 'node:fs';
-import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { command, git, gitText,runLab } from './src/core/shared/lab.mjs';
 import {taskExecution,controlLease,admission,cancelled,drainedCancellation,recordCancellation} from './src/core/control/halt.mjs';
 import { baseFile,latest } from './gosplan.mjs';
-import {finish as finishRecovered, verify as verifyCandidate} from './gate.mjs';
+import {completedReport,finish as finishRecovered, verify as verifyCandidate} from './gate.mjs';
 import {scenarioContract} from './src/core/sharashka/sharashka.mjs';
 import {current,receiptFor} from './plan-authority.mjs';
 import {isDeepStrictEqual} from 'node:util';
@@ -130,13 +130,9 @@ export async function sessionOutcome(root,session) {
     const active = await optionalRecord(join(stateDir(root),'session-owner.json'));
     if (active?.session !== session || active.task !== state.task) return null;
     await current(root,stateDir(root));
-    const receipt = await receiptFor(stateDir(root),state,state.finished);
-    if (state.finished === 'feature' && receipt.tree !== gitText(root,['write-tree'])) return null;
-    const path = join(stateDir(root),'report-'+state.task+'-'+state.finished+'.json');
-    const bytes = await readFile(path);
-    if (binding && (binding.envelopeDigest !== hash(JSON.stringify(await jsonFile(state.reviewPath))) || binding.reportHash !== hash(bytes) || binding.session !== session ||
-        binding.submission !== prompt.submission || binding.tree !== state.receipts[state.finished]?.tree)) return null;
-    const report=JSON.parse(bytes);
+    const review=await jsonFile(state.reviewPath);
+    const report=await completedReport(root,stateDir(root),state,review,{session,submission:prompt.submission});
+    if (!report) return null;
     return {status:'done',task:state.task,verification:report.verification};
   }
   if (state.intake?.status==='pending' && owner.scan?.submission===prompt.submission) {
@@ -176,7 +172,7 @@ async function stopDecision(root,session) {
     if (ledger?.plan?.task === state.task && ledger.tasks.length && ledger.tasks.every(task => task.state === 'DONE')) {
       const ready = state.receipts.feature && state.pendingRequest?.kind !== 'verify';
       const action = ready ? 'workflow finish' : 'workflow verify';
-      const hint = ready ? 'Read workflow status for instruction and target; supply claims with evidence.'
+      const hint = ready ? 'Read workflow status for instruction and target; supply claims with evidence, codeReview, oracle, selfCritique and remaining.'
         : !await needsScenario(root,state) ? 'Omit scenario; this host has no registered inventory.' : 'Supply the original registered observations.';
       next = 'Task ' + state.task + ' is integrated. Use ' + action + ' for session ' + session + '. ' + hint;
     } else {
@@ -216,9 +212,10 @@ async function finishSettled(root,session,submission) {
     for (const name of ['manual','scenario']) {
       if (name==='scenario' && !registered) continue;
       const path=join(dir,state.task,name+'.json');
-      if (await optionalRecord(path)) args.push('--'+name+'-file',path);
+      const present=await lstat(path).then(()=>true,error=>{if(error.code==='ENOENT') return false; throw error;});
+      if (present) args.push('--'+name+'-file',path);
     }
-    managed(root,'verify','feature',...args);
+    await taskExecution(root,state.task,()=>managed(root,'verify','feature',...args));
   }
   await taskExecution(root,state.task, async () => {
     if (pending?.kind === 'finish') {
@@ -351,21 +348,23 @@ export async function hook(event, root) {
         return {decision:'block',reason:error.message};
       }
     }
-    const active=await optionalRecord(join(stateDir(root),'task.json'));
-    if (active?.pendingRequest?.request.session === session) {
-      // Settle the existing submission before admitting the next real prompt.
-      await controlLease(root,'session-control',async ()=>{
-        const state=await jsonFile(join(stateDir(root),'task.json'));
-        const pending=state.pendingRequest;
-        if (!pending) return;
+    const blocked=await controlLease(root,'session-control',async ()=>{
+      const state=await optionalRecord(join(stateDir(root),'task.json'));
+      const pending=state?.pendingRequest;
+      if (pending?.request.session === session) {
         const original=await jsonFile(join(dir,'prompt.json'));
-        if (pending.request.session !== session || pending.request.submission !== original.submission)
-          throw Error('접수된 요청의 소유 세션이 변경됐습니다.');
-        if (pending.kind === 'verify') await sessionVerification(root,state,pending.request,true);
-        else await finishSettled(root,session,original.submission);
-      });
-    }
-    await atomic(join(dir,'prompt.json'),JSON.stringify({prompt:event.prompt,submission}));
+        if (pending.request.submission !== original.submission) return '접수된 요청의 제출자가 변경됐습니다.';
+        try {
+          if (pending.kind === 'verify') await sessionVerification(root,state,pending.request,true);
+          else await finishSettled(root,session,original.submission);
+        } catch (error) {
+          const latest=await jsonFile(join(stateDir(root),'task.json'));
+          if (latest.pendingRequest) return error.message;
+        }
+      }
+      await atomic(join(dir,'prompt.json'),JSON.stringify({prompt:event.prompt,submission}));
+    });
+    if (blocked) return {decision:'block',reason:blocked};
     return {
       hookSpecificOutput: {
         hookEventName: 'UserPromptSubmit',
@@ -420,6 +419,7 @@ async function workflow(root, args) {
   if (prompt.cancelError) throw Error(prompt.cancelError);
   if (receipt.submission !== prompt.submission || Date.now() - receipt.issued > 120000)
     throw Error('도구 승인 기록이 만료됐습니다.');
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error('data는 JSON 객체여야 합니다.');
   const owner = join(dir, 'owner.json');
   if (action === 'begin') {
     let prior;
@@ -437,6 +437,7 @@ async function workflow(root, args) {
     const priorCancelled=active && await cancelled(root,active.task);
     if (priorCancelled?.session===session &&
         (priorCancelled.submission===prompt.submission || prior?.submission===prompt.submission)) return priorCancelled;
+    if (active?.pendingRequest && !priorCancelled) throw Error('현재 과업에서 접수된 요청을 먼저 복구하세요.');
     if (active && !active.finished && !priorCancelled && ownership?.task === active.task && active.task !== prior?.task)
       throw Error('다른 세션의 과업이 진행 중입니다.');
     let original = prompt.prompt;
@@ -490,6 +491,8 @@ async function workflow(root, args) {
   if (activeOwner.session !== session || activeOwner.task !== state.task || current.task !== state.task) throw Error('다른 지시가 활성화됐습니다.');
   const cancellation=await cancelled(root,current.task);
   if (cancellation) return cancellation;
+  if (state.pendingRequest && !['verify','finish','status'].includes(action))
+    throw Error('접수된 검측 또는 종료 보고가 진행 중입니다.');
   const control = join(dir, current.task);
   if (action === 'scan') {
     if (
@@ -637,6 +640,7 @@ async function workflow(root, args) {
     return {
       task: state.task,
       instruction: state.instruction,
+      finishFields: ['instruction','target','claims','codeReview','oracle','selfCritique','remaining'],
       pending: state.pendingRequest?.kind,
       target: state.pendingRequest?.kind !== 'verify' && state.receipts?.feature ? {task:state.task,phase:'feature',tree:state.receipts.feature.tree} : null,
       scenarioRequired: await needsScenario(root,state),

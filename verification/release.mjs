@@ -495,6 +495,7 @@ console.log(JSON.stringify(output));
   cli(['verify', 'feature'], 1);
   const finished=JSON.parse(cli(['finish','plan']).stdout);
   assert.equal(finished.verification.stage,'plan');
+  assert.deepEqual(JSON.parse(cli(['finish','plan']).stdout),finished);
   assert.deepEqual(finished.verification.extension,{checked:'plan'});
 
   const draftPath = join(temp, 'draft.txt');

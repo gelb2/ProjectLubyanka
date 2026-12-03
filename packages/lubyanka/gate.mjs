@@ -66,6 +66,8 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
     const prior = await readFile(join(directory, 'task.json')).then(bytes => json(bytes, '작업 상태'), error => {
       if (error.code !== 'ENOENT') throw error;
     });
+    if (prior?.pendingRequest && !await cancelled(root,prior.task))
+      throw Error('이미 접수한 요청을 같은 세션에서 먼저 복구하세요.');
     if (resume) {
       if (prior?.instruction.trim() !== instruction.trim() || prior.kind !== kind || prior.root !== root) {
         throw new Error('이어받을 사용자 지시 또는 작업 종류가 다릅니다.');
@@ -251,6 +253,32 @@ async function bindRequest(directory, state, tree, kind, request, replay) {
   return pending;
 }
 
+// A changed candidate cannot inherit a pass from a verification that lost its client.
+async function retireStaleRequest(root,directory,state,docs) {
+  const pending=state.pendingRequest;
+  if (!pending || (pending.request.tree === gitText(root,['write-tree']) &&
+      pending.request.baseline === integration(root,docs))) return;
+  const next={...state,receipts:{...state.receipts}};
+  delete next.pendingRequest;
+  delete next.finished;
+  delete next.finishBinding;
+  delete next.receipts.feature;
+  delete next.receipts.merge;
+  const prepared=pending.prepared;
+  if (prepared && (prepared.hash !== requestDigest(prepared.evidence) ||
+      prepared.evidence.requestDigest !== pending.digest || prepared.evidence.tree !== pending.request.tree ||
+      prepared.evidence.task !== state.task || prepared.evidence.requestId !== pending.request.id))
+    throw Error('보관한 검측 결과의 과업·후보 지문이 다릅니다.');
+  if (prepared && prepared.evidence.verdict.status !== 'pass') {
+    const filename=`evidence-${state.task}-${pending.phase}.json`;
+    const evidenceHash=await save(directory,filename,prepared.evidence);
+    next.failed={task:state.task,phase:pending.phase,filename,evidenceHash};
+    next.receipts={};
+  }
+  await save(directory,'task.json',next);
+  throw Error('검측 도중 후보가 변경됐습니다. 현재 후보를 다시 검증하세요.');
+}
+
 async function measureCandidate(root, docs, state, evidence, matrix, manualFile, scenarioFile, request) {
   const {phase,tree}=evidence;
   const observations = Object.create(null);
@@ -325,6 +353,7 @@ export async function verify(root, phase, source, { manualFile, scenarioFile, re
   return withProjectLock(root, directory, async () => {
     const { state, docs } = await current(root, directory);
     if (state.kind === 'development') await requireHooks(root, directory);
+    await retireStaleRequest(root,directory,state,docs);
     const snapshot = await candidate(root, directory, phase, state, docs, source);
     const filename = `evidence-${state.task}-${phase}.json`;
     const evidence = { task: state.task, phase, ...snapshot, checks: [] };
@@ -487,10 +516,39 @@ async function failureReport(directory, state) {
   };
 }
 
+// Read a previously approved report without rerunning its independent reviewer.
+export async function completedReport(root,directory,state,review,caller) {
+  const stage=state.finished;
+  const receipt=await receiptFor(directory,state,stage);
+  if (receipt.tree !== gitText(root,['write-tree'])) return null;
+  const bytes=await readFile(join(directory,`report-${state.task}-${stage}.json`));
+  const report=json(bytes,'검증된 종료 보고');
+  const saved=state.finishBinding;
+  if (saved && (saved.tree !== receipt.tree || saved.baseline !== state.baseline ||
+      saved.reportHash !== hash(bytes) || saved.envelopeDigest !== requestDigest(review) ||
+      (saved.session && caller && (saved.session !== caller.session || saved.submission !== caller.submission)))) return null;
+  const verification=report.verification;
+  if (report.instruction !== state.instruction || verification?.tree !== receipt.tree ||
+      verification.stage !== stage || verification.sharashka !== join(directory,receipt.filename) ||
+      verification.report?.verifierCommit !== state.baseline ||
+      !isDeepStrictEqual(review.review?.target,{task:state.task,phase:stage,tree:receipt.tree}) ||
+      !isDeepStrictEqual(verification.report.claims,review.review.claims)) return null;
+  // 0.13.0 has no stored report hash. Match its approved record with the
+  // original inputs and current document evidence. Never overwrite it.
+  if (!saved) {
+    const docs=await readProject(root);
+    const expected=await documentReport(root,state.reviewPath,true,procedure,
+      (name,content)=>oracleIssues(name,content,docs.config.oracleProfile),verification,review);
+    if (!isDeepStrictEqual(JSON.parse(JSON.stringify(expected)),report)) return null;
+  }
+  return report;
+}
+
 export async function finish(root, stage, recovered) {
   const directory = stateDir(root);
   return withProjectLock(root, directory, async () => {
     const { docs, state } = await current(root, directory);
+    await retireStaleRequest(root,directory,state,docs);
     const receipt=await cancelled(root,state.task);
     if (receipt) throw Object.assign(Error('취소된 과업입니다.'),{code:'CANCELLED',receipt});
     if (state.kind === 'development') await requireHooks(root, directory);
@@ -500,25 +558,18 @@ export async function finish(root, stage, recovered) {
     const binding = submitted && await bindRequest(directory,state, gitText(root, ['write-tree']), 'finish', submitted, recovered.replay);
     if (state.pendingRequest && !recovered?.replay)
       throw Error('이미 접수한 요청을 같은 세션에서 먼저 복구하세요.');
-    if (!recovered?.replay && state.finished === stage && state.finishBinding) {
-      const saved = state.finishBinding;
-      const existing = await receiptFor(directory, state, stage);
-      const body = await readFile(join(directory, `report-${state.task}-${stage}.json`));
-      const input = submitted?.data ?? review.review;
-      if (saved.tree !== existing.tree || existing.tree !== gitText(root, ['write-tree']) ||
-          saved.baseline !== state.baseline || saved.reviewHash !== requestDigest(input) ||
-          saved.envelopeDigest !== requestDigest(review) || saved.reportHash !== hash(body) || (submitted && (saved.session !== submitted.session || saved.submission !== submitted.submission))) {
+    if (state.finished === 'merge' && stage === 'feature') throw Error('병합 완료 과업을 기능 단계로 되돌릴 수 없습니다.');
+    if (state.finished === stage) {
+      if (submitted && !isDeepStrictEqual(submitted.data,review.review))
         throw Error('기존 종료 결과와 재요청의 소유자·근거가 다릅니다.');
-      }
-      const approved = json(body, '검증된 종료 보고');
+      const approved=await completedReport(root,directory,state,review,submitted);
+      if (!approved) throw Error('기존 종료 결과와 재요청의 소유자·근거가 다릅니다.');
       if (submitted) return approved;
-      if (!recovered) console.log(JSON.stringify(approved, null, 2));
+      if (!recovered) console.log(JSON.stringify(approved,null,2));
       return 0;
     }
-    const legacyRetry = submitted && !state.finishBinding && state.finished === stage &&
-      isDeepStrictEqual(review.review, submitted.data);
     if (recovered) {
-      if (stage !== 'feature' || state.task !== recovered.task || (state.finished && !legacyRetry))
+      if (stage !== 'feature' || state.task !== recovered.task || state.finished)
         throw Error('종료 보고가 현재 과업·단계와 다릅니다.');
       if (hash(content) !== recovered.previousHash &&
           !(binding && recovered.replay && requestDigest(review) === state.pendingRequest.envelopeDigest)) {
@@ -604,7 +655,8 @@ export async function finish(root, stage, recovered) {
         if (recovered?.review!==undefined) await save(dirname(state.reviewPath),basename(state.reviewPath),review);
         const reportHash = await save(directory, `report-${state.task}-${stage}.json`, approved);
         if (!failed) await save(directory, 'task.json', { ...state, pendingRequest: undefined, rejectedFinish: undefined, finished: stage,
-          finishBinding: binding ? { tree: result.tree, baseline: state.baseline, session: submitted.session, submission: submitted.submission, reviewHash: requestDigest(fields), envelopeDigest: binding.envelopeDigest, reportHash } : undefined });
+          finishBinding: { tree: result.tree, baseline: state.baseline, session: submitted?.session,
+            submission: submitted?.submission, envelopeDigest: requestDigest(review), reportHash } });
       });
     } catch (error) {
       if (binding && ['INVALID_CLAIM','REVIEW_CONFLICT'].includes(error.code)) {
