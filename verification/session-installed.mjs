@@ -8,13 +8,16 @@ import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { configureWorkflow } from './workflow-project.mjs';
 
-const [bin, image, mode] = process.argv.slice(2);
+const [bin, image, mode,client] = process.argv.slice(2);
 const entry = join(dirname(realpathSync(bin)), 'session.mjs');
-const temp = realpathSync(mkdtempSync(join(tmpdir(), 'lubyanka-session-')));
+let temp,root;
 const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
 const productDoc='GUIDE.md';
-const root = join(temp, "host's files");
-const order = 'Set greeting.txt to hello followed by a newline. Preserve contract.md.';
+
+const calibration=['numeric','visual'].includes(mode);
+const live=['live','live-scout'].includes(mode);
+if (calibration && !['native','disconnect','disconnect-claims','orphan-recover','disconnect-unbound','wrong-reference','wrong-capture','missing-evidence','invalid-evidence','later-candidate-fault','transient-capture','missing-stop','duplicate-stop','cancel-audit','cancel-race','baseline'].includes(client)) throw Error('Calibration requires the native client.');
+const order = calibration ? 'Calibrate greeting.txt to the approved width of 18 units. The file is one hello line ending in exclamation marks and a newline. Its uncalibrated default is hello! followed by a newline. Use the default in the absence of a measurement. Each mark adjusts the measured width by 2 units. The final product contract is the line format and measured width of 18. Preserve contract.md.' : 'Set greeting.txt to hello followed by a newline. Preserve contract.md.';
 function run(exe, args, input) {
   return execFileSync(exe, args, { cwd: root, env, encoding: 'utf8', input, timeout: 600000 });
 }
@@ -25,6 +28,9 @@ function call(name, args) {
   if (result.isError) throw Error(result.content[0].text);
   return JSON.parse(result.content[0].text);
 }
+async function trial() {
+  temp=realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-session-')));
+  root=join(temp,"host's files");
 try {
   mkdirSync(root);
   git('init', '-qb', 'develop');
@@ -35,8 +41,10 @@ try {
   config.intakeScout=[...config.intakeScout.slice(0,-1),config.intakeScout.at(-1).replace(
     "old_text:t.current,new_text:p.orders[i].trim()", "old_text:'The greeting is old.',new_text:'The greeting is hello.'"
   )];
+  if (calibration) config.intakeScout[config.intakeScout.length-1]=config.intakeScout.at(-1).replace(
+    'The greeting is hello.','The greeting is one line starting with hello, followed by exclamation marks and a newline. Its measured width is 18 units.');
   if (mode === 'live-scout') delete config.intakeScout;
-  if (mode === 'live') config.intakeScout.push('no-questions');
+  if ((mode === 'live' || calibration)) config.intakeScout.push('no-questions');
   config.productDocuments=[{path:productDoc,governs:['greeting.txt']}];
   writeFileSync(join(root,productDoc),'# Greeting\n\nThe greeting is old.\n\nUTF-8.\n');
   config.containment = { source_paths: ['greeting.txt'] };
@@ -61,8 +69,44 @@ try {
       ],
     }),
   );
+  if (calibration) {
+    if (['disconnect','disconnect-claims','orphan-recover'].includes(client)) {
+      const config=JSON.parse(readFileSync(join(root,'lubyanka.json')));
+      config.recoveryReport=['node','probe.cjs',mode,'report'];
+      config.checkSources.push('probe.cjs');
+      writeFileSync(join(root,'lubyanka.json'),JSON.stringify(config));
+    }
+    let probe=readFileSync(new URL('./continuation-probe.cjs',import.meta.url),'utf8');
+    if (client==='wrong-reference') probe=probe.replace("visual?'reference.png':'reference.txt'","visual?'alternate.png':'alternate.txt'");
+    if (client==='wrong-capture') probe=probe.replace("visual?'reference.png':'reference.txt'","action==='capture'?'alternate.png':visual?'reference.png':'reference.txt'");
+    if (client==='missing-evidence') probe=probe.replace('else fs.writeFileSync(process.env.LUBYANKA_MEASUREMENT_FILE','else if (false) fs.writeFileSync(process.env.LUBYANKA_MEASUREMENT_FILE');
+    if (client==='invalid-evidence') probe=probe.replace('...binding,value:width','...binding,value:null');
+    writeFileSync(join(root,'probe.cjs'),probe);
+    const sample=action=>execFileSync('docker',['run','--rm','-i','--network=none',image,'node','-',mode,action],{input:probe});
+    const reference=mode==='visual'?'reference.png':'reference.txt';
+    const bytes=sample('reference');
+    writeFileSync(join(root,reference),bytes);
+    if (['wrong-reference','wrong-capture'].includes(client)) {
+      const other=sample('alternate');
+      assert.notDeepEqual(other,bytes);
+      writeFileSync(join(root,mode==='visual'?'alternate.png':'alternate.txt'),other);
+    }
+    const goal={reference,sha256:createHash('sha256').update(bytes).digest('hex'),environment:sample('environment').toString().trim()};
+    if (mode==='visual') goal.capture=['node','probe.cjs',mode,'capture'];
+    const policy=JSON.parse(readFileSync(join(root,'gost.json')));
+    policy.protected_paths.push('probe.cjs',reference);
+    policy.verify_commands=[{id:'width',cmd:['node','probe.cjs',mode,'measure'],timeout_ms:30000,required:true,
+      measurement:{metric:'width',expected:18},goal}];
+    writeFileSync(join(root,'gost.json'),JSON.stringify(policy));
+  }
   git('add', '--', '.', ':(exclude).codex');
   git('commit', '-qm', 'host policy and baseline');
+  if (['native','disconnect','disconnect-claims','orphan-recover','disconnect-unbound','wrong-reference','wrong-capture','missing-evidence','invalid-evidence','later-candidate-fault','transient-capture','missing-stop','duplicate-stop','cancel-audit','cancel-race','baseline'].includes(client)) {
+    run(process.execPath,[bin,'session-install',root,'--allow-workflow']);
+    const {nativeCalibration}=await import('./continuation-native.mjs');
+    await nativeCalibration(root,bin,order,env,mode,client);
+    return;
+  }
   run(process.execPath, [bin, 'session-install', root]);
   assert.deepEqual(git('ls-files', '--others', '--exclude-standard').split('\n'),
     ['.codex/config.toml', '.codex/hooks.json']);
@@ -152,13 +196,13 @@ try {
   assert.equal(workflow('begin').task, begun.task);
   scope['TASK-01'].intentional_constraints = ['Preserve contract.md.'];
   const {sessionOutcome}=await import(entry);
-  const scanned = workflow('scan', { scope, basis: { contract: 'contract.md' }, ...(['live','live-scout'].includes(mode) ? {intake:{kind:'change'}} : {}) });
+  const scanned = workflow('scan', { scope, basis: { contract: 'contract.md' }, ...(live ? {intake:{kind:'change'}} : {}) });
   assert.equal(scanned.status, 'pending');
   if (mode === 'live-scout') {
     const [edit] = scanned.record.documents['TASK-01'];
     assert.equal(edit.path,productDoc);
     assert.match(edit.new_text,/hello/u);
-  } else if (mode === 'live') {
+  } else if (live) {
     assert.deepEqual(scanned.record.draft.questions, []);
   } else {
     assert.deepEqual(event('Stop', {}), {});
@@ -193,7 +237,23 @@ try {
     }).status,
     'pass',
   );
-  if (mode === 'live' || mode === 'live-scout') {
+  if (mode==='cancel') {
+    const cancel=(id,task)=>event('UserPromptSubmit',{prompt:'취소 '+task},id);
+    assert.equal(cancel('different-session',begun.task).decision,'block');
+    assert.equal(cancel('fixture','00000000-0000-0000-0000-000000000000').decision,'block');
+    assert.equal(await sessionOutcome(root,session),null);
+    cancel('fixture',begun.task);
+    const proof=await sessionOutcome(root,session);
+    assert.equal(proof.status,'cancelled');
+    cancel('fixture',begun.task);
+    assert.deepEqual(workflow('begin'),proof);
+    assert.deepEqual(await sessionOutcome(root,session),proof);
+    assert.deepEqual(workflow('execute'),proof);
+    assert.deepEqual(event('Stop',{}),{});
+    assert.equal(git('rev-parse','HEAD'),before);
+    console.log('Explicit cancellation: wrong session and stale task denied; repeat, execute, Stop return original receipt; no new worker.');
+  }
+  if (live) {
     const readonly = spawnSync(
       'codex',
       [
@@ -211,6 +271,7 @@ try {
     assert.notEqual(readonly.status, 0);
     assert.match(readonly.stderr, /EPERM|EACCES/u);
     assert.equal(readFileSync(join(root, 'greeting.txt'), 'utf8'), 'old\n');
+    if (workflow('execute').status==='stop_probe_required') event('Stop',{});
     const done = workflow('execute');
     assert.equal(done.status, 'done', JSON.stringify(done));
     assert.equal(done.head, git('rev-parse', 'HEAD'));
@@ -282,4 +343,12 @@ try {
   );
 } finally {
   rmSync(temp, { recursive: true, force: true });
+}
+}
+for (let sample=1;;sample++) {
+  try {await trial();break;}
+  catch(error) {
+    if (error.code!=='NO_CORRECTION_OBSERVED' || sample===3) throw error;
+    console.log('Repeat the independent calibration trial:',error.message);
+  }
 }

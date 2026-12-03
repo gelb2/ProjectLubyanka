@@ -1,6 +1,6 @@
-import {limits,recordDecision,makeHaltProof} from './halt.mjs';
+import {admission,cancelled,retryBudget,recoverableWorker,canRemeasure,recordDecision,makeHaltProof} from './halt.mjs';
 import {portProtocol} from '../shared/ports.mjs';
-import {pathMatches} from '../shared/ports.mjs';
+import {requiresApproval} from '../shared/ports.mjs';
 import { dependencyGraph, selectTask } from '../gosplan/dispatch.mjs';
 import { assessAbort } from '../sharashka/abort-review.mjs';
 import { join } from 'node:path';
@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises';
 
 import { latest, publish, recordDir } from '../gosplan/gosplan.mjs';
 import { approvedPlan } from '../../../plan-authority.mjs';
-import { git, gitText } from '../shared/lab.mjs';
+import { command,git,gitText } from '../shared/lab.mjs';
 import { hasWorktreeChanges, hash } from '../shared/project.mjs';
 import { lockedPacket } from '../sharashka/worker.mjs';
 import { signedRows } from '../politruk/politruk.mjs';
@@ -49,8 +49,36 @@ function clearRun(task) {
   for (const key of ['worker','voenpred','politruk','winner','offer','approval','mergeCheck']) delete task[key];
 }
 
+async function workerFault(root,ledger,task,details) {
+  const files={};
+  const policy=retryBudget(ledger.retryVersion);
+  const used=(task.decisions ?? []).filter(ref=>ref.action==='RECOVER').length;
+  if (details.code==='ESRCH' && task.worker?.status==='RUNNING' && task.worker.containers) {
+    const lease=task.worker;
+    if (!Array.isArray(lease.containers) || !lease.containers.length || lease.containers.some((name,i)=>name!=='lubyanka-worker-'+lease.session+'-'+i))
+      throw Error('실종 워커 컨테이너의 소유권을 확인할 수 없습니다.');
+    for (const name of lease.containers) {
+      const removed=command('docker',['rm','-f',name],root);
+      if (removed.status!==0 && !/No such container/i.test(removed.stderr.toString()))
+        throw Error('실종 워커 컨테이너를 회수할 수 없습니다.');
+      const remaining=command('docker',['ps','-a','--filter','name=^/'+name+'$','--format','{{.Names}}'],root);
+      if (remaining.status!==0 || remaining.stdout.toString().trim()) throw Error('실종 컨테이너 회수 확인 실패');
+    }
+  }
+  if (used < (policy.recoveries ?? 0) && recoverableWorker(task,details.code)) {
+    recordDecision(ledger,task,'RECOVER',details,files);
+    clearRun(task);
+    await publish(root,ledger,files);
+    return {status:'retrying',id:task.id,recovery:used+1};
+  }
+  recordDecision(ledger,task,'FAULT',details,files);
+  return quarantine(root,ledger,task,'RUNTIME_FAULT',files);
+}
+
 export async function retry(root) {
   const ledger = await latest(root);
+  const cancellation=await cancelled(root,ledger?.plan?.task);
+  if (cancellation) return cancellation;
   const task = selectTask(ledger);
   if (!task || !['IN_PROGRESS','VOENPRED_PASS'].includes(task.state)) throw new Error('반려 처리할 시도가 없습니다.');
   if (task.worker?.status==='ABORT_REVIEW') {
@@ -111,9 +139,7 @@ export async function retry(root) {
   }
   if (task.worker?.status === 'FAILED') {
     if (task.worker.faultCode) {
-      const files={};
-      recordDecision(ledger,task,'FAULT',{code:task.worker.faultCode},files);
-      return quarantine(root,ledger,task,'RUNTIME_FAULT',files);
+      return workerFault(root,ledger,task,{code:task.worker.faultCode});
     }
     return purge(root,ledger,task,await lockedPacket(root,task),{attempt:task.attempt,
       rejected_prior:'ILLEGAL_HALT',refutation_evidence:'WORKER_NO_VALID_CANDIDATE',
@@ -132,12 +158,25 @@ async function rejectCandidates(root,ledger,task,rows,files={}) {
       row.target.token!==task.token || row.target.tree!==candidate.tree) throw Error('반려 후보·시도 결합 오류');
   const details={tree:candidate.tree,reportHash:hash(JSON.stringify(row))};
   if (row.type==='FAULT' && row.faultCode) {
+    const used=(task.decisions ?? []).filter(ref=>ref.action==='REMEASURE').length;
+    if (used < (retryBudget(ledger.retryVersion).remeasurements ?? 0) && await canRemeasure(root,task,row.faultCode)) {
+      recordDecision(ledger,task,'REMEASURE',{...details,code:row.faultCode},files);
+      if (task.politruk) delete task.politruk;
+      else delete task.voenpred;
+      await publish(root,ledger,files);
+      return {status:'remeasuring',id:task.id,tree:candidate.tree};
+    }
     recordDecision(ledger,task,'FAULT',{...details,code:row.faultCode},files);
     return quarantine(root,ledger,task,'RUNTIME_FAULT',files);
   }
   if (row.delta || row.localBuild) {
     const used=(task.decisions ?? []).filter(ref=>ref.action==='CORRECT').length;
-    if (used>=limits.corrections) {
+    const budget=retryBudget(ledger.retryVersion);
+    if (used>=budget.corrections) {
+      if (budget.version>=2) {
+        const prior=antiPrior(task.attempt,row);
+        return purge(root,ledger,task,await lockedPacket(root,task),prior,candidate.provider,files,details);
+      }
       recordDecision(ledger,task,'EXHAUSTED',details,files);
       return quarantine(root,ledger,task,'CORRECTIONS_EXHAUSTED',files);
     }
@@ -173,7 +212,7 @@ async function purge(root,ledger,task,previous,prior,preferred,files={},details=
 
 async function finishPurge(root,ledger,task,priors) {
   for (const id of task.obsolete) git(root,['update-ref','-d','refs/lubyanka/candidates/' + id]);
-  if (priors.length>=limits.purges) {
+  if (priors.length>=retryBudget(ledger.retryVersion).purges) {
     const result=await quarantine(root,ledger,task,'PURGES_EXHAUSTED',{});
     return {...result,priors};
   }
@@ -189,6 +228,8 @@ function currentRef(root) {
 export async function settle(root,action,approvalFile) {
   const ledger = await latest(root);
   if (!ledger) throw new Error('원장이 없습니다.');
+  const cancellation=await cancelled(root,ledger?.plan?.task);
+  if (cancellation) return cancellation;
   const task = selectTask(ledger);
   if (action === 'integrate' && (!task || task.state === 'PENDING')) {
     if (!ledger.plan) throw new Error('현재 지시로 승인된 계획과 원장이 필요합니다.');
@@ -207,7 +248,7 @@ export async function settle(root,action,approvalFile) {
   await checkedCandidate(root,task);
   if (gitText(root,['rev-parse','refs/lubyanka/candidates/' + candidate.id]) !== candidate.tree) throw new Error('후보 참조가 달라졌습니다.');
   const config = locked['checks.json'];
-  const high = config.risk === 'high' || locked['gost.json'].approval_paths?.some(pattern=>locked['scope.json'].write.some(path=>pathMatches(pattern,path)));
+  const high = requiresApproval(config,locked['gost.json'],locked['scope.json']);
   const permit = {task:task.id,token:task.token,tree:candidate.tree};
   if (action === 'approve') {
     const approval = JSON.parse(await readFile(approvalFile,'utf8'));
@@ -261,8 +302,9 @@ export async function settle(root,action,approvalFile) {
   if (action === 'offer') return {status:'ready',...task.offer};
   if (await hasWorktreeChanges(root, candidate.tree) || gitText(root,['rev-parse','--verify','HEAD']) !== task.head) throw new Error('기존 작업을 보존하기 위해 깨끗한 작업 트리가 필요합니다.');
   try {
-    git(root,['merge','--ff-only','--no-overwrite-ignore',task.offer.merge]);
+    await admission(root,ledger.plan?.task,()=>git(root,['merge','--ff-only','--no-overwrite-ignore',task.offer.merge]));
   } catch (error) {
+    if (error.code==='CANCELLED') throw error;
     // A reference hook may refuse after Git has checked out the offered tree.
     if (currentRef(root) === ledger.ref && gitText(root,['rev-parse','HEAD']) === head &&
         gitText(root,['write-tree']) === candidate.tree) {
@@ -355,6 +397,8 @@ export async function verifySettlements(root,ledger,integrationRef,base) {
 
 export async function recover(root) {
   const ledger = await latest(root,{repairInvalidStop:true});
+  const cancellation=await cancelled(root,ledger?.plan?.task);
+  if (cancellation) return cancellation;
   const task = selectTask(ledger);
   if (!task) throw Error('회수할 실행 예약이 없습니다.');
   if (task.state==='PURGING') {
@@ -367,9 +411,7 @@ export async function recover(root) {
   try { process.kill(reservation.pid,0); }
   catch (error) {
     if (error.code!=='ESRCH') throw error;
-    const files={};
-    recordDecision(ledger,task,'FAULT',{code:'ESRCH',pid:reservation.pid},files);
-    return quarantine(root,ledger,task,'RUNTIME_FAULT',files);
+    return workerFault(root,ledger,task,{code:'ESRCH',pid:reservation.pid});
   }
   return {status:'pending',id:task.id,state:task.state,reason:'실행 프로세스가 활성 상태입니다.'};
 }

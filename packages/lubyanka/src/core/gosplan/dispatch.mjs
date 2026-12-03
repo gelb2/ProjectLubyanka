@@ -68,7 +68,8 @@ export function selectTask(ledger) {
   if (leased.length>1 || leased.length && ledger.active!==leased[0].id) throw Error('활성 태스크 예약 불일치');
   if (leased.length) return leased[0];
   const done=new Set(ledger.tasks.filter(t=>t.state==='DONE').map(t=>t.id));
-  return ledger.tasks.find(t=>['PENDING','PURGED'].includes(t.state) && ledger.dependencies[t.id].every(id=>done.has(id)));
+  const ready=ledger.tasks.filter(t=>['PENDING','PURGED'].includes(t.state) && ledger.dependencies[t.id].every(id=>done.has(id)));
+  return ready.find(task=>!task.requiresApproval) ?? ready[0];
 }
 
 export function partialSummary(ledger,audit) {

@@ -6,16 +6,22 @@ import { dispatch, latest, prepare } from '../gosplan/gosplan.mjs';
 import { worker } from '../sharashka/worker.mjs';
 import { voenpred } from '../voenpred/voenpred.mjs';
 import { politruk } from '../politruk/politruk.mjs';
+import {cancelled} from './halt.mjs';
 import { completedCampaign, recover, retry, settle } from './fallback.mjs';
 
 export async function execute(root, control) {
   if (control) {
+    const state=await loadState(stateDir(root));
+    const cancellation=await cancelled(root,state.task);
+    if (cancellation) return cancellation;
     await latest(root,{repairInvalidStop:true});
     await prepare(root,control);
   }
   for (;;) {
     const ledger = await latest(root,{repairInvalidStop:true});
     if (!ledger) throw new Error('먼저 지시 폴더를 지정하세요.');
+    const cancellation=await cancelled(root,ledger.plan?.task);
+    if (cancellation) return cancellation;
     const task = selectTask(ledger);
     if (!task) {
       if (ledger.dependencies && ledger.tasks.some(t=>t.state!=='DONE')) return partialSummary(ledger,await auditStatus(root));
@@ -40,6 +46,7 @@ export async function execute(root, control) {
     else if (task.state === 'IN_PROGRESS' && !task.worker) {
       try { await worker(root); }
       catch (error) {
+        if (error.code==='CANCELLED') return error.receipt;
         const after = await latest(root);
         if (after.tasks.find(t=>t.id===task.id)?.worker?.status !== 'FAILED') throw error;
         await retry(root);

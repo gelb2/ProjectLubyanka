@@ -1,3 +1,4 @@
+import {checkCancellation,executionContext} from '../shared/lab.mjs';
 import { fork, spawnSync } from 'node:child_process';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -26,14 +27,19 @@ export function supervised(module,input,limits,deadline) {
     if (remaining<=0) return reject(Object.assign(Error('WALL_CLOCK_TIMEOUT'),{code:'ETIMEDOUT'}));
     const scratch=realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-worker-session-')));
     const container=input.container;
+    const context=executionContext.getStore();
     const child=fork(module,['--worker-session',container],{detached:true,stdio:['ignore','ignore','ignore','ipc'],
-      env:{...process.env,TMPDIR:scratch,LUBYANKA_RESERVED_CONTAINER:container},execArgv:[]});
+      env:{...process.env,...(context?{LUBYANKA_ACTIVE_CANCEL_FILE:context.marker,LUBYANKA_CONTAINER_OWNER:context.owner}:{}),TMPDIR:scratch,LUBYANKA_RESERVED_CONTAINER:container},execArgv:[]});
     let done=false,turns=0,checkpoint;
     const timer=setTimeout(()=>finish(Object.assign(Error('WALL_CLOCK_TIMEOUT'),{code:'ETIMEDOUT'})),remaining);
+    const cancelTimer=setInterval(()=>{
+      try { checkCancellation(); } catch (error) { finish(error); }
+    },100);
     function finish(error,value) {
       if (done) return;
       done=true;
       clearTimeout(timer);
+      clearInterval(cancelTimer);
       if (child.pid) {
         try { process.kill(-child.pid,'SIGKILL'); }
         catch (signalError) { if (signalError.code!=='ESRCH') error=signalError; }
@@ -48,6 +54,7 @@ export function supervised(module,input,limits,deadline) {
     child.on('message',event=>{
       if (done) return;
       if (performance.now()>=deadline) return finish(Object.assign(Error('WALL_CLOCK_TIMEOUT'),{code:'ETIMEDOUT'}));
+      try { checkCancellation(); } catch (error) { return finish(error); }
       if (event.kind==='turn') {
         if (turns>=limits.max_turns) {
           if (!checkpoint?.changes.length) return finish(Error('MAX_TURNS · 확정된 후보 없음'));

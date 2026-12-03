@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { validateReviews } from './politruk.mjs';
 import { antiPrior } from './fallback.mjs';
-import { assign, Unavailable } from './src/core/shared/provider.mjs';
+import { assign, Unavailable, unavailable } from './src/core/shared/provider.mjs';
 
 test('역할 배정은 서비스 실행 불가에서만 바뀐다', () => {
   for (const [primary, alternate] of [['codex','claude'],['claude','codex']]) {
@@ -32,4 +32,9 @@ test('후보별 유일한 감찰과 실측별 폴백', () => {
   const second = antiPrior(1,{stage:'ORACLE',evidence:'관측 불일치 · users 실측 2'});
   assert.notEqual(first.rejected_prior, second.rejected_prior);
   assert.notEqual(first.hard_ban, second.hard_ban);
+});
+
+test('recognizes the timed provider usage limit without classifying a work deadline as quota', () => {
+  assert.equal(unavailable("You've hit your 5-hour limit · resets 6:20pm"), 'quota');
+  assert.equal(unavailable('The job exceeded its 5-hour timeout'), undefined);
 });

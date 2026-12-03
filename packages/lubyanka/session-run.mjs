@@ -3,7 +3,7 @@ import {createInterface} from 'node:readline';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {hash,stateDir} from './src/core/shared/project.mjs';
-import {sessionOutcome} from './session.mjs';
+import {sessionOutcome,afterClientExit,cancellationOrder,submitCancellation} from './session.mjs';
 
 const identifier=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
 
@@ -12,13 +12,18 @@ const identifier=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
 export async function runControlled(root,order,resume) {
   if (!order.trim() || (resume && !identifier.test(resume))) throw Error('지시 원문과 세션 ID를 확인하세요.');
   let priorSubmission;
+  const cancelOrder=cancellationOrder.test(order.trim());
   if (resume) {
     priorSubmission=JSON.parse(await readFile(join(stateDir(root),'sessions',hash(resume),'prompt.json'),'utf8')).submission;
     const prior=await sessionOutcome(root,hash(resume));
-    if (!['input_required','approval_required'].includes(prior?.status)) throw Error('이 저장소에서 사용자 응답을 기다리는 세션이 필요합니다.');
+    if (!cancelOrder && !['input_required','approval_required'].includes(prior?.status)) throw Error('이 저장소에서 사용자 응답을 기다리는 세션이 필요합니다.');
   }
   const registration=JSON.parse(await readFile(join(stateDir(root),'session-workspace.json'),'utf8'));
   if (registration.root!==root) throw Error('현재 경로에서 session-install을 다시 실행하세요.');
+  // A running native thread has one writer. Accept the control user's explicit
+  // order here without opening a second client on that thread.
+  if (resume && cancelOrder)
+    return {...await submitCancellation(root,hash(resume),order),session:resume};
   const args=['exec','--skip-git-repo-check','--sandbox','read-only','--json',...(resume?['resume',resume]:[]),'-'];
   const child=spawn('codex',args,{cwd:registration.workspace,stdio:['pipe','pipe','ignore']});
   const closed=new Promise((resolve,reject)=>{ child.once('error',reject); child.once('close',(code,signal)=>resolve({code,signal})); });
@@ -41,14 +46,17 @@ export async function runControlled(root,order,resume) {
       thread=row.thread_id;
     }
     const {code,signal}=await closed;
-    if (code!==0) throw Error('Codex 프로세스 종료 · '+(signal ?? code));
     if (inputError) throw Error('지시를 클라이언트에 전달할 수 없습니다.');
     if (!thread || resume && resume!==thread) throw Error('클라이언트 세션 결합 오류');
     const key=hash(thread);
     const submission=JSON.parse(await readFile(join(stateDir(root),'sessions',key,'prompt.json'),'utf8'));
-    if (submission.submission===priorSubmission || submission.prompt!==order) throw Error('실행 원문과 세션의 지시가 다릅니다.');
-    const receipt=await sessionOutcome(root,key);
-    if (!receipt) throw Error('ILLEGAL_HALT · 검증된 종결 또는 사용자 승인 요청이 없습니다.');
+    if (submission.prompt!==order) {
+      const current=await sessionOutcome(root,key);
+      if (current?.status==='cancelled' && (current.interruptedHash ?? current.originalHash)===hash(order) && current.interruptedSubmission!==priorSubmission) return {...current,session:thread};
+    }
+    if ((!cancelOrder && submission.submission===priorSubmission) || submission.prompt!==order) throw Error('실행 원문과 세션의 지시가 다릅니다.');
+    const receipt=await afterClientExit(root,key,submission.submission);
+    if (!receipt) throw Error('ILLEGAL_HALT · 검증된 종결 또는 사용자 승인 요청이 없습니다. 클라이언트 종료 '+(signal ?? code));
     return {...receipt,session:thread};
   } finally {
     if (child.exitCode===null && child.signalCode===null && child.pid) child.kill('SIGTERM');
