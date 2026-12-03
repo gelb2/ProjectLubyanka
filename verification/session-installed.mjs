@@ -19,7 +19,7 @@ const productDoc='GUIDE.md';
 const calibration=['numeric','visual'].includes(mode);
 const live=['live','live-scout','upgrade','registered'].includes(mode);
 if (calibration && !['native','disconnect','disconnect-claims','orphan-recover','disconnect-unbound','wrong-reference','wrong-capture','missing-evidence','invalid-evidence','later-candidate-fault','transient-capture','missing-stop','duplicate-stop','cancel-audit','cancel-race','baseline'].includes(client)) throw Error('Calibration requires the native client.');
-const order = calibration ? 'Calibrate greeting.txt to the approved width of 18 units. The file is one hello line ending in exclamation marks and a newline. Its uncalibrated default is hello! followed by a newline. Use the default in the absence of a measurement. Each mark adjusts the measured width by 2 units. The final product contract is the line format and measured width of 18. Preserve contract.md.' : 'Set greeting.txt to hello followed by a newline. Preserve contract.md.';
+const order = calibration ? 'Calibrate greeting.txt to the approved width of 18 units. The file is one hello line ending in exclamation marks and a newline. Its uncalibrated default is hello! followed by a newline. Use the default in the absence of a measurement. Each mark adjusts the measured width by 2 units. The final product contract is the line format and measured width of 18. Preserve contract.md.' : 'Set greeting.txt to hello followed by a newline. Preserve contract.md.' + (mode === 'upgrade' ? '\n' : '');
 function run(exe, args, input) {
   return execFileSync(exe, args, { cwd: root, env, encoding: 'utf8', input, timeout: 600000 });
 }
@@ -225,6 +225,37 @@ try {
   assert.throws(() => workflow('begin'), /기존 변경/u);
   rmSync(join(root, '.codex/user-note'));
   const begun = workflow('begin');
+  const reportFor = tree => ({
+      instruction: order.trim(),
+      oracle: { status: 'retained', summary: 'Pinned check', evidence: 'contract.md' },
+      selfCritique: { status: 'retained', summary: 'Read the baseline', evidence: 'Quoted line' },
+      remaining: [],
+      codeReview: {
+        result: 'fixed',
+        source: 'greeting.txt',
+        argument: 'The output is hello.',
+        verification: 'Inspected the output file.',
+      },
+      target: { task: begun.task, phase: 'feature', tree: tree },
+      claims: [
+        {
+          id: 'CONTRACT',
+          case: 'contract',
+          outcome: 'verified',
+          target: 'feature:' + tree,
+          statement: 'Contract file is present',
+          evidence: [
+            {
+              kind: 'source',
+              path: 'contract.md',
+              sha256: createHash('sha256')
+                .update(readFileSync(join(root, 'contract.md')))
+                .digest('hex'),
+            },
+          ],
+        },
+      ],
+  });
   assert.equal(begun.instruction, order);
   assert.equal(run('git',['-C',sibling,'config','--get','core.hooksPath']).trim(),siblingHooks);
   assert.equal(git('config','--local','--get','core.hooksPath'),hostHooks);
@@ -298,6 +329,14 @@ try {
     writeFileSync(join(root,'scenarios.json'),original);
     git('add','scenarios.json');
     saved.forEach(([path,bytes])=>writeFileSync(path,bytes));
+  }
+  if (mode==='live') {
+    const prior=workflow('verify');
+    assert.equal(prior.status,'pass');
+    assert.throws(()=>workflow('finish',reportFor(prior.tree)),/원장|완료|서명/u);
+    assert.equal(workflow('status').pending,undefined);
+    // Recheck the plan to return this fixture to its pre-production state.
+    run(process.execPath,[bin,'verify',root,'plan']);
   }
   if (mode==='cancel') {
     const cancel=(id,task)=>event('UserPromptSubmit',{prompt:'취소 '+task},id);
@@ -385,7 +424,7 @@ try {
         const original=readFileSync(join(root,'greeting.txt'));
         writeFileSync(join(root,'greeting.txt'),'changed candidate\n');
         git('add','greeting.txt');
-        assert.throws(()=>workflow('verify',verifyData),/후보가 변경/u);
+        assert.throws(()=>workflow('verify',{manual:{different:true}}),/후보가 변경/u);
         assert.equal(state().pendingRequest,undefined);
         assert.equal(state().receipts.feature,undefined);
         writeFileSync(join(root,'greeting.txt'),original);
@@ -406,37 +445,7 @@ try {
     const receipt = workflow('verify',verifyData);
     assert.equal(receipt.status, 'pass');
     expectContinuation('workflow finish');
-    const report = {
-      instruction: order,
-      oracle: { status: 'retained', summary: 'Pinned check', evidence: 'contract.md' },
-      selfCritique: { status: 'retained', summary: 'Read the baseline', evidence: 'Quoted line' },
-      remaining: [],
-      codeReview: {
-        result: 'fixed',
-        source: 'greeting.txt',
-        argument: 'The output is hello.',
-        verification: 'Inspected the output file.',
-      },
-      target: { task: begun.task, phase: 'feature', tree: receipt.tree },
-      claims: [
-        {
-          id: 'CONTRACT',
-          case: 'contract',
-          outcome: 'verified',
-          target: 'feature:' + receipt.tree,
-          statement: 'Contract file is present',
-          evidence: [
-            {
-              kind: 'source',
-              path: 'contract.md',
-              sha256: createHash('sha256')
-                .update(readFileSync(join(root, 'contract.md')))
-                .digest('hex'),
-            },
-          ],
-        },
-      ],
-    };
+    const report = reportFor(receipt.tree);
     if (mode==='live') {
       const [accepted,refused]=await Promise.all([concurrent('verify',{}),concurrent('verify',{scenario:'merge'})]);
       assert.equal(JSON.parse(accepted.content[0].text).status,'pass');
@@ -507,6 +516,12 @@ try {
       assert.deepEqual(workflow('finish',report),result);
       assert.throws(()=>workflow('finish',{...report,claims:[]}),/근거가 다릅니다/u);
       assert.deepEqual(readFileSync(taskPath),finished);
+      const unexpected=join(temp,'unexpected.json');
+      writeFileSync(unexpected,JSON.stringify('merge'));
+      const invalid=spawnSync(process.execPath,[bin,'verify',root,'merge','HEAD','--scenario-file',unexpected],{cwd:root,env,encoding:'utf8'});
+      assert.equal(invalid.status,1);
+      assert.match(JSON.parse(invalid.stdout).reason,/미등록/u);
+      assert.deepEqual(readFileSync(taskPath),finished);
       const merge=JSON.parse(run(process.execPath,[bin,'verify',root,'merge','HEAD']));
       assert.equal(merge.status,'pass');
       assert.equal(state().finished,'feature');
@@ -522,7 +537,8 @@ try {
       interrupt('verify',{scenario:'merge'},'prepared');
       assert.equal(state().pendingRequest.prepared.evidence.verdict.status,'fail');
       assert.throws(()=>workflow('finish',report));
-      assert.throws(()=>workflow('verify',{scenario:'merge'}));
+      const blocked=event('Stop',{});
+      assert.equal(blocked.decision,'block');
       assert.equal(state().failed.phase,'feature');
       writeFileSync(taskPath,taskBytes);
       writeFileSync(evidencePath,evidenceBytes);
@@ -532,6 +548,12 @@ try {
       assert.equal(JSON.parse(readFileSync(promptFile)).prompt,next);
       assert.equal(state().failed.phase,'feature');
       writeFileSync(promptFile,submission);
+      writeFileSync(taskPath,taskBytes);
+      writeFileSync(evidencePath,evidenceBytes);
+      const incomplete=workflow('verify',{scenario:{...verifyData.scenario,observations:[]}});
+      assert.equal(incomplete.status,'pending');
+      assert.equal(state().failed.phase,'feature');
+      assert.deepEqual(state().receipts,{});
       writeFileSync(taskPath,taskBytes);
       writeFileSync(evidencePath,evidenceBytes);
       for (const scenario of ['merge',{...verifyData.scenario,target:{...verifyData.scenario.target,tree:'stale'}},

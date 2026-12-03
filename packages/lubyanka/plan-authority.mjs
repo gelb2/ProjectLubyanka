@@ -9,9 +9,11 @@ import { requireHooks } from './hooks.mjs';
 
 export const reread = '자아비판문 전문을 다시 읽고 begin부터 시작하세요.';
 
-export async function current(root, directory) {
+export async function current(root, directory, checkPending) {
   const docs = await readProject(root);
   const state = await loadState(directory);
+  if (checkPending && state.root === root && state.pendingRequest && !state.failed && !state.draftFailure)
+    await checkPending(root,directory,state,docs);
   if (state.root !== root || !isDeepStrictEqual(state.hashes, docs.hashes) || state.failed || state.draftFailure) {
     throw new Error(`필수 문서가 바뀌었거나 시험을 통과하지 못했습니다. ${reread}`);
   }

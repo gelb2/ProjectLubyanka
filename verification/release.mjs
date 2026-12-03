@@ -404,8 +404,23 @@ console.log(JSON.stringify(output));
   const savedState=await readFile(stateFile);
   const unexpected=join(temp,'unexpected-scenario.json');
   await write(unexpected,'merge');
-  const refused=JSON.parse(cli(['verify','feature','--scenario-file',unexpected],1).stdout);
-  assert.match(refused.reason,/미등록 시나리오/u);
+  const probe=join(temp,'scenario-preflight');
+  await mkdir(probe);
+  const marker=join(probe,'called');
+  await writeFile(join(probe,'docker'),'#!/bin/sh\ntouch "$LUBYANKA_TEST_MARKER"\nexit 125\n',{mode:0o755});
+  const originalPath=env.PATH;
+  try {
+    env.PATH=probe+':'+originalPath;
+    env.LUBYANKA_TEST_MARKER=marker;
+    for (const phase of ['plan','feature']) {
+      const refused=JSON.parse(cli(['verify',phase,'--scenario-file',unexpected],1).stdout);
+      assert.match(refused.reason,/미등록 시나리오/u);
+      await assert.rejects(readFile(marker),{code:'ENOENT'});
+    }
+  } finally {
+    env.PATH=originalPath;
+    delete env.LUBYANKA_TEST_MARKER;
+  }
   assert.equal(await readFile(feature.evidence,'utf8'),savedEvidence);
   assert.deepEqual(await readFile(stateFile),savedState);
   await writeFile(feature.evidence, '{}');

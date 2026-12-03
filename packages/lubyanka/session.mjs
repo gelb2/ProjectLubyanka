@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { command, git, gitText,runLab } from './src/core/shared/lab.mjs';
 import {taskExecution,controlLease,admission,cancelled,drainedCancellation,recordCancellation} from './src/core/control/halt.mjs';
 import { baseFile,latest } from './gosplan.mjs';
-import {completedReport,finish as finishRecovered, verify as verifyCandidate} from './gate.mjs';
+import {completedReport,rejectOverlappingRequest,finish as finishRecovered, verify as verifyCandidate} from './gate.mjs';
 import {scenarioContract} from './src/core/sharashka/sharashka.mjs';
 import {current,receiptFor} from './plan-authority.mjs';
 import {isDeepStrictEqual} from 'node:util';
@@ -167,7 +167,9 @@ async function stopDecision(root,session) {
   const state=await optionalRecord(join(stateDir(root),'task.json'));
   let next = 'Continue the original workflow. Use its current state; obtain the approved outcome or a verified halt.';
   // A premature stop after plan verification itself dispatches the approved work.
-  if (owner && state?.task===owner.task && state.receipts?.plan && !state.finished) {
+  if (state?.pendingRequest) {
+    next='Recover the submitted '+state.pendingRequest.kind+' on the same task.';
+  } else if (owner && state?.task===owner.task && state.receipts?.plan && !state.finished) {
     const ledger=await latest(root);
     if (ledger?.plan?.task === state.task && ledger.tasks.length && ledger.tasks.every(task => task.state === 'DONE')) {
       const ready = state.receipts.feature && state.pendingRequest?.kind !== 'verify';
@@ -247,7 +249,7 @@ async function finishFromEvidence(root,directory,state,ledger,owner) {
     return finishRecovered(root,'feature',{task:state.task,previousHash,review:data,request});
   };
   let approved=false;
-  if (!active.state.rejectedFinish && record.review?.instruction===state.instruction && saved?.tree===verified.tree &&
+  if (active.state.rejectedFinish?.tree !== verified.tree && record.review?.instruction?.trim()===state.instruction.trim() && saved?.tree===verified.tree &&
       saved.task===state.task && saved.phase==='feature') {
     try {
       await finishReport(record.review);
@@ -324,10 +326,17 @@ export async function hook(event, root) {
     const state=await optionalRecord(join(stateDir(root),'task.json'));
     if (state?.pendingRequest && state.pendingRequest.request.session === session &&
         state.pendingRequest.request.submission === prompt?.submission) {
-      if (state.pendingRequest.kind === 'finish') {
-        await finishSettled(root,session,prompt.submission);
-      } else {
-        await sessionVerification(root,state,state.pendingRequest.request,true);
+      try {
+        if (state.pendingRequest.kind === 'finish') {
+          await finishSettled(root,session,prompt.submission);
+        } else {
+          await sessionVerification(root,state,state.pendingRequest.request,true);
+        }
+      } catch (error) {
+        const retry=await stopDecision(root,session);
+        const reason=(retry.reason ?? 'ILLEGAL_HALT')+' · '+error.message;
+        await atomic(join(dir,'illegal-halt.json'),JSON.stringify({submission:prompt.submission,task:state.task,reason}));
+        return {decision:'block',reason};
       }
     }
     return stopDecision(root,session);
@@ -361,6 +370,8 @@ export async function hook(event, root) {
           const latest=await jsonFile(join(stateDir(root),'task.json'));
           if (latest.pendingRequest) return error.message;
         }
+        if ((await jsonFile(join(stateDir(root),'task.json'))).pendingRequest)
+          return '기존 요청이 아직 정산되지 않았습니다.';
       }
       await atomic(join(dir,'prompt.json'),JSON.stringify({prompt:event.prompt,submission}));
     });
@@ -608,7 +619,7 @@ async function workflow(root, args) {
     const pending = state.pendingRequest;
     if (pending && (pending.kind !== action || pending.request.session !== session ||
         pending.request.submission !== prompt.submission || !isDeepStrictEqual(pending.request.data,data)))
-      throw Error('중단된 원래 요청을 먼저 복구하세요.');
+      return rejectOverlappingRequest(root,session,prompt.submission);
     if (action === 'verify') return sessionVerification(root,state,pending?.request ?? request,Boolean(pending));
     request.previousHash = hash(await readFile(state.reviewPath));
     const report = await taskExecution(root,state.task,() => finishRecovered(root,'feature',{
