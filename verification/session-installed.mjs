@@ -54,6 +54,18 @@ try {
     'The greeting is hello.','The greeting is one line starting with hello, followed by exclamation marks and a newline. Its measured width is 18 units.');
   if (mode === 'live-scout') delete config.intakeScout;
   if ((live && mode !== 'live-scout' || calibration)) config.intakeScout.push('no-questions');
+  if (mode==='live') {
+    const fixture=join(root,'workflow-check.cjs');
+    const verifier=readFileSync(fixture,'utf8').replace('console.log(JSON.stringify(data.claims.map',
+      "if (data.claims.some(c=>c.statement==='reject by exit code')) process.exit(1);\n    console.log(JSON.stringify(data.claims.map");
+    writeFileSync(fixture,verifier);
+    config.selfCritiqueFollowup=['node','host-followup.cjs'];
+    config.checkSources.push('host-followup.cjs');
+    writeFileSync(join(root,'host-followup.cjs'),`const fs=require('node:fs');
+      const {review}=JSON.parse(fs.readFileSync(0));
+      if (review.codeReview.argument==='reject by extension') process.exit(1);
+      console.log(JSON.stringify({checked:true}));`);
+  }
   if (mode==='registered') {
     config.scenarioInventory='scenarios.json';
     config.scenarioReview=['node','scenario-review.cjs'];
@@ -454,6 +466,12 @@ try {
       assert.throws(()=>workflow('finish',{...report,claims:[]}),/주장/u);
       assert.equal(state().pendingRequest,undefined);
       assert.deepEqual(readFileSync(state().reviewPath),reviewBefore);
+      const badClaim={...report.claims[0],statement:'reject by exit code'};
+      assert.throws(()=>workflow('finish',{...report,claims:[badClaim]}),/독립 종료 검토 실패 · 1/u);
+      assert.equal(state().pendingRequest,undefined);
+      const badReview={...report.codeReview,argument:'reject by extension'};
+      assert.throws(()=>workflow('finish',{...report,codeReview:badReview}),/호스트 종료 검증 실패 · 1/u);
+      assert.equal(state().pendingRequest,undefined);
       // Preserve a genuine nonzero infrastructure exit until independent review can run.
       const fakeBin=join(temp,'unavailable-docker');
       mkdirSync(fakeBin);
