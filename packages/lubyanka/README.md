@@ -1,5 +1,7 @@
 # 루비얀카 CLI와 정답지 API
 
+[English](README.en.md) · [패키지 모듈](src/core/README.md)
+
 `lubyanka-oracle`은 정답지와 자아비판문 양식을 만들고, 종료 때 두 문서의 변경 여부와 작업 검토 기록을 확인한다. `evaluateOracle`은 사용자 요구에서 정한 기대값과 실제 관측값을 대조한다. npm 의존성 없이 Node.js로 실행한다.
 
 `lubyanka adopt`로 프로젝트 설정을 준비한다. `lubyanka`는 독립 계획 검토와 Docker 시험을 실행하고 커밋·병합의 Git 검사와 종료 기록을 관리한다. [도입 후 관리 절차](managed.md)
