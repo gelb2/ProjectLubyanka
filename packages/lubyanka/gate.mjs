@@ -237,6 +237,12 @@ function requestDigest(request) {
   return hash(JSON.stringify(request));
 }
 
+export function mayCorrectFinish(pending, session, prompt) {
+  return pending?.kind === 'finish' && pending.retryable === true &&
+    pending.request.session === session && !!pending.digest &&
+    (pending.request.submission === prompt.submission || pending.digest === prompt.correctionOf);
+}
+
 async function bindRequest(directory, state, tree, kind, request, replay) {
   if (request.task !== state.task || request.baseline !== state.baseline || request.tree !== tree ||
       !/^[a-f0-9]{64}$/u.test(request.session) || !hasText(request.submission)) {
@@ -250,6 +256,8 @@ async function bindRequest(directory, state, tree, kind, request, replay) {
       prompt.submission !== request.submission || (state.finished && !state.finishBinding?.session && session.submission !== prompt.submission))
     throw Error('현재 과업의 소유자·제출이 달라졌습니다.');
   const pending = { kind, phase: 'feature', request, digest: requestDigest(request) };
+  if (kind === 'finish' && !replay && mayCorrectFinish(state.pendingRequest, request.session, prompt))
+    pending.supersedes = state.pendingRequest.digest;
   if (replay && (state.pendingRequest?.kind !== kind || state.pendingRequest.digest !== pending.digest ||
       !isDeepStrictEqual(state.pendingRequest.request, request))) throw Error('재개할 요청 원본이 달라졌습니다.');
   return pending;
@@ -589,8 +597,7 @@ export async function finish(root, stage, recovered) {
     const review = json(content, '작업 검토');
     const submitted = recovered?.request;
     const binding = submitted && await bindRequest(directory,state, gitText(root, ['write-tree']), 'finish', submitted, recovered.replay);
-    const replace = state.pendingRequest?.retryable && binding && state.pendingRequest.kind === 'finish' &&
-      state.pendingRequest.request.session === submitted.session && state.pendingRequest.request.submission === submitted.submission;
+    const replace = binding?.supersedes && binding.supersedes === state.pendingRequest?.digest;
     if (state.pendingRequest && !recovered?.replay && !replace)
       throw Error('이미 접수한 요청을 같은 세션에서 먼저 복구하세요.');
     if (state.finished === 'merge' && stage === 'feature') throw Error('병합 완료 과업을 기능 단계로 되돌릴 수 없습니다.');

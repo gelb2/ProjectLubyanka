@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { command, git, gitText,runLab } from './src/core/shared/lab.mjs';
 import {taskExecution,controlLease,admission,cancelled,drainedCancellation,recordCancellation} from './src/core/control/halt.mjs';
 import { baseFile,latest } from './gosplan.mjs';
-import {completedReport,rejectOverlappingRequest,finish as finishRecovered, verify as verifyCandidate} from './gate.mjs';
+import {completedReport,mayCorrectFinish,rejectOverlappingRequest,finish as finishRecovered, verify as verifyCandidate} from './gate.mjs';
 import {scenarioContract} from './src/core/sharashka/sharashka.mjs';
 import {current,receiptFor} from './plan-authority.mjs';
 import {isDeepStrictEqual} from 'node:util';
@@ -173,7 +173,9 @@ async function stopDecision(root,session) {
   let next = 'Continue the original workflow. Use its current state; obtain the approved outcome or a verified halt.';
   // A premature stop after plan verification itself dispatches the approved work.
   if (state?.pendingRequest) {
-    next='Recover the submitted '+state.pendingRequest.kind+' on the same task.';
+    next=mayCorrectFinish(state.pendingRequest,session,prompt)
+      ? 'Use workflow finish to submit a corrected report for task '+state.task+'.'
+      : 'Recover the submitted '+state.pendingRequest.kind+' on the same task.';
   } else if (owner && state?.task===owner.task && state.receipts?.plan && !state.finished) {
     const ledger=await latest(root);
     if (ledger?.plan?.task === state.task && ledger.tasks.length && ledger.tasks.every(task => task.state === 'DONE')) {
@@ -209,8 +211,11 @@ async function finishSettled(root,session,submission) {
   const pending = state.pendingRequest;
   const activeOwner=await optionalRecord(join(directory,'session-owner.json'));
   if (activeOwner?.session !== session || activeOwner.task !== state.task) return null;
-  if (pending && (pending.request.session !== session || pending.request.submission !== submission))
+  if (pending && (pending.request.session !== session || pending.request.submission !== submission)) {
+    const prompt=await jsonFile(join(dir,'prompt.json'));
+    if (prompt.submission === submission && mayCorrectFinish(pending,session,prompt)) return null;
     throw Error('중단된 요청은 원래 세션과 제출에서만 재개할 수 있습니다.');
+  }
   if (pending?.kind === 'verify') {
     const result=await sessionVerification(root, state, pending.request, true);
     if (result.status !== 'pass') throw Error(JSON.stringify(result));
@@ -360,29 +365,37 @@ export async function hook(event, root) {
         return {decision:'block',reason:error.message};
       }
     }
+    const nextPrompt={prompt:event.prompt,submission};
     const blocked=await controlLease(root,'session-control',async ()=>{
       const state=await optionalRecord(join(stateDir(root),'task.json'));
       const pending=state?.pendingRequest;
       if (pending?.request.session === session) {
         const original=await jsonFile(join(dir,'prompt.json'));
-        if (pending.request.submission !== original.submission) return '접수된 요청의 제출자가 변경됐습니다.';
-        try {
-          if (pending.kind === 'verify') await sessionVerification(root,state,pending.request,true);
-          else await finishSettled(root,session,original.submission);
-        } catch (error) {
-          const latest=await jsonFile(join(stateDir(root),'task.json'));
-          if (latest.pendingRequest) return error.message;
+        if (mayCorrectFinish(pending,session,original)) {
+          nextPrompt.correctionOf=pending.digest;
+        } else {
+          if (pending.request.submission !== original.submission) return '접수된 요청의 제출자가 변경됐습니다.';
+          try {
+            if (pending.kind === 'verify') await sessionVerification(root,state,pending.request,true);
+            else await finishSettled(root,session,original.submission);
+          } catch (error) {
+            const latest=await jsonFile(join(stateDir(root),'task.json'));
+            if (latest.pendingRequest?.digest === pending.digest && mayCorrectFinish(latest.pendingRequest,session,original))
+              nextPrompt.correctionOf=pending.digest;
+            else if (latest.pendingRequest) return error.message;
+          }
+          if (!nextPrompt.correctionOf && (await jsonFile(join(stateDir(root),'task.json'))).pendingRequest)
+            return '기존 요청이 아직 정산되지 않았습니다.';
         }
-        if ((await jsonFile(join(stateDir(root),'task.json'))).pendingRequest)
-          return '기존 요청이 아직 정산되지 않았습니다.';
       }
-      await atomic(join(dir,'prompt.json'),JSON.stringify({prompt:event.prompt,submission}));
+      await atomic(join(dir,'prompt.json'),JSON.stringify(nextPrompt));
     });
     if (blocked) return {decision:'block',reason:blocked};
     return {
       hookSpecificOutput: {
         hookEventName: 'UserPromptSubmit',
-        additionalContext: help + ' Session: ' + session,
+        additionalContext: (nextPrompt.correctionOf
+          ? 'Read workflow status and submit a corrected workflow finish for the existing task. ' : '') + help + ' Session: ' + session,
       },
     };
   }
@@ -623,7 +636,7 @@ async function workflow(root, args) {
     const sameOwner = pending?.kind === action && pending.request.session === session &&
       pending.request.submission === prompt.submission;
     const replay = sameOwner && isDeepStrictEqual(pending.request.data,data);
-    if (pending && !replay && !(action === 'finish' && sameOwner && pending.retryable))
+    if (pending && !replay && !(action === 'finish' && mayCorrectFinish(pending,session,prompt)))
       return rejectOverlappingRequest(root,session,prompt.submission);
     if (action === 'verify') return sessionVerification(root,state,replay ? pending.request : request,replay);
     request.previousHash = hash(await readFile(state.reviewPath));
