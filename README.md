@@ -11,21 +11,37 @@
 
 [개발자의 변 전문 · 이것은 하네스가 아니다.](docs/DEVELOPER-STATEMENT.md) · [English translation](docs/DEVELOPER-STATEMENT.en.md)
 
-[루비얀카 방법론의 이론적 근거 · 원고 전문과 ADR-001·002](docs/이론적-근거.md)
+[English README](README.en.md)
 
 ## 프로젝트 소개
 
-루비얀카는 사용자 요구, 자아비판문과 정답지를 대조해 계획을 검토한다. 샤라시카는 계획·기능·병합 후보를 격리해 시험한다. npm CLI는 시험 결과를 Git 후보와 연결한다. 정답지 API는 관측값을 기대값과 비교한다.
+루비얀카는 사용자 원문과 제품 문서, 코드 변경, 독립 검측을 하나의 원장으로 묶어 검증하는 소프트웨어 개발 제어 체계다. 작업자에게는 허용된 쓰기 범위와 최소 입력만 제공하고, 기계 검측과 독립 감찰 두 서명을 통과한 후보만 저장소에 반영한다.
 
-- [다섯 모듈의 파일과 승인·반려 지점](packages/lubyanka/src/core/README.md)
+## 패키지 모듈
+
+실행은 고스플란의 예심·배차, 샤라시카의 격리 생산, 보옌프레드의 기계 검측, 폴리트루크의 독립 감찰 네 단계로 진행하며, 이후 조건에 따라 라즈보르가 사후 감사를 수행한다.
+
+| 모듈 | 하는 일 |
+| --- | --- |
+| [고스플란](packages/lubyanka/src/core/README.md#gosplan) | 사용자 원문, GOST 정책 계약, 작업 범위와 lubyanka.json에 매핑된 제품 문서 초안을 검증해 각 판본·과업의 원문 바이트, 계획, GOST를 봉인한 버전 원장을 발행하고 선행 조건을 충족한 과업을 배차한다. |
+| [샤라시카](packages/lubyanka/src/core/README.md#sharashka) | 승인된 제품 문서가 먼저 반영된 기준 트리에서 일회용 작업자를 격리 실행해 코드 후보나 근거 있는 중단 요청을 생산한다. |
+| [보옌프레드](packages/lubyanka/src/core/README.md#voenpred) | 후보 트리의 허용 경로, 승인 문서 바이트, 보호 파일, 금지 패턴을 검사하고 호스트 검증 명령을 실행해 기계 판정을 기록한다. |
+| [폴리트루크](packages/lubyanka/src/core/README.md#politruk) | 기계 검측을 통과한 후보의 원문, 승인 문서, diff, 실측과 시각 증거를 새 감찰 세션에서 대조해 의미 판정을 발급한다. |
+| [라즈보르](packages/lubyanka/src/core/README.md#razbor) | 구성한 호스트에서 격리, 폐기 이력(반공리), 항명 기록, 등록 정본 관할 파일 변경 시 개별 사후 감사를 열고 설정된 DONE 건수마다 정기 감사를 실행해 결함 좌표와 검증된 변경안(ECN)을 생성한다. |
+
+[제어기 · 재시도와 정산](packages/lubyanka/src/core/README.md#control) · [호스트 정책과 GOST](packages/lubyanka/src/core/README.md#host) · [CLI와 로컬 세션](packages/lubyanka/src/core/README.md#cli)
+
+[모듈별 이론·코드·검증](packages/lubyanka/src/core/README.md) · [이론 원문과 ADR](docs/이론적-근거.md)
+
+## 프로젝트 문서
+
 - [최상위 기획 정본과 문서 변경 순서](governance/PROJECT-CHARTER.md)
 - [방법론 정본](governance/LUBYANKA.md)
+- [실행 계약](packages/lubyanka/pipeline.md)
 - [라이브러리 구현 계획](notes-research/LUBYANKA-SHARASHKA-IMPLEMENTATION-PLAN.md)
 - [정답지 연구와 사례](notes-research/README.md)
 - [이관 검증과 릴리스 판정](verification/README.md)
 - [프로젝트 자아비판문](LUBYANKA-SELF-CRITIQUE.md) · [프로젝트 정답지](lubyanka-oracle.json)
-
-고스플란의 배차부터 샤라시카 생산, 보옌프레드 검측, 폴리트루크 감찰과 병합까지 `lubyanka execute`로 실행한다. 정상 배정은 Codex 작업자와 Claude 감찰관이다. [실행 계약과 재개 절차](packages/lubyanka/pipeline.md)
 
 ## npm 설치
 

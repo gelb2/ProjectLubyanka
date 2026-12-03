@@ -1,5 +1,7 @@
 # 릴리스 검증
 
+[모듈별 시험과 재현 경로](../packages/lubyanka/src/core/README.md) · [Verification by module](../packages/lubyanka/src/core/README.en.md#verification-scope)
+
 모듈 이동, OpenSSH 도입·제거 이력, 문서와 코드의 동시 검증 결과는 [설치 후보 점검](module-layout-and-documents.md)에 있다.
 
 원고 0009의 코드·스크립트별 구현 순서, 0.8.0 기준선과 0.8.1 후보의 반증 결과는 [ADR-001 구현 계획](../notes-research/module-plans/ADR-001.md)에 있다.

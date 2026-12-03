@@ -125,6 +125,20 @@
       "unresolved": []
     },
     {
+      "requirementId": "PACKAGE-MODULE-DOCS-01",
+      "source": "개발자 지시 · 이론적 근거에 따라 만든 패키지 모듈을 정리해 GitHub README와 관련 문서에 링크한다. 독자가 보는 새 문서는 한국어와 영어로 제공한다.",
+      "scope": "루트 README 양 언어, 이론 색인, 패키지 설치와 모듈 안내, 실행 계약과 검증 문서",
+      "inputs": "코어 모듈과 CLI 진입 파일, 원고 0001–0011, 실행 계약, 시험 기록과 기존 개발자의 변",
+      "comparator": "invariant",
+      "expectedOrRule": "두 README에서 다섯 코어 모듈과 공통 제어·호스트 정책·CLI·세션 안내를 연다. 각 모듈은 실제 코드·이론 원고·계약·계획·시험으로 연결한다. 언어별 첫 발췌와 원고는 보존한다.",
+      "requiredEvidence": [
+        "실제 모듈 디렉터리와 두 언어 목록의 대응",
+        "원고·실행 파일·검증 링크 및 기존 발췌 보존 확인",
+        "공개 npm 설치본과 저장소 시험 범위의 구분"
+      ],
+      "unresolved": []
+    },
+    {
       "requirementId": "PROJECT-WRITING-01",
       "source": "개발자 지시 · Sass, HeavyMach, CandidatePR의 글쓰기 기준을 분석해 README와 프로젝트 설명 문서에 적용한다.",
       "scope": "저장소 글쓰기 스킬, AGENTS의 적용 지점과 독자용 설명 문면",
