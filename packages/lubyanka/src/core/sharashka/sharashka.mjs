@@ -96,7 +96,7 @@ export async function executeScenarioGate(root, docs, state, phase, tree, image,
       !isDeepStrictEqual(config.scenarioReview, docs.config.scenarioReview)) {
     throw new Error('통합 브랜치에 실제 시나리오 원본의 독립 검토기를 연결하세요.');
   }
-  const result = runLab(root, state.baseline, image, config.scenarioReview, undefined, {reportInput: {matrix, run}});
+  const result = runLab(root, state.baseline, image, config.scenarioReview, undefined, {reportInput: {matrix, run}, verifyTools: config.verifyTools});
   if (result.exitCode !== 0) throw new Error('독립 시나리오 검토 명령이 실패했습니다.');
   const review = json(result.stdout, '독립 시나리오 검토 결과');
   if (review?.accepted !== true || !Array.isArray(review.reasons) || !review.reasons.length || !review.reasons.every(hasText)) {

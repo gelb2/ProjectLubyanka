@@ -96,14 +96,14 @@ function reviewOutput(bytes,label) {
 export async function checkFinishExtension(root, directory, docs, state, review, phase, tree) {
   const entry = docs.config.selfCritiqueFollowup;
   if (entry === undefined) return undefined;
-  const { checkSources } = reportPolicy(root, docs, state.baseline, phase);
+  const { checkSources, verifyTools } = reportPolicy(root, docs, state.baseline, phase);
   for (const path of checkSources) {
     const content = source(root, tree, path);
     await attachment(root, tree, { kind: 'source', path, sha256: hash(content) });
   }
   if (Array.isArray(entry)) {
     const result=runLab(root,state.baseline,docs.config.image,entry,undefined,{
-      reportInput:{task:state.task,phase,tree,review},
+      verifyTools,reportInput:{task:state.task,phase,tree,review},
     });
     if (result.exitCode!==0) throw commandFailure('호스트 종료 검증 실패',result.exitCode,result.stderr);
     return reviewOutput(result.stdout,'호스트 종료 검증 결과');
