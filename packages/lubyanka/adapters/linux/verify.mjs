@@ -19,10 +19,10 @@ try {
   }
   command.push('--proc','/proc','--dev','/dev','--dir','/runtime','--ro-bind',realpathSync(process.execPath),'/runtime/node',
     '--ro-bind',source,'/work','--size',String(32*1024*1024),'--tmpfs','/tmp','--setenv','TMPDIR','/tmp',
-    '--setenv','HOME','/tmp','--setenv','PATH','/runtime:/usr/bin:/bin','--chdir','/work','--preserve-fds','1','--','/bin/sh','-c','printf 1 >&3; exec 3>&-; exec "$@"','verify',...args);
+    '--setenv','HOME','/tmp','--setenv','PATH','/runtime:/usr/bin:/bin','--chdir','/work','--json-status-fd','3','--',...args);
   const child=spawn('/usr/bin/bwrap',command,{env:{PATH:'/usr/bin:/bin',LANG:'C.UTF-8'},detached:true,stdio:['ignore','pipe','pipe','pipe']});
-  let failure='',size=0,started=false;
-  child.stdio[3].on('data',chunk=>{started ||= chunk.includes(49);});
+  let failure='',size=0,statusRecords='';
+  child.stdio[3].setEncoding('utf8').on('data',text=>{statusRecords+=text;});
   const output={stdout:[],stderr:[]};
   function stop(reason) {
     failure ||= reason;
@@ -40,6 +40,7 @@ try {
     const code=await new Promise((resolve,reject)=>{
       child.once('error',reject);child.once('close',resolve);
     });
+    const started=statusRecords.trim().split('\n').filter(Boolean).some(line=>Number.isInteger(JSON.parse(line)['child-pid']));
     if (!started && !failure) throw Error('Linux 격리 시작 실패 · '+Buffer.concat(output.stderr).toString().trim());
     console.log(JSON.stringify({exitCode:failure?1:code??1,stdout:Buffer.concat(output.stdout).toString(),
       stderr:failure||Buffer.concat(output.stderr).toString(),...(failure && {runtimeCode:failure})}));
