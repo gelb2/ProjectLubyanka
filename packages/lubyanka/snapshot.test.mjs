@@ -25,6 +25,7 @@ test('snapshot uses the named tree, includes export-ignored bytes and preserves 
   writeFileSync(join(repo,'한글'),'$Format:%H$\n',{mode:0o755});
   const longName='가'.repeat(34)+'.md';
   writeFileSync(join(repo,longName),'long UTF-8');
+  writeFileSync(join(repo,'._README.md'),'tracked bytes');
   writeFileSync(join(repo,'line.bat'),'echo hi\n');
   const bytes=65*1024*1024+1;
   const fd=openSync(join(repo,'data'),'w');
@@ -36,6 +37,8 @@ test('snapshot uses the named tree, includes export-ignored bytes and preserves 
   const copy=prepareSnapshot(repo,tree,out);
   assert.equal(readFileSync(join(copy,'한글'),'utf8'),'$Format:%H$\n');
   assert.ok(lstatSync(join(copy,'한글')).mode & 0o100);
+  assert.ok(readdirSync(copy).includes(longName));
+  assert.equal(readFileSync(join(copy,'._README.md'),'utf8'),'tracked bytes');
   assert.equal(readFileSync(join(copy,longName),'utf8'),'long UTF-8');
   assert.equal(readFileSync(join(copy,'line.bat'),'utf8'),'echo hi\n');
   assert.equal(readlinkSync(join(copy,'link')),external);
@@ -131,4 +134,16 @@ test('Linux verification confines candidate files, environment, network and dead
   assert.notEqual(verify(['node',...connect]).exitCode,0);
   assert.equal(verify(['/bin/sleep','5'],200).runtimeCode,'TIMEOUT');
   assert.equal(readFileSync(outside,'utf8'),'fixture-secret');assert.equal(readFileSync(join(repo,'file'),'utf8'),'candidate');
+});
+
+test('a SHA-256 repository accepts its complete tree ID and refuses a 40-digit abbreviation',t=>{
+  const {dir,out}=fixture(t);
+  const repo=join(dir,'sha256');mkdirSync(repo);
+  const git=(...args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8'}).trim();
+  git('init','--template=','--object-format=sha256','-q');
+  writeFileSync(join(repo,'file'),'verified');git('add','file');const tree=git('write-tree');
+  assert.equal(tree.length,64);
+  assert.throws(()=>prepareSnapshot(repo,tree.slice(0,40),out),/전체 Git 지문/u);
+  assert.deepEqual(readdirSync(out),[]);
+  assert.equal(readFileSync(join(prepareSnapshot(repo,tree,out),'file'),'utf8'),'verified');
 });

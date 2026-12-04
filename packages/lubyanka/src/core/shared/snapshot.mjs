@@ -1,60 +1,92 @@
-import {closeSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, rmSync, unlinkSync} from 'node:fs';
+import {closeSync, fchmodSync, mkdirSync, mkdtempSync, openSync, readSync, rmSync, symlinkSync, writeSync} from 'node:fs';
 import {join} from 'node:path';
 import {repoPath} from './pipeline-contract.mjs';
-import {candidateGitEnv, checkCancellation, command, sourceArchive} from './lab.mjs';
+import {checkCancellation,command} from './lab.mjs';
 
-// Reserve every Git path on the destination filesystem before introducing any
-// symlinks. Case and normalization aliases then fail before archive extraction.
-export function prepareSnapshot(root, tree, directory, {allowSymlinks=true}={}) {
+function readBytes(fd,buffer) {
+  let offset=0;
+  while (offset<buffer.length) {
+    const n=readSync(fd,buffer,offset,buffer.length-offset);
+    if (!n) throw Error('후보 blob의 데이터가 부족합니다.');
+    offset+=n;
+  }
+  return buffer;
+}
+
+// Read raw Git blobs: archive filters and platform-specific tar metadata cannot
+// change a path, symlink target, or the bytes supplied to verification.
+export function prepareSnapshot(root,tree,directory,{allowSymlinks=true}={}) {
   if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(tree)) throw Error('후보 트리의 전체 Git 지문이 필요합니다.');
   checkCancellation();
-  const env=candidateGitEnv();
-  const resolved=command('git',['rev-parse','--verify','--end-of-options',tree+'^{tree}'],root,{env});
-  if (resolved.status!==0 || resolved.stdout.toString().trim()!==tree) throw Error('후보 트리의 전체 Git 지문이 필요합니다.');
-  const listing=command('git',['ls-tree','-r','-l','-z','--full-tree',tree],root,{env});
-  if (listing.status!==0) throw Error(listing.stderr.toString());
-  const rows=new TextDecoder('utf-8',{fatal:true}).decode(listing.stdout).split('\0').filter(Boolean);
-  const scratch=mkdtempSync(join(directory,'archive-'));
-  let snapshot,archive;
+  const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>
+    !key.startsWith('GIT_') || ['GIT_CONFIG_GLOBAL','GIT_CONFIG_SYSTEM','GIT_CONFIG_NOSYSTEM'].includes(key)));
+  env.GIT_NO_REPLACE_OBJECTS='1';
+  const inspect=args=>{
+    const run=command('git',args,root,{env});
+    if (run.status!==0) throw Error(run.stderr?.toString().trim() || '후보 저장소 확인 실패');
+    return run.stdout;
+  };
+  if (inspect(['rev-parse','--verify','--end-of-options',tree+'^{tree}']).toString().trim()!==tree)
+    throw Error('후보 트리의 전체 Git 지문이 필요합니다.');
+  const listing=inspect(['ls-tree','-r','-l','-z','--full-tree',tree]);
+  const rows=new TextDecoder('utf-8',{fatal:true}).decode(listing).split('\0').filter(Boolean);
+  let totalBytes=0;
+  const entries=rows.map(row=>{
+    const match=/^(100644|100755|120000) blob ([a-f0-9]+) +([0-9]+)\t(.+)$/u.exec(row);
+    if (!match || !repoPath(match[4])) throw Error('지원하지 않는 후보 경로 또는 Git 항목입니다.');
+    const [,mode,oid,bytes,path]=match;
+    if (mode==='120000' && !allowSymlinks) throw Error('검증 후보에는 일반 파일만 허용합니다.');
+    const size=Number(bytes);
+    totalBytes+=size;
+    if (totalBytes>128*1024*1024) throw Error('후보가 128 MiB를 초과합니다.');
+    return {mode,oid,size,path};
+  });
+  const scratch=mkdtempSync(join(directory,'objects-'));
+  let snapshot,fd;
   try {
     snapshot=mkdtempSync(join(directory,'candidate-'));
     const directories=new Set(['']);
-    const entries=[];
-    let totalBytes=0;
-    for (const row of rows) {
-      const match=/^(100644|100755|120000) blob [a-f0-9]+ +([0-9]+)\t(.+)$/u.exec(row);
-      if (!match || !repoPath(match[3])) throw Error('지원하지 않는 후보 경로 또는 Git 항목입니다.');
-      const [,mode,size,path]=match;
-      totalBytes+=Number(size);
-      if (totalBytes>128*1024*1024) throw Error('후보가 128 MiB를 초과합니다.');
-      if (mode==='120000' && !allowSymlinks) throw Error('검증 후보에는 일반 파일만 허용합니다.');
-      const parts=path.split('/');
+    for (const {path} of entries) {
       let parent='';
-      for (const part of parts.slice(0,-1)) {
+      for (const part of path.split('/').slice(0,-1)) {
         parent=parent ? parent+'/'+part : part;
         if (!directories.has(parent)) {
           mkdirSync(join(snapshot,parent),{mode:0o700});
           directories.add(parent);
         }
       }
-      const target=join(snapshot,path);
-      closeSync(openSync(target,'wx',0o600));
-      entries.push({mode,target});
     }
-    for (const {target} of entries) unlinkSync(target);
-    checkCancellation();
-    archive=sourceArchive(root,tree,scratch);
-    if (fstatSync(archive).size>128*1024*1024) throw Error('후보 아카이브가 128 MiB를 초과합니다.');
-    checkCancellation();
-    const unpack=command('tar',['-xf','-','-C',snapshot],directory,{
-      stdio:[archive,'ignore','pipe'],env:{PATH:'/usr/bin:/bin',LC_ALL:'C.UTF-8'}
-    });
-    if (unpack.status!==0) throw Error(unpack.stderr.toString().trim() || '후보 전개 실패');
-    for (const {mode,target} of entries) {
-      const stat=lstatSync(target);
-      if (mode==='120000' ? !stat.isSymbolicLink() :
-          !stat.isFile() || Boolean(stat.mode & 0o100)!==(mode==='100755'))
-        throw Error('후보 파일 종류 또는 실행 권한 불일치');
+    const spool=join(scratch,'blobs');
+    const out=openSync(spool,'wx',0o600);
+    try {
+      checkCancellation();
+      const run=command('git',['cat-file','--batch'],root,{env,
+        input:entries.map(entry=>entry.oid+'\n').join(''),stdio:['pipe',out,'pipe']});
+      if (run.status!==0) throw Error(run.stderr?.toString().trim() || 'Git blob 읽기 실패');
+    } finally {closeSync(out);}
+    fd=openSync(spool,'r');
+    const chunk=Buffer.allocUnsafe(256*1024);
+    for (const {mode,oid,size,path} of entries) {
+      checkCancellation();
+      const header=Buffer.from(oid+' blob '+size+'\n');
+      if (!readBytes(fd,Buffer.alloc(header.length)).equals(header)) throw Error('후보 blob 지문 또는 크기 불일치');
+      const target=join(snapshot,path);
+      if (mode==='120000') {
+        symlinkSync(readBytes(fd,Buffer.alloc(size)),target);
+      } else {
+        const file=openSync(target,'wx',0o600);
+        try {
+          let remaining=size;
+          while (remaining) {
+            const bytes=readBytes(fd,chunk.subarray(0,Math.min(remaining,chunk.length)));
+            let offset=0;
+            while (offset<bytes.length) offset+=writeSync(file,bytes,offset,bytes.length-offset);
+            remaining-=bytes.length;
+          }
+          fchmodSync(file,mode==='100755'?0o755:0o644);
+        } finally {closeSync(file);}
+      }
+      if (readBytes(fd,chunk.subarray(0,1))[0]!==10) throw Error('후보 blob 경계 불일치');
     }
     checkCancellation();
     return snapshot;
@@ -62,7 +94,7 @@ export function prepareSnapshot(root, tree, directory, {allowSymlinks=true}={}) 
     if (snapshot) rmSync(snapshot,{recursive:true,force:true});
     throw error;
   } finally {
-    if (archive!==undefined) closeSync(archive);
+    if (fd!==undefined) closeSync(fd);
     rmSync(scratch,{recursive:true,force:true});
   }
 }
