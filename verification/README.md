@@ -34,6 +34,8 @@ node verification/standalone.mjs
 node verification/release.mjs
 ```
 
+`release.mjs`는 설치 시험 14개를 나란히 실행한다. GitHub 검사는 `LUBYANKA_RELEASE_PART=suites`와 `LUBYANKA_SUITE_SHARD=<번호>/4`로 네 러너에 나눠 실행하고, 필수 검사 `Package for …`가 `LUBYANKA_RELEASE_PART=inline`으로 나머지를 실행한다. 로컬에서 변수 없이 실행하면 전부 돈다.
+
 마지막 명령은 별도 이미지 없이 `native` 런타임(`image` 값 `native`)으로 호스트가 등록한 검증 명령을 실행한다. npm 후보를 패킹해 빈 임시 폴더에 오프라인으로 설치한 뒤, Git 후보 스냅샷에서 파일·네트워크 범위를 제한해 실행하고 임시 디렉터리를 폐기한다. 시험 Git 저장소와 시험 지침·정답지·계정 상태로 동작을 재현한다.
 
 ## 후보 0.1.0의 판정
