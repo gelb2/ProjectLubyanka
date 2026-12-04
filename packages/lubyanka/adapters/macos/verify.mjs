@@ -6,6 +6,10 @@ import {prepareSnapshot} from '../../src/core/shared/snapshot.mjs';
 
 const {root,tree,args,timeout}=JSON.parse(readFileSync(0,'utf8'));
 if (process.platform!=='darwin') throw Error('macOS verification requires a macOS runner');
+if (!Array.isArray(args) || typeof args[0]!=='string' || !args[0] || args[0].startsWith('-') ||
+    args.some(arg=>typeof arg!=='string' || arg.includes('\0')) ||
+    !Number.isSafeInteger(timeout) || timeout<1 || timeout>2147483647)
+  throw Error('검증 명령 또는 시간 한도 오류');
 const dir=realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-native-')));
 const scratch=join(dir,'scratch');
 try {
@@ -22,7 +26,7 @@ try {
   const profile='(version 1)(deny default)(import "system.sb")(allow process-exec sysctl-read)(deny process-fork)'+
     '(allow file-read-metadata '+metadata+')'+
     '(allow file-read* file-map-executable '+allowed+')(allow file-write* (subpath '+JSON.stringify(scratch)+') (literal "/dev/null"))';
-  const child=spawn('/usr/bin/sandbox-exec',['-p',profile,'/usr/bin/env',...args],{cwd:src,detached:true,stdio:['ignore','pipe','pipe'],
+  const child=spawn('/usr/bin/sandbox-exec',['-p',profile,...args],{cwd:src,detached:true,stdio:['ignore','pipe','pipe'],
     env:{PATH:'/usr/bin:/bin:/usr/sbin:/sbin',HOME:scratch,TMPDIR:scratch,CLANG_MODULE_CACHE_PATH:join(scratch,'modules'),DEVELOPER_DIR:developer}});
   let failure='',size=0,pipeDeadline;
   const output={stdout:[],stderr:[]};

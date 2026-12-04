@@ -107,6 +107,9 @@ test('macOS verification reads the candidate, confines writes, and enforces its 
   const tree=git('write-tree');
   const verify=(args,timeout=5000)=>runVerification(repo,tree,{verifyAdapter:'macos'},args,timeout);
   assert.equal(verify(['/bin/cat','file']).stdout,'candidate');
+  assert.throws(()=>verify([]),/검증 명령/u);
+  assert.throws(()=>verify(['-i']),/검증 명령/u);
+  assert.notEqual(verify(['ONLY=VALUE']).exitCode,0);
   const fork=verify(['/bin/sh','-c','(/bin/echo child) & wait "$!"']);
   assert.notEqual(fork.exitCode,0);
   assert.equal(fork.stdout,'');
@@ -134,6 +137,15 @@ test('snapshot refuses an oversized blob and leaves no archive or partial candid
   assert.deepEqual(readdirSync(out),[]);
 });
 
+test('snapshot refuses excessive empty entries before writing candidates',t=>{
+  const {repo,out}=fixture(t);
+  const blob=execFileSync('git',['hash-object','-w','--stdin'],{cwd:repo,input:'',encoding:'utf8'}).trim();
+  const input=Array.from({length:32769},(_,index)=>'100644 blob '+blob+'\tf'+index+'\n').join('');
+  const tree=execFileSync('git',['mktree'],{cwd:repo,input,encoding:'utf8'}).trim();
+  assert.throws(()=>prepareSnapshot(repo,tree,out),/32768/u);
+  assert.deepEqual(readdirSync(out),[]);
+});
+
 test('Linux verification confines candidate files, environment, network and deadline',{skip:process.platform!=='linux'},async t=>{
   const {runVerification}=await import('./verify-adapter.mjs');
   const {createServer}=await import('node:net');
@@ -142,6 +154,15 @@ test('Linux verification confines candidate files, environment, network and dead
   writeFileSync(join(repo,'file'),'candidate');git('add','.');git('commit','-qm','base');
   const tree=git('write-tree');
   const verify=(args,timeout=5000)=>runVerification(repo,tree,{verifyAdapter:'linux'},args,timeout);
+  const key='LUBYANKA_VERIFY_TEST_PRIVATE';
+  const prior=process.env[key];
+  try {
+    process.env[key]='host-only';
+    assert.equal(verify(['node','-p','Object.hasOwn(process.env,"LUBYANKA_VERIFY_TEST_PRIVATE")']).stdout.trim(),'false');
+  } finally {
+    if (prior===undefined) delete process.env[key];
+    else process.env[key]=prior;
+  }
   const positive=verify(['node','-e','process.stdout.write(require("fs").readFileSync("file"))']);
   assert.throws(()=>verify(['/missing-command']),/검증 명령 실행 확인 실패/u);
   assert.equal(verify(['/bin/false']).exitCode,1);

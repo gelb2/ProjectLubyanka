@@ -28,10 +28,19 @@ export function prepareSnapshot(root,tree,directory,{allowSymlinks=true}={}) {
   };
   if (inspect(['rev-parse','--verify','--end-of-options',tree+'^{tree}']).toString().trim()!==tree)
     throw Error('후보 트리의 전체 Git 지문이 필요합니다.');
-  const listing=inspect(['ls-tree','-r','-l','-z','--full-tree',tree]);
+  const listing=inspect(['ls-tree','-r','-t','-l','-z','--full-tree',tree]);
   const rows=new TextDecoder('utf-8',{fatal:true}).decode(listing).split('\0').filter(Boolean);
   let totalBytes=0;
-  const entries=rows.map(row=>{
+  // Count directory entries as well as blobs before allocating any filesystem objects.
+  if (rows.length>32768) throw Error('후보의 파일·디렉터리가 32768개를 초과합니다.');
+  const directories=[];
+  const entries=[];
+  for (const row of rows) {
+    const directoryMatch=/^040000 tree [a-f0-9]+ +-\t(.+)$/u.exec(row);
+    if (directoryMatch && repoPath(directoryMatch[1])) {
+      directories.push(directoryMatch[1]);
+      continue;
+    }
     const match=/^(100644|100755|120000) blob ([a-f0-9]+) +([0-9]+)\t(.+)$/u.exec(row);
     if (!match || !repoPath(match[4])) throw Error('지원하지 않는 후보 경로 또는 Git 항목입니다.');
     const [,mode,oid,bytes,path]=match;
@@ -39,23 +48,13 @@ export function prepareSnapshot(root,tree,directory,{allowSymlinks=true}={}) {
     const size=Number(bytes);
     totalBytes+=size;
     if (totalBytes>128*1024*1024) throw Error('후보가 128 MiB를 초과합니다.');
-    return {mode,oid,size,path};
-  });
+    entries.push({mode,oid,size,path});
+  }
   const scratch=mkdtempSync(join(directory,'objects-'));
   let snapshot,fd;
   try {
     snapshot=mkdtempSync(join(directory,'candidate-'));
-    const directories=new Set(['']);
-    for (const {path} of entries) {
-      let parent='';
-      for (const part of path.split('/').slice(0,-1)) {
-        parent=parent ? parent+'/'+part : part;
-        if (!directories.has(parent)) {
-          mkdirSync(join(snapshot,parent),{mode:0o700});
-          directories.add(parent);
-        }
-      }
-    }
+    for (const path of directories) mkdirSync(join(snapshot,path),{mode:0o700});
     const spool=join(scratch,'blobs');
     const out=openSync(spool,'wx',0o600);
     try {
