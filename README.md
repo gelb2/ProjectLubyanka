@@ -35,6 +35,7 @@
 
 ## 프로젝트 문서
 
+- [트러블슈팅 · Docker와 Ubuntu 경로의 도입·제거 경위](docs/troubleshooting/README.md)
 - [최상위 기획 정본과 문서 변경 순서](governance/PROJECT-CHARTER.md)
 - [방법론 정본](governance/LUBYANKA.md)
 - [실행 계약](packages/lubyanka/pipeline.md)
