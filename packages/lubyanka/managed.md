@@ -81,7 +81,7 @@ Docker 시험은 로컬 이미지의 ID를 고정하고 호스트 마운트와 �
 
 근거 종류는 `source`, `reference-source`, `screenshot`, `motion`, `interaction`, `delivery`, `skill-run`, `inventory`, `artifact`, `recovery`, `measurement`다. `source`는 로컬에서 읽은 파일과 시험 트리의 같은 경로가 바이트 단위로 일치해야 한다. 자료 원본 총량은 14 MiB까지 받는다. 대형 영상 대신 필요한 구간의 원본 관측과 식별값을 넣고, 검토기는 그 자료가 주장에 충분한지 판단한다.
 
-검토기는 격리된 통합 브랜치에서 표준 입력으로 `mode`, `task`, `instruction`, `phase`, `tree`, `failed`, `verdict`, `rules`, `claims`, `recovery`, `files` JSON을 받는다. `files`는 저장소 상대 경로를 키로 하고 Base64 파일 바이트를 값으로 갖는다. 각 주장에 대해 실제 동작의 입력·측정값·실패 경로·출처 판본과 전달 주소를 대조한다. stdout으로 모든 `{id, case, accepted, reason}`을 배열로 출력한다. 단순 파일 존재, 같은 이름, 숫자 하나만으로 승인하는 검토기는 바사리에서 발견한 오류를 거르지 못한다.
+검토기는 격리된 통합 브랜치에서 표준 입력으로 `mode`, `task`, `instruction`, `phase`, `tree`, `failed`, `verdict`, `rules`, `claims`, `recovery`, `files` JSON을 받는다. `files`는 저장소 상대 경로를 키로 하고 Base64 파일 바이트를 값으로 갖는다. 각 주장에 대해 실제 동작의 입력·측정값·실패 경로·출처 판본과 전달 주소를 대조한다. stdout으로 모든 `{id, case, accepted, reason}`을 배열로 출력한다. 단순 파일 존재, 같은 이름, 숫자 하나만으로 승인하는 검토기는 사용 앱에서 발견한 오류를 거르지 못한다.
 
 수동 판정의 실제 근거를 확보했다면 `verify … --manual-file 증거.json`에 `{target, claims}`를 전달한다. 현재 단계의 `manual` 요구에 해당하는 모든 사례를 담는다. 검토기는 `mode: "manual"`에서 원본을 판정해야 한다. 받아들인 결과만 해당 단계에 기록한다. 종료 때는 `mode: "finish"`에서 전체 주장과 원본을 다시 확인한다. `judge`와 직접 API 호출에서 근거 없이 제공한 수동 통과값은 미판정이다.
 
