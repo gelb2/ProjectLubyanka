@@ -45,23 +45,33 @@ export function gitText(root, args) {
   return git(root, args).toString().trim();
 }
 
-function sourceArchive(root, tree, directory, reportInput) {
-  const entries = git(root, ['ls-tree', '-r', '-z', tree]).toString().split('\0');
+export function candidateGitEnv() {
+  const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>
+    !key.startsWith('GIT_') || ['GIT_CONFIG_GLOBAL','GIT_CONFIG_SYSTEM','GIT_CONFIG_NOSYSTEM'].includes(key)));
+  return {...env,GIT_NO_REPLACE_OBJECTS:'1'};
+}
+
+export function sourceArchive(root, tree, directory, reportInput) {
+  const sourceEnv=candidateGitEnv();
+  const env={...sourceEnv,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_SYSTEM:'/dev/null',GIT_CONFIG_GLOBAL:'/dev/null'};
+  const inspect = args => {
+    const result = command('git', args, root, {env:sourceEnv});
+    if (result.status !== 0) throw Error(result.stderr.toString().trim() || '후보 저장소 확인 실패');
+    return result.stdout.toString();
+  };
+  const entries = inspect(['ls-tree', '-r', '-z', tree]).split('\0');
   if (entries.some(entry => entry.startsWith('160000 '))) {
     throw new Error('Git 서브모듈의 실행 내용은 이 후보 트리에 없습니다.');
   }
-  const objects = gitText(root, ['rev-parse', '--path-format=absolute', '--git-path', 'objects']);
+  const objects = inspect(['rev-parse','--path-format=absolute','--git-path','objects']).trimEnd();
   if (/[\r\n]/.test(objects)) throw new Error('Git 객체 경로의 줄바꿈을 지원하지 않습니다.');
-  const format = gitText(root, ['rev-parse', '--show-object-format']);
+  const format = inspect(['rev-parse','--show-object-format']).trim();
   const bare = join(directory, 'objects.git');
   const archive = join(directory, 'source.tar');
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
-  env.GIT_CONFIG_NOSYSTEM = '1';
-  env.GIT_CONFIG_GLOBAL = '/dev/null';
   const initialized = command('git', ['init', '--quiet', '--bare', '--template=', `--object-format=${format}`, bare], directory, { env });
   if (initialized.status !== 0) throw new Error(initialized.stderr.toString().trim());
   mkdirSync(join(bare, 'info'), { recursive: true });
-  writeFileSync(join(bare, 'info', 'attributes'), '* -export-ignore -export-subst\n');
+  writeFileSync(join(bare, 'info', 'attributes'), '* -export-ignore -export-subst -text -eol -ident -filter -working-tree-encoding\n');
   writeFileSync(join(bare, 'objects', 'info', 'alternates'), objects + '\n');
   const output = openSync(archive, 'wx', 0o600);
   try {

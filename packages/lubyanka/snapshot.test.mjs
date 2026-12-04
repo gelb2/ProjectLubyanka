@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {execFileSync} from 'node:child_process';
+import {closeSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readlinkSync, readSync, readdirSync, rmSync, symlinkSync, writeFileSync, writeSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {prepareSnapshot} from './src/core/shared/snapshot.mjs';
+import {executionContext} from './src/core/shared/lab.mjs';
+
+function fixture(t) {
+  const dir=mkdtempSync(join(tmpdir(),'lubyanka-snapshot-test-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const repo=join(dir,'repo'),out=join(dir,'out');
+  mkdirSync(repo);mkdirSync(out);
+  const git=(...args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8'}).trim();
+  git('init','--template=','-q');git('config','user.name','Fixture');git('config','user.email','test@example.invalid');
+  return {dir,repo,out,git};
+}
+
+test('snapshot uses the named tree, includes export-ignored bytes and preserves regular, executable and symlink entries',t=>{
+  const {dir,repo,out,git}=fixture(t);
+  const external=join(dir,'untouched');
+  writeFileSync(external,'outside');symlinkSync(external,join(repo,'link'));
+  writeFileSync(join(repo,'.gitattributes'),'data export-ignore\n한글 export-subst\n*.bat text eol=crlf\n');
+  writeFileSync(join(repo,'한글'),'$Format:%H$\n',{mode:0o755});
+  const longName='가'.repeat(34)+'.md';
+  writeFileSync(join(repo,longName),'long UTF-8');
+  writeFileSync(join(repo,'line.bat'),'echo hi\n');
+  const bytes=65*1024*1024+1;
+  const fd=openSync(join(repo,'data'),'w');
+  try {writeSync(fd,Buffer.from([0x7b]),0,1,bytes-1);} finally {closeSync(fd);}
+  git('add','.');git('commit','-qm','fixture');
+  const head=git('rev-parse','HEAD'),tree=git('write-tree');
+  writeFileSync(join(repo,'한글'),'unstaged');
+  const copy=prepareSnapshot(repo,tree,out);
+  assert.equal(readFileSync(join(copy,'한글'),'utf8'),'$Format:%H$\n');
+  assert.ok(lstatSync(join(copy,'한글')).mode & 0o100);
+  assert.equal(readFileSync(join(copy,longName),'utf8'),'long UTF-8');
+  assert.equal(readFileSync(join(copy,'line.bat'),'utf8'),'echo hi\n');
+  assert.equal(readlinkSync(join(copy,'link')),external);
+  const large=openSync(join(copy,'data'),'r');
+  try {
+    assert.equal(fstatSync(large).size,bytes);
+    const last=Buffer.alloc(1);assert.equal(readSync(large,last,0,1,bytes-1),1);assert.equal(last[0],0x7b);
+  } finally {closeSync(large);}
+  assert.equal(readFileSync(external,'utf8'),'outside');assert.equal(readFileSync(join(repo,'한글'),'utf8'),'unstaged');
+  assert.equal(git('rev-parse','HEAD'),head);assert.equal(git('write-tree'),tree);
+  assert.equal(readdirSync(out).length,1);
+});
+
+test('snapshot rejects gitlinks and cancelled work without leaving partial files',async t=>{
+  const {dir,repo,out,git}=fixture(t);
+  writeFileSync(join(repo,'file'),'one');git('add','.');git('commit','-qm','base');
+  git('update-index','--add','--cacheinfo','160000,'+git('rev-parse','HEAD')+',sub');
+  const tree=git('write-tree');
+  git('replace',tree,git('rev-parse','HEAD^{tree}'));
+  assert.throws(()=>prepareSnapshot(repo,tree,out),/Git 항목/u);
+  const marker=join(dir,'cancel');writeFileSync(marker,JSON.stringify({status:'cancelled'}));
+  await executionContext.run({marker},async()=>{
+    assert.throws(()=>prepareSnapshot(repo,tree,out),{code:'CANCELLED'});
+  });
+  assert.deepEqual(readdirSync(out),[]);
+});
+
+test('filesystem aliases are preserved separately or the whole candidate is refused',t=>{
+  const {repo,out,git}=fixture(t);
+  const oid=text=>execFileSync('git',['hash-object','-w','--stdin'],{cwd:repo,input:text,encoding:'utf8'}).trim();
+  const tree=execFileSync('git',['mktree'],{cwd:repo,input:
+    '100644 blob '+oid('upper')+'\tA.txt\n100644 blob '+oid('lower')+'\ta.txt\n',encoding:'utf8'}).trim();
+  let copy;
+  try {copy=prepareSnapshot(repo,tree,out);} catch (error) {
+    assert.equal(error.code,'EEXIST');assert.deepEqual(readdirSync(out),[]);return;
+  }
+  assert.equal(readFileSync(join(copy,'A.txt'),'utf8'),'upper');
+  assert.equal(readFileSync(join(copy,'a.txt'),'utf8'),'lower');
+});
