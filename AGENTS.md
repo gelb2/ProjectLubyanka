@@ -8,6 +8,8 @@
 
 파일·기록 확인과 실제 제품 검증을 구분한다. 기존 정답과 자료를 보존한다. 현재 스캐폴드·설계 문서·실제 실행 결과의 범위를 구분해 보고한다.
 
+로컬과 `origin`의 커밋은 항상 같아야 한다. 각 복제본에서 `bash verification/install-branch-guard.sh`로 훅을 연결한다. 훅은 로컬 main·develop을 origin의 같은 커밋으로만 갱신하고, 커밋마다 브랜치를 origin에 올리며, 올리지 않은 커밋이나 뒤처진 브랜치가 있으면 다음 커밋을 거부한다. 병합이 끝난 브랜치의 워크트리와 브랜치는 `bash verification/sync-local.sh`가 삭제한다. origin의 main·develop이 움직인 조회 뒤에는 훅이 같은 정리를 실행한다. [훅별 동작](verification/README.md#로컬과-origin의-커밋-일치)
+
 패키지 공개 직전에 [main 후보 검증](verification/README.md)을 실행한다. 사용 앱에는 공식 npm에서 설치한 버전만 허용한다.
 
 세션 진입·재개 및 사용 앱의 상태 전환 통지를 받으면 [테스트베드 점검](governance/PROJECT-CHARTER.md#테스트베드-점검)에 따라 미점검 전환부터 확인한다.

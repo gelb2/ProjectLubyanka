@@ -31,7 +31,15 @@ try {
   mkdirSync(root);
   for (const file of ['lubyanka.json','lubyanka-oracle.json','AGENTS.md','LUBYANKA-SELF-CRITIQUE.md','governance/LUBYANKA.md',
     'notes-research/manuscripts','packages/lubyanka','verification/producer-basis.json','verification/producer-check.mjs','verification/manuscript-inventory.mjs','verification/architecture-boundary.mjs','gost.json']) {
-    const dest=join(root,file); mkdirSync(dirname(dest),{recursive:true}); cpSync(join(src,file),dest,{recursive:true,filter:p=>!p.endsWith('/node_modules')});
+    // Copy tracked files only. Ignored host files such as .DS_Store are not part of the candidate.
+    // A release archive has no Git directory and contains tracked files only.
+    let tracked;
+    try { tracked=execFileSync('git',['ls-files','-z','--',file],{cwd:src,encoding:'utf8',stdio:['ignore','pipe','ignore']}).split('\0').filter(Boolean); }
+    catch { tracked=undefined; }
+    if (!tracked) { const dest=join(root,file); mkdirSync(dirname(dest),{recursive:true}); cpSync(join(src,file),dest,{recursive:true,filter:p=>!p.endsWith('/node_modules')}); continue; }
+    for (const path of tracked) {
+      const dest=join(root,path); mkdirSync(dirname(dest),{recursive:true}); cpSync(join(src,path),dest);
+    }
   }
   const git=(...args)=>execFileSync('git',args,{cwd:root,env,encoding:'utf8'}).trim();
   git('init','--template=','-q','-b','develop');git('config','user.name','Fixture');git('config','user.email','fixture@example.invalid');

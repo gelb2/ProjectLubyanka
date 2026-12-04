@@ -98,6 +98,10 @@ async function configFor(root) {
     if (config[key]!==undefined && (!Array.isArray(config[key]) || !config[key].every(hasText))) throw Error('호스트 문구 목록 오류 · '+key);
   }
   gitText(root, ['check-ref-format', `refs/heads/${config.integrationBranch}`]);
+  if (config.releaseBranch !== undefined) {
+    if (!hasText(config.releaseBranch) || config.releaseBranch.startsWith('-')) throw Error('배포 브랜치 이름 오류');
+    gitText(root, ['check-ref-format', `refs/heads/${config.releaseBranch}`]);
+  }
   return { file, config };
 }
 
@@ -235,4 +239,24 @@ export async function save(dir, name, value) {
   await writeFile(temp, content, { mode: 0o600 });
   await rename(temp, dest);
   return hash(content);
+}
+
+// Every permitted update of the integration branch passes the reference hook, which records it here.
+// A tip that the hook never saw was written with the hook disabled.
+const tipRecord = root => join(gitText(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']), 'lubyanka', 'integration-tip.json');
+export async function recordIntegrationTips(root, tips) {
+  const path = tipRecord(root);
+  await mkdir(join(path, '..'), { recursive: true, mode: 0o700 });
+  const temp = path + '.' + randomUUID();
+  await writeFile(temp, JSON.stringify({ tips }), { mode: 0o600 });
+  await rename(temp, path);
+}
+export async function checkIntegrationTip(root, tip) {
+  let record;
+  try { record = json(await readFile(tipRecord(root)), '통합 브랜치 기록'); }
+  catch (error) { if (error.code === 'ENOENT') return; throw error; }
+  if (tip && Array.isArray(record.tips) && !record.tips.includes(tip)) {
+    throw new Error('통합 브랜치가 검증 훅을 거치지 않고 갱신됐습니다 · 기록 ' + record.tips.at(-1) + ' · 현재 ' + tip +
+      '. 변경 내용을 확인한 뒤 install-hooks로 기준을 다시 등록하세요.');
+  }
 }

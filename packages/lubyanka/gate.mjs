@@ -10,7 +10,7 @@ import { evaluateOracle, findUnresolved, phases, rulesForPhase } from './engine.
 import { command, git, gitText, imageId, runLab } from './src/core/shared/lab.mjs';
 import { requireHooks } from './hooks.mjs';
 import { finish as documentReport, invalidReview, validateReview, readCodeReview, readRegularFile, resolveDocuments, start } from './src/core/shared/lifecycle.mjs';
-import { configName, hasText, hash, json, projectOracle, readProject, save, stateDir } from './src/core/shared/project.mjs';
+import { checkIntegrationTip, configName, hasText, hash, json, projectOracle, readProject, recordIntegrationTips, save, stateDir } from './src/core/shared/project.mjs';
 import { checkFinishExtension, checkHarness, reportPolicy, verifyReport } from './report.mjs';
 import { auditMethod } from './method-audit.mjs';
 import { executeScenarioGate, scenarioContract } from './src/core/sharashka/sharashka.mjs';
@@ -56,6 +56,7 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
   const directory = stateDir(root);
   return withProjectLock(root, directory, async () => {
     const docs = await readProject(root);
+    await checkIntegrationTip(root, integration(root, docs, true));
     const instruction = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(await readFile(requestFile));
     if (!hasText(instruction)) throw new Error('사용자 지시 원문이 필요합니다.');
     const unresolved = findUnresolved(docs.manifest);
@@ -492,14 +493,14 @@ export async function guardReferences(root, protectedBranch, text) {
     if (previous === next) continue;
     const existing = /^0+$/.test(previous) ? command('git', ['rev-parse', '--verify', name], root) : null;
     if (existing && existing.status !== 0 && !target) {
-      if (next === head(root)) continue;
-      const listed = gitText(root, ['for-each-ref', '--format=%(objectname)', 'refs/heads', 'refs/remotes']).split('\n');
-      if (listed.includes(next)) continue;
+      // A commit made on a detached HEAD is not yet part of any verified branch.
+      if (gitText(root, ['for-each-ref', '--count=1', '--format=%(refname)', '--contains', next, 'refs/heads', 'refs/remotes'])) continue;
     }
     const old = existing ? existing.stdout.toString().trim() : previous;
     if (old === next) continue;
     if (await sealedPromotion(root,name,old,next)) {
       await requireHooks(root,stateDir(root));
+      if (target) await recordIntegrationTips(root,[old,next]);
       continue;
     }
     const directory = stateDir(root);
@@ -519,6 +520,7 @@ export async function guardReferences(root, protectedBranch, text) {
       throw new Error('최신 통합 브랜치와 병합 후보를 함께 샤라시카로 검증하세요.');
     }
     await completedCampaign(root,state,receipt.tree,receipt.source);
+    await recordIntegrationTips(root,[old,next]);
   }
 }
 

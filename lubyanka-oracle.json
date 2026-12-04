@@ -35,9 +35,9 @@
           "inputs": "npm run test:unit에서 실패·건너뛴 시험·통과 수와 종료 코드를 읽는다. 자체 격리를 여는 snapshot.test.mjs는 호스트의 설치본 npm test에서 실행한다.",
           "comparator": "range",
           "assertion": {
-            "min": 22
+            "min": 39
           },
-          "expectedOrRule": "기존 회귀 시험 22건 이상을 통과하고 실패가 0건이다.",
+          "expectedOrRule": "기존 회귀 시험 39건 이상을 통과하고 실패가 0건이다.",
           "requiredEvidence": [
             "격리 단위 시험의 통과 수와 종료 코드"
           ],
@@ -425,6 +425,20 @@
       "unresolved": [
         "모델·셸·측정·취소를 포함한 동일 릴리스 후보의 교차 검증 결과"
       ]
+    },
+    {
+      "requirementId": "LOCAL-SYNC-01",
+      "source": "2026-12-04 사용자 지시 · 완료된 워크트리는 완료될 때마다 삭제하고 원격과 로컬의 커밋 차이를 훅으로 막는다.",
+      "scope": "ProjectLubyanka 개발 복제본의 Git 훅과 워크트리",
+      "inputs": "origin이 있는 합성 저장소에서 로컬 develop 커밋, 기능 브랜치 커밋, 올리지 않은 커밋 뒤의 커밋, origin 병합 뒤의 커밋과 조회를 실행한다.",
+      "comparator": "invariant",
+      "expectedOrRule": "로컬 main·develop은 origin과 같은 커밋만 가리킨다. 커밋은 origin에 올라가고, 차이가 남은 상태의 커밋은 거부된다. 병합이 끝난 깨끗한 워크트리와 브랜치는 삭제된다.",
+      "requiredEvidence": [
+        "verification/branch-route-test.sh의 종료 코드와 출력",
+        "실제 복제본의 main·develop과 origin 커밋 대조, 워크트리 목록",
+        "GitHub main·develop 보호 설정 조회 결과: 풀 리퀘스트와 경로·패키지 검사 필수, 관리자 포함, 강제 푸시·삭제 금지"
+      ],
+      "unresolved": []
     }
   ]
 }

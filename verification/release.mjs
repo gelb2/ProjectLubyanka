@@ -329,6 +329,17 @@ console.log(JSON.stringify(output));
   git(['add', 'service.mjs']);
   git(['commit', '-m', '시험 생략'], 'failure');
   assert.match(git(['commit', '--no-verify', '-m', 'pre-commit 생략'], 'failure').stderr, /시험의 통과 기록/);
+  // A commit made away from every branch cannot become a branch without verification.
+  const working = git(['symbolic-ref', '--short', 'HEAD']).stdout.trim();
+  git(['checkout', '--quiet', '--detach']);
+  git(['commit', '--no-verify', '-m', '분리된 HEAD 커밋']);
+  git(['branch', 'unverified'], 'failure');
+  git(['branch', '-D', working]);
+  git(['branch', working], 'failure');
+  git(['branch', working, 'HEAD~1']);
+  git(['switch', '--quiet', working]);
+  await writeFile(join(project, 'service.mjs'), service('wrong', true));
+  git(['add', 'service.mjs']);
   const failed = JSON.parse(cli(['verify', 'feature'], 1).stdout);
   for (const id of ['VERSION', 'COUNT', 'BLOCKED']) {
     assert.ok(failed.results.some(result => result.id === id && result.status === 'fail'));

@@ -7,7 +7,7 @@
 1. `lubyanka adopt <Git 루트>`로 프로젝트 지침, 정본문서, 자아비판문, 정답지, 설정을 준비한다. 기존 파일을 보존하고 `AGENTS.md`에 작업 절차를 한 번 추가한다. 기존 다른 경로의 정본은 `lubyanka.json`의 `contract`, `oracle`, `selfCritique`, `pathCritiques`로 지정한다.
 2. 프로젝트 소유자가 기존 요구의 독립 근거를 확인하고 정본문서의 미기입 표시를 없앤다. 정답지에 기대값과 실행 규칙을 작성하고, 설정에 런타임 설정 `image` 값 `native`, 독립 계획 검토 명령 `reviewPlan`, 단계별 시험 명령을 넣는다. 이 첫 도입 설정과 시험 도구를 프로젝트의 기준 커밋에 보관한다. `reviewPlan`은 프로젝트가 정한 판단 기준으로 `LUBYANKA_PLAN_JSON`의 계획을 검토하고 `{"accepted": true, "reasons": ["선택의 근거"], "coverage": [{"quote":"검토한 사용자 지시 구절","ids":["대응하는 요구 ID"]}]}`를 출력한다. 실제 근거가 빠진 계획은 `false`로 판정한다. 실행기는 기준 커밋의 검토 코드와 명령을 사용한다.
 3. 호스트에서 실행할 시험 명령과 도구를 준비하고 런타임 설정 `image` 값을 `native`로 맞춘다. 실행 시 현재 지문 `sha256`을 잠그며, 기존 설정에 사용자 정의 이미지가 남아 있으면 호스트가 기존 도구를 점검한 뒤 `native`로 재등록한다.
-4. `lubyanka install-hooks <Git 루트>`는 그 복제본의 Git 훅을 연결한다. 기존 훅은 이어서 실행한다. 통합 브랜치는 `integrationBranch`로 지정한다. 기존 브랜치 이름을 사용한다.
+4. `lubyanka install-hooks <Git 루트>`는 그 복제본의 Git 훅을 연결한다. 기존 훅은 이어서 실행한다. 통합 브랜치는 `integrationBranch`로 지정한다. 기존 브랜치 이름을 사용한다. 생산을 배차하지 않는 배포 브랜치는 `releaseBranch`로 지정하고, 생략하면 `main`이다. 훅은 허용한 통합 브랜치 갱신을 기록한다. 훅을 끄고 통합 브랜치를 옮기면 다음 `begin`이 기록과 현재 커밋을 함께 출력하고 중단한다. 변경을 확인한 뒤 `install-hooks`를 다시 실행하면 현재 커밋을 기준으로 등록한다.
 
 ## 개발 지시 예심
 
@@ -169,7 +169,7 @@ npm exec -- lubyanka session-run /path/to/git-root reply.txt <session-id>
 
 ## 과업 취소와 Stop 기록 요건
 
-진행 중인 과업을 취소하려면 활성 세션에 정확한 `취소 <과업 UUID>`(대소문자 UUID와 끝 마침표를 허용하며, 미종결 `task.json`의 `task`)를 보내거나 해당 문장 파일과 활성 세션 ID(`session-run` 응답의 `session` 또는 훅의 `session_id`)를 전달한다.
+진행 중인 과업을 취소하려면 활성 세션에 정확한 `취소 <과업 UUID>` 또는 `cancel <과업 UUID>`(대소문자 UUID와 끝 마침표를 허용하며, 미종결 `task.json`의 `task`)를 보내거나 해당 문장 파일과 활성 세션 ID(`session-run` 응답의 `session` 또는 훅의 `session_id`)를 전달한다.
 
 ```bash
 npm exec -- lubyanka session-run /path/to/git-root cancel.txt <session-id>
@@ -177,6 +177,6 @@ npm exec -- lubyanka session-run /path/to/git-root cancel.txt <session-id>
 
 취소 시 `status: "cancelled"`와 종료 코드 2를 반환하며 새 워커를 기동하지 않는다. 승인 계획 배차 전 `execute`는 현재 `submission`·세션의 네이티브 `Stop` 사전 probe(`stop.json`)를 요구해 미존재 시 `stop_probe_required`를 반환한다. `session-run`은 `cancelled` 외 종료 시 일치하는 네이티브 `stop.json`이 없으면 `ILLEGAL_HALT`로 실패하며 이를 대신 생성하지 않는다.
 
-클라이언트가 중도 종료되더라도 해당 지시에 기록된 네이티브 `Stop`을 확인하면 패키지가 기존 승인 범위에서 잔여 실행을 이어갑니다. 모든 과업이 `DONE`이고 취소되지 않았다면 기능 영수증이 없을 때 선택 파일(`--manual-file`, `--scenario-file`)과 함께 `verify`를 재적용하고 `finish`로 마무리합니다.
+클라이언트가 중도 종료되더라도 해당 지시에 기록된 네이티브 `Stop`을 확인하면 패키지가 기존 승인 범위에서 잔여 실행을 이어간다. 모든 과업이 `DONE`이고 취소되지 않았다면 기능 영수증이 없을 때 선택 파일(`--manual-file`, `--scenario-file`)과 함께 `verify`를 재적용하고 `finish`로 마무리한다.
 
 저장된 종료 보고의 `instruction`이나 `target.tree`가 검증 결과와 다르면 통합 기준 `lubyanka.json`과 현재 설정이 일치하며 실행 파일과 인자를 담은 문자열 배열인 `recoveryReport` 명령으로 원본을 재수집합니다. 명령은 표준입력 JSON(`instruction`, `task`, `tree`, `feature`와 각 과업의 `id`, `measured`, `auditor`, `machineHash`, `auditHash`를 담은 `tasks`)을 입력받아 종료 코드 `0`과 `stdout` JSON을 반환하며 결과는 `review`에 원자적으로 저장됩니다. 일치하는 수집기나 동일 승자 후보의 `PASS` 실측·감찰 증거가 없거나 수집 종료 코드가 `0`이 아니면 오류를 발생시키고 종료를 중단합니다.
