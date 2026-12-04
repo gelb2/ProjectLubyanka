@@ -12,7 +12,7 @@ import { requireHooks } from './hooks.mjs';
 import { finish as documentReport, invalidReview, validateReview, readCodeReview, readRegularFile, resolveDocuments, start } from './src/core/shared/lifecycle.mjs';
 import { archive, checkIntegrationTip, configName, hasText, hash, json, projectOracle, readProject, recordedRemotes, recordIntegrationTips, save, stateDir } from './src/core/shared/project.mjs';
 import { checkFinishExtension, checkHarness, reportPolicy, verifyReport } from './report.mjs';
-import { auditMethod } from './method-audit.mjs';
+import { auditMethod, methodAuditRegistered } from './method-audit.mjs';
 import { executeScenarioGate, scenarioContract } from './src/core/sharashka/sharashka.mjs';
 import { current, receiptFor, reread } from './plan-authority.mjs';
 import { completedCampaign, sealedPromotion } from './fallback.mjs';
@@ -233,10 +233,9 @@ async function candidate(root, directory, phase, state, docs, source) {
 export async function audit(root) {
   const docs = await readProject(root);
   const baseline = integration(root, docs);
-  const result = auditMethod(root, docs, baseline, gitText(root, ['write-tree']), imageId(root, docs.config.image));
   // The method audit is optional. A host without it has nothing to fail here.
-  if (!result) return { status: 'unconfigured', reason: '자아비판·정답지 검산(methodAudit)을 등록하지 않은 호스트입니다. 이 검사는 선택 기능이며 통합 기준 lubyanka.json의 methodAudit과 methodReview로 등록합니다.' };
-  return result;
+  if (!methodAuditRegistered(root, docs, baseline)) return { status: 'unconfigured', reason: '자아비판·정답지 검산(methodAudit)을 등록하지 않은 호스트입니다. 이 검사는 선택 기능이며 통합 기준 lubyanka.json의 methodAudit과 methodReview로 등록합니다.' };
+  return auditMethod(root, docs, baseline, gitText(root, ['write-tree']), imageId(root, docs.config.image));
 }
 
 function requestDigest(request) {
@@ -492,13 +491,24 @@ function integratedRelease(root, integrationRef, old, next) {
 // A shared branch may fast-forward to the commit its remote branch has now. The hook asks the remote
 // that install-hooks recorded: a local remote-tracking ref or a repointed remote is not evidence.
 async function mirrorsRemote(root, name, old, next) {
-  if (!/^[a-f0-9]{40,64}$/u.test(old) || !ancestor(root, old, next)) return false;
+  // An empty old value is a branch being created: there is nothing to fast-forward from.
+  if (old !== '' && (!/^[a-f0-9]{40,64}$/u.test(old) || !ancestor(root, old, next))) return false;
+  const recorded = await recordedRemotes(root);
+  if (!recorded) return false;
   const short = name.slice('refs/heads/'.length);
   const configured = command('git', ['config', '--get', `branch.${short}.remote`], root);
-  const remote = configured.status === 0 ? configured.stdout.toString().trim() : 'origin';
-  const recorded = await recordedRemotes(root);
+  // A branch being created has no remote of its own yet: any recorded remote may be the one that holds it.
+  const own = configured.status === 0 ? [configured.stdout.toString().trim()] : [];
+  const remotes = old === '' ? [...new Set([...own, ...Object.keys(recorded)])] : own.length ? own : ['origin'];
+  return remotes.some(remote => heldByRemote(root, recorded, remote, name, next));
+}
+
+function heldByRemote(root, recorded, remote, name, next) {
   const url = command('git', ['remote', 'get-url', remote], root);
-  if (!recorded || url.status !== 0 || recorded[remote] !== url.stdout.toString().trim()) return false;
+  if (!Object.hasOwn(recorded, remote) || url.status !== 0 || recorded[remote] !== url.stdout.toString().replace(/\n$/u, '')) return false;
+  // A rewrite rule that matches the recorded address would send the question to another repository.
+  const asked = command('git', ['ls-remote', '--get-url', '--', recorded[remote]], root);
+  if (asked.status !== 0 || asked.stdout.toString() !== recorded[remote] + '\n') return false;
   try {
     const listed = command('git', ['ls-remote', '--refs', '--', recorded[remote], name], root, { timeout: 20000 });
     return listed.status === 0 && listed.stdout.toString().split('\n').includes(next + '\t' + name);
@@ -507,8 +517,11 @@ async function mirrorsRemote(root, name, old, next) {
 
 // Hooks linked by a version that kept no remote record cannot tell a pulled commit from a local one.
 async function unrecordedRemote(root) {
-  if (await recordedRemotes(root) || command('git', ['remote'], root).stdout.toString().trim() === '') return '';
-  return ' 원격에서 병합한 커밋을 받는 중이라면 설치된 판의 install-hooks를 먼저 실행하세요. 연결된 훅에 원격 주소 기록이 없습니다.';
+  const recorded = await recordedRemotes(root) ?? {};
+  const names = command('git', ['remote'], root).stdout.toString().split('\n').filter(Boolean);
+  const current = name => command('git', ['remote', 'get-url', name], root).stdout.toString().replace(/\n$/u, '');
+  if (names.every(name => recorded[name] === current(name))) return '';
+  return ' 원격에서 병합한 커밋을 받는 중이라면 설치된 판의 install-hooks를 먼저 실행하세요. 연결된 훅에 지금의 원격 주소 기록이 없습니다.';
 }
 
 // Only the local branch of the same name is pushed to the remote integration or release branch.
@@ -524,6 +537,20 @@ export async function guardPush(root, protectedBranch, text) {
   }
 }
 
+// The commit object itself names its tree and parents. Grafts and replacement refs do not reach it.
+function rawCommit(root, id) {
+  const shown = command('git', ['-C', root, 'cat-file', 'commit', id], root, { env: { ...process.env, GIT_NO_REPLACE_OBJECTS: '1' } });
+  if (shown.status !== 0) return null;
+  // Git reads the tree on the first line and the parents on the lines right after it. A later line
+  // that looks like a parent is not one.
+  const lines = shown.stdout.toString().split('\n');
+  const tree = /^tree ([a-f0-9]{40,64})$/u.exec(lines[0] ?? '')?.[1];
+  if (!tree) return null;
+  const parents = [];
+  for (let at = 1; /^parent [a-f0-9]{40,64}$/u.test(lines[at] ?? ''); at++) parents.push(lines[at].slice(7));
+  return { tree, parents };
+}
+
 // A commit that only raises this package's own version to an official release needs no task.
 function versionRaise(root, base, tree) {
   const result = selfUpgrade(root, base, tree);
@@ -534,7 +561,9 @@ function versionRaise(root, base, tree) {
 export async function guardCommit(root, protectedBranch) {
   const directory = stateDir(root);
   const checkedOut = command('git', ['symbolic-ref', '--short', '-q', 'HEAD'], root);
-  if (checkedOut.status === 0 && 'refs/heads/' + checkedOut.stdout.toString().trim() !== hostBranches(root, protectedBranch).releaseRef &&
+  const host = hostBranches(root, protectedBranch);
+  const on = 'refs/heads/' + checkedOut.stdout.toString().trim();
+  if (checkedOut.status === 0 && (on !== host.releaseRef || on === host.integrationRef) &&
       versionRaise(root, head(root), gitText(root, ['write-tree']))) {
     await requireHooks(root, directory);
     return;
@@ -572,19 +601,29 @@ export async function guardReferences(root, protectedBranch, text) {
     const [previous, next, name] = line.split(' ');
     if (!name?.startsWith('refs/heads/')) continue;
     const target = name === ref;
+    const release = name === host.releaseRef && !target;
     if (/^0+$/.test(next) || !/^[a-f0-9]+$/.test(next)) {
       if (target && !( /^0+$/.test(next) && await prunesPackedCopy(root,name,previous))) throw new Error('통합 브랜치 삭제·대상 변경은 이 작업에서 허용되지 않습니다. 샤라시카로 병합을 검증하세요.');
+      // A release branch pointed at another branch would carry whatever that branch carries.
+      if (release && !/^0+$/.test(next)) throw new Error('배포 브랜치를 다른 참조로 돌릴 수 없습니다. 통합 브랜치에 반영된 커밋으로만 갱신합니다.');
       continue;
     }
     if (previous === next) continue;
-    const existing = /^0+$/.test(previous) ? command('git', ['rev-parse', '--verify', name], root) : null;
+    // The branch itself, by its full name. A tag or another ref of a similar name is not the branch.
+    const existing = /^0+$/.test(previous) ? command('git', ['show-ref', '--verify', '--hash', name], root) : null;
+    if (existing && existing.status !== 0 && release) {
+      // A release branch that is deleted and created again starts where the rule allows, not anywhere.
+      const tip = command('git', ['rev-parse', '--verify', ref + '^{commit}'], root);
+      if (tip.status === 0 && ancestor(root, next, tip.stdout.toString().trim()) || await mirrorsRemote(root, name, '', next)) continue;
+      throw new Error('배포 브랜치는 통합 브랜치에 반영된 커밋이나 원격 배포 브랜치가 가진 커밋에서만 만듭니다.' + await unrecordedRemote(root));
+    }
     if (existing && existing.status !== 0 && !target) {
       // A commit made on a detached HEAD is not yet part of any verified branch.
       if (gitText(root, ['for-each-ref', '--count=1', '--format=%(refname)', '--contains', next, 'refs/heads', 'refs/remotes'])) continue;
     }
     const old = existing ? existing.stdout.toString().trim() : previous;
     if (old === next) continue;
-    if (name === host.releaseRef && !target) {
+    if (release) {
       if (integratedRelease(root, ref, old, next) || await mirrorsRemote(root, name, old, next)) continue;
       throw new Error('배포 브랜치는 통합 브랜치에 반영된 커밋이나 원격 배포 브랜치가 가진 커밋으로만 갱신합니다.' + await unrecordedRemote(root));
     }
@@ -598,7 +637,8 @@ export async function guardReferences(root, protectedBranch, text) {
       await recordIntegrationTips(root,[old,next]);
       continue;
     }
-    if (/^[a-f0-9]{40,64}$/u.test(old) && isDeepStrictEqual(parentsOf(root, next), [old]) && versionRaise(root, old, treeOf(root, next))) {
+    const proposed = /^[a-f0-9]{40,64}$/u.test(old) ? rawCommit(root, next) : null;
+    if (proposed && isDeepStrictEqual(proposed.parents, [old]) && versionRaise(root, old, proposed.tree)) {
       await requireHooks(root,stateDir(root));
       if (target) await recordIntegrationTips(root,[old,next]);
       continue;

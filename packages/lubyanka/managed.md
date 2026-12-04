@@ -25,11 +25,11 @@ git commit -m "lubyanka-oracle-scaffold <새 버전>"
 
 `install-hooks`는 `npm install` 바로 다음에 실행한다. 새 판으로 훅을 다시 연결하고 원격 주소와 통합 브랜치의 끝을 기록한다. 0.13.3 이하로 연결한 훅에는 이 기록이 없어, 건너뛰면 병합 뒤의 `git pull --ff-only`가 거부된다. 연결된 작업 트리(`git worktree`)에서 올릴 때는 두 명령을 그 작업 트리에서 실행한다. 훅은 커밋이 다음을 모두 충족하는지 본다. 하나라도 어긋나면 일반 커밋으로 취급해 거부한다.
 
-- 바뀐 파일이 같은 폴더의 `package.json`과 `package-lock.json` 둘뿐이다.
-- `package.json`에서 이 패키지의 판 하나만 정확한 버전으로 올라갔다. 낮추는 변경은 받지 않는다.
-- `package-lock.json`에서 이 패키지 항목만 바뀌었고, 주소가 공식 레지스트리의 해당 tarball이며, integrity가 공식 레지스트리가 그 판에 대해 주는 값과 같다. 훅이 `npm view`로 조회한다. 조회하지 못하면 거부한다.
+- 바뀐 파일이 같은 폴더의 `package.json`과 `package-lock.json` 둘뿐이다. 훅은 이전 트리에서 두 파일만 바꿔 다시 만든 트리가 커밋의 트리와 같은지 본다. 파일 모드, 서브모듈 포인터, 빈 폴더가 바뀌어도 다른 변경이다.
+- `package.json`에서 이 패키지의 판 하나만 정확한 버전으로 올라갔다. 낮추는 변경은 받지 않는다. 키의 순서가 바뀌어도 다른 변경으로 본다. npm이 저장할 때 정렬하는 의존성 구획 안의 순서는 예외다. 잠금 파일에 설치돼 있던 판이 `package.json`의 이전 판과 다르면 받지 않는다.
+- `package-lock.json`에서 이 패키지 항목만 바뀌었다. 항목의 주소는 공식 레지스트리의 해당 tarball이고, `integrity`·`bin`·`engines`·`license`는 공식 레지스트리가 그 판에 공개한 값과 같다. `scripts`, `link`처럼 레지스트리가 공개하지 않는 필드가 있거나 `dev` 같은 표시가 이전 항목과 다르면 거부한다. 훅이 `npm view`로 조회한다. 조회하지 못하면 거부한다.
 
-배포 브랜치를 뺀 모든 브랜치에서 쓸 수 있다. 원격이 있는 호스트는 이 브랜치를 풀 리퀘스트로 병합하고 로컬 통합 브랜치에서 `git pull --ff-only`, `npm ci`, `npm exec -- lubyanka install-hooks <Git 루트>`를 차례로 실행한다. 다른 작업 트리에서 올렸다면 주 작업 사본의 `node_modules`는 아직 옛 판이다. 받기 전에 주 작업 사본에서 `npm install --no-save --registry=https://registry.npmjs.org/ lubyanka-oracle-scaffold@<새 버전>`과 `install-hooks`를 먼저 실행한다. 잠금 파일이 npm 형식(lockfileVersion 2 또는 3)이 아니거나 설정 변경이 함께 필요한 갱신은 아래 절차를 쓴다.
+통합 브랜치와 따로 둔 배포 브랜치에서는 받지 않는다. 그 밖의 브랜치에서 쓸 수 있다. 훅은 `git replace`로 바꿔 보이게 한 객체를 따르지 않고 커밋이 실제로 가진 트리를 읽는다. 원격이 있는 호스트는 이 브랜치를 풀 리퀘스트로 병합하고 로컬 통합 브랜치에서 `git pull --ff-only`, `npm ci`, `npm exec -- lubyanka install-hooks <Git 루트>`를 차례로 실행한다. 다른 작업 트리에서 올렸다면 주 작업 사본의 `node_modules`는 아직 옛 판이다. 받기 전에 주 작업 사본에서 `npm install --no-save --registry=https://registry.npmjs.org/ lubyanka-oracle-scaffold@<새 버전>`과 `install-hooks`를 먼저 실행한다. 잠금 파일이 npm 형식(lockfileVersion 2 또는 3)이 아니거나 설정 변경이 함께 필요한 갱신은 아래 절차를 쓴다.
 
 ### 설정을 함께 바꾸는 판 올림
 
@@ -54,7 +54,11 @@ git commit -m "lubyanka-oracle-scaffold <새 버전>"
 | 통합 브랜치 | 검증한 병합 후보. 또는 원격의 같은 브랜치가 지금 가진 커밋으로의 fast-forward |
 | 배포 브랜치(`releaseBranch`) | 통합 브랜치에 반영된 커밋으로의 fast-forward. 그 커밋을 두 번째 부모로 하고 트리가 같은 병합 커밋. 또는 원격 배포 브랜치가 지금 가진 커밋으로의 fast-forward |
 
-원격의 커밋은 훅이 `git ls-remote`로 원격에 직접 묻는다. 로컬의 원격 추적 참조는 근거로 쓰지 않는다. 원격 주소는 `install-hooks`가 기록한다. 주소를 바꾸거나 원격을 새로 추가하면 `install-hooks`를 다시 실행한다. 원격에 닿지 못하면 갱신을 거부한다.
+원격의 커밋은 훅이 `git ls-remote`로 원격에 직접 묻는다. 로컬의 원격 추적 참조는 근거로 쓰지 않는다. 원격 주소는 `install-hooks`가 기록한다. 주소를 바꾸거나 원격을 새로 추가하면 `install-hooks`를 다시 실행한다. 원격에 닿지 못하면 갱신을 거부한다. 기록한 주소를 다른 저장소로 바꿔 보내는 `url.<주소>.insteadOf` 규칙이 있어도 거부한다.
+
+배포 브랜치를 지웠다가 다시 만들 때도 같은 규칙을 적용한다. 통합 브랜치에 반영된 커밋이나 원격 배포 브랜치가 가진 커밋에서만 만들 수 있고, 다른 브랜치를 가리키는 심볼릭 참조로 바꿀 수 없다. 훅은 `git replace`의 대체 참조와 `info/grafts`의 접붙임을 따르지 않고 저장소가 실제로 가진 객체와 조상 관계를 읽는다.
+
+Git은 브랜치 복사(`git branch -c`, `-C`)에서 이 훅을 부르지 않는다. 복사로 통합 브랜치를 덮어쓴 경우는 다음 `begin`이 기록과 대조해 거부한다. 원격의 통합·배포 브랜치는 원격 쪽 브랜치 보호로 함께 지킨다.
 
 원격의 통합·배포 브랜치에는 로컬의 같은 브랜치만 올릴 수 있다. `git push origin <다른 커밋>:<통합 브랜치>`는 pre-push 훅이 거부한다. 이 훅은 0.13.4의 `install-hooks`부터 연결되므로 이전 판으로 연결한 복제본은 `install-hooks`를 다시 실행한다.
 
@@ -64,7 +68,7 @@ git commit -m "lubyanka-oracle-scaffold <새 버전>"
 
 `begin`만 하고 예심·계획·원장이 없는 과업은 정산할 것이 없다. 다음 `begin`이 그 자리를 대신한다. 워커의 실행 불가 주장을 독립 감찰이 인정해(`VALID_ABORT`) 격리된 원장은 끝난 것으로 본다. 다른 지시로 `begin`한 뒤 `gosplan prepare`를 실행하면 과업 수와 무관하게 새 원장이 열리고 이전 원장은 `supersedes`로 남는다. 교정·재시도 횟수를 다 써서 격리된 원장은 끝나지 않았다. 원문 뒤에 내용을 이어 쓴 지시로 `gosplan prepare`를 실행하거나, 같은 과업 수의 고친 지시로 `gosplan replace`를 실행한다. 세션이 시작한 과업은 그 세션에 `취소 <과업 UUID>` 또는 `cancel <과업 UUID>`를 보내 닫는다. 원장에 끝나지 않은 과업이 있으면 `execute`로 이어 가거나, 지시를 고쳐 `gosplan replace`로 재발령하거나, 실행 예약이 죽은 경우 `recover`로 격리한 뒤 `finish failure`로 보고한다.
 
-세션의 Stop 훅은 그 세션이 연 과업이 끝나지 않았을 때만 턴 종료를 막는다. 과업을 시작하지 않은 세션은 그대로 끝난다. 이때 `session-run`은 영수증이 없으므로 `ILLEGAL_HALT`로 보고한다. 과업과 원장에 변화가 없는데 같은 거부가 세 번 이어지면 훅은 턴을 끝내고 `illegal-halt.json`에 `released`를 남긴다. 과업은 열린 채 남는다.
+세션의 Stop 훅은 그 세션이 연 과업이 끝나지 않았을 때만 턴 종료를 막는다. 과업을 시작하지 않은 세션은 그대로 끝난다. 이때 `session-run`은 영수증이 없으므로 `ILLEGAL_HALT`로 보고한다. 과업과 원장에 변화가 없는 거부가 세 번 이어지면 훅은 턴을 끝내고 `illegal-halt.json`에 `released`를 남긴다. 과업은 열린 채 남는다. 사용자가 취소한 과업은 닫힌 것으로 보아 그 세션의 다음 턴을 막지 않는다.
 
 ## 증거 보관과 계획 검토 기록
 
