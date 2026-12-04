@@ -20,4 +20,4 @@
 
 ## 관측된 실패와 현재 상태
 
-코드 세션의 macOS 설치본 시험에서 단일 명령은 통과했으나 정상 셸의 자식 프로세스 및 실제 수치 검증은 128로 실패했다. 로컬 진단 커밋 `f8d3b45` 스냅숏에서 라즈보르가 네이티브 실행기 SHA를 Docker 이미지 ID로 넘겼고 배포 검증에도 Docker가 남아 있었다. 최신 공식 npm은 `0.13.0`, `main` `52f2f3e` 소스는 `0.13.1`이며 두 곳 모두 Docker 실행 경로가 확인된다. 작성 시점에 코드 세션은 제거 후보를 계속 수정하고 있다. [razbor-sandbox.mjs](https://github.com/gelb2/ProjectLubyanka/blob/52f2f3e/packages/lubyanka/razbor-sandbox.mjs) [npm latest](https://registry.npmjs.org/lubyanka-oracle-scaffold/latest)
+macOS 후보는 실행할 때 `clang`으로 C 보조 프로그램을 빌드하고 `sandbox-exec`의 `deny process-fork`로 자식 프로세스를 차단했다. 설치본에서 `echo` 한 번은 통과했다. 명령 두 개를 이어 실행하는 정상 셸과 수치 검증은 `fork: Operation not permitted`로 종료 코드 128을 반환했다. 로컬 진단 커밋 `f8d3b45` 스냅숏에서 라즈보르가 네이티브 실행기 SHA를 Docker 이미지 ID로 넘겼고 배포 검증에도 Docker가 남아 있었다. 기존 정적 검사는 Docker와 `bwrap` 호출을 검사 대상으로 잡지 못했다. 최신 공식 npm은 `0.13.0`, `main` `52f2f3e` 소스는 `0.13.1`이며 두 곳 모두 Docker 실행 경로가 확인된다. 작성 시점에 코드 세션은 제거 후보를 계속 수정하고 있다. [razbor-sandbox.mjs](https://github.com/gelb2/ProjectLubyanka/blob/52f2f3e/packages/lubyanka/razbor-sandbox.mjs) [npm latest](https://registry.npmjs.org/lubyanka-oracle-scaffold/latest)
