@@ -89,9 +89,9 @@ Node 20.15.0·22.19.0의 단위·회귀 시험 18개와 설치본의 Docker·Git
 
 ## main 후보 설치 검증과 npm 공개
 
-피처는 develop에서 분기하고 develop에 병합한다. main에는 develop을 두 번째 부모로 하는 병합 커밋을 만든다. 각 개발 복제본에서 `bash verification/install-branch-guard.sh`로 로컬 참조 검사를 연결한다. 공개 저장소는 관리자에게도 대상별 출처와 패키지 검사를 요구한다. 피처를 main으로 제출한 시험에서는 출처 검사가 실패하고 병합이 차단됐다. [정상 develop 병합](https://github.com/gelb2/ProjectLubyanka/pull/1) · [main 직접 승격 반례](https://github.com/gelb2/ProjectLubyanka/pull/2)
+피처는 develop에서 분기하고 develop에 병합한다. main에는 develop을 두 번째 부모로 하는 병합 커밋을 만든다. 각 개발 복제본에서 `bash verification/install-branch-guard.sh`로 로컬 참조 검사를 연결한다. [로컬과 origin의 커밋 일치](#로컬과-origin의-커밋-일치) 공개 저장소는 관리자에게도 대상별 출처와 패키지 검사를 요구한다. 피처를 main으로 제출한 시험에서는 출처 검사가 실패하고 병합이 차단됐다. [정상 develop 병합](https://github.com/gelb2/ProjectLubyanka/pull/1) · [main 직접 승격 반례](https://github.com/gelb2/ProjectLubyanka/pull/2)
 
-main을 원격에 반영한 다음 깨끗한 main에서 다음 명령을 실행한다. 인수 없이 실행하면 공개 직전까지 검증한다. 로컬 이미지 태그 조회가 실패하면 실제 이미지 ID를 LUBYANKA_TEST_IMAGE로 지정한다.
+main을 원격에 반영한 다음 깨끗한 main에서 다음 명령을 실행한다. 인수 없이 실행하면 공개 직전까지 검증한다.
 
 ```sh
 bash verification/main-release.sh --publish
@@ -106,3 +106,18 @@ bash verification/main-release.sh --publish
 유지관리자가 위 명령을 실행하면 설치본의 실모델 시험을 마친 뒤 같은 main 커밋에 `release/installed-candidate` 상태와 tarball SHA-512를 등록한다. GitHub의 `npm-publish.yml`은 같은 커밋에서 다시 패킹하고, 유지관리자 계정이 남긴 최신 성공 상태와 바이트가 일치할 때만 공식 npm에 게시한다. 공개 직후에는 npm 출처 증명, `latest`, 빈 프로젝트의 설치 파일과 공개 API를 확인한다. 기존 버전으로 다시 실행하면 같은 파일의 공개 결과를 검증한다.
 
 npm 패키지의 GitHub 신뢰 게시자는 `gelb2/ProjectLubyanka`, `npm-publish.yml`, `npm-public` 환경으로 등록한다. GitHub 환경에서 허용할 브랜치는 `main` 하나다. 최초 권한 등록은 npm 계정의 패스키로 승인한다. 이후 게시에는 GitHub 호스팅 러너가 받은 단기 OIDC 자격증명을 쓴다. 실행 전제는 유지관리자의 GitHub CLI 로그인과 로컬 실모델·`native` 런타임 시험 환경이다. [npm 신뢰 게시자](https://docs.npmjs.com/trusted-publishers/) · [GitHub 커밋 상태](https://docs.github.com/en/rest/commits/statuses)
+
+## 로컬과 origin의 커밋 일치
+
+`bash verification/install-branch-guard.sh`가 연결하는 훅은 다음 경우를 막거나 처리한다. 기존 훅은 먼저 실행한다.
+
+| 훅 | 동작 |
+| --- | --- |
+| reference-transaction | 로컬 main·develop은 `origin`의 같은 커밋으로만 갱신한다. 로컬 커밋·병합·삭제를 거부한다. |
+| pre-commit | `origin`을 조회한다. 로컬 main·develop이 origin과 다르거나, 현재 브랜치에 올리지 않은 커밋이 있거나 origin보다 뒤처졌으면 커밋을 거부한다. 조회에 실패해도 거부한다. |
+| post-commit, post-merge | 현재 브랜치를 `origin`에 올린다. 실패하면 다음 커밋을 pre-commit이 거부한다. |
+| reference-transaction (조회 후) | origin의 main·develop이 움직이면 `sync-local.sh --local`을 실행한다. 출력은 훅 폴더의 `sync-local.log`에 남는다. |
+
+`bash verification/sync-local.sh`는 origin을 조회해 로컬 main·develop을 빨리 감고, 병합이 끝난 브랜치의 워크트리와 브랜치를 삭제한다. 병합 완료는 브랜치 끝 커밋이 origin/develop에 포함되고 develop·main의 첫 부모 이력에는 없을 때, 또는 모든 패치가 이미 origin/develop에 있을 때로 판정한다. 변경이나 미추적 파일이 남은 워크트리, 잠긴 워크트리, 주 작업 폴더는 보존한다.
+
+`git -c core.hooksPath=...`로 훅을 끄고 만든 로컬 커밋은 origin에 닿지 못한다. GitHub의 main·develop 보호가 풀 리퀘스트와 `Route to …`·`Package for …` 검사를 관리자에게도 요구하고 강제 푸시와 삭제를 막는다(2026-12-04 `gh api repos/gelb2/ProjectLubyanka/branches/<이름>/protection` 조회). 그렇게 생긴 로컬 차이는 다음 커밋의 pre-commit과 `sync-local.sh`가 보고한다. [합성 저장소 시험](branch-route-test.sh)

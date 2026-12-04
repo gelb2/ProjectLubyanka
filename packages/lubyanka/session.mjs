@@ -93,7 +93,7 @@ async function optionalRecord(path) {
   catch (error) { if (error.code==='ENOENT') return undefined; throw error; }
 }
 
-export const cancellationOrder=/^취소\s+([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.?$/iu;
+export const cancellationOrder=/^(?:취소|cancel)\s+([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.?$/iu;
 
 async function cancelSession(root,session,task,submission) {
   const dir=sessionDir(root,session);
@@ -357,7 +357,7 @@ export async function hook(event, root) {
     await mkdir(dir, { recursive: true, mode: 0o700 });
     const submission=randomUUID();
     const request=cancellationOrder.test(event.prompt.trim());
-    if (request || /^취소(?:\s+[a-f0-9-]+)?\.?$/iu.test(event.prompt.trim())) {
+    if (request || /^(?:취소|cancel)(?:\s+[a-f0-9-]+)?\.?$/iu.test(event.prompt.trim())) {
       try {
         const receipt=await submitCancellation(root,session,event.prompt);
         return {hookSpecificOutput:{hookEventName:'UserPromptSubmit',additionalContext:'User cancelled task '+receipt.task}};
@@ -483,7 +483,7 @@ async function workflow(root, args) {
     else await installHooks(root);
     const host = JSON.parse(gitText(root, ['show', 'HEAD:lubyanka.json']));
     const branch = gitText(root, ['symbolic-ref', '--short', 'HEAD']);
-    if (branch === 'main' || branch === host.integrationBranch) {
+    if (branch === (host.releaseBranch ?? 'main') || branch === host.integrationBranch) {
       if (await hasWorktreeChanges(root, 'refs/heads/' + host.integrationBranch))
         throw Error(
           '기존 변경이 있는 통합 브랜치를 보존했습니다. 호스트의 깨끗한 기능 작업 트리에서 시작하세요.',
