@@ -163,6 +163,19 @@ async function scenarioStatus(root,state) {
   catch (error) { return {scenarioRequired:null,scenarioError:error.message}; }
 }
 
+// The same refusal with no change in the task or the ledger means the session cannot act on it.
+// After three in a row the turn ends. The task stays open and the runner still finds no receipt.
+async function refuseStop(root,dir,submission,task,reason) {
+  const ledger=await latest(root).catch(()=>undefined);
+  const bytes=await readFile(join(stateDir(root),'task.json')).catch(error=>{ if (error.code==='ENOENT') return ''; throw error; });
+  const progress=hash(bytes+'|'+(ledger?.revision ?? 0));
+  const prior=await optionalRecord(join(dir,'illegal-halt.json'));
+  const count=prior?.submission===submission && prior.reason===reason && prior.progress===progress ? (prior.count ?? 1)+1 : 1;
+  const released=count>=3;
+  await atomic(join(dir,'illegal-halt.json'),JSON.stringify({submission,task,reason,progress,count,...(released?{released:true}:{})}));
+  return released ? {} : {decision:'block',reason};
+}
+
 async function stopDecision(root,session) {
   const dir=sessionDir(root,session);
   const prompt=await optionalRecord(join(dir,'prompt.json'));
@@ -170,6 +183,9 @@ async function stopDecision(root,session) {
   if (await sessionOutcome(root,session)) return {};
   const owner=await optionalRecord(join(dir,'owner.json'));
   const state=await optionalRecord(join(stateDir(root),'task.json'));
+  // A session that holds no open task has nothing to settle. Its reply is prose, never a receipt.
+  const holdsTask=owner && state && state.task===owner.task && !state.finished;
+  if (!holdsTask && state?.pendingRequest?.request?.session!==session) return {};
   let next = 'Continue the original workflow. Use its current state; obtain the approved outcome or a verified halt.';
   // A premature stop after plan verification itself dispatches the approved work.
   if (state?.pendingRequest) {
@@ -194,9 +210,7 @@ async function stopDecision(root,session) {
       if (await sessionOutcome(root,session)) return {};
     }
   }
-  const reason='ILLEGAL_HALT '+prompt.submission+' · '+next;
-  await atomic(join(dir,'illegal-halt.json'),JSON.stringify({submission:prompt.submission,task:owner?.task,reason}));
-  return {decision:'block',reason};
+  return refuseStop(root,dir,prompt.submission,owner?.task,'ILLEGAL_HALT '+prompt.submission+' · '+next);
 }
 
 // A dead client cannot supply new observations. Replay its saved inputs, then
@@ -345,9 +359,7 @@ export async function hook(event, root) {
       return await stopDecision(root,session);
     } catch (error) {
       if (!prompt) throw error;
-      const reason='ILLEGAL_HALT '+prompt.submission+' · '+error.message+' · Check workflow status and retry on this task.';
-      await atomic(join(dir,'illegal-halt.json'),JSON.stringify({submission:prompt.submission,reason}));
-      return {decision:'block',reason};
+      return refuseStop(root,dir,prompt.submission,undefined,'ILLEGAL_HALT '+prompt.submission+' · '+error.message+' · Check workflow status and retry on this task.');
     }
   });
   if (event.hook_event_name === 'UserPromptSubmit') {
