@@ -39,10 +39,16 @@ if [[ ${1:-} == --publish ]]; then
   test "$(gh api user --jq .id)" = "$owner"
   gh api --silent "repos/$repo/statuses/$head" -f state=success \
     -f context=release/installed-candidate -f description="sha512-$digest"
-  run=$(gh api -H 'X-GitHub-Api-Version: 2026-03-10' \
-    "repos/$repo/actions/workflows/npm-publish.yml/dispatches" -f ref=main --jq .workflow_run_id)
-  [[ "$run" =~ ^[0-9]+$ ]]
-  echo "https://github.com/$repo/actions/runs/$run"
-  bash verification/wait-npm-run.sh "$repo" "$run" "$head"
+  # A run whose job no runner took has published nothing. It is dispatched again, three times at most.
+  for attempt in 1 2 3; do
+    run=$(gh api -H 'X-GitHub-Api-Version: 2026-03-10' \
+      "repos/$repo/actions/workflows/npm-publish.yml/dispatches" -f ref=main --jq .workflow_run_id)
+    [[ "$run" =~ ^[0-9]+$ ]]
+    echo "https://github.com/$repo/actions/runs/$run"
+    outcome=0
+    bash verification/wait-npm-run.sh "$repo" "$run" "$head" || outcome=$?
+    ((outcome == 75)) || break
+  done
+  ((outcome == 0))
   echo "RELEASED $name@$version sha512-$digest"
 fi
