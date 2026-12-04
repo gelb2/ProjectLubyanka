@@ -38,3 +38,20 @@ test('recognizes the timed provider usage limit without classifying a work deadl
   assert.equal(unavailable("You've hit your 5-hour limit · resets 6:20pm"), 'quota');
   assert.equal(unavailable('The job exceeded its 5-hour timeout'), undefined);
 });
+
+test('the assignment records which executable answered as the provider', async () => {
+  const {mkdtempSync,writeFileSync,chmodSync,rmSync,realpathSync} = await import('node:fs');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const {createHash} = await import('node:crypto');
+  const dir = realpathSync(mkdtempSync(join(tmpdir(),'provider-record-')));
+  const prior = process.env.PATH;
+  try {
+    const body = '#!/bin/sh\necho substitute\n';
+    writeFileSync(join(dir,'claude'),body); chmodSync(join(dir,'claude'),0o755);
+    process.env.PATH = dir + ':' + prior;
+    const record = assign('claude',()=>({verdict:'PASS'})).executable;
+    assert.equal(record.path, join(dir,'claude'));
+    assert.equal(record.sha256, createHash('sha256').update(body).digest('hex'));
+  } finally { process.env.PATH = prior; rmSync(dir,{recursive:true,force:true}); }
+});

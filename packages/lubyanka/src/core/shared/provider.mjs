@@ -1,6 +1,9 @@
 import { checkCancellation } from './lab.mjs';
 import { confined } from '../../../razbor-sandbox.mjs';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { accessSync, constants, statSync } from 'node:fs';
+import { delimiter, isAbsolute } from 'node:path';
 import { mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,14 +11,28 @@ import { join } from 'node:path';
 export class Unavailable extends Error {}
 export const otherProvider = name => name === 'codex' ? 'claude' : 'codex';
 
+// The ledger records which file answered as a provider. A substitute on PATH has another path and digest.
+const executables = new Map();
+export function providerExecutable(name) {
+  for (const directory of (process.env.PATH ?? '').split(delimiter).filter(isAbsolute)) {
+    let path;
+    try { path = realpathSync(join(directory, name)); accessSync(path, constants.X_OK); }
+    catch { continue; }
+    const info = statSync(path), key = path + ':' + info.size + ':' + info.mtimeMs;
+    if (!executables.has(key)) executables.set(key, {path, sha256: createHash('sha256').update(readFileSync(path)).digest('hex')});
+    return executables.get(key);
+  }
+  return null;
+}
+
 export function assign(preferred, invoke) {
   if (!['codex', 'claude'].includes(preferred)) throw new Error('지원하지 않는 모델 제공자입니다.');
   try {
-    return { preferred, provider: preferred, response: invoke(preferred) };
+    return { preferred, provider: preferred, response: invoke(preferred), executable: providerExecutable(preferred) };
   } catch (error) {
     if (!(error instanceof Unavailable)) throw error;
     const alternate = otherProvider(preferred);
-    return { preferred, provider: alternate, fallback: error.message, response: invoke(alternate) };
+    return { preferred, provider: alternate, fallback: error.message, response: invoke(alternate), executable: providerExecutable(alternate) };
   }
 }
 
