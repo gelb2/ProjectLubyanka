@@ -28,14 +28,28 @@ export function workerSlots(directory,run,{create=false}={}) {
   });
 }
 
-function processPresent(pid) {
-  try {process.kill(pid,0);return true;}
-  catch(error){if(error.code==='ESRCH')return false;throw error;}
+// Darwin can report EPERM for an exiting group until its parent reaps the leader.
+// Only ESRCH proves absence. A persistent denial keeps the drain gate closed.
+function mayExist(id) {
+  try {process.kill(id,0);return true;}
+  catch(error){
+    if(error.code==='ESRCH')return false;
+    if(error.code==='EPERM')return true;
+    throw error;
+  }
 }
-export function groupPresent(pid) {
+export function groupMayExist(pid) {
   if(!Number.isSafeInteger(pid) || pid<=1)throw Error('작업 프로세스 그룹 지문 오류');
-  try {process.kill(-pid,0);return true;}
-  catch(error){if(error.code==='ESRCH')return false;throw error;}
+  return mayExist(-pid);
+}
+
+export function stopOwnedGroup(child) {
+  if(!Number.isSafeInteger(child.pid) || child.pid<=1 || child.exitCode!==null || child.signalCode!==null)return;
+  try {process.kill(-child.pid,'SIGKILL');}
+  catch(error){
+    if(error.code==='EPERM')return 'await-reap';
+    if(error.code!=='ESRCH')throw error;
+  }
 }
 
 export function stopSlot(slot) {
@@ -52,11 +66,11 @@ export async function drainSlot(slot) {
   for (;;) {
     const workerFile=join(slot,'worker-group');
     const pid=existsSync(workerFile)?Number(readFileSync(workerFile,'utf8')):undefined;
-    if (pid===undefined || !groupPresent(pid)) {
+    if (pid===undefined || !groupMayExist(pid)) {
       const verifiers=readdirSync(slot).filter(name=>name.startsWith('verify-')).sort();
       if (verifiers.every(name=>existsSync(join(slot,name,'closed')))) {
         const records=verifiers.map(name=>JSON.parse(readFileSync(join(slot,name,'closed'),'utf8')));
-        if(records.every(record=>Number.isSafeInteger(record.controller) && record.controller>1 && !processPresent(record.controller))) {
+        if(records.every(record=>Number.isSafeInteger(record.controller) && record.controller>1 && !mayExist(record.controller))) {
           rmSync(join(slot,'scratch'),{recursive:true,force:true});
           const result={workerGroup:pid ?? null,verifiers:records};
           try {recordOnce(receipt,JSON.stringify(result));}

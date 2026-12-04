@@ -15,6 +15,22 @@ const env={...process.env,PATH:providers+':'+process.env.PATH,GIT_CONFIG_GLOBAL:
 const git=(...args)=>execFileSync('git',args,{cwd:root,env,encoding:'utf8'}).trim();
 function cli(action,args=[],exit=0) {
   const r=spawnSync(process.execPath,[bin,action,root,...args],{env,encoding:'utf8'});
+  if(action==='execute' && r.status!==exit) {
+    try {
+      const report=JSON.parse(r.stdout);
+      for(const task of report.tasks ?? []) {
+        const revision=task.halt_proof?.evidence?.revision;
+        if(!Number.isSafeInteger(revision) || revision<1)continue;
+        const journal=join(root,'.git','lubyanka','gosplan');
+        const at=(n,file)=>JSON.parse(readFileSync(join(journal,String(n).padStart(12,'0'),file),'utf8'));
+        const decision=at(revision,'control-event.json');
+        const prior=at(revision-1,'ledger.json').tasks.find(row=>row.id===task.id);
+        console.error(JSON.stringify({id:task.id,revision,action:decision.action,code:decision.code,
+          rule:decision.ruleId,tree:decision.tree,session:decision.session,workerStatus:prior?.worker?.status,
+          workerFault:prior?.worker?.faultCode,workerFailures:prior?.worker?.failures}));
+      }
+    } catch(error){console.error('Cannot read synthetic decision evidence: '+error.message);}
+  }
   assert.equal(r.status,exit,action+' '+r.stderr+' '+r.stdout);
   return r.stdout?JSON.parse(r.stdout):{};
 }

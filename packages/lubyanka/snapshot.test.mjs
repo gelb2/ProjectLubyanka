@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {execFileSync,spawnSync} from 'node:child_process';
+import {execFileSync,spawn,spawnSync} from 'node:child_process';
+import {drainSlot,groupMayExist,stopOwnedGroup} from './src/core/sharashka/worker-processes.mjs';
 import {verifyCommands} from './src/core/shared/ports.mjs';
 import {closeSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readlinkSync, readSync, readdirSync, rmSync, symlinkSync, writeFileSync, writeSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -314,4 +315,34 @@ test('macOS worker group shutdown reaps its running tool',{skip:process.platform
   } finally {
     if (!killed) {try {process.kill(-child.pid,'SIGKILL');} catch(error) {if (error.code!=='ESRCH') throw error;} await closed;}
   }
+});
+
+test('a Darwin group remains unconfirmed until its exiting leader has been reaped',{skip:process.platform!=='darwin'},async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'lubyanka-test-reap-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const child=spawn('/usr/bin/true',[],{detached:true,stdio:'ignore'});
+  const closed=new Promise((resolve,reject)=>{child.once('close',resolve);child.once('error',reject);});
+  writeFileSync(join(dir,'worker-group'),String(child.pid));
+  // Let the target exit while this parent deliberately postpones libuv's waitpid.
+  const until=Date.now()+2000;
+  while(Date.now()<until) {
+    try {process.kill(-child.pid,0);}
+    catch(error){assert.equal(error.code,'EPERM');break;}
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,5);
+  }
+  assert.equal(groupMayExist(child.pid),true);
+  assert.equal(stopOwnedGroup(child),'await-reap');
+  await closed;
+  assert.equal(groupMayExist(child.pid),false);
+
+  // An enduring permission denial is not a receipt, even if the process is gone.
+  const kill=process.kill;
+  const denial=t.mock.method(process,'kill',(id,signal)=>{
+    if(id===-child.pid && signal===0)throw Object.assign(Error('denied'),{code:'EPERM'});
+    return kill.call(process,id,signal);
+  });
+  await assert.rejects(()=>drainSlot(dir),/종료를 확인할 수 없습니다/u);
+  assert.equal(readdirSync(dir).includes('drained.json'),false);
+  denial.mock.restore();
+  assert.equal((await drainSlot(dir)).workerGroup,child.pid);
 });

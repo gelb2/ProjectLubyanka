@@ -1,5 +1,5 @@
 import {checkCancellation,executionContext} from '../shared/lab.mjs';
-import {drainSlot,recordOnce,stopSlot} from './worker-processes.mjs';
+import {drainSlot,recordOnce,stopOwnedGroup,stopSlot} from './worker-processes.mjs';
 import { fork } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -41,17 +41,20 @@ export function supervised(module,input,limits,deadline,slot) {
       clearTimeout(timer);
       clearInterval(cancelTimer);
       stopSlot(slot);
-      if (Number.isSafeInteger(child.pid) && child.pid>1 && child.exitCode===null && child.signalCode===null) {
-        try { process.kill(-child.pid,'SIGKILL'); }
-        catch (signalError) { if (signalError.code!=='ESRCH') error=signalError; }
-      }
+      let waitForReap;
+      try {waitForReap=stopOwnedGroup(child);}
+      catch(signalError){error=signalError;}
       const complete=async()=>{
         try {
           await drainSlot(slot);
           if(error)reject(error);else resolve({...value,turns});
-        } catch(cleanupError){reject(cleanupError);}
+        } catch(cleanupError){
+          if(child.connected)child.disconnect();
+          child.unref();
+          reject(cleanupError);
+        }
       };
-      if (child.pid && child.exitCode===null && child.signalCode===null) child.once('close',complete);
+      if (!waitForReap && child.pid && child.exitCode===null && child.signalCode===null) child.once('close',complete);
       else complete();
     }
     child.on('message',event=>{

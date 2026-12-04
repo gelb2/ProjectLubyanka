@@ -4,7 +4,7 @@ import {homedir,tmpdir} from 'node:os';
 import {basename,delimiter,dirname,isAbsolute,join,relative,sep} from 'node:path';
 import {createInterface} from 'node:readline';
 import {setTimeout as delay} from 'node:timers/promises';
-import {groupPresent,recordOnce} from '../../src/core/sharashka/worker-processes.mjs';
+import {groupMayExist,recordOnce,stopOwnedGroup} from '../../src/core/sharashka/worker-processes.mjs';
 import {prepareSnapshot} from '../../src/core/shared/snapshot.mjs';
 
 function inside(root,path) {
@@ -39,7 +39,7 @@ export async function verify(launch) {
   const owner=packet.ownerPid ?? process.ppid;
   const slot=process.env.LUBYANKA_WORKER_SLOT;
   const ticket=slot?mkdtempSync(join(slot,'verify-')):undefined;
-  let input,group,target,unconfirmed=false;
+  let input,group,target,unconfirmed=false,waitForReap;
 
   try {
     if(process.ppid!==owner || (slot && existsSync(join(slot,'stop'))))throw Error('종료된 워커 검측 예약입니다.');
@@ -70,17 +70,17 @@ export async function verify(launch) {
     const config=launch({directory,source,scratch,writable,tools,node,env,args,readPaths});
     const child=spawn(config.executable,config.args,{cwd:source,env:config.env,detached:true,stdio:[input??'ignore','pipe','pipe','pipe']});
     group=child.pid;
-    let failure='',message='',exitCode,cleaning=false,bytes=0,timer,monitor,streamTimer;
+    let failure='',message='',exitCode,cleaning=false,bytes=0,timer,monitor,streamTimer,reapTimer,rejectRun;
     const output={stdout:[],stderr:[]};
-    function stopGroup(){
-      if (Number.isSafeInteger(child.pid) && child.pid>1 && child.exitCode===null && child.signalCode===null)
-        try {process.kill(-child.pid,'SIGKILL');} catch(e) {if(e.code!=='ESRCH') throw e;}
-    }
     function finish(reason='',detail=''){
       if(reason && !failure){failure=reason;message=detail;}
       if(cleaning)return;
       cleaning=true;
-      stopGroup();
+      waitForReap=stopOwnedGroup(child);
+      if(waitForReap)reapTimer=setTimeout(()=>{
+        child.unref();
+        rejectRun(Error('검측 프로세스 그룹의 종료를 확인할 수 없습니다.'));
+      },2500);
       streamTimer=setTimeout(()=>{
         unconfirmed=true;
         failure ||= 'OUTPUT_STREAM_NOT_CLOSED';
@@ -108,17 +108,17 @@ export async function verify(launch) {
       monitor=setInterval(()=>{if(process.ppid!==owner || (slot && existsSync(join(slot,'stop'))) || (cancelFile && existsSync(cancelFile)))finish('INTERRUPTED');},100);
       const interrupt=()=>finish('INTERRUPTED');
       process.once('SIGTERM',interrupt);process.once('SIGINT',interrupt);
-      try {await new Promise((resolve,reject)=>{child.once('error',reject);child.once('close',resolve);});}
+      try {await new Promise((resolve,reject)=>{rejectRun=reject;child.once('error',reject);child.once('close',resolve);});}
       finally{process.off('SIGTERM',interrupt);process.off('SIGINT',interrupt);}
-    }finally{clearTimeout(timer);clearInterval(monitor);clearTimeout(streamTimer);}
+    }finally{clearTimeout(timer);clearInterval(monitor);clearTimeout(streamTimer);clearTimeout(reapTimer);}
     if(!failure && exitCode===undefined)failure='LAUNCH_FAILED';
     console.log(JSON.stringify({exitCode:failure?1:exitCode,stdout:Buffer.concat(output.stdout).toString(),
       stderr:(message || Buffer.concat(output.stderr).toString() || failure),...(failure && {runtimeCode:failure})}));
   }finally{
     if(input!==undefined)closeSync(input);
-    if(ticket) {
-      for(let poll=0;group && poll<100 && groupPresent(group);poll++)await delay(20);
-      if(unconfirmed || (group && groupPresent(group)))throw Error('검측 프로세스 그룹의 종료를 확인할 수 없습니다.');
+    if(ticket || waitForReap) {
+      for(let poll=0;group && poll<100 && groupMayExist(group);poll++)await delay(20);
+      if(unconfirmed || (group && groupMayExist(group)))throw Error('검측 프로세스 그룹의 종료를 확인할 수 없습니다.');
 
     }
     rmSync(directory,{recursive:true,force:true});
