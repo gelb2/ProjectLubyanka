@@ -35,7 +35,7 @@ export function identify(configuration) {
   const support=['./src/core/shared/snapshot.mjs','./src/core/shared/lab.mjs','./razbor-sandbox.mjs','./src/core/shared/provider.mjs',
     './verify-adapter.mjs','./src/core/sharashka/worker-processes.mjs'];
   const inputs=[entry,fileURLToPath(import.meta.url),...support.map(path=>fileURLToPath(new URL(path,import.meta.url))),
-    join(runnerSupport,'native','verify.mjs'),join(runnerSupport,'native','target.mjs'),process.execPath,executable,'/bin/sh'];
+    join(runnerSupport,'macos','razbor.mjs'),join(runnerSupport,'native','verify.mjs'),join(runnerSupport,'native','target.mjs'),process.execPath,executable,'/bin/sh'];
   const hash=createHash('sha256').update(JSON.stringify([name,process.arch,release()]));
   const buffer=Buffer.allocUnsafe(256*1024);
   for (const path of inputs) {

@@ -596,39 +596,51 @@ try {
       const inProgress=checkpoint();
       const previous=join(temp,'prior-session');
       run('npm',['install','--prefix',previous,'--ignore-scripts','--no-audit','--no-fund','--registry=https://registry.npmjs.org','lubyanka-oracle-scaffold@0.13.0']);
-      const previousRoot=join(previous,'node_modules','lubyanka-oracle-scaffold');
+      const previousRoot=realpathSync(join(previous,'node_modules','lubyanka-oracle-scaffold'));
       assert.equal(JSON.parse(readFileSync(join(previousRoot,'package.json'))).version,'0.13.0');
       const previousLab=pathToFileURL(join(previousRoot,'src/core/shared/lab.mjs')).href;
       const currentLab=pathToFileURL(join(dirname(realpathSync(bin)),'src/core/shared/lab.mjs')).href;
-      const previousReport=pathToFileURL(join(previousRoot,'report.mjs')).href;
+      const previousClients=['report.mjs','gate.mjs'].map(name=>pathToFileURL(join(previousRoot,name)).href);
       // Keep 0.13.0's finish, report validation and record writers. Run only its report command in the candidate's native lab.
       const bridge=join(temp,'legacy-report-lab.mjs');
-      writeFileSync(bridge,`export * from ${JSON.stringify(previousLab)};\nexport {runLab} from ${JSON.stringify(currentLab)};\n`);
+      writeFileSync(bridge,`export * from ${JSON.stringify(previousLab)};\nexport {runLab,imageId} from ${JSON.stringify(currentLab)};\n`);
       const loader=join(temp,'legacy-report-runner.mjs');
       writeFileSync(loader,`export async function resolve(id,ctx,next) {
           const resolved=await next(id,ctx);
-          if (ctx.parentURL===${JSON.stringify(previousReport)} && resolved.url===${JSON.stringify(previousLab)})
+          if (${JSON.stringify(previousClients)}.includes(ctx.parentURL) && resolved.url===${JSON.stringify(previousLab)})
             return {url:${JSON.stringify(pathToFileURL(bridge).href)},shortCircuit:true};
           return resolved;
         }`);
       const reviewFile=JSON.parse(readFileSync(state().reviewPath));
       writeFileSync(state().reviewPath,JSON.stringify({...reviewFile,review:report}));
-      const oldResult=JSON.parse(run(process.execPath,['--experimental-loader',pathToFileURL(loader).href,join(previousRoot,'managed.mjs'),'finish',root,'feature']));
+      const guard=join(temp,'legacy-subprocesses.cjs');
+      writeFileSync(guard,`const cp=require('node:child_process');
+        const original=cp.spawnSync;
+        cp.spawnSync=(program,...args)=>{
+          if (program!=='git' && program!==process.execPath) throw Error('Unexpected historical verifier executable: '+program);
+          return original(program,...args);
+        };
+        require('node:module').syncBuiltinESMExports();`);
+      function previousCommand(...args) {
+        const result=spawnSync(process.execPath,['--require',guard,'--experimental-loader',pathToFileURL(loader).href,
+          join(previousRoot,'managed.mjs'),...args],{cwd:root,encoding:'utf8',timeout:120000,env:{...env,PATH:'/usr/bin:/bin:/usr/sbin:/sbin'}});
+        assert.ifError(result.error);
+        assert.ok(result.stdout,result.stderr);
+        return {code:result.status,body:JSON.parse(result.stdout)};
+      }
+      const {code,body:oldResult}=previousCommand('finish',root,'feature');
+      assert.equal(code,0);
       assert.equal(state().finished,'feature');
       assert.equal(Object.hasOwn(state(),'finishBinding'),false);
       const oldSession=await import(join(previousRoot,'session.mjs'));
       assert.deepEqual((await oldSession.sessionOutcome(root,session)).verification,oldResult.verification);
       const completed=checkpoint();
-      const contractPath=join(root,'contract.md'),originalContract=readFileSync(contractPath);
-      writeFileSync(contractPath,'');
-      git('add','contract.md');
-      try {
-        assert.throws(()=>run(process.execPath,[bin,'verify',root,'feature']));
-        assert.equal(state().failed.phase,'feature');
-      } finally {
-        writeFileSync(contractPath,originalContract);
-        git('add','contract.md');
-      }
+      const wrongScenario=join(temp,'legacy-invalid-scenario.json');
+      writeFileSync(wrongScenario,JSON.stringify('merge'));
+      const failed=previousCommand('verify',root,'feature','--scenario-file',wrongScenario);
+      assert.equal(failed.code,1);
+      assert.match(failed.body.reason,/시나리오/u);
+      assert.equal(state().failed.phase,'feature');
       const failure=checkpoint();
       rmSync(join(temp,'consumer','node_modules'),{recursive:true});
       reinstall(source);

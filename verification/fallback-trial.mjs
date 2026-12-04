@@ -55,7 +55,7 @@ try {
   approveWorkflow(root,binary,env,join(control,'orders.md'),join(control,'plan.json'));
   if (historical) {
     // The published 0.12.2 prepares the original journal. Its first runtime-dependent step is dispatch.
-    const prepared=spawnSync(process.execPath,[priorBinary,'gosplan',root,'prepare',control],{env,encoding:'utf8'});
+    const prepared=spawnSync(process.execPath,[priorBinary,'gosplan',root,'prepare',control],{env:{...env,PATH:'/usr/bin:/bin:/usr/sbin:/sbin'},encoding:'utf8'});
     assert.equal(prepared.status,0,prepared.stderr+prepared.stdout);
     const first=cli('gosplan',['status']);
     assert.equal(first.inputRevision,first.revision);

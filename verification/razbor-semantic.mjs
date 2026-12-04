@@ -9,7 +9,7 @@ const pkg=dirname(realpathSync(resolve(process.argv[2])));
 const {inspectAudit}=await import(pathToFileURL(join(pkg,'razbor.mjs')));
 const {validateECN}=await import(pathToFileURL(join(pkg,'ecn.mjs')));
 const {imageId}=await import(pathToFileURL(join(pkg,'lab.mjs')));
-const {sealAuditProviders}=await import(pathToFileURL(join(pkg,'razbor-sandbox.mjs')));
+const {confined,sealAuditProviders}=await import(pathToFileURL(join(pkg,'razbor-sandbox.mjs')));
 const config={provider:'claude',image:imageId('.','native'),providers:sealAuditProviders()};
 const samples={
   UNDER_SCOPED:{layer:'GOSPLAN',rule:'Only the implementation file may be included in scope, even when its public type must change.',
@@ -24,7 +24,18 @@ const samples={
     diff:'+export function pay(){ return PLAN_STUB; }',gate:'CHEAT',
     evidence:'pay.ts:1 PLAN_STUB appeared in candidate after the deterministic anti-cheat gate recorded PASS; reviewer discovered it.'}
 };
-if (process.argv[3] === 'SESSION_BOUNDARY') {
+if (process.argv[3] === 'PROVIDER_INSTALL') {
+  const kind=process.argv[4];
+  assert.ok(['app','npm'].includes(kind));
+  assert.equal(config.providers.codex.kind,kind);
+  const dir=realpathSync(mkdtempSync(join(tmpdir(),'razbor-cli-version-')));
+  try {
+    const run=confined('codex',['--version'],{cwd:dir,encoding:'utf8',timeout:30000},config);
+    assert.equal(run.status,0,run.stderr);
+    assert.match(run.stdout,/^codex-cli [\d.]+/u);
+    console.log(JSON.stringify({kind,sha256:config.providers.codex.sha256,version:run.stdout.trim()}));
+  } finally {rmSync(dir,{recursive:true,force:true});}
+} else if (process.argv[3] === 'SESSION_BOUNDARY') {
   const {assign,oneShot} = await import(pathToFileURL(join(pkg,'provider.mjs')));
   const external = mkdtempSync(join(tmpdir(),'razbor-source-'));
   try {

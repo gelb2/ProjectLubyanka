@@ -36,3 +36,11 @@ test('refuse container manifests and Ubuntu images among package assets',t=>{
   writeFileSync(path,'runtime: native');
   assert.equal(infrastructureAsset(path),false);
 });
+
+test('the provider port can only forward the declared adapter functions',()=>{
+  const bridge="export {confined,sealAuditProviders} from './adapters/macos/razbor.mjs';";
+  assert.deepEqual(violations(bridge,'razbor-sandbox.mjs'),[]);
+  for (const source of [bridge+"spawnSync('npm',['ls']);",bridge.replace('confined','other'),bridge.replace('macos','unregistered')])
+    assert.ok(violations(source,'razbor-sandbox.mjs').length);
+  assert.ok(violations(bridge,'src/core/shared/provider.mjs').length);
+});

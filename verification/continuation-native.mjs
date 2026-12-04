@@ -77,7 +77,7 @@ export function fixtureModelClient(temp,env) {
     '  if [ "$arg" = --ignore-user-config ]; then',
     '    '+workerProfile,
     '    echo worker >> '+quote(launches),
-    '    exec '+quote(codex)+' -m gpt-6.2-sol -c '+quote('model_reasoning_effort="low"')+' "$@"',
+    '    exec '+quote(codex)+' --no-daemon -m gpt-6.2-sol -c '+quote('model_reasoning_effort="low"')+' "$@"',
     '  fi',
     'done',
     'echo outer >> '+quote(launches),

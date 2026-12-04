@@ -1,4 +1,4 @@
-import { oneShot } from '../packages/lubyanka/provider.mjs';
+import { oneShot, unavailable } from '../packages/lubyanka/provider.mjs';
 import { configure } from '../packages/lubyanka/razbor.mjs';
 import { auditDir } from '../packages/lubyanka/razbor-evidence.mjs';
 import { journal } from '../packages/lubyanka/razbor-store.mjs';
@@ -7,7 +7,7 @@ import { runPacket } from '../packages/lubyanka/src/core/shared/lab.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { homedir, tmpdir } from 'node:os';
@@ -249,6 +249,7 @@ if (args.includes('exec')) {
   for (const name of ['codex','claude']) {
     writeFileSync(join(folder, name), fake, {mode:0o755});
     const config={image:'native',providers:sealAuditProviders()};
+    assert.equal(config.providers[name].kind,'node-wrapper');
     const run = packet => oneShot(name, 'Read this packet.', packet, [], config);
     const a = run({visible:'sealed order',port:listener.address().port}), b = run({visible:'next order'});
     assert.deepEqual([a.answer, b.answer], ['sealed order', 'next order']);
@@ -263,7 +264,7 @@ if (args.includes('exec')) {
 const child=require('node:child_process').spawnSync(process.execPath,['-e','process.exit(0)']);
 require('node:fs').writeSync(1,JSON.stringify({pid:process.pid,childError:child.error?.code}));
 setInterval(()=>{},1000);`, {mode:0o755});
-  const occupied = confined('codex', [], {cwd:folder,encoding:'utf8',timeout:800,killSignal:'SIGKILL'},
+  const occupied = confined('codex', [], {cwd:folder,encoding:'utf8',timeout:2500,killSignal:'SIGKILL'},
     {image:'native',providers:sealAuditProviders()});
   assert.equal(occupied.error?.code,'ETIMEDOUT');
   const {pid,childError}=JSON.parse(occupied.stdout);
@@ -299,6 +300,24 @@ test('explicit native registration preserves the former control, ratification le
   assert.deepEqual(JSON.parse(readFileSync(join(dir,'registrations',digest+'.json'))),prior);
   await submit(input);
   assert.deepEqual(readFileSync(join(dir,'razbor-ledger.jsonl')),receipt);
+});
+
+test('workspace routing failure is a service failure and a rejected proposal is not', () => {
+  assert.equal(unavailable('workspace routing discovery failed'),'service');
+  assert.equal(unavailable('proposal rejected due to invalid evidence'),undefined);
+});
+
+test('an npm Codex launcher cannot fall back to a stand-alone Node wrapper when its target is absent', {skip:process.platform !== 'darwin'}, t => {
+  const root=mkdtempSync(join(space,'npm-provider-')), bin=join(root,'bin'), entry=join(bin,'codex.js');
+  mkdirSync(bin);
+  writeFileSync(entry,'#!/usr/bin/env node\nprocess.exit(0);',{mode:0o755});
+  symlinkSync('codex.js',join(bin,'codex'));
+  const save=process.env.PATH;
+  t.after(()=>{process.env.PATH=save;});
+  process.env.PATH=bin;
+  const dependency='@openai/codex-darwin-'+process.arch;
+  writeFileSync(join(root,'package.json'),JSON.stringify({name:'@openai/codex',bin:{codex:'bin/codex.js'},optionalDependencies:{[dependency]:'*'}}));
+  assert.throws(sealAuditProviders,/플랫폼 실행 파일 누락/u);
 });
 
 test('online audits fail before launching a CLI on hosts without a provider sandbox', () => {
