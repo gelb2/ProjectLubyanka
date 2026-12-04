@@ -286,7 +286,7 @@ async function finishFromEvidence(root,directory,state,ledger,owner) {
       if (!machine || !auditor) throw Error('같은 후보의 독립 실측과 감찰이 필요합니다.');
       tasks.push({id:task.id,measured:machine,auditor,machineHash:task.voenpred.digest,auditHash:task.politruk.digest});
     }
-    const output=runLab(root,state.baseline,verified.evidence.image,collector,undefined,{reportInput:{
+    const output=runLab(root,state.baseline,verified.evidence.image,collector,undefined,{verifyTools:baseline.verifyTools,reportInput:{
       instruction:state.instruction,task:state.task,tree:verified.tree,feature:verified.evidence,tasks}});
     if (output.exitCode!==0) throw Error('호스트의 종료 보고 원본 수집 실패');
     await finishReport(JSON.parse(output.stdout));

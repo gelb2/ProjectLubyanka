@@ -312,7 +312,8 @@ async function measureCandidate(root, docs, state, evidence, matrix, manualFile,
   const checks = docs.config.checks?.[phase];
   if (!Array.isArray(checks) || checks.length === 0) throw new Error(`${phase} 단계의 시험 명령을 설정하세요.`);
   confirmTreeDocs(root, tree, state.hashes);
-  checkHarness(root, docs, state.baseline, phase, tree);
+  const host = checkHarness(root, docs, state.baseline, phase, tree);
+  const limits = { verifyTools: host.verifyTools, ...(host.checkTimeout ? { timeout: host.checkTimeout } : {}) };
   evidence.image = imageId(root, docs.config.image);
   evidence.methodAudit = auditMethod(root, docs, state.baseline, tree, evidence.image);
   if (evidence.methodAudit?.status === 'fail') throw new Error(evidence.methodAudit.issues.join('\n'));
@@ -326,7 +327,7 @@ async function measureCandidate(root, docs, state, evidence, matrix, manualFile,
     if (!isDeepStrictEqual(baselineConfig.reviewPlan, docs.config.reviewPlan)) {
       throw new Error('후보에서 독립 계획 검토 명령을 바꿀 수 없습니다.');
     }
-    const review = runLab(root, baseline, evidence.image, baselineConfig.reviewPlan, state.plan);
+    const review = runLab(root, baseline, evidence.image, baselineConfig.reviewPlan, state.plan, { verifyTools: host.verifyTools });
     evidence.planReview = { ...review, tree: baseline };
     if (review.exitCode !== 0) throw new Error('독립 계획 검토 명령 실패 · ' + review.exitCode + ' · ' + review.stderr.trim().slice(-800));
     const output = json(review.stdout, '독립 계획 검토 결과');
@@ -339,7 +340,7 @@ async function measureCandidate(root, docs, state, evidence, matrix, manualFile,
     }
   }
   for (const args of checks) {
-    const result = runLab(root, tree, evidence.image, args);
+    const result = runLab(root, tree, evidence.image, args, undefined, limits);
     evidence.checks.push(result);
     if (result.exitCode !== 0) throw new Error(`격리 시험 명령 실패 · 종료 코드 ${result.exitCode}`);
     const output = json(result.stdout, '시험 출력');
