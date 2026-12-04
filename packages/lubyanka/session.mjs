@@ -228,7 +228,8 @@ async function finishSettled(root,session,submission) {
       const present=await lstat(path).then(()=>true,error=>{if(error.code==='ENOENT') return false; throw error;});
       if (present) args.push('--'+name+'-file',path);
     }
-    await taskExecution(root,state.task,()=>managed(root,'verify','feature',...args));
+    // The child command takes the task's execution lease itself. Holding it here would wait on our own child.
+    managed(root,'verify','feature',...args);
   }
   await taskExecution(root,state.task, async () => {
     if (pending?.kind === 'finish') {
