@@ -74,3 +74,19 @@ test('approved independent work can finish before a candidate needs new authorit
   tasks[0].state='QUARANTINED';
   assert.equal(selectTask(ledger),undefined);
 });
+
+test('a large file is changed by exact single-occurrence replacements', async () => {
+  const {applyPatch} = await import('./src/core/sharashka/worker-space.mjs');
+  const {workerLimits} = await import('./src/core/sharashka/leash.mjs');
+  const lock = '{"a":{"version":"1.0.0"},"b":{"version":"2.0.0"}}';
+  assert.equal(applyPatch(lock,[{old_text:'"a":{"version":"1.0.0"}',new_text:'"a":{"version":"1.1.0"}'}]),'{"a":{"version":"1.1.0"},"b":{"version":"2.0.0"}}');
+  assert.throws(()=>applyPatch(lock,[{old_text:'"version"',new_text:'"v"'}]),/한 번만/u);
+  assert.throws(()=>applyPatch(lock,[{old_text:'missing',new_text:'x'}]),/한 번만/u);
+  assert.throws(()=>applyPatch(lock,[{old_text:'a',new_text:'a'}]),/형식/u);
+  assert.throws(()=>applyPatch(lock,[]),/형식/u);
+  const host = {workerLimits:{standard:{max_turns:8,wall_clock_timeout:900000,model_timeout:600000}}};
+  assert.equal(workerLimits(host,{}).model_timeout,600000);
+  assert.equal(Object.hasOwn(workerLimits({},{}),'model_timeout'),false);
+  host.workerLimits.standard.model_timeout=900001;
+  assert.throws(()=>workerLimits(host,{}),/모델 호출/u);
+});

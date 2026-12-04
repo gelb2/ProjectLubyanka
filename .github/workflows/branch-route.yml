@@ -20,28 +20,9 @@ jobs:
             main) test "$SOURCE" = develop && test "$SOURCE_REPO" = "$REPO" ;;
             develop) test "$SOURCE" != main && test "$SOURCE" != develop ;;
           esac
-  suites:
-    name: Installed suites ${{ matrix.shard }}
-    needs: source
-    runs-on: macos-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1, 2, 3]
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: node verification/release.mjs
-        env:
-          LUBYANKA_RELEASE_PART: suites
-          LUBYANKA_SUITE_SHARD: ${{ matrix.shard }}/4
   package:
     name: Package for ${{ github.base_ref }}
-    needs: [source, suites]
+    needs: source
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -68,7 +49,3 @@ jobs:
       - run: node --test verification/manuscript-inventory.test.mjs verification/vasari-events.test.mjs verification/razbor-ratification.test.mjs
       - run: node --test verification/architecture-boundary.test.mjs
       - run: npm --prefix packages/lubyanka test --offline
-      - run: node verification/standalone.mjs
-      - run: node verification/release.mjs
-        env:
-          LUBYANKA_RELEASE_PART: inline

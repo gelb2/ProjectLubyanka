@@ -3,7 +3,7 @@ import test from 'node:test';
 import {execFileSync,spawn,spawnSync} from 'node:child_process';
 import {drainSlot,groupMayExist,stopOwnedGroup} from './src/core/sharashka/worker-processes.mjs';
 import {verifyCommands} from './src/core/shared/ports.mjs';
-import {closeSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readlinkSync, readSync, readdirSync, rmSync, symlinkSync, writeFileSync, writeSync} from 'node:fs';
+import {closeSync,fstatSync,ftruncateSync,lstatSync,mkdirSync,mkdtempSync,openSync,readFileSync,readlinkSync,readSync,readdirSync,rmSync,symlinkSync,writeFileSync,writeSync,statSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,relative} from 'node:path';
 import {prepareSnapshot} from './src/core/shared/snapshot.mjs';
@@ -54,13 +54,16 @@ test('snapshot uses the named tree, includes export-ignored bytes and preserves 
   assert.equal(readdirSync(out).length,1);
 });
 
-test('snapshot rejects gitlinks and cancelled work without leaving partial files',async t=>{
+test('snapshot leaves a submodule entry as an empty directory and refuses cancelled work without partial files',async t=>{
   const {dir,repo,out,git}=fixture(t);
   writeFileSync(join(repo,'file'),'one');git('add','.');git('commit','-qm','base');
   git('update-index','--add','--cacheinfo','160000,'+git('rev-parse','HEAD')+',sub');
   const tree=git('write-tree');
   git('replace',tree,git('rev-parse','HEAD^{tree}'));
-  assert.throws(()=>prepareSnapshot(repo,tree,out),/Git 항목/u);
+  const copy=prepareSnapshot(repo,tree,out);
+  assert.deepEqual(readdirSync(join(copy,'sub')),[]);
+  assert.equal(readFileSync(join(copy,'file'),'utf8'),'one');
+  rmSync(copy,{recursive:true,force:true});
   const marker=join(dir,'cancel');writeFileSync(marker,JSON.stringify({status:'cancelled'}));
   await executionContext.run({marker},async()=>{
     assert.throws(()=>prepareSnapshot(repo,tree,out),{code:'CANCELLED'});
@@ -159,6 +162,12 @@ test('snapshot refuses an oversized blob and leaves no archive or partial candid
   git('add','large');
   assert.throws(()=>prepareSnapshot(repo,git('write-tree'),out),/128 MiB/u);
   assert.deepEqual(readdirSync(out),[]);
+  writeFileSync(join(repo,'lubyanka.json'),JSON.stringify({snapshotLimitMiB:130}));git('add','lubyanka.json');
+  const raised=prepareSnapshot(repo,git('write-tree'),out);
+  assert.equal(statSync(join(raised,'large')).size,129*1024*1024);
+  rmSync(raised,{recursive:true,force:true});
+  writeFileSync(join(repo,'lubyanka.json'),JSON.stringify({snapshotLimitMiB:0}));git('add','lubyanka.json');
+  assert.throws(()=>prepareSnapshot(repo,git('write-tree'),out),/snapshotLimitMiB/u);
 });
 
 test('snapshot refuses excessive empty entries before writing candidates',t=>{
