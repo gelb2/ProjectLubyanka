@@ -36,7 +36,11 @@ test('후보별 유일한 감찰과 실측별 폴백', () => {
 
 test('recognizes the timed provider usage limit without classifying a work deadline as quota', () => {
   assert.equal(unavailable("You've hit your 5-hour limit · resets 6:20pm"), 'quota');
+  assert.equal(unavailable("You've hit your session limit · resets 1:20am (Asia/Seoul)"), 'quota');
+  assert.equal(unavailable("You've hit your weekly limit · resets Dec 5 at 2pm (Asia/Seoul)"), 'quota');
+  assert.equal(unavailable("You've hit your monthly spend limit. Run /usage-credits to manage your limit"), 'quota');
   assert.equal(unavailable('The job exceeded its 5-hour timeout'), undefined);
+  assert.equal(unavailable('The job hit its weekly limit'), undefined);
 });
 
 test('the assignment records which executable answered as the provider', async () => {
