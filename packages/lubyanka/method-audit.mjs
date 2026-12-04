@@ -61,6 +61,7 @@ export function auditMethod(root, docs, baseline, tree, image) {
     throw new Error('통합 브랜치에 자아비판·정답 서술 검토기를 등록하세요.');
   }
   const run = runLab(root, baseline, image, reviewer, undefined, {
+    verifyTools: contract.config.verifyTools,
     reportInput: { oracle: docs.manifest, critique: docs.critique, contract: docs.contract, basis: contract.value },
   });
   if (run.exitCode !== 0) throw new Error('독립 자아비판·정답 서술 검토 명령 실패 · ' + run.exitCode + ' · ' + run.stderr.trim().slice(-800));

@@ -53,7 +53,13 @@ export function reportPolicy(root, docs, baseline, phase) {
       throw new Error(`통합 기준의 요구·증거를 후보에서 누락할 수 없습니다 · ${previous.id}/${previous.name}`);
     }
   }
-  return { verifier, cases, checkSources };
+  // Tool directories and the check time limit come from the integration baseline, as the reviewers do.
+  // A value changed in the candidate takes effect after it is merged.
+  const checkTimeout = baselineConfig.checkTimeoutMs;
+  if (checkTimeout !== undefined && (!Number.isSafeInteger(checkTimeout) || checkTimeout < 1000 || checkTimeout > 3600000)) {
+    throw new Error('checkTimeoutMs는 1000 이상 3600000 이하의 정수입니다.');
+  }
+  return { verifier, cases, checkSources, verifyTools: baselineConfig.verifyTools, checkTimeout };
 }
 
 function source(root, tree, path) {
@@ -65,12 +71,14 @@ function source(root, tree, path) {
 }
 
 export function checkHarness(root, docs, baseline, phase, tree) {
-  const { checkSources } = reportPolicy(root, docs, baseline, phase);
+  const policy = reportPolicy(root, docs, baseline, phase);
+  const { checkSources } = policy;
   for (const path of checkSources) {
     if (!source(root, baseline, path).equals(source(root, tree, path))) {
       throw new Error(`후보에서 등록된 독립 시험 소스를 바꿀 수 없습니다 · ${path}`);
     }
   }
+  return policy;
 }
 
 // An executed host check can reject a submission. Launcher, signal and
@@ -88,14 +96,14 @@ function reviewOutput(bytes,label) {
 export async function checkFinishExtension(root, directory, docs, state, review, phase, tree) {
   const entry = docs.config.selfCritiqueFollowup;
   if (entry === undefined) return undefined;
-  const { checkSources } = reportPolicy(root, docs, state.baseline, phase);
+  const { checkSources, verifyTools } = reportPolicy(root, docs, state.baseline, phase);
   for (const path of checkSources) {
     const content = source(root, tree, path);
     await attachment(root, tree, { kind: 'source', path, sha256: hash(content) });
   }
   if (Array.isArray(entry)) {
     const result=runLab(root,state.baseline,docs.config.image,entry,undefined,{
-      reportInput:{task:state.task,phase,tree,review},
+      verifyTools,reportInput:{task:state.task,phase,tree,review},
     });
     if (result.exitCode!==0) throw commandFailure('호스트 종료 검증 실패',result.exitCode,result.stderr);
     return reviewOutput(result.stdout,'호스트 종료 검증 결과');
@@ -203,7 +211,7 @@ export async function verifyReport(root, docs, state, review, receipt, { failed 
     rules, claims: validated, recovery,
     files: Object.fromEntries([...files].map(([path, file]) => [path, file.content.toString('base64')])),
   };
-  const result = runLab(root, baseline, image, policy.verifier, undefined, { reportInput });
+  const result = runLab(root, baseline, image, policy.verifier, undefined, { reportInput, verifyTools: policy.verifyTools });
   if (result.exitCode !== 0) throw commandFailure('독립 종료 검토 실패',result.exitCode,result.stderr);
   const decisions = reviewOutput(result.stdout, '독립 종료 검토 결과');
   if (!Array.isArray(decisions) || decisions.length !== cases.length || cases.some(({ id, name }) => {
