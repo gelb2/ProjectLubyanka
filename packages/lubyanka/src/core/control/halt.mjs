@@ -275,7 +275,7 @@ async function verifiedRemeasurement(root,ledger,event,until) {
   throw invalid();
 }
 
-async function verifyOrigin(root,ledger,event,previousRefs) {
+async function verifyOrigin(root,ledger,event,previousRefs,files) {
   const before=JSON.parse(await readFile(join(recordDir(root,event.revision-1),'ledger.json')));
   const task=before.tasks.find(row=>row.id===event.id);
   if (before.campaign!==ledger.campaign || before.inputRevision!==ledger.inputRevision ||
@@ -304,6 +304,12 @@ async function verifyOrigin(root,ledger,event,previousRefs) {
     const lease=task.politruk?.status==='RUNNING' ? task.politruk : task.worker;
     const orphaned=event.code==='ESRCH' && Number.isSafeInteger(event.pid) && event.pid===lease.pid;
     if (event.action==='RECOVER' && (!recoverableWorker(task,event.code) || event.reportHash)) throw invalid();
+    if (task.worker?.processes && recoverableWorker(task,event.code)) {
+      const bytes=files?.['worker-drain.json'] ?? await readFile(join(recordDir(root,event.revision),'worker-drain.json'),'utf8');
+      const evidence=JSON.parse(bytes);
+      if (hash(bytes)!==event.drainHash || evidence.session!==task.worker.session ||
+          !Array.isArray(evidence.slots) || evidence.slots.length!==task.worker.processes.slots)throw invalid();
+    }
     if (!orphaned && (task.worker.status!=='FAILED' || task.worker.faultCode!==event.code)) throw invalid();
   }
   if (event.action==='PURGE' && !event.prior?.refutation_evidence) throw invalid();
@@ -320,7 +326,7 @@ async function eventsFor(root,ledger,task,files) {
     const event=JSON.parse(body);
     if (event.action!==ref.action || event.id!==task.id || event.campaign!==ledger.campaign || event.inputRevision!==ledger.inputRevision ||
         event.revision!==ref.revision || !event.session) throw invalid();
-    const sourceRevision=await verifyOrigin(root,ledger,event,task.decisions.slice(0,events.length));
+    const sourceRevision=await verifyOrigin(root,ledger,event,task.decisions.slice(0,events.length),ref.revision===ledger.revision+1?files:undefined);
     events.push({...event,sourceRevision});
     last=ref.revision;
   }

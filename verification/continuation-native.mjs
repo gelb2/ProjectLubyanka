@@ -8,9 +8,34 @@ import {createInterface} from 'node:readline';
 import {createHash} from 'node:crypto';
 import {mkdirSync,realpathSync,readFileSync,writeFileSync,appendFileSync,readdirSync} from 'node:fs';
 import {join,dirname} from 'node:path';
+import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+
+// A private adapter preload changes only selected fixture invocations before isolation.
+if (process.env.TRIAL_ADAPTER && process.argv[1]===process.env.TRIAL_ADAPTER) {
+  const read=fs.readFileSync;
+  fs.readFileSync=function(fd,...args) {
+    const data=read.call(this,fd,...args);
+    if (fd!==0) return data;
+    const packet=JSON.parse(data);
+    const command=packet.args;
+    const index=command.indexOf('probe.cjs');
+    if (index<0) return data;
+    const action=command[index+2];
+    if (action!==process.env.TRIAL_FAULT_ACTION) return data;
+    const counter=process.env.TRIAL_COUNTER;
+    let count=0;
+    try { count=Number(read(counter,'utf8')); } catch(error) { if (error.code!=='ENOENT') throw error; }
+    writeFileSync(counter,String(++count));
+    if (count===1 || (action==='measure' && count===3)) command[index+2]='injected-'+action;
+    const body=JSON.stringify(packet);
+    return Buffer.isBuffer(data)?Buffer.from(body):body;
+  };
+  syncBuiltinESMExports();
+}
 
 async function listedHooks(root,env) {
-  const client=spawn('codex',['app-server','--stdio'],{cwd:root,env,stdio:['pipe','pipe','ignore']});
+  const client=spawn('codex',['app-server','--stdio'],{cwd:root,env,timeout:20000,stdio:['pipe','pipe','ignore']});
   const send=message=>client.stdin.write(JSON.stringify(message)+'\n');
   try {
     send({id:1,method:'initialize',params:{clientInfo:{name:'lubyanka-installation-test',version:'1'},capabilities:{experimentalApi:true}}});
@@ -27,9 +52,43 @@ async function listedHooks(root,env) {
   } finally { client.kill(); }
 }
 
+export async function trustProjectHooks(root,isolated,omitStop=false) {
+  const config=join(isolated.CODEX_HOME,'config.toml');
+  const hooks=(await listedHooks(root,isolated)).filter(h=>h.sourcePath===join(root,'.codex','hooks.json'));
+  assert.equal(hooks.length,3,'Test installation must expose exactly three project hooks');
+  const enabled=omitStop ? hooks.filter(hook=>hook.eventName.toLowerCase()!=='stop') : hooks;
+  assert.equal(enabled.length,omitStop?2:3);
+  for (const hook of enabled) appendFileSync(config,'\n[hooks.state.'+JSON.stringify(hook.key)+']\ntrusted_hash='+JSON.stringify(hook.currentHash)+'\n');
+  const trusted=(await listedHooks(root,isolated)).filter(h=>enabled.some(item=>item.key===h.key));
+  assert.ok(trusted.length===enabled.length && trusted.every(h=>h.enabled && h.trustStatus==='trusted'));
+}
+
+// The scripted outer client keeps its fixture profile. Real workers and reviewers use the same
+// authenticated Codex model and effort on every host. No candidate answers are supplied here.
+export function fixtureModelClient(temp,env) {
+  const codex=execFileSync('which',['codex'],{env,encoding:'utf8'}).trim();
+  const commands=join(temp,'clients'),launches=join(temp,'client-invocations');
+  mkdirSync(commands);
+  const quote=value=>"'"+value.replaceAll("'","'\\''")+"'";
+  const workerProfile=env.CODEX_HOME?'export CODEX_HOME='+quote(env.CODEX_HOME):'unset CODEX_HOME';
+  writeFileSync(join(commands,'codex'),[
+    '#!/bin/sh',
+    'for arg do',
+    '  if [ "$arg" = --ignore-user-config ]; then',
+    '    '+workerProfile,
+    '    echo worker >> '+quote(launches),
+    '    exec '+quote(codex)+' -m gpt-6.2-sol -c '+quote('model_reasoning_effort="low"')+' "$@"',
+    '  fi',
+    'done',
+    'echo outer >> '+quote(launches),
+    'exec '+quote(codex)+' "$@"',''
+  ].join('\n'),{mode:0o700});
+  return {env:{...env,PATH:commands+':'+env.PATH},launches};
+}
+
 export async function nativeCalibration(root,bin,order,env,mode,client) {
-  const temp=dirname(root),profile=join(temp,'client-profile'),commands=join(temp,'clients');
-  mkdirSync(profile);mkdirSync(commands);
+  const temp=dirname(root),profile=join(temp,'client-profile');
+  mkdirSync(profile);
   const git=execFileSync('git',['rev-parse','--absolute-git-dir'],{cwd:root,encoding:'utf8'}).trim();
   const directory=join(git,'lubyanka');
   const read=path=>JSON.parse(readFileSync(path,'utf8'));
@@ -38,15 +97,16 @@ export async function nativeCalibration(root,bin,order,env,mode,client) {
     const latest=readdirSync(revisions).filter(n=>/^\d{12}$/u.test(n)).sort().at(-1);
     if (latest) return read(join(revisions,latest,'ledger.json'));
   };
-  let step=0, failure, thread,overlap,clientEnv,recoverySample,cancelDecisions;
+  let step=0, failure, thread,overlap,clientEnv,recoverySample,cancelDecisions,cancelOwner;
   async function race(session) {
-    const expires=Date.now()+90000;
+    const expires=Date.now()+(client==='cancel-audit'?600000:90000);
     let state;
     for (;;) {
       try { state=ledger(); } catch(error) { if (error.code!=='ENOENT') throw error; }
       const task=state?.tasks[0];
       if ((client==='cancel-audit'?task?.politruk:task?.worker)?.status==='RUNNING') break;
-      if (Date.now()>expires) throw Error('No live worker to test the control boundary');
+      if (['QUARANTINED','DONE'].includes(task?.state)) throw Error('Task reached '+task.state+' before the requested control boundary · '+(task.worker?.error ?? task.halt_proof?.reason ?? task.id));
+      if (Date.now()>expires) throw Error('No active '+(client==='cancel-audit'?'auditor':'worker')+' to test the control boundary');
       await new Promise(r=>setTimeout(r,30));
     }
     const receipt=read(join(directory,'sessions',session,'stop.json'));
@@ -65,6 +125,9 @@ export async function nativeCalibration(root,bin,order,env,mode,client) {
     }
     if (['cancel-race','cancel-audit'].includes(client)) {
       cancelDecisions=state.tasks[0].decisions ?? [];
+      cancelOwner=(client==='cancel-audit'?state.tasks[0].politruk:state.tasks[0].worker).pid;
+      assert.ok(Number.isSafeInteger(cancelOwner) && cancelOwner>1);
+      process.kill(cancelOwner,0);
       const cancelRequest='취소 '+state.plan.task;
       const path=join(temp,'cancel-order.txt');
       writeFileSync(path,cancelRequest);
@@ -75,9 +138,8 @@ export async function nativeCalibration(root,bin,order,env,mode,client) {
       assert.equal(code,2,err);
       const outcome=JSON.parse(out);
       assert.equal(outcome.status,'cancelled');assert.equal(outcome.drained,true);
-      const key=createHash('sha256').update(join(directory,'cancel-'+createHash('sha256').update(outcome.task).digest('hex')+'.json')).digest('hex');
-      const containers=execFileSync('docker',['ps','-aq','--filter','label=lubyanka.task='+key],{encoding:'utf8'});
-      assert.equal(containers.trim(),'');
+      const active=join(directory,'cancel-'+createHash('sha256').update(outcome.task).digest('hex')+'.json');
+      assert.equal(read(active).drained,true);
       // Begin a separate task immediately, while the first client still owns its final response.
       const next=join(temp,'next-order.txt');
       writeFileSync(next,'Check the existing contract.');
@@ -113,12 +175,6 @@ export async function nativeCalibration(root,bin,order,env,mode,client) {
       const session=raw.match(/Session: ([a-f0-9]{64})/u)?.[1];
       assert.ok(session,'Native UserPromptSubmit context missing');
       const action=actions[step++];
-      if (client==='baseline' && step===3) {
-        const scan=body.input.filter(row=>row.type==='function_call_output').at(-1);
-        assert.match(JSON.stringify(scan),/호스트 정책 형식 또는 중복 ID 오류/u);
-        res.writeHead(400).end('Recorded the old package intake refusal.');
-        return;
-      }
       if (action==='verify' && client==='orphan-recover') {
         res.writeHead(400).end('Client interrupted after loss of its controller process');
         return;
@@ -201,46 +257,15 @@ export async function nativeCalibration(root,bin,order,env,mode,client) {
     const config=join(profile,'config.toml');
     writeFileSync(config,'model = "trial"\nmodel_provider = "fixture"\n[features]\nhooks = true\n[model_providers.fixture]\nname="fixture"\nwire_api="responses"\nbase_url="http://127.0.0.1:'+server.address().port+'/v1"\n[projects.'+JSON.stringify(root)+']\ntrust_level="trusted"\n');
     const isolated={...env,CODEX_HOME:profile};
-    const hooks=(await listedHooks(root,isolated)).filter(h=>h.sourcePath===join(root,'.codex','hooks.json'));
-    assert.equal(hooks.length,3,'Test installation must expose exactly three project hooks');
-    const enabled=client==='missing-stop' ? hooks.filter(hook=>hook.eventName.toLowerCase()!=='stop') : hooks;
-    assert.equal(enabled.length,client==='missing-stop'?2:3);
-    for (const hook of enabled) appendFileSync(config,'\n[hooks.state.'+JSON.stringify(hook.key)+']\ntrusted_hash='+JSON.stringify(hook.currentHash)+'\n');
-    const trusted=(await listedHooks(root,isolated)).filter(h=>enabled.some(item=>item.key===h.key));
-    assert.ok(trusted.length===enabled.length && trusted.every(h=>h.enabled && h.trustStatus==='trusted'));
-    // Only the outer client uses the generated profile. Worker authentication
-    // stays in its normal local CLI and is never copied into the test workspace.
-    const codex=execFileSync('which',['codex'],{encoding:'utf8'}).trim();
-    const wrapper=join(commands,'codex');
-    writeFileSync(wrapper,'#!/bin/sh\nif [ "$2" = --ignore-user-config ]; then\n  if [ -n "$TRIAL_ORIGINAL_PROFILE" ]; then export CODEX_HOME="$TRIAL_ORIGINAL_PROFILE"; else unset CODEX_HOME; fi\nfi\nexec "$TRIAL_CODEX" "$@"\n',{mode:0o700});
+    await trustProjectHooks(root,isolated,client==='missing-stop');
+    const {env: modelEnv,launches}=fixtureModelClient(temp,env);
     const orderFile=join(temp,'only-user-order.txt');writeFileSync(orderFile,order);
-    clientEnv={...isolated,TRIAL_ORIGINAL_PROFILE:env.CODEX_HOME??'',TRIAL_CODEX:codex,PATH:commands+':'+env.PATH};
+    clientEnv={...modelEnv,CODEX_HOME:profile};
     if (['later-candidate-fault','transient-capture'].includes(client)) {
-      clientEnv.TRIAL_DOCKER=execFileSync('which',['docker'],{encoding:'utf8'}).trim();
       clientEnv.TRIAL_COUNTER=join(temp,'measurement-count');
-      const shellQuote=value=>"'"+value.replaceAll("'","'\\''")+"'";
-      // Drop only the first and third synthetic measurement. The second uses the actual candidate and host oracle.
-      writeFileSync(join(commands,'docker'),`#!/bin/sh
-TRIAL_DOCKER=${shellQuote(clientEnv.TRIAL_DOCKER)}
-TRIAL_COUNTER=${shellQuote(clientEnv.TRIAL_COUNTER)}
-if [ "$1" = run ]; then
-  measured=0
-  for arg do
-    case "$arg" in *LUBYANKA_MISSING_MEASUREMENT*) measured=1 ;; esac
-    last=$arg
-  done
-  if [ ${client==='transient-capture'?1:0} = 1 ] && [ "$last" = capture ]; then
-    if [ ! -f "$TRIAL_COUNTER" ]; then echo 1 > "$TRIAL_COUNTER"; exit 1; fi
-  elif [ ${client==='later-candidate-fault'?1:0} = 1 ] && [ "$measured" = 1 ] && [ "$last" = measure ]; then
-    count=0
-    if [ -f "$TRIAL_COUNTER" ]; then read -r count < "$TRIAL_COUNTER"; fi
-    count=$((count+1))
-    echo "$count" > "$TRIAL_COUNTER"
-    if [ "$count" = 1 ] || [ "$count" = 3 ]; then echo LUBYANKA_MISSING_MEASUREMENT; exit 120; fi
-  fi
-fi
-exec "$TRIAL_DOCKER" "$@"
-`,{mode:0o700});
+      clientEnv.TRIAL_FAULT_ACTION=client==='transient-capture'?'capture':'measure';
+      clientEnv.TRIAL_ADAPTER=join(dirname(realpathSync(bin)),'adapters',...(process.platform==='darwin'?['macos','verify.mjs']:['native','harness.mjs']));
+      clientEnv.NODE_OPTIONS=[clientEnv.NODE_OPTIONS,'--import='+import.meta.url].filter(Boolean).join(' ');
     }
     const child=spawn(process.execPath,[bin,'session-run',root,orderFile],{cwd:root,env:clientEnv,stdio:['ignore','pipe','pipe']});
     let stdout='',stderr='';child.stdout.on('data',b=>stdout+=b);child.stderr.on('data',b=>stderr+=b);
@@ -281,14 +306,9 @@ exec "$TRIAL_DOCKER" "$@"
       }
       assert.equal(ledger().revision,result.revision);
       assert.deepEqual(active.decisions ?? [],cancelDecisions);
+      assert.throws(()=>process.kill(cancelOwner,0),{code:'ESRCH'});
       assert.equal(readFileSync(join(root,'greeting.txt'),'utf8'),'old\n');
       console.log(client,'user cancellation returned by both runners, no later verdict or merge.');
-      return;
-    }
-    if (client==='baseline') {
-      assert.notEqual(code,0);assert.equal(step,3);
-      assert.ok(!readdirSync(directory).includes('gosplan'));
-      console.log('Official 0.12.2 rejected the identical host goal at intake before any dispatch.');
       return;
     }
     if (client==='missing-stop') {
@@ -310,7 +330,8 @@ exec "$TRIAL_DOCKER" "$@"
       const actions=client==='later-candidate-fault'?['REMEASURE','CORRECT','FAULT']:client==='wrong-capture'?['CORRECT','REMEASURE','FAULT']:['REMEASURE','FAULT'];
       const decisions=task.decisions.map(row=>row.action);
       const prior=task.decisions.slice(0,decisions.length-actions.length);
-      assert.deepEqual(decisions.slice(-actions.length),actions);
+      const latestEvent=read(join(directory,'gosplan',String(task.decisions.at(-1).revision).padStart(12,'0'),'control-event.json'));
+      assert.deepEqual(decisions.slice(-actions.length),actions,client+' reached '+latestEvent.code+' with '+decisions.join(', '));
       assert.ok(prior.length<3 && prior.every(ref=>ref.action==='PURGE'));
       for (const ref of prior) {
         const event=read(join(directory,'gosplan',String(ref.revision).padStart(12,'0'),'control-event.json'));
@@ -345,7 +366,7 @@ exec "$TRIAL_DOCKER" "$@"
           catch (error) { if (error.code!=='ENOENT') throw error; }
         }
       }
-      assert.fail(JSON.stringify({code,stderr,result:stdout,rejections}).slice(0,8000));
+      throw Error(JSON.stringify({code,launches:readFileSync(launches,'utf8').trim().split('\n'),rejections,stderr:stderr.slice(-1000),outcome:stdout.slice(0,300)}).slice(0,8000));
     }
     const result=JSON.parse(stdout);thread=result.session;
     assert.equal(result.status,'done');if (client==='orphan-recover') assert.ok([6,7].includes(step));

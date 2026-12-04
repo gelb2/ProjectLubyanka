@@ -1,4 +1,5 @@
-// Runs inside a disposable container with no credentials and only a loopback model endpoint.
+// The shell harness owns the workspace, profile and installed binary.
+import {trustProjectHooks} from './continuation-native.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -11,7 +12,8 @@ const controlled=process.argv[2]==='controlled';
 const order = 'Update the example greeting.';
 mkdirSync(root);
 const git = (...args) => execFileSync('git', args, { cwd: root });
-const cli = (...args) => execFileSync('lubyanka', args);
+const bin = process.argv[3];
+const cli = (...args) => execFileSync(process.execPath, [bin,...args]);
 git('init', '-qb', 'dev');
 git('config', 'user.name', 'Test');
 git('config', 'user.email', 'test@example.invalid');
@@ -20,22 +22,6 @@ cli('session-install', root, '--workspace', workspace, '--allow-workflow');
 writeFileSync(join(root, 'greeting.txt'), 'old\n');
 git('add', '.');
 git('commit', '-qm', 'baseline');
-const profile = join(process.env.HOME, '.codex');
-mkdirSync(profile, { recursive: true });
-writeFileSync(
-  join(profile, 'config.toml'),
-  [
-    'model = "gpt-5"',
-    'model_provider = "fixture"',
-    '[model_providers.fixture]',
-    'name = "fixture"',
-    'wire_api = "responses"',
-    'base_url = "http://127.0.0.1:19884/v1"',
-    '[projects.' + JSON.stringify(workspace) + ']',
-    'trust_level = "trusted"',
-  ].join('\n'),
-);
-
 // The fixed responses ask the native client to edit a fixture, then submit a real MCP begin call.
 let client, continued=false;
 let step = 0,
@@ -57,8 +43,7 @@ const server = createServer(async (req, res) => {
   step++;
   if (step>3 && raw.includes('ILLEGAL_HALT')) {
     continued=true;
-    client.kill('SIGTERM');
-    res.end();
+    res.writeHead(400).end('Stop continuation observed.');
     return;
   }
   let item;
@@ -100,16 +85,39 @@ const server = createServer(async (req, res) => {
   });
   res.end();
 });
-await new Promise((resolve) => server.listen(19884, '127.0.0.1', resolve));
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 try {
+  const profile = process.env.CODEX_HOME;
+  mkdirSync(profile, { recursive: true });
+  writeFileSync(
+    join(profile, 'config.toml'),
+    [
+      'model = "gpt-5"',
+      'model_provider = "fixture"',
+      '[features]',
+      'hooks = true',
+      '[model_providers.fixture]',
+      'name = "fixture"',
+      'wire_api = "responses"',
+      'base_url = "http://127.0.0.1:' + server.address().port + '/v1"',
+      '[projects.' + JSON.stringify(workspace) + ']',
+      'trust_level = "trusted"',
+    ].join('\n'),
+  );
+
+  await trustProjectHooks(workspace,process.env);
   const orderFile=join(workspace,'order.txt');
   writeFileSync(orderFile,order);
-  client = spawn(controlled?'lubyanka':'codex', controlled?['session-run',root,orderFile]:['exec', '--skip-git-repo-check', '--ephemeral', '--json', order], {
+  client = spawn(controlled?process.execPath:'codex', controlled?[bin,'session-run',root,orderFile]:['exec', '--skip-git-repo-check', '--ephemeral', '--json', order], {
     stdio: ['ignore', 'pipe', 'pipe'],
     timeout: 60000,
   });
-  let delivered=false;
-  client.stdout.on('data',b=>{if (b.toString().includes('Probe finished.')) delivered=true;});
+  let delivered=false,tail='';
+  client.stdout.setEncoding('utf8').on('data',chunk=>{
+    tail+=chunk;
+    delivered ||= tail.includes('Probe finished.');
+    tail=tail.slice(-64);
+  });
   let diagnostic = '';
   client.stderr.on('data', (bytes) => {
     diagnostic = (diagnostic + bytes).slice(-4000);
@@ -128,5 +136,6 @@ try {
     'Native Codex: nested host checkout, direct edit denied by the client, approved workflow accepted the original order, premature Stop caused a continuation.',
   );
 } finally {
+  server.closeAllConnections();
   server.close();
 }

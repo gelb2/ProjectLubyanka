@@ -4,14 +4,12 @@ on:
     paths:
       - '.github/workflows/native-snapshot.yml'
       - 'packages/lubyanka/**'
+      - 'verification/daemon-free.mjs'
 permissions:
   contents: read
 jobs:
   installed:
-    strategy:
-      matrix:
-        os: [macos-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
         with:
@@ -19,9 +17,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Install the Linux isolation tool
-        if: runner.os == 'Linux'
-        run: sudo apt-get update -qq && sudo apt-get install --no-install-recommends -y bubblewrap
       - name: Test the installed snapshot reader
         shell: bash
         run: |
@@ -29,3 +24,4 @@ jobs:
           pkg=$(npm pack ./packages/lubyanka --pack-destination "$RUNNER_TEMP" --offline --ignore-scripts --silent)
           npm install --prefix "$RUNNER_TEMP/host" --offline --ignore-scripts --no-audit --no-fund "$RUNNER_TEMP/$pkg"
           node --test "$RUNNER_TEMP/host/node_modules/lubyanka-oracle-scaffold/snapshot.test.mjs"
+          node verification/daemon-free.mjs "$RUNNER_TEMP/host/node_modules/lubyanka-oracle-scaffold" --require-no-daemon

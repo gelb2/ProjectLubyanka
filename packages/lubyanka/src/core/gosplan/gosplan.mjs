@@ -390,12 +390,13 @@ export async function dispatch(root) {
       if (!policy.protected_paths.some(pattern=>protectedPath(pattern,checks.gate_rules))) throw Error('검측 규칙 파일을 보호하세요.');
       files['gate-rules.json'] = JSON.stringify(ruleSet(JSON.parse(baseFile(root,ledger.head,checks.gate_rules))));
     }
-    files['checks.json'] = JSON.stringify(checks.image ? {...checks,image:imageId(root,checks.image)} : checks);
+    const owner=json(baseFile(root,ledger.originHead ?? ledger.head,'lubyanka.json'),'기준 설정');
+    files['checks.json'] = JSON.stringify({...checks,image:checks.image && imageId(root,checks.image),verifyTools:owner.verifyTools});
   }
   if (policy.verify_commands?.length) {
     const config=json(baseFile(root,ledger.originHead,'lubyanka.json'),'기준 설정');
     const checks=JSON.parse(files['checks.json'] ?? '{}');
-    files['checks.json']=JSON.stringify({...checks,image:checks.image ?? imageId(root,config.image),verifyAdapter:config.verifyAdapter});
+    files['checks.json']=JSON.stringify({...checks,image:checks.image ?? imageId(root,config.image),verifyAdapter:config.verifyAdapter,verifyTools:config.verifyTools});
   }
   if (policy.ssot_docs) {
     const checks = {...JSON.parse(files['checks.json'] ?? '{}'),verify_commands:policy.verify_commands};

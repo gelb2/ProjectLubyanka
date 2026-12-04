@@ -1,0 +1,241 @@
+{
+  "date": "2026-12-04",
+  "host": {
+    "os": "Darwin",
+    "arch": "arm64",
+    "node": "v22.19.0"
+  },
+  "installation": "npm pack --offline and npm install --offline --ignore-scripts into an empty directory",
+  "provider": {
+    "cli": "codex-cli 0.171.0-alpha.13.2",
+    "provider": "openai",
+    "model": "gpt-6.2-sol",
+    "evidence": "Separate non-JSON ephemeral call with --ignore-user-config reported this CLI model and provider. JSON semantic and incident transcripts reported the provider; no per-call model identifier was emitted.",
+    "alternate_cli": "Claude Code 2.1.336",
+    "alternate_observation": "Authenticated invocation returned its five-hour usage limit. Its initialization event reported empty tools and mcp_servers. The audit then selected Codex.",
+    "tool_visibility_observation": "In a separate unactioned inventory question, Codex named functions.exec and collaboration tools. This was a model self-report, not an authoritative tool catalog. Config disabled the code-mode host; Codex emitted a warning that it would fail closed. Successful JSON transcripts had no tool items. These observations do not prove that Codex exposes zero tool names."
+  },
+  "installed_runs": [
+    {
+      "tarball": "lubyanka-oracle-scaffold-0.13.1.tgz",
+      "sha512": "a74d767942d0a2363ce758ac41557646ade6589fc885ca865291650d4d08c3de0e9b91e6e1b52eb92554b392eba8ec073c7325137a112fee2b6218b9dfb70d5a",
+      "commands": [
+        "node verification/razbor-installed.mjs <installed-managed.mjs> native live",
+        "node verification/razbor-installed.mjs <installed-managed.mjs> native series"
+      ],
+      "live": {
+        "mode": "live",
+        "state": "QUARANTINED",
+        "audits": [
+          {
+            "kind": "task",
+            "status": "ECN_ISSUED",
+            "tags": [
+              "DOC_DRIFT"
+            ]
+          }
+        ],
+        "provider": [
+          "codex"
+        ]
+      },
+      "ratification": "Verified signed ECN contents in a separate worktree, original document bytes, and identical receipt on replay.",
+      "series": {
+        "mode": "series",
+        "state": "QUARANTINED",
+        "audits": [
+          {
+            "kind": "task",
+            "status": "ECN_ISSUED",
+            "tags": [
+              "MISSING_INVARIANT"
+            ]
+          }
+        ],
+        "provider": [
+          "claude",
+          "claude",
+          "claude"
+        ]
+      },
+      "series_provider": "Synthetic Claude executable. Three recurrence counts [1,2,3] produced ADD, ADD, PROMOTE_TO_VOENPRED. The adopted rule rejected its bad sample."
+    },
+    {
+      "tarball": "lubyanka-oracle-scaffold-0.13.1.tgz",
+      "sha512": "43d580dfb89be2828c460679a677475183d95dc2a852d179a115b30b92bf3fe6474341265eb3ae4c6c846baa4114849823c990eaff492465fcda22c46588992d",
+      "source_sha256": {
+        "razbor-sandbox.mjs": "ce26e18a9a05a53a357ed25980ed7acdb5bbed316055ea075804ae7d85c2cb94",
+        "src/core/shared/provider.mjs": "5b1e2f452e3c0f306907f5f0268e1661a3eb38428d85fde385f9a2d613961ed4",
+        "src/core/razbor/razbor.mjs": "6d6b7a3c8329121bbf4bab32fc9c682adaef4c96edf66b6c802e60173fdd03c1"
+      },
+      "commands": [
+        "node verification/razbor-semantic.mjs <installed-managed.mjs> UNDER_SCOPED",
+        "node verification/razbor-semantic.mjs <installed-managed.mjs> AUDITOR_OVERREACH",
+        "node verification/razbor-semantic.mjs <installed-managed.mjs> GATE_GAP",
+        "node verification/razbor-semantic.mjs <installed-managed.mjs> SESSION_BOUNDARY"
+      ],
+      "semantic": [
+        {
+          "expected": "UNDER_SCOPED",
+          "observed": [
+            "UNDER_SCOPED"
+          ],
+          "provider": "codex"
+        },
+        {
+          "expected": "AUDITOR_OVERREACH",
+          "observed": [
+            "AUDITOR_OVERREACH"
+          ],
+          "provider": "codex"
+        },
+        {
+          "expected": "GATE_GAP",
+          "observed": [
+            "GATE_GAP"
+          ],
+          "provider": "codex"
+        }
+      ],
+      "session": {
+        "provider": "codex",
+        "first": "echoed current random value",
+        "second": {
+          "previous": null,
+          "source": null
+        }
+      },
+      "incident_retest": {
+        "modes": [
+          "live",
+          "series"
+        ],
+        "outcome": "failed before incident audit",
+        "reason": "The concurrently edited macOS verification adapter in this tarball contained an invalid template expression on line 19."
+      }
+    },
+    {
+      "tarball": "lubyanka-oracle-scaffold-0.13.1.tgz",
+      "sha512": "fce95fa0566a6d34f01e0a13c6233b049dc4a567864c69b2e432a4c7aff8696c57e599601f4c9998b6d2ee8de1cddf13a33a0e408d170555eb015a63ce90a882",
+      "source_sha256": {
+        "razbor-sandbox.mjs": "ce26e18a9a05a53a357ed25980ed7acdb5bbed316055ea075804ae7d85c2cb94",
+        "src/core/shared/provider.mjs": "5b1e2f452e3c0f306907f5f0268e1661a3eb38428d85fde385f9a2d613961ed4",
+        "src/core/razbor/razbor.mjs": "6d6b7a3c8329121bbf4bab32fc9c682adaef4c96edf66b6c802e60173fdd03c1",
+        "native-runtime.mjs": "a8ef22e147494b3df821d86819fc114fe1219e2dcbad2bbb3e1c5f3f2f44ab18",
+        "adapters/macos/verify.mjs": "afaeab55fb401c7ce055cdb60183a66d9cfe332a7b553251b94a37972d4e4c05"
+      },
+      "series": {
+        "mode": "series",
+        "state": "QUARANTINED",
+        "audits": [
+          {
+            "kind": "task",
+            "status": "ECN_ISSUED",
+            "tags": [
+              "MISSING_INVARIANT"
+            ]
+          }
+        ],
+        "provider": [
+          "claude",
+          "claude",
+          "claude"
+        ]
+      },
+      "source_tests": {
+        "command": "node --test verification/razbor-plan.test.mjs verification/razbor-ratification.test.mjs packages/lubyanka/provider.test.mjs packages/lubyanka/razbor.test.mjs",
+        "passed": 19,
+        "failed": 0
+      },
+      "semantic": [
+        {
+          "expected": "AUDITOR_OVERREACH",
+          "observed": [
+            "AUDITOR_OVERREACH"
+          ],
+          "provider": "codex"
+        },
+        {
+          "expected": "GATE_GAP",
+          "observed": [
+            "GATE_GAP"
+          ],
+          "provider": "codex"
+        }
+      ],
+      "online_failures": [
+        {
+          "mode": "live",
+          "provider": "codex",
+          "code": "ETIMEDOUT",
+          "timeout_ms": 180000
+        },
+        {
+          "mode": "UNDER_SCOPED",
+          "provider": "codex",
+          "code": "ETIMEDOUT",
+          "timeout_ms": 180000
+        },
+        {
+          "mode": "SESSION_BOUNDARY",
+          "provider": "codex",
+          "code": "ETIMEDOUT",
+          "timeout_ms": 180000
+        }
+      ]
+    }
+  ],
+  "source_tests": [
+    {
+      "command": "node --test verification/razbor-plan.test.mjs",
+      "passed": 11,
+      "failed": 0,
+      "counterexamples": [
+        "read-only input write",
+        "previous scratch state",
+        "nonempty Claude tool catalog",
+        "tool-use events from both CLIs",
+        "stale pinned runtime",
+        "replacement ratification key or policy",
+        "implicit pin substitution"
+      ],
+      "registration": "Explicit native re-registration preserved the original registration and exact bytes of the ratification ledger."
+    },
+    {
+      "command": "node --test packages/lubyanka/provider.test.mjs packages/lubyanka/razbor.test.mjs",
+      "passed": 7,
+      "failed": 0
+    },
+    {
+      "command": "node --test verification/razbor-ratification.test.mjs",
+      "passed": 1,
+      "failed": 0
+    }
+  ],
+  "scope": "The first three installed_runs used provider CLI settings for isolation. The macOS_sandbox_run adds operating-system file restrictions for online audits. No package publication.",
+  "macOS_sandbox_run": {
+    "tarball": "lubyanka-oracle-scaffold-0.13.1.tgz",
+    "sha512": "9eda56768545c87a6502c3128ee442736a491596d79a4c39a7f97705cce0118185a78696a440272d9814e032090ab646cf14356a3a38a17b21c0488d2a8182e3",
+    "source_sha256": {
+      "razbor-sandbox.mjs": "52d743bcceb6e97f7590a9bbbe1ad9178a554271977b48c9b063b466d0772e0d",
+      "src/core/shared/provider.mjs": "5b1e2f452e3c0f306907f5f0268e1661a3eb38428d85fde385f9a2d613961ed4",
+      "src/core/razbor/razbor.mjs": "b11ef069c591aa112125ff07755c773f03d83b93ff1472eaf640a16cd62f7433"
+    },
+    "source_tests": {
+      "command": "node --test verification/razbor-plan.test.mjs verification/razbor-ratification.test.mjs packages/lubyanka/provider.test.mjs packages/lubyanka/razbor.test.mjs",
+      "passed": 20,
+      "failed": 0
+    },
+    "operating_system_observations": {
+      "synthetic_cli": "Both registered CLI fixtures read the supplied packet. The OS denied reading and writing synthetic marker files in a Git repository and the user home (including the data volume alias); their original bytes remained unchanged. A local TCP listener on an ephemeral port was unreachable.",
+      "integrity": "Altered CLI bytes were rejected. An explicitly resubmitted native registration preserved the prior registration, authority key and ratification ledger. A simulated unsupported OS rejected registration and execution.",
+      "process_lifetime": "A fork attempt from the registered fixture was denied. The deliberately long-running CLI returned ETIMEDOUT and its own PID no longer existed (ESRCH).",
+      "authentication": "Real Codex and Claude reported their existing sign-in inside the sandbox. No credential contents were printed.",
+      "connection": "After allowing the system DNS resolver socket and selecting the system CA bundle, Codex doctor reported HTTP 405 at the model endpoint, WebSocket 101, four checks passed, zero warnings and zero failures. Outbound TCP 443 is permitted without a domain allowlist."
+    },
+    "references": [
+      "https://learn.chatgpt.com/docs/auth?surface=cli",
+      "https://code.claude.com/docs/en/env-vars"
+    ]
+  }
+}

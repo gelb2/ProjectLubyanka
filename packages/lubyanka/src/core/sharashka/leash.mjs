@@ -1,8 +1,8 @@
 import {checkCancellation,executionContext} from '../shared/lab.mjs';
+import {drainSlot,recordOnce,stopSlot} from './worker-processes.mjs';
 import { fork } from 'node:child_process';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { performance } from 'node:perf_hooks';
 
 const defaults = {
@@ -20,15 +20,16 @@ export function workerLimits(config,scope) {
 }
 
 // The parent controls admission to every model turn, including provider reassignment.
-export function supervised(module,input,limits,deadline) {
+export function supervised(module,input,limits,deadline,slot) {
   return new Promise((resolve,reject)=>{
     if (process.platform==='win32') return reject(Error('작업자 프로세스 그룹 종료를 지원하는 호스트가 필요합니다.'));
     const remaining=deadline-performance.now();
     if (remaining<=0) return reject(Object.assign(Error('WALL_CLOCK_TIMEOUT'),{code:'ETIMEDOUT'}));
-    const scratch=realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-worker-session-')));
+    const scratch=join(slot,'scratch');
+    mkdirSync(scratch,{mode:0o700});
     const context=executionContext.getStore();
     const child=fork(module,['--worker-session'],{detached:true,stdio:['ignore','ignore','ignore','ipc'],
-      env:{...process.env,...(context?{LUBYANKA_ACTIVE_CANCEL_FILE:context.marker}:{}),TMPDIR:scratch},execArgv:[]});
+      env:{...process.env,...(context?{LUBYANKA_ACTIVE_CANCEL_FILE:context.marker}:{}),TMPDIR:scratch,LUBYANKA_WORKER_SLOT:slot},execArgv:[]});
     let done=false,turns=0,checkpoint;
     const timer=setTimeout(()=>finish(Object.assign(Error('WALL_CLOCK_TIMEOUT'),{code:'ETIMEDOUT'})),remaining);
     const cancelTimer=setInterval(()=>{
@@ -39,12 +40,17 @@ export function supervised(module,input,limits,deadline) {
       done=true;
       clearTimeout(timer);
       clearInterval(cancelTimer);
-      if (child.pid) {
+      stopSlot(slot);
+      if (Number.isSafeInteger(child.pid) && child.pid>1 && child.exitCode===null && child.signalCode===null) {
         try { process.kill(-child.pid,'SIGKILL'); }
         catch (signalError) { if (signalError.code!=='ESRCH') error=signalError; }
       }
-      try { rmSync(scratch,{recursive:true,force:true}); } catch (cleanupError) { error=cleanupError; }
-      const complete=()=>{ if (error) reject(error); else resolve({...value,turns}); };
+      const complete=async()=>{
+        try {
+          await drainSlot(slot);
+          if(error)reject(error);else resolve({...value,turns});
+        } catch(cleanupError){reject(cleanupError);}
+      };
       if (child.pid && child.exitCode===null && child.signalCode===null) child.once('close',complete);
       else complete();
     }
@@ -66,7 +72,11 @@ export function supervised(module,input,limits,deadline) {
     });
     child.once('error',finish);
     child.once('exit',()=>{if (!done) finish(Error('워커가 판정 없이 종료됐습니다.'));});
-    child.send({input});
+    if(!Number.isSafeInteger(child.pid) || child.pid<=1)return;
+    try {
+      recordOnce(join(slot,'worker-group'),String(child.pid));
+      child.send({input,owner:process.pid});
+    } catch(error){finish(error);}
   });
 }
 

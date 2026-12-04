@@ -1,3 +1,4 @@
+import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {mkdtempSync,mkdirSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
@@ -70,22 +71,9 @@ if(path.basename(process.argv[1])==='claude')console.log(JSON.stringify({subtype
 else {fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(result)); console.log('{"type":"turn.completed"}');}
 `;
   if (portable) {
-    // Replay two transient sensor offsets after the reviewer has signed B, at merge remeasurement only.
-    const docker=execFileSync('which',['docker'],{encoding:'utf8'}).trim();
-    const gauge=join(space,'sample-count');
-    writeFileSync(join(providers,'docker'),`#!/usr/bin/env node
-const fs=require('node:fs'), cp=require('node:child_process'), args=process.argv.slice(2);
-if(args[0]==='run' && args.at(-1)==='verify.cjs' && fs.existsSync(${JSON.stringify(sessions)})) {
-  const latest=JSON.parse(fs.readFileSync(${JSON.stringify(sessions)},'utf8').trim().split('\\n').at(-1));
-  const file=${JSON.stringify(gauge)}, count=fs.existsSync(file)?Number(fs.readFileSync(file)):0;
-  if(latest.id==='TASK-02' && latest.role==='auditor' && count<2) {
-    args.splice(1,0,'--env=FIXTURE_SENSOR_OFFSET=0.4');
-    fs.writeFileSync(file,String(count+1));
-  }
-}
-const run=cp.spawnSync(${JSON.stringify(docker)},args,{stdio:'inherit'});
-process.exit(run.status ?? 1);
-`,{mode:0o755});
+    const observer=fileURLToPath(new URL('./runtime-probe.cjs',import.meta.url));
+    env.NODE_OPTIONS='--require='+JSON.stringify(observer);
+    env.LUBYANKA_TEST_SENSOR=space;
   }
   for (const name of ['codex','claude']) writeFileSync(join(providers,name),shim,{mode:0o755});
   cli('install-hooks'); approveWorkflow(root,bin,env,orderPath,plan);

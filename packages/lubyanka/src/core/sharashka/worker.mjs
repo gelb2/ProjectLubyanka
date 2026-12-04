@@ -2,6 +2,7 @@ import {admission} from '../control/halt.mjs';
 import { selectTask } from '../gosplan/dispatch.mjs';
 import { abortClaim } from './abort-review.mjs';
 import { performance } from 'node:perf_hooks';
+import {workerSlots,watchSupervisor,drainSlot} from './worker-processes.mjs';
 import { supervised, requestTurn } from './leash.mjs';
 import { workerSpace, runWorkerTool, previousPacketDocuments } from './worker-space.mjs';
 import { governs } from '../shared/ssot.mjs';
@@ -14,7 +15,7 @@ import { randomUUID } from 'node:crypto';
 import { Worker, parentPort, workerData } from 'node:worker_threads';
 import { baseFile, latest, publish, taskLock } from '../gosplan/gosplan.mjs';
 import { runPacket,command, git, gitText, imageId } from '../shared/lab.mjs';
-import { hash, json } from '../shared/project.mjs';
+import { hash, json,stateDir } from '../shared/project.mjs';
 import { assign, oneShot, otherProvider, Unavailable } from '../shared/provider.mjs';
 
 const instruction = 'Use supplied product_documents as the approved behavior specification. Only change product files. Implement the original order using only the supplied files. Reply with {"status":"PROPOSED","changes":[{"path":"exact writable path","text":"full new UTF-8 file contents"}],"dissent":""}. Use {"path":"...","remove":true} for deletion or {"path":"...","base64":"..."} for binary data. Use {"status":"ABORT","dissent":"one line"} if impossible. Do not claim that your own work passed.';
@@ -176,9 +177,14 @@ function isolatedCall(input) {
 if (parentPort && workerData?.kind === 'sharashka') parentPort.postMessage(await produce(workerData));
 if (process.argv[2]==='--worker-session' && process.send) {
   // Keep the process group leader alive until its supervisor consumes the reply.
-  process.once('disconnect',()=>process.exit(1));
+  let ownsGroup=false;
+  process.once('disconnect',()=>{if(ownsGroup)process.kill(-process.pid,'SIGKILL');else process.exit(1);});
   process.once('message',async message=>{
-    try { process.send({kind:'result',value:await produce(message.input)}); }
+    try {
+      watchSupervisor(process.env.LUBYANKA_WORKER_SLOT,message.owner);
+      ownsGroup=true;
+      process.send({kind:'result',value:await produce(message.input)});
+    }
     catch (error) { process.send({kind:'error',reason:error.message,code:error.code}); }
   });
 }
@@ -196,7 +202,8 @@ export async function worker(root, fixturePath) {
   const session = randomUUID();
   const limits=locked['worker-limits.json'];
   const deadline=limits ? performance.now()+limits.wall_clock_timeout : null;
-  task.worker = { session, status:'RUNNING', pid:process.pid, candidates: [], ...(limits?{limits,reservedAt:Date.now()}:{}) };
+  task.worker = { session, status:'RUNNING', pid:process.pid, candidates: [], ...(limits?{limits,reservedAt:Date.now(),processes:{version:1,slots:count}}:{}) };
+  const slots=limits?workerSlots(stateDir(root),task.worker,{create:true}):[];
   let reserved;
   try {
     const changes=(locked['product-documents.json'] ?? []).filter(d=>d.changed).map(({path,text})=>({path,text}));
@@ -212,11 +219,13 @@ export async function worker(root, fixturePath) {
     const input = { kind:'sharashka', root, fixture, packet, workspace, preferred:task.preferred ?? 'codex' };
     const {running}=await admission(root,ledger.plan?.task,async ()=>{
       reserved=await publish(root,ledger);
-      return {running:Promise.allSettled(Array.from({length:count},()=>limits
-        ? supervised(new URL(import.meta.url),input,limits,deadline)
+      return {running:Promise.allSettled(Array.from({length:count},(_,index)=>limits
+        ? supervised(new URL(import.meta.url),input,limits,deadline,slots[index])
         : isolatedCall(input)))};
     });
     const results=await running;
+    // A second candidate cannot mask an unresolved shutdown of its sibling.
+    await Promise.all(slots.map(drainSlot));
     return await admission(root,ledger.plan?.task,async ()=>{
       task.worker.aborts = ledger.intakeSeal ? [] : results.flatMap(result => {
         const value = result.status === 'fulfilled' && result.value.response;

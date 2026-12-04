@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 const [entry,image] = process.argv.slice(2);
-if (!entry || !image) throw new Error('Provide the installed CLI and local Docker image ID.');
+if (!entry || !image) throw new Error('Provide the installed CLI and sealed verification runtime.');
 const cliPath=resolve(entry);
 const space=mkdtempSync(join(tmpdir(),'lubyanka-live-caption-'));
 const root=join(space,'project'), control=join(space,'control');

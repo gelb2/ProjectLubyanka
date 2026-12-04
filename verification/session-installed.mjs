@@ -1,19 +1,19 @@
 // Exercise the public hook and MCP transports from a packaged installation.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { accessSync, constants, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { delimiter, dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { configureWorkflow } from './workflow-project.mjs';
 
-const [candidateBin, image, mode,client,candidateArchive] = process.argv.slice(2);
+const [candidateBin, image, mode,client,source] = process.argv.slice(2);
 let bin = candidateBin;
 const moduleFor = executable => join(dirname(realpathSync(executable)),'session.mjs');
 let entry = moduleFor(bin);
 let temp,root;
-const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+let env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
 const productDoc='GUIDE.md';
 
 const calibration=['numeric','visual'].includes(mode);
@@ -30,18 +30,41 @@ function call(name, args) {
   if (result.isError) throw Error(result.content[0].text);
   return JSON.parse(result.content[0].text);
 }
+function headlessBrowser() {
+  if (process.env.LUBYANKA_TEST_BROWSER) {
+    accessSync(process.env.LUBYANKA_TEST_BROWSER,constants.X_OK);
+    return realpathSync(process.env.LUBYANKA_TEST_BROWSER);
+  }
+  const candidates=(env.PATH ?? '').split(delimiter).filter(Boolean).map(dir=>join(dir,'chrome-headless-shell'));
+  const cache=process.env.PLAYWRIGHT_BROWSERS_PATH || join(homedir(),'Library','Caches','ms-playwright');
+  let releases=[];
+  try { releases=readdirSync(cache).filter(n=>/^chromium_headless_shell-\d+$/u.test(n)); }
+  catch(error) { if (error.code!=='ENOENT') throw error; }
+  for (const release of releases.sort((a,b)=>Number(b.split('-').at(-1))-Number(a.split('-').at(-1)))) {
+    candidates.push(join(cache,release,'chrome-headless-shell-mac-'+(process.arch==='arm64'?'arm64':'x64'),'chrome-headless-shell'));
+  }
+  for (const path of candidates) {
+    try {accessSync(path,constants.X_OK);return realpathSync(path);}
+    catch(error) {if (!['ENOENT','EACCES','ENOTDIR'].includes(error.code)) throw error;}
+  }
+  throw Error('Set LUBYANKA_TEST_BROWSER to the installed headless Chromium executable.');
+}
 async function trial() {
   temp=realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-session-')));
   root=join(temp,"host's files");
 try {
   mkdirSync(root);
-  const installVersion = spec => {
+  if (live) {
+    const {fixtureModelClient}=await import('./continuation-native.mjs');
+    env=fixtureModelClient(temp,env).env;
+  }
+  const reinstall = spec => {
     const prefix=join(temp,'consumer');
-    run('npm',['install','--prefix',prefix,'--ignore-scripts','--no-audit','--no-fund','--registry=https://registry.npmjs.org',spec]);
+    run('npm',['install','--offline','--prefix',prefix,'--ignore-scripts','--no-audit','--no-fund',spec]);
     bin=join(prefix,'node_modules','.bin','lubyanka');
     entry=moduleFor(bin);
   };
-  if (mode==='upgrade') installVersion('lubyanka-oracle-scaffold@0.13.0');
+  if (mode==='upgrade') reinstall(source);
   git('init', '-qb', 'develop');
   git('config', 'user.email', 'fixture@example.invalid');
   git('config', 'user.name', 'Fixture');
@@ -57,7 +80,7 @@ try {
   if (mode==='live') {
     const fixture=join(root,'workflow-check.cjs');
     const verifier=readFileSync(fixture,'utf8').replace('console.log(JSON.stringify(data.claims.map',
-      "if (data.claims.some(c=>c.statement==='reject by exit code')) process.exit(1);\n    if (data.claims.some(c=>c.statement==='invalid JSON')) {console.log('broken');process.exit(0);}\n    if (data.claims.some(c=>c.statement==='runtime fault')) process.exit(137);\n    console.log(JSON.stringify(data.claims.map");
+      "if (data.claims.some(c=>c.statement==='reject by exit code')) process.exit(1);\n    if (data.claims.some(c=>c.statement==='invalid JSON')) {console.log('broken');process.exit(0);}\n    if (data.claims.some(c=>c.statement==='runtime fault')) process.exit(137);\n    if (data.claims.some(c=>c.statement==='reviewer unavailable')) process.exit(125);\n    console.log(JSON.stringify(data.claims.map");
     writeFileSync(fixture,verifier);
     config.selfCritiqueFollowup=['node','host-followup.cjs'];
     config.checkSources.push('host-followup.cjs');
@@ -116,7 +139,15 @@ try {
     if (client==='missing-evidence') probe=probe.replace('else fs.writeFileSync(process.env.LUBYANKA_MEASUREMENT_FILE','else if (false) fs.writeFileSync(process.env.LUBYANKA_MEASUREMENT_FILE');
     if (client==='invalid-evidence') probe=probe.replace('...binding,value:width','...binding,value:null');
     writeFileSync(join(root,'probe.cjs'),probe);
-    const sample=action=>execFileSync('docker',['run','--rm','-i','--network=none',image,'node','-',mode,action],{input:probe});
+    let browser;
+    if (mode==='visual') {
+      browser=headlessBrowser();
+      const settings=JSON.parse(readFileSync(join(root,'lubyanka.json')));
+      settings.verifyTools=[{directory:dirname(browser),capability:'headless-browser'}];
+      writeFileSync(join(root,'lubyanka.json'),JSON.stringify(settings));
+    }
+    const probeCommand=action=>['node','probe.cjs',mode,action,...(browser?[browser]:[])];
+    const sample=action=>execFileSync(process.execPath,probeCommand(action).slice(1),{cwd:root,env});
     const reference=mode==='visual'?'reference.png':'reference.txt';
     const bytes=sample('reference');
     writeFileSync(join(root,reference),bytes);
@@ -126,11 +157,22 @@ try {
       writeFileSync(join(root,mode==='visual'?'alternate.png':'alternate.txt'),other);
     }
     const goal={reference,sha256:createHash('sha256').update(bytes).digest('hex'),environment:sample('environment').toString().trim()};
-    if (mode==='visual') goal.capture=['node','probe.cjs',mode,'capture'];
+    if (mode==='visual') goal.capture=probeCommand('capture');
     const policy=JSON.parse(readFileSync(join(root,'gost.json')));
     policy.protected_paths.push('probe.cjs',reference);
-    policy.verify_commands=[{id:'width',cmd:['node','probe.cjs',mode,'measure'],timeout_ms:30000,required:true,
+    policy.verify_commands=[{id:'width',cmd:probeCommand('measure'),timeout_ms:30000,required:true,
       measurement:{metric:'width',expected:18},goal}];
+    if (client==='baseline') {
+      // Compare the published intake policy validator and the current installation on identical input.
+      const ports=executable=>join(dirname(realpathSync(executable)),'src/core/shared/ports.mjs');
+      const previous=await import(ports(source));
+      assert.equal(JSON.parse(readFileSync(join(dirname(ports(source)),'../../../package.json'))).version,'0.12.2');
+      assert.throws(()=>previous.validatePorts(policy),/호스트 정책 형식 또는 중복 ID 오류/u);
+      const current=await import(ports(bin));
+      current.validatePorts(policy);
+      console.log('Official 0.12.2 intake validator rejected the width goal. Current installed validator accepted the same policy.');
+      return;
+    }
     writeFileSync(join(root,'gost.json'),JSON.stringify(policy));
   }
   git('add', '--', '.', ':(exclude).codex');
@@ -393,7 +435,11 @@ try {
     assert.equal(readFileSync(join(root, 'greeting.txt'), 'utf8'), 'old\n');
     if (workflow('execute').status==='stop_probe_required') event('Stop',{});
     const done = workflow('execute');
-    assert.equal(done.status, 'done', JSON.stringify(done));
+    if (done.status!=='done') {
+      const trouble=workflow('status').tasks?.map(t=>({id:t.id,state:t.state,workers:t.workers,
+        audits:t.auditors?.map(a=>({stage:a.stage,verdict:a.verdict,code:a.faultCode})),halt:t.halt_proof?.reason}));
+      throw Error('Workflow execution did not complete · '+JSON.stringify(trouble).slice(0,2000));
+    }
     assert.equal(done.head, git('rev-parse', 'HEAD'));
     assert.deepEqual(git('diff', '--name-only', before, 'HEAD').split('\n'), [productDoc,'greeting.txt']);
     const guide=readFileSync(join(root,productDoc),'utf8');
@@ -521,18 +567,12 @@ try {
       writeFileSync(promptFile,submission);
       baseline.forEach(([p,bytes])=>writeFileSync(p,bytes));
       // Preserve a genuine nonzero infrastructure exit until independent review can run.
-      const fakeBin=join(temp,'unavailable-docker');
-      mkdirSync(fakeBin);
-      writeFileSync(join(fakeBin,'docker'),'#!/bin/sh\nexit 125\n',{mode:0o755});
-      const path=env.PATH;
-      try {
-        env.PATH=fakeBin+':'+path;
-        assert.throws(()=>workflow('finish',report),/125/u);
-      } finally { env.PATH=path; }
-      assert.deepEqual(state().pendingRequest.request.data,report);
+      const unavailable={...report,claims:[{...report.claims[0],statement:'reviewer unavailable'}]};
+      assert.throws(()=>workflow('finish',unavailable),/125/u);
+      assert.deepEqual(state().pendingRequest.request.data,unavailable);
       // A direct CLI edit wins the compare-and-swap and can be corrected.
       writeFileSync(state().reviewPath,Buffer.concat([reviewBefore,Buffer.from('\n')]));
-      assert.throws(()=>workflow('finish',report),/원본이 변경/u);
+      assert.throws(()=>workflow('finish',unavailable),/원본이 변경/u);
       assert.equal(state().pendingRequest,undefined);
       assert.deepEqual(JSON.parse(readFileSync(state().reviewPath)),JSON.parse(reviewBefore));
       const clean=[taskPath,state().reviewPath].map(path=>[path,readFileSync(path)]);
@@ -554,12 +594,44 @@ try {
       const checkpoint=()=>[taskPath,reviewPath,evidencePath].map(p=>[p,readFileSync(p)]);
       const restore=files=>files.forEach(([p,bytes])=>writeFileSync(p,bytes));
       const inProgress=checkpoint();
-      const oldResult=workflow('finish',report);
+      const previous=join(temp,'prior-session');
+      run('npm',['install','--prefix',previous,'--ignore-scripts','--no-audit','--no-fund','--registry=https://registry.npmjs.org','lubyanka-oracle-scaffold@0.13.0']);
+      const previousRoot=join(previous,'node_modules','lubyanka-oracle-scaffold');
+      assert.equal(JSON.parse(readFileSync(join(previousRoot,'package.json'))).version,'0.13.0');
+      const previousLab=pathToFileURL(join(previousRoot,'src/core/shared/lab.mjs')).href;
+      const currentLab=pathToFileURL(join(dirname(realpathSync(bin)),'src/core/shared/lab.mjs')).href;
+      const previousReport=pathToFileURL(join(previousRoot,'report.mjs')).href;
+      // Keep 0.13.0's finish, report validation and record writers. Run only its report command in the candidate's native lab.
+      const bridge=join(temp,'legacy-report-lab.mjs');
+      writeFileSync(bridge,`export * from ${JSON.stringify(previousLab)};\nexport {runLab} from ${JSON.stringify(currentLab)};\n`);
+      const loader=join(temp,'legacy-report-runner.mjs');
+      writeFileSync(loader,`export async function resolve(id,ctx,next) {
+          const resolved=await next(id,ctx);
+          if (ctx.parentURL===${JSON.stringify(previousReport)} && resolved.url===${JSON.stringify(previousLab)})
+            return {url:${JSON.stringify(pathToFileURL(bridge).href)},shortCircuit:true};
+          return resolved;
+        }`);
+      const reviewFile=JSON.parse(readFileSync(state().reviewPath));
+      writeFileSync(state().reviewPath,JSON.stringify({...reviewFile,review:report}));
+      const oldResult=JSON.parse(run(process.execPath,['--experimental-loader',pathToFileURL(loader).href,join(previousRoot,'managed.mjs'),'finish',root,'feature']));
+      assert.equal(state().finished,'feature');
+      assert.equal(Object.hasOwn(state(),'finishBinding'),false);
+      const oldSession=await import(join(previousRoot,'session.mjs'));
+      assert.deepEqual((await oldSession.sessionOutcome(root,session)).verification,oldResult.verification);
       const completed=checkpoint();
-      assert.throws(()=>workflow('verify',{scenario:'merge'}));
-      assert.ok(state().failed);
+      const contractPath=join(root,'contract.md'),originalContract=readFileSync(contractPath);
+      writeFileSync(contractPath,'');
+      git('add','contract.md');
+      try {
+        assert.throws(()=>run(process.execPath,[bin,'verify',root,'feature']));
+        assert.equal(state().failed.phase,'feature');
+      } finally {
+        writeFileSync(contractPath,originalContract);
+        git('add','contract.md');
+      }
       const failure=checkpoint();
-      installVersion(candidateArchive);
+      rmSync(join(temp,'consumer','node_modules'),{recursive:true});
+      reinstall(source);
       run(process.execPath,[bin,'session-install',root]);
       assert.equal(await sessionOutcome(root,session),null);
       assert.throws(()=>workflow('finish',report));

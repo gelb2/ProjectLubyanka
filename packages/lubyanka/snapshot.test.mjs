@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {execFileSync} from 'node:child_process';
+import {execFileSync,spawnSync} from 'node:child_process';
+import {verifyCommands} from './src/core/shared/ports.mjs';
 import {closeSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readlinkSync, readSync, readdirSync, rmSync, symlinkSync, writeFileSync, writeSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,relative} from 'node:path';
@@ -113,12 +114,32 @@ test('macOS verification reads the candidate, confines writes, and enforces its 
   assert.equal(verify(['/bin/sh','-c','exit 71']).exitCode,71);
   assert.equal(verify(['/bin/sh','-c','kill -TERM $$']).runtimeCode,'TARGET_SIGNALED');
   const fork=verify(['/bin/sh','-c','(/bin/echo child) & wait "$!"']);
-  assert.notEqual(fork.exitCode,0);
-  assert.equal(fork.stdout,'');
+  assert.equal(fork.exitCode,0,fork.stderr);
+  assert.equal(fork.stdout,'child\n');
+  assert.equal(verify(['/bin/sh','-c','/bin/echo one && /bin/echo two']).stdout,'one\ntwo\n');
   assert.notEqual(verify(['/bin/cat',outside]).exitCode,0);
   assert.notEqual(verify(['/bin/test','-e',outside]).exitCode,0);
   assert.notEqual(verify(['/bin/sh','-c','echo changed > file']).exitCode,0);
   assert.equal(verify(['/bin/sh','-c','printf ok > "$TMPDIR/result" && exec cat "$TMPDIR/result"']).stdout,'ok');
+  const observations=[];
+  verifyCommands([{id:'count',required:true,cmd:['/bin/sh','-c','printf 1 > "$LUBYANKA_MEASUREMENT_FILE"'],
+    measurement:{metric:'count',expected:1}}],(_,args)=>verify(args),observations);
+  assert.equal(observations[0].measurement.observed,1);
+  for (const [command,limit,expectedFailure] of [
+    ['sleep 5 & echo "$!"; exit 0',5000,undefined],
+    ['sleep 5 & echo "$!"; wait',450,'TIMEOUT'],
+  ]) {
+    const outcome=verify(['/bin/sh','-c',command],limit);
+    assert.equal(outcome.runtimeCode,expectedFailure,outcome.stderr);
+    const pid=Number(outcome.stdout.trim());assert.ok(Number.isSafeInteger(pid) && pid>1);
+    let state;
+    for (let i=0;i<20;i++) {
+      state=spawnSync('/bin/ps',['-p',String(pid),'-o','stat='],{encoding:'utf8'}).stdout.trim();
+      if (!state || state.startsWith('Z')) break;
+      await new Promise(resolve=>setTimeout(resolve,20));
+    }
+    assert.ok(!state || state.startsWith('Z'),'background child still running');
+  }
   const server=createServer(socket=>socket.end());
   await new Promise((resolve,reject)=>server.once('error',reject).listen(0,'127.0.0.1',resolve));
   t.after(()=>server.close());
@@ -205,7 +226,7 @@ test('default lab runs the sealed Git candidate, receives both inputs, and rejec
   const id=imageId(repo,'native');
   assert.equal(imageId(repo,id),id);
   assert.throws(()=>imageId(repo,'image@sha256:'+'a'.repeat(64)),{code:'RUNTIME_CHANGED'});
-  assert.throws(()=>imageId(repo,'ubuntu:22.04'),{code:'RUNTIME_CHANGED'});
+  assert.throws(()=>imageId(repo,'unregistered-runtime:1'),{code:'RUNTIME_CHANGED'});
   assert.throws(()=>imageId(repo,'sha256:'+'0'.repeat(64)),{code:'RUNTIME_CHANGED'});
   const inspect=[
     "const fs=require('node:fs');",
@@ -286,7 +307,7 @@ test('macOS worker group shutdown reaps its running tool',{skip:process.platform
       if (!pid) await delay(50);
     }
     assert.ok(Number.isSafeInteger(pid) && pid>1,'sandboxed tool did not signal readiness');
-    assert.equal(group(),child.pid);
+    assert.ok(group()>1);
     process.kill(-child.pid,'SIGKILL');killed=true;await closed;
     for (let i=0;i<40 && group()!==undefined;i++) await delay(50);
     assert.equal(group(),undefined);

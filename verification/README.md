@@ -1,6 +1,6 @@
 # 릴리스 검증
 
-[Docker 제거 후보의 의존성 점검](dependency-audit-2026-12-04.md)
+[초기 Docker 제거 후보 d3e2bf1의 의존성 점검](dependency-audit-2026-12-04.md)
 
 [0.13.0 개발 후보의 자동 보정 시험 결과](continuation-producer.md)
 
@@ -32,7 +32,7 @@ node verification/standalone.mjs
 node verification/release.mjs
 ```
 
-마지막 명령은 실제 Docker와 로컬 `node:22-bookworm-slim` 이미지를 쓴다. `LUBYANKA_TEST_IMAGE`로 준비한 호환 이미지를 지정할 수 있다. npm 후보를 패킹하고 빈 임시 폴더에 오프라인으로 설치한다. 시험 Git 저장소, 시험 지침·정답지·계정 상태로 동작을 재현한다.
+마지막 명령은 별도 이미지 없이 `native` 런타임(`image` 값 `native`)으로 호스트가 등록한 검증 명령을 실행한다. npm 후보를 패킹해 빈 임시 폴더에 오프라인으로 설치한 뒤, Git 후보 스냅샷에서 파일·네트워크 범위를 제한해 실행하고 임시 디렉터리를 폐기한다. 시험 Git 저장소와 시험 지침·정답지·계정 상태로 동작을 재현한다.
 
 ## 후보 0.1.0의 판정
 
@@ -83,7 +83,7 @@ Node 20.15.0·22.19.0의 단위·회귀 시험 18개와 설치본의 Docker·Git
 
 소형 합성 프로젝트에서 덧셈 수정본과 고장난 기준을 실제 Codex·Claude로 대조했다. 세 숫자 사례에서 수정본은 PASS, 기준은 REJECT였다. 한쪽 실행 파일을 숨긴 두 방향 모두 남은 제공자가 해당 역할을 수행했다. 의미 감찰의 고정 예제 일곱 건에서 요구 누락·저장 생략·공개 API 파손·하드코딩·범위 밖 변경을 반려했고, 정상·이름 차이를 승인했다. 저장 생략과 범위 밖 변경의 원인 코드는 각각 MISSING_REQ와 REGRESSION이었다. 파란 기준과 빨간 후보 캡처는 VISUAL_DRIFT로 반려했다. 이 결과는 해당 입력에서 관측한 판정이다.
 
-`node verification/model-trial.mjs <missing|shrink|regression|cheat|overreach|valid|naming>`는 합성 코드 하나를 실제 감찰관에 보낸다. `node verification/live-caption.mjs <설치 CLI> <로컬 Docker 이미지>`는 메모리 저장 오답, 프로세스 재시작 후 한글 복원, 표시, 고위험 승인과 병합을 실행한다. main 공개 직전에는 같은 tarball의 CLI로 이 경로를 다시 실행한다. [입출력 계약](../packages/lubyanka/pipeline.md)
+`node verification/model-trial.mjs <missing|shrink|regression|cheat|overreach|valid|naming>`는 합성 코드 하나를 실제 감찰관에 보낸다. `node verification/live-caption.mjs <설치 CLI> native`는 메모리 저장 오답, 프로세스 재시작 후 한글 복원, 표시, 고위험 승인과 병합을 실행한다. main 공개 직전에는 같은 tarball의 CLI로 이 경로를 다시 실행한다. [입출력 계약](../packages/lubyanka/pipeline.md)
 
 ## main 후보 설치 검증과 npm 공개
 
@@ -95,7 +95,7 @@ main을 원격에 반영한 다음 깨끗한 main에서 다음 명령을 실행�
 bash verification/main-release.sh --publish
 ```
 
-명령은 원격 main·develop 및 병합 트리를 대조하고 커밋에서 tarball을 한 번 만든다. 단위 시험, 스캐폴드 설치, 지정한 tarball의 빈 프로젝트 설치·공개 API·Docker·Git 정상 및 반례 검사를 실행한다. 공개 직전 참조와 해시를 확인하고 npm에 같은 파일을 제출한다. 공개 후 공식 레지스트리 설치와 integrity를 확인한다. 사용 앱은 정식 버전과 lockfile을 사용하고 개발 사본을 제거한 뒤 npm ci로 다시 설치한다. [npm publish의 tarball 계약](https://docs.npmjs.com/cli/v10/commands/npm-publish/) · [설립·적용 진단](diagnosis-2026-11-28.md)
+명령은 원격 main·develop 및 병합 트리를 대조하고 커밋에서 tarball을 한 번 만든다. 단위 시험, 스캐폴드 설치, 지정한 tarball의 빈 프로젝트 설치·공개 API·`native` 런타임·Git 정상 및 반례 검사를 실행한다. 공개 직전 참조와 해시를 확인하고 npm에 같은 파일을 제출한다. 공개 후 공식 레지스트리 설치와 integrity를 확인한다. 사용 앱은 정식 버전과 lockfile을 사용하고 개발 사본을 제거한 뒤 npm ci로 다시 설치한다. [npm publish의 tarball 계약](https://docs.npmjs.com/cli/v10/commands/npm-publish/) · [설립·적용 진단](diagnosis-2026-11-28.md)
 
 사용 앱에서 설치를 마친 뒤 패키지 저장소의 `node verification/endpoint-install.mjs <앱 npm 루트>`를 실행한다. 명세·잠금 파일·실제 CLI 경로와 전체 설치 파일을 공식 tarball에 대조한다.
 
@@ -103,7 +103,7 @@ bash verification/main-release.sh --publish
 
 유지관리자가 위 명령을 실행하면 설치본의 실모델 시험을 마친 뒤 같은 main 커밋에 `release/installed-candidate` 상태와 tarball SHA-512를 등록한다. GitHub의 `npm-publish.yml`은 같은 커밋에서 다시 패킹하고, 유지관리자 계정이 남긴 최신 성공 상태와 바이트가 일치할 때만 공식 npm에 게시한다. 공개 직후에는 npm 출처 증명, `latest`, 빈 프로젝트의 설치 파일과 공개 API를 확인한다. 기존 버전으로 다시 실행하면 같은 파일의 공개 결과를 검증한다.
 
-npm 패키지의 GitHub 신뢰 게시자는 `gelb2/ProjectLubyanka`, `npm-publish.yml`, `npm-public` 환경으로 등록한다. GitHub 환경에서 허용할 브랜치는 `main` 하나다. 최초 권한 등록은 npm 계정의 패스키로 승인한다. 이후 게시에는 GitHub 호스팅 러너가 받은 단기 OIDC 자격증명을 쓴다. 실행 전제는 유지관리자의 GitHub CLI 로그인과 로컬 실모델·Docker 시험 환경이다. [npm 신뢰 게시자](https://docs.npmjs.com/trusted-publishers/) · [GitHub 커밋 상태](https://docs.github.com/en/rest/commits/statuses)
+npm 패키지의 GitHub 신뢰 게시자는 `gelb2/ProjectLubyanka`, `npm-publish.yml`, `npm-public` 환경으로 등록한다. GitHub 환경에서 허용할 브랜치는 `main` 하나다. 최초 권한 등록은 npm 계정의 패스키로 승인한다. 이후 게시에는 GitHub 호스팅 러너가 받은 단기 OIDC 자격증명을 쓴다. 실행 전제는 유지관리자의 GitHub CLI 로그인과 로컬 실모델·`native` 런타임 시험 환경이다. [npm 신뢰 게시자](https://docs.npmjs.com/trusted-publishers/) · [GitHub 커밋 상태](https://docs.github.com/en/rest/commits/statuses)
 
 ## 바사리 작업 전환 점검
 

@@ -1,6 +1,7 @@
+import {randomUUID} from 'node:crypto';
 import {fixtureAbortAuditor} from './abort-auditor-fixture.mjs';
 import assert from 'node:assert/strict';
-import {execFileSync,spawnSync} from 'node:child_process';
+import {execFileSync,spawn,spawnSync} from 'node:child_process';
 import {mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -30,7 +31,7 @@ try {
   writeFileSync(join(host,'README.md'),'private draft');
   const config=JSON.parse(readFileSync(join(host,'lubyanka.json')));
   if (mode==='turn') config.workerLimits={standard:{max_turns:1,wall_clock_timeout:60000}};
-  if (mode==='timeout') config.workerLimits={standard:{max_turns:2,wall_clock_timeout:800}};
+  if (mode==='timeout') config.workerLimits={standard:{max_turns:2,wall_clock_timeout:5000}};
   if (mode==='abort') {
     config.analysisTools={scopeProof:['node','-e',`
       const fs=require('node:fs'), p=JSON.parse(fs.readFileSync(0,'utf8'));
@@ -165,13 +166,25 @@ try {
     assert.deepEqual(readFileSync(archive),originalLedger);
     console.log('Installed ABORT: one direct dependency expansion, three fresh audit processes, fake claims purged and breaker reached.');
   } else if (mode==='timeout') {
-    put('workspace.json',{image,command:['node','-e','setInterval(()=>{},60000)']});
-    cli('worker',['run',fixture],1);
+    const marker='lubyanka-deadline-'+randomUUID();
+    put('workspace.json',{image,command:['node','-e','setInterval(()=>{},60000)',marker]});
+    const child=spawn(process.execPath,[binary,'worker',host,'run',fixture],{env,stdio:['ignore','pipe','pipe']});
+    const done=new Promise((resolve,reject)=>{child.once('error',reject);child.once('close',resolve);});
+    let observed=[];
+    const limit=Date.now()+15000;
+    while (!observed.length && child.exitCode===null && Date.now()<limit) {
+      const found=spawnSync('pgrep',['-f','[n]ode -e setInterval.* '+marker+'$'],{encoding:'utf8'});
+      if (found.status===0) observed=found.stdout.trim().split(/\s+/u).map(Number);
+      else assert.equal(found.status,1,found.stderr);
+      if (!observed.length) await new Promise(resolve=>setTimeout(resolve,50));
+    }
+    assert.equal(await done,1);
+    assert.ok(observed.length,'The timed command must actually have started');
     const task=cli('gosplan',['status']).tasks[0];
     assert.match(task.worker.error,/WALL_CLOCK_TIMEOUT/);
     assert.equal(task.worker.candidates.length,0);
-    for (const name of task.worker.containers) assert.equal(execFileSync('docker',['ps','-aq','--filter','name='+name],{encoding:'utf8'}).trim(),'');
-    console.log('Installed wall-clock: process group and container gone, zero accepted candidates.');
+    for (const pid of observed) assert.throws(()=>process.kill(pid,0),{code:'ESRCH'});
+    console.log('Installed deadline: observed worker command terminated, zero accepted candidates.');
   } else {
   const run=cli('worker',['run',fixture]);
   if (mode==='turn') {

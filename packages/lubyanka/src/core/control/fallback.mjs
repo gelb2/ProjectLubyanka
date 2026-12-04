@@ -1,4 +1,5 @@
 import {admission,cancelled,retryBudget,recoverableWorker,canRemeasure,recordDecision,makeHaltProof} from './halt.mjs';
+import {workerSlots,drainSlot} from '../sharashka/worker-processes.mjs';
 import {portProtocol} from '../shared/ports.mjs';
 import {requiresApproval} from '../shared/ports.mjs';
 import { dependencyGraph, selectTask } from '../gosplan/dispatch.mjs';
@@ -9,7 +10,7 @@ import { readFile } from 'node:fs/promises';
 import { latest, publish, recordDir } from '../gosplan/gosplan.mjs';
 import { approvedPlan } from '../../../plan-authority.mjs';
 import { git,gitText } from '../shared/lab.mjs';
-import { hasWorktreeChanges, hash } from '../shared/project.mjs';
+import { hasWorktreeChanges, hash,stateDir } from '../shared/project.mjs';
 import { lockedPacket } from '../sharashka/worker.mjs';
 import { signedRows } from '../politruk/politruk.mjs';
 import { otherProvider } from '../shared/provider.mjs';
@@ -56,6 +57,11 @@ async function workerFault(root,ledger,task,details) {
   if (details.code==='ESRCH' && task.worker?.status==='RUNNING' && task.worker.containers) {
     throw Error('이전 실행기의 워커 정리를 확인할 수 없습니다.');
   }
+  if (recoverableWorker(task,details.code)) {
+    const slots=workerSlots(stateDir(root),task.worker);
+    files['worker-drain.json']=JSON.stringify({session:task.worker.session,slots:await Promise.all(slots.map(drainSlot))});
+    details.drainHash=hash(files['worker-drain.json']);
+  }
   if (used < (policy.recoveries ?? 0) && recoverableWorker(task,details.code)) {
     recordDecision(ledger,task,'RECOVER',details,files);
     clearRun(task);
@@ -72,6 +78,8 @@ export async function retry(root) {
   if (cancellation) return cancellation;
   const task = selectTask(ledger);
   if (!task || !['IN_PROGRESS','VOENPRED_PASS'].includes(task.state)) throw new Error('반려 처리할 시도가 없습니다.');
+  if (task.worker?.status==='FAILED' && task.worker.processes)
+    await Promise.all(workerSlots(stateDir(root),task.worker).map(drainSlot));
   if (task.worker?.status==='ABORT_REVIEW') {
     await approvedPlan(root,ledger);
     if (gitText(root,['rev-parse',ledger.ref])!==task.head) throw Error('항명 심사 기준 HEAD가 이동했습니다.');

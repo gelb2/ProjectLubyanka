@@ -157,7 +157,7 @@ async function makeDraft(root,state,control) {
     const validation=checks[key] ?? {};
     validateCheckOwnership(policy,validation);
     const bound=policy.ssot_docs?.length ? sealDocuments(root,state.head,policy,scope,{
-      ...validation,verify_commands:policy.verify_commands,verifyAdapter:ownerConfig.verifyAdapter,
+      ...validation,verify_commands:policy.verify_commands,verifyAdapter:ownerConfig.verifyAdapter,verifyTools:ownerConfig.verifyTools,
       image:imageId(root,validation.image ?? ownerConfig.image),
     }) : [];
     for (const document of bound) sections.set(document.path,document.text);

@@ -12,7 +12,7 @@ export const managedMarker = '<!-- lubyanka-managed -->';
 const defaultConfig = {
   schemaVersion: 1,
   integrationBranch: 'dev',
-  image: '',
+  image: 'native',
   contract: 'LUBYANKA-CONTRACT.md',
   oracle: 'lubyanka-oracle.json',
   selfCritique: 'LUBYANKA-SELF-CRITIQUE.md',
@@ -148,7 +148,21 @@ export async function adopt(root) {
   const dir = stateDir(root);
   return withProjectLock(root,dir, async () => {
     await create(join(root, configName), JSON.stringify(defaultConfig, null, 2) + '\n');
-    const { config } = await configFor(root);
+    const {file, config} = await configFor(root);
+    // Upgrade the old scaffold defaults on adoption. Custom toolchains require the owner's choice.
+    const priorDefaults = JSON.parse(await readFile(new URL('../../../migrations/runtime-defaults.json',import.meta.url),'utf8'));
+    if (priorDefaults.includes(config.image)) {
+      config.image = 'native';
+      const path = join(root, configName);
+      const temp = path + '.' + randomUUID();
+      try {
+        await writeFile(temp, JSON.stringify(config, null, 2) + '\n', {flag:'wx', mode:(await lstat(path)).mode & 0o777});
+        if ((await getDoc(root, configName)).sha256 !== file.sha256) throw Error('도입 중 실행 설정이 변경됐습니다.');
+        await rename(temp, path);
+      } finally {
+        await rm(temp, {force:true});
+      }
+    }
     const contract = await resolveDocument(root, config.contract);
     await create(contract.path, '# 프로젝트 정본\n\n<!-- lubyanka-contract-pending -->\n사용자 요구, 보존 범위와 독립 근거를 기입한다.\n');
     const scaffold = new URL('../../../oracle.mjs', import.meta.url);
