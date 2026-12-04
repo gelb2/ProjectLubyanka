@@ -35,6 +35,7 @@ Execution runs through four stages—Gosplan intake and dispatch, Sharashka isol
 
 ## Project references
 
+- [Troubleshooting and the Docker-to-Ubuntu decision](docs/troubleshooting/README.en.md)
 - [Project charter (Korean)](governance/PROJECT-CHARTER.md)
 - [Methodology (Korean)](governance/LUBYANKA.md)
 - [Oracle and research cases (Korean)](notes-research/README.md)

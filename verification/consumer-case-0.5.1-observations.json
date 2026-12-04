@@ -8,8 +8,7 @@
   },
   "sourceTree": "e5505af5c6bd92eac17ff62cd61a380c7c106a76",
   "consumer": {
-    "branch": "fix/vasari-product-regressions",
-    "head": "17ea2667476e120c933e7ffa1c6d33cc2d14dad6",
+    "branch": "익명 기능 브랜치",
     "integrationBranch": "main",
     "workingDependency": "0.5.1",
     "committedMainDependency": "file:vendor/lubyanka-oracle-scaffold-0.3.0.tgz",

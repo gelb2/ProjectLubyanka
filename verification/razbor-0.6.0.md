@@ -12,6 +12,6 @@
 | 실모델 감찰 | 봉인한 세 표본의 실제 판정은 각각 UNDER_SCOPED, AUDITOR_OVERREACH, GATE_GAP이었다. 결함 분류와 패치 모의 적용을 함께 검사했다. Claude용 전용 인증이 없는 환경이어서 실모델 라즈보르 판정은 Codex가 수행했다. |
 | 기록 복구 | 서로 다른 관리자 프로세스가 동시에 쓰는 경로를 차단했다. 쓰기 프로세스를 SIGKILL한 후 다른 프로세스가 예약을 회수했다. 중간에서 잘린 JSONL을 확정 기록에서 복구하고 대기열을 대조했다. |
 
-설치본 단위 시험은 27건 통과, 실패 0건이다. 같은 tarball의 기존·빈 프로젝트 도입, 훅·격리·병합을 포함한 릴리스 후보 시험도 종료 코드 0으로 마쳤다. 계획 기준선·비준·기존 배포 및 바사리 이벤트 검사 묶음은 12건 통과했다. 합성 입력은 실제 바사리 제품 시나리오나 npm 공개를 증명하지 않는다.
+설치본 단위 시험은 27건 통과, 실패 0건이다. 같은 tarball의 기존·빈 프로젝트 도입, 훅·격리·병합을 포함한 릴리스 후보 시험도 종료 코드 0으로 마쳤다. 계획 기준선·비준·기존 배포 및 사용 앱 이벤트 검사 묶음은 12건 통과했다. 합성 입력은 실제 사용 앱 제품 시나리오나 npm 공개를 증명하지 않는다.
 
 재현하려면 패키지에 포함된 Dockerfile로 제공자 이미지를 준비하고 오프라인 설치한 `managed.mjs` 경로를 사용한다. `node verification/razbor-installed.mjs <managed.mjs> node:22-bookworm-slim <모드>`의 모드는 live(격리·자동 발동·비준), done(폐기 후 완료·배치), legacy(기존 v1), series(반복 승격)다. 세 가지 결함 표본은 `node verification/razbor-semantic.mjs <managed.mjs> <결함 코드>`로 재현한다. [설치 시험](razbor-installed.mjs) · [의미 판정 시험](razbor-semantic.mjs) · [비준 및 장애 복구 시험](razbor-ratification.test.mjs)

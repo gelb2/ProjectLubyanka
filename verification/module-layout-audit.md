@@ -31,7 +31,7 @@
 
 1. **연구 폴더 안에 배포 제품이 있다.** `notes-research/oracle-scaffold/`가 실제 npm 루트다. 바로 아래에 MJS 49개가 있고, 그중 9개는 단위 시험, 15개는 같은 이름의 `src/core` 구현을 다시 내보내는 한 줄 파일이다. `src/core/`에는 MJS 17개가 한 층에 놓여 있다. npm 명령 4개와 공개 엔진 진입점은 모두 루트 파일을 가리킨다. [패키지 명세](../packages/lubyanka/package.json)
 2. **사용 안내의 버전이 갈린다.** 저장소 README의 설치 명령은 0.5.3을 고정하고 같은 트리의 패키지 README는 0.10.0을 고정한다. 설치 안내의 버전 출처를 하나로 정하고 두 문서에 노출되는 명령을 패키지 버전과 대조할 필요가 있다. [저장소 안내](../README.md) · [패키지 안내](../packages/lubyanka/README.md)
-3. **파일이 존재해도 해당 절을 못 찾는 링크가 있다.** 추적 중인 Markdown 52개에서 코드 펜스 밖의 인라인 상대 링크 401곳을 추출했다. 대상 경로는 모두 존재했다. 0.5.2 바사리 보고서가 가리키는 `managed.md#검증-브라우저`에는 그 제목이 없다. 당시 설명으로 연결하려면 당시 커밋을 고정하고, 현행 절차로 연결하려면 현재 검증 문서를 가리켜야 한다. [당시 보고](vasari-consumer-0.5.2.md) · [현행 절차](browser-lifecycle.md)
+3. **파일이 존재해도 해당 절을 못 찾는 링크가 있다.** 추적 중인 Markdown 52개에서 코드 펜스 밖의 인라인 상대 링크 401곳을 추출했다. 대상 경로는 모두 존재했다. 0.5.2 사용 앱 보고서가 가리키는 `managed.md#검증-브라우저`에는 그 제목이 없다. 당시 설명으로 연결하려면 당시 커밋을 고정하고, 현행 절차로 연결하려면 현재 검증 문서를 가리켜야 한다. [당시 보고](consumer-case-0.5.2.md) · [현행 절차](browser-lifecycle.md)
 4. **공용 함수와 모듈 소유 함수가 섞였다.** 루트와 코어의 구현 파일에서 상대 정적 import를 세고 재수출 파일과 시험을 제외했다. `lab.mjs`와 `project.mjs` 각각을 27개 파일이 사용한다. `gosplan.mjs`는 20개 파일에서 참조한다. 여기에는 원장 읽기·게시·경로 접근이 포함된다. 특히 `gosplan → halt → gosplan` 양방향 import가 있다. `halt`가 가져가는 것은 `recordDir`와 `taskLock`이다. 공통 원장 접근부터 떼어낼 후보가 구체적으로 보인다. [고스플란](../packages/lubyanka/src/core/gosplan/gosplan.mjs) · [정지 증명](../packages/lubyanka/src/core/control/halt.mjs)
 5. **이동 영향은 import 밖에도 있다.** npm 포함 목록은 파일명을 열거한다. 정적 아키텍처 검사는 패키지 루트와 `src/core`를 지정한다. CI·릴리스는 현재 연구 폴더로 이동해 시험하고 패킹한다. 오프라인 패킹 예행에서 82개 항목과 Markdown 6개를 확인했다. 저장소의 기획·방법론 정본은 이 배포 목록 밖에 있다. [아키텍처 검사](architecture-boundary.mjs) · [브랜치 CI](../.github/workflows/branch-route.yml) · [릴리스 스크립트](main-release.sh)
 

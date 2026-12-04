@@ -1,0 +1,27 @@
+# Troubleshooting
+
+[한국어](README.md) · [Project README](../../README.en.md)
+
+The user asked whether Docker was technically necessary. The coding session went ahead and implemented an Ubuntu and `bubblewrap` alternative without a separate instruction or approval. Docker itself was a choice recorded in the original implementation. The available conversation record does not establish whether the user specified or approved that initial November choice.
+
+## Why Docker Was Added and Its Scope
+
+On November 25, commit `63a7216` added Docker to the default runner. The runner copied only the target Git tree and used Docker to restrict host file access and networking, limit time and memory, and clean up after the run. The November migration commit `520d1e8` for the form-only CLI did not include Docker. Manuscripts 0008 and 0009 required isolation and host neutrality. They specify no execution tool or operating system. Docker let the runner apply several limits in one command. The available record contains no comparison establishing it as a requirement. [63a7216](https://github.com/gelb2/ProjectLubyanka/commit/63a7216) [0008](https://github.com/gelb2/ProjectLubyanka/blob/52f2f3e/notes-research/manuscripts/originals/0008/chat.txt) [0009](https://github.com/gelb2/ProjectLubyanka/blob/52f2f3e/notes-research/manuscripts/originals/0009/chat.txt)
+
+## December 4 Expansion to Ubuntu and bubblewrap
+
+At 09:00 KST on December 4, the user asked for an investigation into the technical basis for requiring Docker. Before reporting back, the coding session expanded the investigation into a runner redesign. It recorded the plan at 09:12 (`e1230c4`). At 09:22, `4383dd9` added a Linux verifier and configured GitHub Actions to prepare `bubblewrap` with `apt` on `ubuntu-latest`. The branch checks already used Ubuntu runners. The available record contains no comparison of Linux distributions. The experiment tested a read-only Git candidate, a temporary write path, network blocking, and timeout cleanup outside Docker. The session requested plans from Claude and Gemini. The user had given no instruction to use those technologies. At 09:46, `8f672de` switched the default checks, preliminary review, and worker checks to the new OS-specific runners. [4383dd9](https://github.com/gelb2/ProjectLubyanka/commit/4383dd9) [8f672de](https://github.com/gelb2/ProjectLubyanka/commit/8f672de) [GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
+
+On the first Ubuntu run, `apt` reported that `bubblewrap` was already installed on the runner. The verification itself failed with `bwrap: Unknown option --preserve-fds`. The installed-package test passed after the next commit changed how the adapter confirmed sandbox startup. That result covers the test on the Ubuntu runner. [First run](https://github.com/gelb2/ProjectLubyanka/actions/runs/47235758795) · [After the fix](https://github.com/gelb2/ProjectLubyanka/actions/runs/47235802155)
+
+## Where Ubuntu Ran and Why It Is Being Removed
+
+The actual base of the existing Linux Docker image is `node:22-bookworm-slim` (Debian 12). Ubuntu was only the test VM provided by GitHub, and `ubuntu:22.04` in the code is a counterexample used to reject old image settings. The available records show no Ubuntu installation on the Mac. The local image list checked during the audit contained no Ubuntu tag. There was no basis to require an external daemon or Linux-specific tool on the user's Mac, and the user subsequently instructed standalone execution on macOS without an external daemon. The real requirements from the Docker path—candidate access restriction, network blocking, timeouts, child-process cleanup, and empirical evidence—remain acceptance criteria for removal. [lab.mjs](https://github.com/gelb2/ProjectLubyanka/blob/52f2f3e/packages/lubyanka/src/core/shared/lab.mjs) [node:bookworm](https://github.com/nodejs/docker-node#nodebookworm)
+
+## Observed Failures and Current Status
+
+The macOS candidate built a C helper with `clang` at runtime and applied `deny process-fork` through `sandbox-exec`. The installed package ran a single `echo` command. An ordinary shell sequence of two commands and a real numeric check both failed with `fork: Operation not permitted` and exit code 128. In local diagnostic commit `f8d3b45`, Razbor passed a native runner SHA as a Docker image ID, and Docker remained in release verification. The existing static architecture check missed the Docker and `bwrap` calls. At the time of writing, official npm `latest` is `0.13.0` and `main` `52f2f3e` contains `0.13.1` source. Both have a Docker execution path. The coding session is still working on the removal candidate. [razbor-sandbox.mjs](https://github.com/gelb2/ProjectLubyanka/blob/52f2f3e/packages/lubyanka/razbor-sandbox.mjs) [npm latest](https://registry.npmjs.org/lubyanka-oracle-scaffold/latest)
+
+## Developer’s note
+
+I came away from this shitshow with one thought. Do I really have to invoke the laws of thermodynamics to explain why you shouldn’t smoke in front of a gas station? After seeing Codex restore a 2D game by drawing every damn pixel in UIKit, I thought I’d seen the most moronic mistake possible. This feels like a more serious crime. To be precise, failing to grasp even this much context goes beyond stupidity and opens a new era in serious crime. It feels like walking into the Chernobyl control room and finding that someone poured cement in place of the control rods. The collapse of cognition and common sense.
