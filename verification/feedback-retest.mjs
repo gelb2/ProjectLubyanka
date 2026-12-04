@@ -55,6 +55,45 @@ try {
     ok(p.git('merge','--ff-only','develop'),'release fast-forward to the integration commit');
     assert.equal(p.git('rev-parse','main').out,p.git('rev-parse','develop').out);
     assert.notEqual(p.git('rev-parse','main').out,rogue);
+    // Deleting the release branch and creating it again elsewhere is no way around the rule.
+    ok(p.git('checkout','-q','develop'),'develop'); ok(p.git('branch','-D','main'),'delete the release branch');
+    assert.notEqual(p.git('branch','main',rogue).code,0,'a release branch created outside the integration branch');
+    ok(p.git('branch','main','develop~1'),'a release branch created at an integrated commit');
+    const pointed=p.git('symbolic-ref','refs/heads/main','refs/heads/side');
+    assert.notEqual(pointed.code,0,'a release branch pointed at another branch · '+pointed.out);
+    // A tag named like the branch is not the branch.
+    ok(p.git('branch','-D','main'),'delete the release branch again'); ok(p.git('tag','refs/heads/main',rogue),'a tag named like the release branch');
+    assert.notEqual(p.git('branch','main',rogue).code,0,'a release branch created where a tag of its name points');
+    ok(p.git('tag','-d','refs/heads/main'),'drop the tag'); ok(p.git('branch','main','develop~1'),'release branch');
+    // A graft that claims the outside commit as a parent of the integration tip changes nothing.
+    writeFileSync(join(p.root,'.git','info','grafts'),p.git('rev-parse','develop').out+' '+p.git('rev-parse','develop~1').out+' '+rogue+'\n');
+    assert.notEqual(p.git('update-ref','refs/heads/main',rogue).code,0,'ancestry claimed by a graft');
+    rmSync(join(p.root,'.git','info','grafts'));
+  }
+  { // F-01: a release branch is created from the remote that holds it, whatever that remote is called.
+    const p=project(), remote=join(p.root,'..','remote.git'), other=join(p.root,'..','other');
+    ok(sh('git',['clone','-q','--bare',p.root,remote],base),'remote'); p.git('remote','add','upstream',remote); p.git('fetch','-q','upstream');
+    ok(p.cli('install-hooks'),'install-hooks');
+    ok(sh('git',['clone','-q','-b','main',remote,other],base),'clone'); const o=(...a)=>sh('git',a,other);
+    appendFileSync(join(other,'README.md'),'released\n'); o('commit','-qam','release merge'); ok(o('push','-q','origin','main'),'push the release branch');
+    ok(p.git('fetch','-q','upstream'),'fetch'); ok(p.git('branch','-D','main'),'delete the local release branch');
+    assert.notEqual(p.git('merge-base','--is-ancestor','upstream/main','develop').code,0);
+    ok(p.git('branch','main','upstream/main'),'a release branch created at the commit the remote holds');
+    assert.equal(p.git('rev-parse','main').out,o('rev-parse','main').out);
+  }
+  { // F-02: a rewrite rule that would send the hook's question to another repository is refused.
+    const p=project(), remote=join(p.root,'..','remote.git'), other=join(p.root,'..','other');
+    ok(sh('git',['clone','-q','--bare',p.root,remote],base),'remote'); p.git('remote','add','origin','alias:repo');
+    p.git('config','url.'+remote+'.insteadOf','alias:repo'); ok(p.git('fetch','-q'),'fetch through the alias');
+    p.git('branch','--set-upstream-to=origin/develop','develop'); ok(p.cli('install-hooks'),'install-hooks');
+    ok(sh('git',['clone','-q',remote,other],base),'clone'); const o=(...a)=>sh('git',a,other);
+    o('checkout','-q','-b','feat/y'); appendFileSync(join(other,'README.md'),'c\n'); o('commit','-qam','pr');
+    o('checkout','-q','develop'); o('merge','-q','--no-ff','-m','Merge PR','feat/y'); ok(o('push','-q','origin','develop'),'push');
+    ok(p.git('config','url.'+join(p.root,'..','elsewhere.git')+'.insteadOf',remote),'second rewrite rule');
+    assert.notEqual(p.git('pull','-q','--ff-only').code,0,'the recorded address rewritten to another repository');
+    ok(p.git('config','--unset','url.'+join(p.root,'..','elsewhere.git')+'.insteadOf'),'drop the rule');
+    ok(p.git('pull','-q','--ff-only'),'pull through the alias');
+    assert.equal(p.git('rev-parse','develop').out,o('rev-parse','develop').out);
   }
   { // F-02: a shared branch follows the commit its recorded remote has, and nothing else.
     const p=project(), remote=join(p.root,'..','remote.git'), other=join(p.root,'..','other');
@@ -126,8 +165,9 @@ try {
     const known={'0.13.3':'sha512-H20bnEL+c6D3B5Ry0R8nuRvYfFp5wEAXgXp6m+SZRAc5oWThrtUctAyyZ+OWSWDUfB5Mng4RZyB4OyuCUp/4hw==',
       '0.13.4':'sha512-kr9Iv9J+tr/jC8oOvDwNVZNZhCPBpnTaOk3UEujEH3hJJb/CN6GHwh3tupqBViZBbEKpjEG9Y/+F48amnqzJLw=='};
     const manifest=(v,extra={})=>JSON.stringify({private:true,devDependencies:{[own]:v,...extra}},null,2)+'\n';
-    const lock=(v,integrity=known[v])=>JSON.stringify({name:'fixture',lockfileVersion:3,requires:true,packages:{
-      '':{devDependencies:{[own]:v}},['node_modules/'+own]:{version:v,resolved:url(v),integrity,dev:true,license:'UNLICENSED'}}},null,2)+'\n';
+    const lock=(v,integrity=known[v],extra={})=>JSON.stringify({name:'fixture',lockfileVersion:3,requires:true,packages:{
+      '':{devDependencies:{[own]:v}},['node_modules/'+own]:{version:v,resolved:url(v),integrity,dev:true,license:'UNLICENSED',
+        bin:{lubyanka:'managed.mjs','lubyanka-oracle':'oracle.mjs'},engines:{node:'>=20'},...extra}}},null,2)+'\n';
     const p=project();
     const set=(m,l)=>{ writeFileSync(join(p.root,'package.json'),m); writeFileSync(join(p.root,'package-lock.json'),l); };
     set(manifest('0.13.3'),lock('0.13.3')); p.git('add','.'); ok(p.git('commit','-qm','pinned package'),'pinned package');
@@ -137,9 +177,70 @@ try {
     assert.notEqual(forged.code,0,'an integrity the registry does not serve'); assert.match(forged.out,/integrity/u);
     assert.notEqual(attempt(manifest('0.13.4'),lock('0.13.4'),true).code,0,'another file in the same commit');
     assert.notEqual(attempt(manifest('0.13.4',{left:'1.0.0'}),lock('0.13.4')).code,0,'another dependency in the same commit');
+    // The lock entry carries only what the registry publishes for that version.
+    for (const [extra,what] of [[{scripts:{postinstall:'node -e 0'}},'an install script in the lock entry'],[{bin:{git:'managed.mjs'}},'another command name in the lock entry'],
+      [{link:true},'a link entry'],[{hasInstallScript:true},'an install script flag'],[{dev:false},'another dependency flag']]) {
+      const r=attempt(manifest('0.13.4'),lock('0.13.4',known['0.13.4'],extra));
+      assert.notEqual(r.code,0,what); assert.match(r.out,/레지스트리/u,what);
+    }
+    assert.notEqual(attempt(JSON.stringify({devDependencies:{[own]:'0.13.4'},private:true},null,2)+'\n',lock('0.13.4')).code,0,'manifest keys in another order');
+    // A file mode is a change too.
+    set(manifest('0.13.4'),lock('0.13.4')); p.git('add','-A'); ok(p.git('update-index','--chmod=+x','package.json'),'mode');
+    assert.notEqual(p.git('commit','-qm','upgrade').code,0,'a changed file mode'); p.git('reset','-q','--hard','HEAD');
+    // A replacement ref shows the hook another tree than the commit really has.
+    set(manifest('0.13.4'),lock('0.13.4')); appendFileSync(join(p.root,'README.md'),'hidden\n'); p.git('add','-A');
+    const real=p.git('write-tree').out; p.git('reset','-q','HEAD','README.md'); const shown=p.git('write-tree').out;
+    const tip=p.git('rev-parse','HEAD').out, hidden=p.git('commit-tree',real,'-p',tip,'-m','upgrade').out, decoy=p.git('commit-tree',shown,'-p',tip,'-m','upgrade').out;
+    ok(p.git('replace',hidden,decoy),'replacement ref');
+    assert.notEqual(p.git('update-ref','refs/heads/chore/upgrade',hidden).code,0,'a commit hidden behind a replacement ref');
+    assert.equal(p.git('rev-parse','HEAD').out,tip); ok(p.git('replace','-d',hidden),'drop replacement'); p.git('reset','-q','--hard','HEAD');
+    // Hand-made objects: an empty folder added to the tree, and a parent line git does not read as one.
+    set(manifest('0.13.4'),lock('0.13.4')); p.git('add','-A'); const raised=p.git('write-tree').out; p.git('reset','-q','--hard','HEAD');
+    const make=(args,input)=>spawnSync('git',args,{cwd:p.root,env,encoding:'utf8',input}).stdout.trim();
+    const padded=make(['mktree'],p.git('ls-tree',raised).out+'\n040000 tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\tzz-empty\n');
+    assert.match(padded,/^[a-f0-9]{40}$/u); assert.notEqual(padded,raised);
+    assert.notEqual(p.git('update-ref','refs/heads/chore/upgrade',p.git('commit-tree',padded,'-p',tip,'-m','upgrade').out).code,0,'an empty folder added to the tree');
+    const who='fixture <fixture@example.invalid> 0 +0000';
+    const orphan=make(['hash-object','-t','commit','-w','--stdin'],'tree '+raised+'\nauthor '+who+'\ncommitter '+who+'\nparent '+tip+'\n\nupgrade\n');
+    assert.match(orphan,/^[a-f0-9]{40}$/u);
+    assert.notEqual(p.git('update-ref','refs/heads/chore/upgrade',orphan).code,0,'a parent line git does not read as one');
+    assert.equal(p.git('rev-parse','HEAD').out,tip); assert.equal(p.git('status','--short').out,'');
     ok(attempt(manifest('0.13.4'),lock('0.13.4')),'version raise');
     assert.notEqual(attempt(manifest('0.13.3'),lock('0.13.3')).code,0,'a lower version');
     assert.equal(p.git('status','--short').out,'');
+  }
+  { // F-03: a submodule pointer moved in the same commit is seen even when the repository hides it from diffs.
+    const own='lubyanka-oracle-scaffold', url=v=>'https://registry.npmjs.org/'+own+'/-/'+own+'-'+v+'.tgz';
+    const known={'0.13.3':'sha512-H20bnEL+c6D3B5Ry0R8nuRvYfFp5wEAXgXp6m+SZRAc5oWThrtUctAyyZ+OWSWDUfB5Mng4RZyB4OyuCUp/4hw==',
+      '0.13.4':'sha512-kr9Iv9J+tr/jC8oOvDwNVZNZhCPBpnTaOk3UEujEH3hJJb/CN6GHwh3tupqBViZBbEKpjEG9Y/+F48amnqzJLw=='};
+    const write=(root,v)=>{ writeFileSync(join(root,'package.json'),JSON.stringify({private:true,devDependencies:{[own]:v}},null,2)+'\n');
+      writeFileSync(join(root,'package-lock.json'),JSON.stringify({name:'fixture',lockfileVersion:3,requires:true,packages:{'':{devDependencies:{[own]:v}},
+        ['node_modules/'+own]:{version:v,resolved:url(v),integrity:known[v],dev:true,license:'UNLICENSED',bin:{lubyanka:'managed.mjs','lubyanka-oracle':'oracle.mjs'},engines:{node:'>=20'}}}},null,2)+'\n'); };
+    const p=project(), nested=join(p.root,'vendor'), inner=(...a)=>sh('git',a,nested);
+    mkdirSync(nested); inner('init','-q'); writeFileSync(join(nested,'a'),'1\n'); inner('add','.'); ok(inner('commit','-qm','one'),'nested commit');
+    write(p.root,'0.13.3'); p.git('add','-A'); ok(p.git('commit','-qm','pinned package with a nested repository'),'baseline');
+    assert.match(p.git('ls-tree','HEAD','vendor').out,/^160000 commit/u);
+    ok(p.cli('install-hooks'),'install-hooks'); ok(p.git('checkout','-q','-b','chore/upgrade'),'upgrade branch');
+    ok(p.git('config','diff.ignoreSubmodules','all'),'hide submodules from diffs');
+    writeFileSync(join(nested,'a'),'2\n'); ok(inner('commit','-qam','two'),'nested change');
+    write(p.root,'0.13.4'); p.git('add','-A');
+    assert.equal(p.git('diff','--cached','--name-only').out.split('\n').length,2,'the diff listing hides the pointer');
+    assert.notEqual(p.git('commit','-qm','upgrade').code,0,'a moved submodule pointer');
+  }
+  { // F-03: the package manager sorts a dependency section when it saves. That reordering is part of a raise.
+    const own='lubyanka-oracle-scaffold', url=v=>'https://registry.npmjs.org/'+own+'/-/'+own+'-'+v+'.tgz';
+    const known={'0.13.3':'sha512-H20bnEL+c6D3B5Ry0R8nuRvYfFp5wEAXgXp6m+SZRAc5oWThrtUctAyyZ+OWSWDUfB5Mng4RZyB4OyuCUp/4hw==',
+      '0.13.4':'sha512-kr9Iv9J+tr/jC8oOvDwNVZNZhCPBpnTaOk3UEujEH3hJJb/CN6GHwh3tupqBViZBbEKpjEG9Y/+F48amnqzJLw=='};
+    const write=(root,v,deps,top=x=>x)=>{ writeFileSync(join(root,'package.json'),JSON.stringify(top({private:true,exports:{'.':{import:'./a.mjs',default:'./b.cjs'}},devDependencies:deps}),null,2)+'\n');
+      writeFileSync(join(root,'package-lock.json'),JSON.stringify({name:'fixture',lockfileVersion:3,requires:true,packages:{'':{devDependencies:deps},
+        ['node_modules/'+own]:{version:v,resolved:url(v),integrity:known[v],dev:true,license:'UNLICENSED',bin:{lubyanka:'managed.mjs','lubyanka-oracle':'oracle.mjs'},engines:{node:'>=20'}}}},null,2)+'\n'); };
+    const p=project();
+    write(p.root,'0.13.3',{zeta:'1.0.0',[own]:'0.13.3'}); p.git('add','-A'); ok(p.git('commit','-qm','unsorted dependencies'),'baseline');
+    ok(p.cli('install-hooks'),'install-hooks'); ok(p.git('checkout','-q','-b','chore/upgrade'),'upgrade branch');
+    write(p.root,'0.13.4',{[own]:'0.13.4',zeta:'1.0.0'},m=>({...m,exports:{'.':{default:'./b.cjs',import:'./a.mjs'}}})); p.git('add','-A');
+    assert.notEqual(p.git('commit','-qm','upgrade').code,0,'export conditions in another order'); p.git('reset','-q','--hard','HEAD');
+    write(p.root,'0.13.4',{[own]:'0.13.4',zeta:'1.0.0'}); p.git('add','-A');
+    ok(p.git('commit','-qm','upgrade'),'a raise that sorts the dependency section');
   }
   { // F-14: a session that started no task may end its turn; a refusal that changes nothing is not repeated forever.
     const {dirname}=await import('node:path');
@@ -158,6 +259,11 @@ try {
     assert.deepEqual(hook({hook_event_name:'Stop'}),{});
     const record=JSON.parse(readFileSync(join(dir,'illegal-halt.json')));
     assert.equal(record.count,3); assert.equal(record.released,true); assert.equal(record.task,task);
+    // A task the user cancelled is closed. A later turn of the same session is not held to it.
+    writeFileSync(join(p.root,'.git','lubyanka','session-owner.json'),JSON.stringify({task,session:key}));
+    assert.match(JSON.stringify(hook({hook_event_name:'UserPromptSubmit',prompt:'취소 '+task})),/cancelled task/u);
+    assert.ok(hook({hook_event_name:'UserPromptSubmit',prompt:'What changed?'}).hookSpecificOutput);
+    assert.deepEqual(hook({hook_event_name:'Stop'}),{});
   }
   { // F-18: hooks linked before remotes were recorded name the missing step, and take the pull after it.
     const p=project(), remote=join(p.root,'..','remote.git'), other=join(p.root,'..','other');
@@ -209,5 +315,5 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     assert.equal(next.tasks.length,2); assert.equal(next.supersedes,opened.campaign); assert.notEqual(next.plan.task,opened.plan.task);
     assert.ok(next.tasks.every(task=>task.state==='PENDING'));
   }
-  console.log('Host feedback: release and integration branches follow integrated or remote commits only, unlinked requirements shown, worktree evidence archived, composed and decomposed phrases matched, hooks installed over a file path, argument and failure messages named, an official version raise committed without a task, a session without a task allowed to stop, the optional audit named, a new order opened after a confirmed abort, the missing remote record named.');
+  console.log('Host feedback: release and integration branches follow integrated or remote commits only, unlinked requirements shown, worktree evidence archived, composed and decomposed phrases matched, hooks installed over a file path, argument and failure messages named, an official version raise committed without a task, a session without a task allowed to stop, the optional audit named, a new order opened after a confirmed abort, the missing remote record named, lock fields, file modes, submodule pointers and replacement refs refused in a version raise, a cancelled task released, a recreated or grafted release branch and a rewritten remote address refused.');
 } finally { rmSync(base,{recursive:true,force:true}); }

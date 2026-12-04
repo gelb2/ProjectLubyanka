@@ -5,7 +5,7 @@ import { wakeDrain } from './src/core/razbor/razbor-evidence.mjs';
 import { razbor, status as auditStatus } from './razbor.mjs';
 import { readFileSync } from 'node:fs';
 import { mkdtemp, open, readFile, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { devNull, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { evaluateOracle } from './engine.mjs';
@@ -57,9 +57,18 @@ async function main() {
   if (process.argv[2] === '_hook') {
     const [, , , root, hook, branch, prior, ...args] = process.argv;
     const input = ['reference-transaction', 'pre-push'].includes(hook) ? readFileSync(0) : undefined;
+    // Replacement refs and grafts are local and unverified. The guards read the objects and the
+    // ancestry the repository really has.
+    const replacing = process.env.GIT_NO_REPLACE_OBJECTS, grafts = process.env.GIT_GRAFT_FILE;
+    process.env.GIT_NO_REPLACE_OBJECTS = '1';
+    process.env.GIT_GRAFT_FILE = devNull;
     if (hook === 'pre-commit') await guardCommit(root, branch);
     if (hook === 'pre-push') await guardPush(root, branch, input.toString());
     if (hook === 'reference-transaction' && args[0] === 'prepared') await guardReferences(root, branch, input.toString());
+    if (replacing === undefined) delete process.env.GIT_NO_REPLACE_OBJECTS;
+    else process.env.GIT_NO_REPLACE_OBJECTS = replacing;
+    if (grafts === undefined) delete process.env.GIT_GRAFT_FILE;
+    else process.env.GIT_GRAFT_FILE = grafts;
     if (!prior) return 0;
     if (!input) return command(prior, args, root, { stdio: ['ignore', 'inherit', 'inherit'] }).status ?? 1;
 
