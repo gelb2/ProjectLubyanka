@@ -81,6 +81,30 @@ try {
     ok(p.git('branch','main','upstream/main'),'a release branch created at the commit the remote holds');
     assert.equal(p.git('rev-parse','main').out,o('rev-parse','main').out);
   }
+  { // A branch copy calls no hook. The tip it leaves is refused at the next push, the next update and the next task.
+    const p=project(), remote=join(p.root,'..','remote.git');
+    ok(sh('git',['clone','-q','--bare',p.root,remote],base),'remote'); p.git('remote','add','origin',remote); p.git('fetch','-q');
+    commit(p,'README.md','b\n','integrated');
+    ok(p.git('checkout','-q','-b','side','main'),'side'); const rogue=commit(p,'README.md','rogue\n','outside the pipeline');
+    ok(p.git('checkout','-q','develop'),'develop'); ok(p.cli('install-hooks'),'install-hooks');
+    // The release branch is the one the committed configuration names, whatever an unfinished edit says.
+    const settings=join(p.root,'lubyanka.json'), committed=readFileSync(settings,'utf8');
+    writeFileSync(settings,JSON.stringify({...JSON.parse(committed),releaseBranch:'release'})); ok(p.cli('install-hooks'),'install-hooks beside an edited configuration');
+    writeFileSync(settings,committed); assert.equal(p.git('status','--short').out,'');
+    ok(p.cli('begin',p.side('order',p.order),'--kind','answer'),'a task starts: the recorded release branch is the committed one');
+    ok(p.git('branch','-C','side','main'),'git copies a branch without calling the hook');
+    assert.equal(p.git('rev-parse','main').out,rogue);
+    const pushed=p.git('push','-q','origin','main');
+    assert.notEqual(pushed.code,0,'a release tip the hooks never saw must not be pushed'); assert.match(pushed.out,/배포 브랜치가 검증 훅을 거치지 않고/u);
+    const moved=p.git('update-ref','refs/heads/main',p.git('rev-parse','develop').out);
+    assert.notEqual(moved.code,0,'the next update of that branch'); assert.match(moved.out,/install-hooks/u);
+    const begun=p.cli('begin',p.side('order',p.order),'--kind','answer');
+    assert.notEqual(begun.code,0,'the next task'); assert.match(begun.out,/배포 브랜치/u);
+    ok(p.git('checkout','-q','side'),'leave the integration branch'); ok(p.git('branch','-C','side','develop'),'copy over the integration branch');
+    const sent=p.git('push','-q','origin','develop');
+    assert.notEqual(sent.code,0,'an integration tip the hooks never saw must not be pushed'); assert.match(sent.out,/통합 브랜치가 검증 훅을 거치지 않고/u);
+    assert.notEqual(sh('git',['rev-parse','develop'],remote).out,rogue);
+  }
   { // F-02: a rewrite rule that would send the hook's question to another repository is refused.
     const p=project(), remote=join(p.root,'..','remote.git'), other=join(p.root,'..','other');
     ok(sh('git',['clone','-q','--bare',p.root,remote],base),'remote'); p.git('remote','add','origin','alias:repo');
@@ -315,5 +339,5 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     assert.equal(next.tasks.length,2); assert.equal(next.supersedes,opened.campaign); assert.notEqual(next.plan.task,opened.plan.task);
     assert.ok(next.tasks.every(task=>task.state==='PENDING'));
   }
-  console.log('Host feedback: release and integration branches follow integrated or remote commits only, unlinked requirements shown, worktree evidence archived, composed and decomposed phrases matched, hooks installed over a file path, argument and failure messages named, an official version raise committed without a task, a session without a task allowed to stop, the optional audit named, a new order opened after a confirmed abort, the missing remote record named, lock fields, file modes, submodule pointers and replacement refs refused in a version raise, a cancelled task released, a recreated or grafted release branch and a rewritten remote address refused.');
+  console.log('Host feedback: release and integration branches follow integrated or remote commits only, unlinked requirements shown, worktree evidence archived, composed and decomposed phrases matched, hooks installed over a file path, argument and failure messages named, an official version raise committed without a task, a session without a task allowed to stop, the optional audit named, a new order opened after a confirmed abort, the missing remote record named, lock fields, file modes, submodule pointers and replacement refs refused in a version raise, a cancelled task released, a recreated or grafted release branch and a rewritten remote address refused, a tip left by a branch copy refused at push, update and task start.');
 } finally { rmSync(base,{recursive:true,force:true}); }
