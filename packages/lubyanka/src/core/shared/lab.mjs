@@ -59,7 +59,10 @@ export function sourceArchive(root, tree, directory, reportInput) {
     if (result.status !== 0) throw Error(result.stderr.toString().trim() || '후보 저장소 확인 실패');
     return result.stdout.toString();
   };
-  const entries = inspect(['ls-tree', '-r', '-z', tree]).split('\0');
+  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(tree)) throw Error('후보의 Git 지문이 필요합니다.');
+  // Legacy callers can supply a commit. Inspect and archive exactly its full tree.
+  tree=inspect(['rev-parse','--verify','--end-of-options',tree+'^{tree}']).trim();
+  const entries = inspect(['ls-tree', '-r', '-z', '--full-tree', tree]).split('\0');
   if (entries.some(entry => entry.startsWith('160000 '))) {
     throw new Error('Git 서브모듈의 실행 내용은 이 후보 트리에 없습니다.');
   }

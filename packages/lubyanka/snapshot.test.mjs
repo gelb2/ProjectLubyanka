@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {execFileSync} from 'node:child_process';
-import {closeSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readlinkSync, readSync, readdirSync, rmSync, symlinkSync, writeFileSync, writeSync} from 'node:fs';
+import {closeSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readlinkSync, readSync, readdirSync, rmSync, symlinkSync, writeFileSync, writeSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {prepareSnapshot} from './src/core/shared/snapshot.mjs';
@@ -32,6 +32,7 @@ test('snapshot uses the named tree, includes export-ignored bytes and preserves 
   git('add','.');git('commit','-qm','fixture');
   const head=git('rev-parse','HEAD'),tree=git('write-tree');
   writeFileSync(join(repo,'한글'),'unstaged');
+  assert.throws(()=>prepareSnapshot(repo,head,out),/전체 Git 지문/u);
   const copy=prepareSnapshot(repo,tree,out);
   assert.equal(readFileSync(join(copy,'한글'),'utf8'),'$Format:%H$\n');
   assert.ok(lstatSync(join(copy,'한글')).mode & 0o100);
@@ -98,4 +99,13 @@ test('macOS verification reads the candidate, confines writes, and enforces its 
   assert.equal(verify(['/bin/sleep','5'],100).runtimeCode,'TIMEOUT');
   assert.equal(readFileSync(outside,'utf8'),'private');
   assert.equal(readFileSync(join(repo,'file'),'utf8'),'candidate');
+});
+
+test('snapshot refuses an oversized blob and leaves no archive or partial candidate',t=>{
+  const {repo,out,git}=fixture(t);
+  const fd=openSync(join(repo,'large'),'w');
+  try {ftruncateSync(fd,129*1024*1024);} finally {closeSync(fd);}
+  git('add','large');
+  assert.throws(()=>prepareSnapshot(repo,git('write-tree'),out),/128 MiB/u);
+  assert.deepEqual(readdirSync(out),[]);
 });

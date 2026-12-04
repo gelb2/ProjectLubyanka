@@ -9,7 +9,9 @@ export function prepareSnapshot(root, tree, directory, {allowSymlinks=true}={}) 
   if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(tree)) throw Error('후보 트리의 전체 Git 지문이 필요합니다.');
   checkCancellation();
   const env=candidateGitEnv();
-  const listing=command('git',['ls-tree','-r','-z','--full-tree',tree],root,{env});
+  const resolved=command('git',['rev-parse','--verify','--end-of-options',tree+'^{tree}'],root,{env});
+  if (resolved.status!==0 || resolved.stdout.toString().trim()!==tree) throw Error('후보 트리의 전체 Git 지문이 필요합니다.');
+  const listing=command('git',['ls-tree','-r','-l','-z','--full-tree',tree],root,{env});
   if (listing.status!==0) throw Error(listing.stderr.toString());
   const rows=new TextDecoder('utf-8',{fatal:true}).decode(listing.stdout).split('\0').filter(Boolean);
   const scratch=mkdtempSync(join(directory,'archive-'));
@@ -18,10 +20,13 @@ export function prepareSnapshot(root, tree, directory, {allowSymlinks=true}={}) 
     snapshot=mkdtempSync(join(directory,'candidate-'));
     const directories=new Set(['']);
     const entries=[];
+    let totalBytes=0;
     for (const row of rows) {
-      const match=/^(100644|100755|120000) blob [a-f0-9]+\t(.+)$/u.exec(row);
-      if (!match || !repoPath(match[2])) throw Error('지원하지 않는 후보 경로 또는 Git 항목입니다.');
-      const [,mode,path]=match;
+      const match=/^(100644|100755|120000) blob [a-f0-9]+ +([0-9]+)\t(.+)$/u.exec(row);
+      if (!match || !repoPath(match[3])) throw Error('지원하지 않는 후보 경로 또는 Git 항목입니다.');
+      const [,mode,size,path]=match;
+      totalBytes+=Number(size);
+      if (totalBytes>128*1024*1024) throw Error('후보가 128 MiB를 초과합니다.');
       if (mode==='120000' && !allowSymlinks) throw Error('검증 후보에는 일반 파일만 허용합니다.');
       const parts=path.split('/');
       let parent='';
@@ -37,6 +42,7 @@ export function prepareSnapshot(root, tree, directory, {allowSymlinks=true}={}) 
       entries.push({mode,target});
     }
     for (const {target} of entries) unlinkSync(target);
+    checkCancellation();
     archive=sourceArchive(root,tree,scratch);
     if (fstatSync(archive).size>128*1024*1024) throw Error('후보 아카이브가 128 MiB를 초과합니다.');
     checkCancellation();
