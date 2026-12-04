@@ -1,52 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 archive=${1:?installed candidate tarball}
-os=${2:?local test OS image}
-models=${3:?local model client image}
-if [[ $# == 3 ]]; then
-  bash "$0" "$@" raw
-  bash "$0" "$@" controlled
-  exit
-fi
-mode=$4
-temp=$(mktemp -d)
-provider=
-client=
-cleanup() {
-  if [[ -n $client ]]; then docker rm -f "$client" >/dev/null; fi
-  if [[ -n $provider ]]; then docker rm "$provider" >/dev/null; fi
-  rm -rf "$temp"
-}
-trap cleanup EXIT
-# Copy the installed client between disposable containers. The caller owns both images.
-provider=$(docker create --network=none "$models" /bin/true)
-client=$(docker run -d --network=none --entrypoint sleep "$os" infinity)
-docker cp "$provider:/usr/local/lib/node_modules/@openai/codex" - | docker cp - "$client:/tmp"
-docker cp "$archive" "$client:/tmp/package.tgz"
-docker cp "$(dirname "$0")/session-native.mjs" "$client:/tmp/probe.mjs"
-docker exec "$client" sh -ec '
-  ln -s /tmp/codex/bin/codex.js /usr/local/bin/codex
-  npm install -g --offline --ignore-scripts --no-audit --no-fund /tmp/package.tgz
-  mkdir -p /etc/codex /home/node/fixture
-  chown node:node /home/node/fixture
-'
-# Test-owned policy applies only inside this container.
-cat > "$temp/requirements.toml" <<'POLICY'
-allow_managed_hooks_only = true
-[features]
-hooks = true
-[[hooks.UserPromptSubmit]]
-[[hooks.UserPromptSubmit.hooks]]
-type = "command"
-command = "/usr/local/bin/node /usr/local/lib/node_modules/lubyanka-oracle-scaffold/session.mjs hook /home/node/fixture/project /home/node/fixture || exit 2"
-[[hooks.PreToolUse]]
-[[hooks.PreToolUse.hooks]]
-type = "command"
-command = "/usr/local/bin/node /usr/local/lib/node_modules/lubyanka-oracle-scaffold/session.mjs hook /home/node/fixture/project /home/node/fixture || exit 2"
-[[hooks.Stop]]
-[[hooks.Stop.hooks]]
-type = "command"
-command = "/usr/local/bin/node /usr/local/lib/node_modules/lubyanka-oracle-scaffold/session.mjs hook /home/node/fixture/project /home/node/fixture || exit 2"
-POLICY
-docker cp "$temp/requirements.toml" "$client:/etc/codex/requirements.toml"
-docker exec -u node -w /home/node/fixture -e HOME=/home/node "$client" node /tmp/probe.mjs "$mode"
+probe=$(cd "$(dirname "$0")" && pwd -P)/session-native.mjs
+temp=$(cd "$(mktemp -d)" && pwd -P)
+trap 'node -e "require(\"node:fs\").rmSync(process.argv[1], {recursive:true,force:true})" "$temp"' EXIT
+mkdir -p "$temp/install" "$temp/home"
+npm install --offline --ignore-scripts --no-audit --no-fund --cache "$temp/cache" --prefix "$temp/install" "$archive"
+bin="$temp/install/node_modules/.bin/lubyanka"
+for mode in raw controlled; do
+  mkdir -p "$temp/$mode/workspace" "$temp/$mode/profile"
+  (cd "$temp/$mode/workspace"
+   env -i HOME="$temp/home" PATH="$PATH" CODEX_HOME="$temp/$mode/profile" \
+     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 node "$probe" "$mode" "$bin")
+done

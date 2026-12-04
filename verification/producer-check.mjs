@@ -12,9 +12,11 @@ const runner = {
 let output;
 if (mode === 'measure') {
   const intact=measureManuscripts('notes-research/manuscripts');
-  const unit = spawnSync('npm',['test','--offline'],{cwd:'packages/lubyanka',encoding:'utf8',timeout:90000});
+  const unit = spawnSync('npm',['run','--offline','test:unit'],{cwd:'packages/lubyanka',encoding:'utf8',timeout:90000});
   const count = /^# pass (\d+)$/mu.exec(unit.stdout ?? '');
-  if (unit.status !== 0 || !count || !/^# fail 0$/mu.test(unit.stdout)) throw new Error('실제 패키지 회귀 시험 실패');
+  if (unit.error) throw unit.error;
+  if (unit.status !== 0 || !count || !/^# fail 0$/mu.test(unit.stdout) || !/^# skipped 0$/mu.test(unit.stdout))
+    throw new Error('격리 단위 시험 실패 · '+(unit.stderr || unit.stdout || '').slice(-4000));
   output = {'PRODUCER-RAW':intact,'PRODUCER-UNIT':Number(count[1])};
 } else if (mode === 'method') {
   const {contract,oracle,critique,basis}=fromInput();

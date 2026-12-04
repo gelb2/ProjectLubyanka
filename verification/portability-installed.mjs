@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
-import {chmodSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,dirname} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -45,9 +45,11 @@ try {
     const nativeVisual = name==='ios' && process.platform==='darwin';
     if (nativeVisual) {
       config.verifyAdapter='macos';
+      const developer=execFileSync('/usr/bin/xcode-select',['-p'],{encoding:'utf8'}).trim();
+      config.verifyTools=[{directory:dirname(developer)}];
       const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/a9sAAAAASUVORK5CYII=';
       writeFileSync(join(root,'reference.png'),Buffer.from(png,'base64'));
-      const visual={reference:'reference.png',command:['/bin/sh','-c','test -d "$DEVELOPER_DIR" && /usr/bin/printf %s "$1"','capture',JSON.stringify({png})]};
+      const visual={reference:'reference.png',command:['/bin/sh','-c','/usr/bin/printf %s "$1"','capture',JSON.stringify({png})]};
       write(control,'checks.json',{'TASK-01':{visual}});
     }
     write(root,'lubyanka.json',config);
@@ -137,7 +139,8 @@ try {
     if (name==='api') {
       const adapterFailure=grade(good,{'checks.json':{...locked['checks.json'],verifyAdapter:'missing-adapter'}});
       assert.equal(adapterFailure.verdict,'REJECT');
-      assert.match(adapterFailure.observations.commands[0].summary,/missing-adapter.*Cannot find module/u);
+      assert.equal(adapterFailure.observations.commands[0].exit_code,null);
+      assert.match(adapterFailure.observations.commands[0].summary,/검증 어댑터 이름 오류/u);
       const failed=grade('BAD BROKEN_BINDING');
       assert.equal(failed.rule_id,'accept');
       assert.deepEqual(failed.observations.commands.map(row=>row.exit_code),[27]);
@@ -145,17 +148,15 @@ try {
       assert.equal(drift.stage,'DOC_DRIFT');assert.equal(drift.rule_id,'binding');
       assert.deepEqual(drift.observations.commands.map(row=>row.exit_code),[0,28]);
       assert.match(drift.evidence,/bound\.md#Contract:2.*binding.*drift/);
-      // Count actual container executions, including any calls omitted from the JSON report.
-      const docker=execFileSync('/bin/sh',['-c','command -v docker'],{encoding:'utf8'}).trim();
-      const trace=join(control,'commands'), wrapper=join(control,'docker'), originalPath=process.env.PATH;
-      write(control,'docker','#!/bin/sh\nfor arg do case "$arg" in checks/*.sh) echo "$arg" >> "$LUBYANKA_PORT_TRACE" ;; esac; done\nexec "$LUBYANKA_PORT_DOCKER" "$@"\n');
-      chmodSync(wrapper,0o700);
+      const trace=join(control,'actual-commands.jsonl');
+      await import('./runtime-probe.cjs');
+      process.env.LUBYANKA_TEST_TRACE=trace;
       try {
-        process.env.PATH=control+':'+originalPath;process.env.LUBYANKA_PORT_DOCKER=docker;process.env.LUBYANKA_PORT_TRACE=trace;
         assert.equal(grade(good).verdict,'PASS');
-        assert.deepEqual(readFileSync(trace,'utf8').trim().split('\n'),['checks/accept.sh','checks/bind.sh']);
+        const commands=readFileSync(trace,'utf8').trim().split('\n').map(row=>JSON.parse(row));
+        assert.deepEqual(commands.map(args=>args[1]),['checks/accept.sh','checks/bind.sh']);
       } finally {
-        process.env.PATH=originalPath;delete process.env.LUBYANKA_PORT_DOCKER;delete process.env.LUBYANKA_PORT_TRACE;
+        delete process.env.LUBYANKA_TEST_TRACE;
       }
       for (const [cmd,timeout_ms] of [[['no-such-executable'],8000],[['sleep','3'],100]]) {
         const result=grade(good,{'gost.json':{...policy,verify_commands:[...policy.verify_commands.filter(r=>r.id==='binding'),{id:'unavailable',cmd,timeout_ms,required:true}]}});
@@ -175,9 +176,10 @@ try {
       const unavailable={...locked['checks.json'],visual:{reference:'reference.png',command:['/usr/bin/false']}};
       assert.throws(()=>collectVisualEvidence(root,{tree,head:task.head},{...locked,'checks.json':unavailable}),/렌더러 실패/u);
       const sdk=execFileSync('/usr/bin/xcrun',['--sdk','iphonesimulator','--show-sdk-path'],{encoding:'utf8'}).trim();
-      const compile=['/bin/sh','-c','exec "$DEVELOPER_DIR/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc" -typecheck -target "$1" -sdk "$2" -module-cache-path "$TMPDIR/modules" Feature.swift','verify',
-        (process.arch==='arm64'?'arm64':'x86_64')+'-apple-ios17.0-simulator',sdk];
-      const native=(t,cmd)=>runVerification(root,t,{verifyAdapter:'macos'},cmd,60000);
+      const swiftc=execFileSync('/usr/bin/xcrun',['--find','swiftc'],{encoding:'utf8'}).trim();
+      const compile=['/bin/sh','-c','exec "$1" -typecheck -target "$2" -sdk "$3" -module-cache-path "$TMPDIR/modules" Feature.swift','verify',
+        swiftc,(process.arch==='arm64'?'arm64':'x86_64')+'-apple-ios17.0-simulator',sdk];
+      const native=(t,cmd)=>runVerification(root,t,{verifyAdapter:'macos',verifyTools:config.verifyTools},cmd,60000);
       const valid=native(tree,compile);assert.equal(valid.exitCode,0,valid.stderr);
       const invalid=candidateTree(root,documented,{write:[file]},[{path:file,text:'import UIKit\nfunc invalid( -> UIView { }'}]);
       assert.notEqual(native(invalid,compile).exitCode,0);

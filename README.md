@@ -56,6 +56,6 @@ node verification/standalone.mjs
 node verification/release.mjs
 ```
 
-`lubyanka-oracle`은 양식과 문서 검토를 제공한다. `lubyanka`는 등록한 프로젝트의 사용자 지시, 계획, Docker 시험, 커밋·병합·보고 기록을 연결한다. 전체 검증에는 실행 중인 Docker와 로컬 `node:22-bookworm-slim` 이미지가 필요하다. [도입과 실행 절차](packages/lubyanka/managed.md)
+`lubyanka-oracle`은 양식과 문서 검토를 제공한다. `lubyanka`는 등록한 프로젝트의 사용자 지시, 계획, 호스트 네이티브 시험, 커밋·병합·보고 기록을 연결한다. macOS에서는 런타임 설정 `image` 값을 `native`로 두고 호스트가 등록한 명령을 실행한다. [도입과 실행 절차](packages/lubyanka/managed.md)
 
 독립 저장소는 Sass Control의 `docs/lubyanka-library-plan-20261123` 브랜치 `9e12d5dcf632573d01a38899de92c3216aa0e5cd`에서 시작했다. 당시 문서와 관련 연구 원고를 이관했다. 이관 당시 통합 브랜치는 `dev`였으며 현재는 `develop`이다.

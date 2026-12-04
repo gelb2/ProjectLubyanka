@@ -34,15 +34,15 @@
 
 `lubyanka worker <Git 루트> run`이 배차된 태스크에서 Codex를 일회용 작업자로 호출한다. 서비스·인증·할당량·호출 시간 초과로 사용할 수 없으면 Claude를 새로 호출하고 실제 배정과 이유를 기록한다. 잘못된 응답과 반려는 다른 모델의 승인으로 바꿀 수 없다. 임시 빈 디렉터리에서 실행하며 모델은 허용한 파일의 전체 변경 제안만 제출한다. 관리자가 별도 인덱스에서 후보를 만든다. 선택 사항인 범위 필드 `candidates: 2`는 같은 태스크의 독립 후보를 두 번 생산한다. 각 프로세스는 고유 작업공간을 사용한다.
 
-새 예심으로 발령한 워커는 제어기가 제공하는 파일 도구만 사용한다. `read`는 기준 Git 트리의 일반 파일을 읽고 `write`는 승인 경로의 후보에만 쓴다. 미등록 문서, 독립 시험, 원장, 호스트 인증은 작업 공간에서 보이지 않는다. 공용 타입·설정은 읽기 전용이다. 기준 브랜치의 `lubyanka.json.workerTools`에 이름 `build` 또는 `lint`와 명령 배열을 등록할 수 있다. 등록 명령은 별도 Docker의 읽기 전용 후보 마운트에서 실행한다. 임시 출력은 `/tmp`를 사용한다. 워커가 받은 결과로 보옌프레드 서명을 대체할 수 없다.
+새 예심으로 발령한 워커는 제어기가 제공하는 파일 도구만 사용한다. `read`는 기준 Git 트리의 일반 파일을 읽고 `write`는 승인 경로의 후보에만 쓴다. 미등록 문서, 독립 시험, 원장, 호스트 인증은 작업 공간에서 보이지 않는다. 공용 타입·설정은 읽기 전용이다. 기준 브랜치의 `lubyanka.json.workerTools`에 이름 `build` 또는 `lint`와 명령 배열을 등록할 수 있다. 등록 명령은 파일과 네트워크 범위를 제한한 Git 후보 스냅샷에서 호스트 명령으로 실행하고, 실행 뒤 임시 디렉터리는 폐기한다. 워커가 받은 결과로 보옌프레드 서명을 대체할 수 없다.
 
 예심 원장의 워커는 한 번의 작업 예약에 턴 수와 절대 시간을 봉인한다. `scope.json`의 `difficulty`는 `simple`, `standard`(기본), `complex`다. 기본 한도는 각각 4턴·180초, 8턴·300초, 16턴·600초다. 호스트는 통합 기준의 `workerLimits`에 난이도별 `max_turns`와 밀리초 단위 `wall_clock_timeout`을 지정한다. 제한을 넘는 다음 모델 호출은 시작하지 않는다. 확정된 파일 변경만 검측에 넘기며, 절대 시간 만료는 후보 없이 실패한다. 제공자 전환에도 사용한 턴과 시간은 유지한다.
 
-같은 명령 끝에 격리 시험용 JSON 경로를 붙이면 관리자가 지정한 로컬 Docker 이미지와 명령을 실행한다. 이 결과에는 `provider: fixture`가 기록된다. 공급자 실행 방식은 [Codex 비대화형 실행](https://developers.openai.com/codex/noninteractive/)과 [Claude CLI](https://code.claude.com/docs/en/cli-reference)를 따른다.
+같은 명령 끝에 격리 시험용 JSON 경로를 붙이면 관리자가 지정한 `image` 값 `native` 설정과 호스트 명령을 실행한다. 이 결과에는 `provider: fixture`가 기록된다. 공급자 실행 방식은 [Codex 비대화형 실행](https://developers.openai.com/codex/noninteractive/)과 [Claude CLI](https://code.claude.com/docs/en/cli-reference)를 따른다.
 
 ## 보옌프레드 실행
 
-지시 폴더의 `checks.json`에 TASK-ID마다 로컬 Docker `image`, 빌드 명령 배열 `build`, 독립 검측 `oracle`을 둔다. 각 검측은 `command`로 실행한 JSON 관측값을 `expected`의 항목별 기대값과 대조한다. 수치의 상·하한은 `{"min":0,"max":10}`처럼 지정한다. 런타임 수치가 필요한 작업은 같은 형식의 `metrics`를 추가한다. 명령과 기대값은 관리자 입력에 보관한다. 프로젝트 안의 검측 스크립트·설정·검증용 의존성은 `protected_paths`에 등록한다. 기존 동작을 명시적으로 바꾸는 작업은 `replaceCases`에 기준 사례의 `index`, 원문의 `quote`, 새 `output`을 적는다.
+지시 폴더의 `checks.json`에 TASK-ID마다 런타임 호환 키 `image`(`"native"`), 빌드 명령 배열 `build`, 독립 검측 `oracle`을 둔다. 각 검측은 `command`로 실행한 JSON 관측값을 `expected`의 항목별 기대값과 대조한다. 수치의 상·하한은 `{"min":0,"max":10}`처럼 지정한다. 런타임 수치가 필요한 작업은 같은 형식의 `metrics`를 추가한다. 명령과 기대값은 관리자 입력에 보관한다. 프로젝트 안의 검측 스크립트·설정·검증용 의존성은 `protected_paths`에 등록한다. 기존 동작을 명시적으로 바꾸는 작업은 `replaceCases`에 기준 사례의 `index`, 원문의 `quote`, 새 `output`을 적는다.
 
 `lubyanka voenpred <Git 루트>`는 전체 후보 트리를 검사한다. 실행 결과를 원장 판본의 `voenpred_report.json`에 기록한다. 적어도 한 후보가 모든 해당 검사를 통과하면 감찰 단계가 열린다. 전부 반려되면 종료 코드 1을 반환한다.
 
@@ -63,7 +63,7 @@
 
 `lubyanka gosplan <Git 루트> prepare <지시 폴더>`는 지시 폴더의 `orders.md`, `gost.json`, `scope.json`, `basis.json`을 봉인한다. `scope.json`은 TASK-01부터 원문 순서대로 각 ID에 위 표의 범위를 연결한 객체다. 번호는 첫 열에서 `1. 본문`으로 시작한다. 들여쓴 번호와 코드 블록은 상위 항목의 본문에 포함한다. 새 파일도 쓰기 범위에 명시할 수 있다.
 
-정본이 있는 프로젝트는 `basis.json`에 `{"contract":"docs/contract.md"}`를 지정한다. 브라운필드는 `{"image":"이미지 ID","command":["node","characterize.mjs"]}`와 같이 검토한 관측기를 지정한다. 관측기는 기준 커밋의 격리 환경에서 표준 입력으로 기준 커밋·범위를 받고, 실제 `cases`(input·output)와 공개 `signatures`를 JSON으로 반환한다.
+정본이 있는 프로젝트는 `basis.json`에 `{"contract":"docs/contract.md"}`를 지정한다. 브라운필드는 `{"image":"native","command":["node","characterize.mjs"]}`와 같이 검토한 관측기를 지정한다. 관측기는 파일과 네트워크 범위를 제한한 기준 커밋 스냅샷에서 표준 입력으로 기준 커밋·범위를 받고, 실제 `cases`(input·output)와 공개 `signatures`를 JSON으로 반환한다.
 
 `lubyanka gosplan <Git 루트> dispatch`가 선행 조건을 충족한 첫 태스크의 배차권을 한 번 발급한다. `status`는 현재 원장을 읽는다. 각 판본의 `ledger.json`과 배차 시점의 `lock/<TASK-ID>/`는 Git 공용 관리 디렉터리의 `lubyanka/gosplan/<판본>/`에 있다. CLI가 출력한 lock 경로는 관리자가 읽는다. 워커 입력은 그중 허용된 부분으로 구성한다.
 
@@ -87,7 +87,10 @@ PENDING → IN_PROGRESS → VOENPRED_PASS → POLITRUK_PASS → DONE 순서로 �
 
 ### 운영 설정과 감사 실행
 
-1. 호스트 관리자가 패키지에 포함된 `razbor-provider.Dockerfile`로 이미지를 준비한다. `docker build -t lubyanka-razbor-providers:local - < razbor-provider.Dockerfile`로 빌드할 수 있다. 등록할 때 확인한 로컬 이미지 SHA-256을 사용한다. 감사마다 임시 전용 디렉터리와 새 컨테이너를 만들고 종료 시 회수한다. 모델 CLI에는 도구가 없다. 컨테이너는 프로젝트·Git·홈을 마운트하지 않는다. 제공자 접속에는 해당 제공자 인증만 전달한다. Claude 인증은 전용 OAuth/API 환경 변수, Codex는 자체 로그인 파일 또는 API 인증을 사용할 수 있다. 장애 시 다른 제공자의 새 세션으로 시도한다.
+1. `image`를 `native`로 지정해 등록하면 호스트 실행기와 설치된 감사 CLI의 SHA-256 지문을 저장하고 실행할 때마다 검증한다. 실행 파일이나 실행기가 달라지면 중단한다. 같은 공개키와 정책으로 `native`를 지정해 재등록하면 이전 등록 내용과 비준 원장을 보존한다. 온라인 감사는 macOS에서만 지원하며, 설치된 Codex 또는 Claude가 OS 내장 샌드박스 안에서 제공자 인증을 처리한다. 샌드박스는 지문을 등록한 실행 파일, 필요한 시스템 파일, 해당 제공자의 기존 인증 파일(파일 복사 없음), 임시 작업 파일만 허용하고 홈과 저장소의 일반 파일 접근을 차단한다. 샌드박스는 외부 TCP 443 연결을 허용한다. 접속할 도메인은 CLI가 선택한다.
+
+   감사마다 빈 임시 폴더에서 새 세션을 열고 사건 증거를 표준입력으로 보낸다. 이때 Claude는 도구·MCP 목록을 비우고, Codex는 셸·웹 검색·앱 등 기능을 끈다. 도구 호출이 기록된 응답은 거부하고 임시 폴더를 정리한다. 서비스·인증·할당량·시간 초과 장애가 발생하면 등록해 둔 다른 제공자의 새 세션으로 다시 시도한다.
+
 2. 사용자가 Ed25519 공개키를 등록한다. 설정은 `{image,provider,recent,batch,publicKey,targets}`다. recent와 batch는 각각 최근 요약 개수와 배치 주기다. targets 예시는 `{"layer":"SSOT_DOC","path":"docs/range.md","section":"Range","ref":"refs/heads/develop"}`다. 공용 실행 소스는 소유 저장소의 절대경로 `owner`와 변경 가능한 `symbols`를 지정한다. 대상 경로는 등록된 소유 저장소의 통합 브랜치에 존재해야 한다. 설정을 `lubyanka razbor <root> configure <설정.json>`으로 등록한다. 개인키는 사용자 제어 영역에 둔다.
 3. 등록 뒤 발생한 종료 사건은 백그라운드에서 처리한다. 장애 복구와 이미 쌓인 사건 처리는 `lubyanka razbor <root> drain`으로 실행한다. 호스트의 기존 작업 스케줄러도 같은 명령을 독립 호출할 수 있다. 설정 전 사건도 디스크에 남는다. 인증·증거 오류나 INVALID_RAZBOR는 해당 사건의 진단에 남는다. 다음 drain은 새 세션에서 실패 사건을 재처리한다. 같은 종료가 여러 번 관측되어도 이미 유효한 결과를 중복 기록하지 않는다.
 4. `status`의 pending 항목에서 ID·패치·소유 저장소·기준 커밋을 확인한다. 사용자 제어 프로그램은 UTF-8 `JSON.stringify(["razbor/1",id,fingerprint,owner,ref,base,blob,action,reason])`를 서명한다. action은 ratify 또는 reject다. `{id,reason,signature}`에 Base64 서명을 담아 `lubyanka razbor <root> ratify <서명.json>` 또는 `reject <서명.json>`으로 제출한다. 다른 키나 다른 내용의 서명은 거부한다. 기각에는 사유를 요구한다.
@@ -140,7 +143,7 @@ PENDING → IN_PROGRESS → VOENPRED_PASS → POLITRUK_PASS → DONE 순서로 �
 
 - 고스플란은 파일 glob과 독립 검사 파일의 지문을 봉인한다. `ssot_docs`의 각 항목에 `doc_id`, `path`, `governs`, `verified_by`를 기입한다. 문서 상단의 같은 바인딩과 실제 코드 경로를 대조한다. `verified_by`에는 호스트가 등록한 검증 ID를 쓴다.
 - 보옌프레드는 허용된 파일·보호 지문을 먼저 검사한다. 각 금지 패턴을 지정한 파일의 추가 줄에 적용한 뒤 검증 명령을 등록 순서로 실행한다. 명령을 하나 이상 필수로 등록한다. 실행한 명령이 실패하거나 시간 초과·실행 불가이면 즉시 반려한다. 판정에는 명령 ID, 종료 코드, 출력 요약을 남긴다. 명령 문자열은 POSIX 셸로 실행하고 인자 배열은 그대로 전달한다.
-- 실행기는 봉인한 후보에서 검사한다. 기본 실행기는 호스트가 지정한 로컬 Docker 이미지를 쓴다. 통합 기준의 `lubyanka.json`에서 `verifyAdapter: "macos"`를 선택하면 같은 명령을 macOS 샌드박스에서 실행한다. 후보 파일은 읽기 전용이고 임시 결과는 `$TMPDIR`에 쓴다. 버전 3은 호스트의 `containment.hidden_paths`, `containment.readable_paths`로 추가 경계를 지정할 수 있다. 독립 검증 스크립트와 그 의존 파일은 보호 경로에 등록한다.
+- 실행기는 봉인한 Git 후보 스냅샷에서 호스트가 등록한 명령을 검사한다. 기본 실행기는 런타임 설정 호환 키 `image`의 `native` 모드로 파일·네트워크 범위를 제한해 실행하고, 실행 시점의 현재 지문 `sha256`을 잠그며 임시 디렉터리를 폐기한다. 통합 기준의 `lubyanka.json`에서 `verifyAdapter: "macos"`를 선택하면 같은 명령을 macOS 샌드박스에서 실행한다. 후보 파일은 읽기 전용이고 임시 결과는 `$TMPDIR`에 쓴다. 버전 3은 호스트의 `containment.hidden_paths`, `containment.readable_paths`로 추가 경계를 지정할 수 있다. 독립 검증 스크립트와 그 의존 파일은 보호 경로에 등록한다.
 - 호스트가 공개 선언·의존성을 인계할 때는 기준 커밋의 `analysisTools.imports`, `analysisTools.interfaces`를 등록한다. JavaScript 분석을 사용할 때만 `analysisAdapter: "javascript"`를 선택한다. 소스 ECN의 선언·구문 검사는 `analysisTools.sourcePatch` 또는 선택한 어댑터가 담당한다. 감찰관과 라즈보르는 기존 증거 및 판정 JSON을 사용한다.
 
 ### 0.7에서 옮길 때
@@ -176,4 +179,4 @@ GOST v3의 검증 명령에 `"measurement": {"metric": "offset", "expected": 0}`
 
 `productDocuments`는 작업 중 갱신할 제품 설명이다. `gost.json.ssot_docs`에 등록한 규범 문서와 보호 파일은 기존 비준 절차를 따른다. SSOT·시험·숨김 경로를 제품 문서로 중복 지정하면 예심이 거부한다. 배차 규약 3에서 이미 시작한 작업은 해당 판본으로 마치거나 새 예심·계획으로 재발령한다. [모듈별 파일과 판정권](src/core/README.md)
 
-명시 취소가 요청되면 먼저 신규 작업과 정산을 차단하고, 같은 작업공간의 기존 실행과 컨테이너 정리를 확인한 다음 `session-run`이 `cancelled`와 `drained:true`를 반환한다. 이때 이미 실행 중인 동기 감찰은 반환 전에 완료될 수 있다. 증거 재측정은 서로 다른 보고 판본으로 확인하며, 재측정 수치는 기존과 같을 수 있다. 또한 재수집된 종료 보고는 기존 종료 검증을 통과해야만 승인본에 저장된다.
+명시 취소가 요청되면 먼저 신규 작업과 정산을 차단하고, 같은 작업공간의 기존 실행과 임시 디렉터리 정리를 확인한 다음 `session-run`이 `cancelled`와 `drained:true`를 반환한다. 이때 이미 실행 중인 동기 감찰은 반환 전에 완료될 수 있다. 증거 재측정은 서로 다른 보고 판본으로 확인하며, 재측정 수치는 기존과 같을 수 있다. 또한 재수집된 종료 보고는 기존 종료 검증을 통과해야만 승인본에 저장된다.

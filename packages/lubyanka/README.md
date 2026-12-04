@@ -4,7 +4,7 @@
 
 `lubyanka-oracle`은 정답지와 자아비판문 양식을 만들고, 종료 때 두 문서의 변경 여부와 작업 검토 기록을 확인한다. `evaluateOracle`은 사용자 요구에서 정한 기대값과 실제 관측값을 대조한다. npm 의존성 없이 Node.js로 실행한다.
 
-`lubyanka adopt`로 프로젝트 설정을 준비한다. `lubyanka`는 독립 계획 검토와 Docker 시험을 실행하고 커밋·병합의 Git 검사와 종료 기록을 관리한다. [도입 후 관리 절차](managed.md)
+`lubyanka adopt`로 프로젝트 설정을 준비한다. `lubyanka`는 독립 계획 검토와 호스트 네이티브 시험을 실행하고 커밋·병합의 Git 검사와 종료 기록을 관리한다. [도입 후 관리 절차](managed.md)
 
 번호별 지시를 봉인한 뒤 `lubyanka execute <Git 루트> <지시 폴더>`로 생산·검측·독립 감찰을 실행한다. Codex 작업자와 Claude 감찰관을 우선 배정한다. [지시 폴더와 원장 실행 계약](pipeline.md)
 
@@ -12,7 +12,7 @@
 
 공식 npm에서 릴리스 버전을 고정해 설치한다. `package-lock.json`의 tarball 주소와 무결성 값을 공식 레지스트리와 대조한다. 재설치에는 `npm ci`를 쓴다.
 
-Node.js 20 이상이 필요하다. Git 저장소에 적용할 때는 Git을, 샤라시카를 실행할 때는 Docker와 프로젝트가 지정한 로컬 이미지를 준비한다.
+macOS 검증에는 Node.js 20 이상과 Git, macOS 내장 `sandbox-exec`을 사용한다. Linux에서는 기존 Codex CLI의 호스트 샌드박스를 호출하며, 실행기가 없으면 검증을 중단한다. Windows 검측은 지원하지 않는다. 호스트 정책에 등록한 개발 도구는 해당 검증에만 필요하다. 모델에 작업이나 감찰을 맡길 때는 해당 모델의 CLI와 인증을 준비한다.
 
 ```sh
 lubyanka_version=$(npm view lubyanka-oracle-scaffold dist-tags.latest --registry=https://registry.npmjs.org/) &&

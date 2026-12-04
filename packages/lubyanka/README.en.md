@@ -6,7 +6,7 @@ Provides the lubyanka CLI, the lubyanka-oracle scaffold tool, and the evaluateOr
 
 ## Installation
 
-The CLI requires Node.js 20 or later. Adoption requires Git. Isolated runs require Docker and the local image selected by the host. The full repository test suite uses `node:22-bookworm-slim`. Install the current official npm release at its exact version.
+Verification on macOS uses Node.js 20 or later, Git, and the built-in macOS `sandbox-exec`. On Linux, the verifier calls the host sandbox from an installed Codex CLI and stops if it is unavailable. Windows verification is unsupported. Development tools registered in the host policy are required only for the corresponding checks. Delegating work or review to a model requires its CLI and authentication. Install the current official npm release at its exact version.
 
 ```sh
 lubyanka_version=$(npm view lubyanka-oracle-scaffold dist-tags.latest --registry=https://registry.npmjs.org/) &&

@@ -2,19 +2,20 @@ import {admission} from '../control/halt.mjs';
 import { selectTask } from '../gosplan/dispatch.mjs';
 import { abortClaim } from './abort-review.mjs';
 import { performance } from 'node:perf_hooks';
+import {workerSlots,watchSupervisor,drainSlot} from './worker-processes.mjs';
 import { supervised, requestTurn } from './leash.mjs';
 import { workerSpace, runWorkerTool, previousPacketDocuments } from './worker-space.mjs';
 import { governs } from '../shared/ssot.mjs';
 import { requireDispatchPlan } from '../../../plan-authority.mjs';
-import { chmodSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { Worker, parentPort, workerData } from 'node:worker_threads';
 import { baseFile, latest, publish, taskLock } from '../gosplan/gosplan.mjs';
-import { checkCancellation,containerLabels,command, git, gitText, imageId } from '../shared/lab.mjs';
-import { hash, json } from '../shared/project.mjs';
+import { runPacket,command, git, gitText, imageId } from '../shared/lab.mjs';
+import { hash, json,stateDir } from '../shared/project.mjs';
 import { assign, oneShot, otherProvider, Unavailable } from '../shared/provider.mjs';
 
 const instruction = 'Use supplied product_documents as the approved behavior specification. Only change product files. Implement the original order using only the supplied files. Reply with {"status":"PROPOSED","changes":[{"path":"exact writable path","text":"full new UTF-8 file contents"}],"dissent":""}. Use {"path":"...","remove":true} for deletion or {"path":"...","base64":"..."} for binary data. Use {"status":"ABORT","dissent":"one line"} if impossible. Do not claim that your own work passed.';
@@ -94,35 +95,22 @@ export function candidateTree(root, base, scope, changes) {
   }
 }
 
-function sandbox(root, fixture, packet, name = 'lubyanka-worker-' + randomUUID()) {
-  if (!Array.isArray(fixture.command) || !fixture.command.length || !fixture.command.every(v => typeof v === 'string' && v.length)) throw new Error('격리 시험 명령이 필요합니다.');
-  const image = imageId(root, fixture.image);
-  try {
-    checkCancellation();
-    const result = command('docker',['run','--rm',...containerLabels(),'-i','--name',name,'--pull=never','--network=none','--read-only',
-      '--cap-drop=ALL','--security-opt=no-new-privileges','--pids-limit=64','--memory=256m','--cpus=1',
-      '--user=65532:65532','--tmpfs=/work:rw,mode=1777,size=32m','--workdir=/work','--entrypoint',fixture.command[0],image,...fixture.command.slice(1)],
-    root, { input: JSON.stringify(packet), maxBuffer: 8 * 1024 * 1024 });
-    if (result.status !== 0) throw new Error('격리 시험 프로세스 실패');
-    return json(result.stdout, '격리 시험 응답');
-  } finally {
-    command('docker',['rm','-f',name],root,{timeout:5000});
-  }
+function sandbox(root,fixture,packet) {
+  const result=runPacket(root,fixture.image,fixture.command,packet);
+  if (result.exitCode!==0) throw Error('격리 시험 프로세스 실패');
+  return json(result.stdout,'격리 시험 응답');
 }
 
-function localCheck(root,space,image,args,name) {
+function localCheck(root,space,image,args) {
   const dir=realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-worker-build-')));
   try {
     space.materialize(dir);
-    chmodSync(dir,0o755);
-    checkCancellation();
-    const result=command('docker',['run','--rm',...containerLabels(),'--name',name,'--pull=never','--network=none','--read-only',
-      '--cap-drop=ALL','--security-opt=no-new-privileges','--user=65532:65532','--pids-limit=128','--memory=512m',
-      '--mount','type=bind,src='+dir+',dst=/src,readonly','--tmpfs=/tmp:rw,mode=1777,size=64m',
-      '--workdir=/src','--entrypoint',args[0],image,...args.slice(1)],root,{maxBuffer:1024*1024});
-    return {exitCode:result.status,output:Buffer.concat([result.stdout,result.stderr]).toString().slice(-8000)};
+    const result=runPacket(root,image,args,undefined,dir);
+    return {exitCode:result.exitCode,output:(result.stdout+result.stderr).slice(-8000)};
+  } catch(error) {
+    if (!['LAUNCH_FAILED','TARGET_SIGNALED','OUTPUT_LIMIT','TIMEOUT'].includes(error.code)) throw error;
+    return {exitCode:null,runtimeCode:error.code,output:error.message.slice(-8000)};
   } finally {
-    command('docker',['rm','-f',name],root,{timeout:5000});
     rmSync(dir,{recursive:true,force:true});
   }
 }
@@ -131,7 +119,7 @@ const toolContract=' For ABORT return exactly {status:"ABORT",abort_reason:"TYPE
 
 const measurementContract = ' An independent verifier measures the candidate after you submit it. In submit_candidate, implement the order using its specified initial or default behavior when supplied, then submit the candidate for measurement. In correct_candidate, use the current candidate and supplied delta. A pending post-submission measurement alone does not prevent a proposal. Report a separate genuine blocker through ABORT.';
 
-async function produce({root,fixture,packet,preferred,workspace,container}) {
+async function produce({root,fixture,packet,preferred,workspace}) {
   if (!workspace) return fixture ? {provider:'fixture',response:sandbox(root,fixture,packet)}
     : assign(preferred,name=>oneShot(name,instruction,packet));
   async function drive(provider) {
@@ -149,7 +137,7 @@ async function produce({root,fixture,packet,preferred,workspace,container}) {
     for (;;) {
       await requestTurn();
       input.exchanges=exchanges;
-      const response=fixture ? sandbox(root,fixture,input,container) : oneShot(provider,instruction+toolContract+(input.measurement_stage ? measurementContract : ''),input);
+      const response=fixture ? sandbox(root,fixture,input) : oneShot(provider,instruction+toolContract+(input.measurement_stage ? measurementContract : ''),input);
       if (response.status!=='TOOLS') {
         if (response.status==='PROPOSED') {
           if (!Array.isArray(response.changes) || new Set(response.changes.map(c=>c.path)).size!==response.changes.length) throw Error('후보 변경 중복 또는 형식 오류');
@@ -159,7 +147,7 @@ async function produce({root,fixture,packet,preferred,workspace,container}) {
         return response;
       }
       if (!Array.isArray(response.calls) || !response.calls.length) throw Error('워커 도구 요청이 비었습니다.');
-      const results=response.calls.map(call=>runWorkerTool(space,call,args=>localCheck(root,space,workspace.image,args,container)));
+      const results=response.calls.map(call=>runWorkerTool(space,call,args=>localCheck(root,space,workspace.image,args)));
       exchanges.push({calls:response.calls,results});
       process.send({kind:'checkpoint',provider,changes:space.changes()});
     }
@@ -189,9 +177,14 @@ function isolatedCall(input) {
 if (parentPort && workerData?.kind === 'sharashka') parentPort.postMessage(await produce(workerData));
 if (process.argv[2]==='--worker-session' && process.send) {
   // Keep the process group leader alive until its supervisor consumes the reply.
-  process.once('disconnect',()=>process.exit(1));
+  let ownsGroup=false;
+  process.once('disconnect',()=>{if(ownsGroup)process.kill(-process.pid,'SIGKILL');else process.exit(1);});
   process.once('message',async message=>{
-    try { process.send({kind:'result',value:await produce(message.input)}); }
+    try {
+      watchSupervisor(process.env.LUBYANKA_WORKER_SLOT,message.owner);
+      ownsGroup=true;
+      process.send({kind:'result',value:await produce(message.input)});
+    }
     catch (error) { process.send({kind:'error',reason:error.message,code:error.code}); }
   });
 }
@@ -209,7 +202,8 @@ export async function worker(root, fixturePath) {
   const session = randomUUID();
   const limits=locked['worker-limits.json'];
   const deadline=limits ? performance.now()+limits.wall_clock_timeout : null;
-  task.worker = { session, status:'RUNNING', pid:process.pid, candidates: [], ...(limits?{limits,reservedAt:Date.now(),containers:Array.from({length:count},(_,i)=>'lubyanka-worker-'+session+'-'+i)}:{}) };
+  task.worker = { session, status:'RUNNING', pid:process.pid, candidates: [], ...(limits?{limits,reservedAt:Date.now(),processes:{version:1,slots:count}}:{}) };
+  const slots=limits?workerSlots(stateDir(root),task.worker,{create:true}):[];
   let reserved;
   try {
     const changes=(locked['product-documents.json'] ?? []).filter(d=>d.changed).map(({path,text})=>({path,text}));
@@ -225,11 +219,13 @@ export async function worker(root, fixturePath) {
     const input = { kind:'sharashka', root, fixture, packet, workspace, preferred:task.preferred ?? 'codex' };
     const {running}=await admission(root,ledger.plan?.task,async ()=>{
       reserved=await publish(root,ledger);
-      return {running:Promise.allSettled(Array.from({length:count},(_,i)=>limits
-        ? supervised(new URL(import.meta.url),{...input,container:task.worker.containers[i]},limits,deadline)
+      return {running:Promise.allSettled(Array.from({length:count},(_,index)=>limits
+        ? supervised(new URL(import.meta.url),input,limits,deadline,slots[index])
         : isolatedCall(input)))};
     });
     const results=await running;
+    // A second candidate cannot mask an unresolved shutdown of its sibling.
+    await Promise.all(slots.map(drainSlot));
     return await admission(root,ledger.plan?.task,async ()=>{
       task.worker.aborts = ledger.intakeSeal ? [] : results.flatMap(result => {
         const value = result.status === 'fulfilled' && result.value.response;

@@ -39,7 +39,6 @@
     "razbor-evidence.mjs",
     "provider.mjs",
     "razbor-sandbox.mjs",
-    "razbor-provider.Dockerfile",
     "razbor.mjs",
     "razbor-store.mjs",
     "ecn.mjs",
@@ -51,6 +50,7 @@
     "leash.mjs",
     "voenpred.mjs",
     "verify-adapter.mjs",
+    "native-runtime.mjs",
     "visual-evidence.mjs",
     "fallback.mjs",
     "execute.mjs",
@@ -68,7 +68,8 @@
     "src/core"
   ],
   "scripts": {
-    "test": "node --test --test-reporter=tap engine.test.mjs method-audit.test.mjs oracle.test.mjs pipeline-contract.test.mjs intake.test.mjs ports.test.mjs dispatch.test.mjs provider.test.mjs razbor.test.mjs"
+    "test": "node --test --test-reporter=tap engine.test.mjs method-audit.test.mjs oracle.test.mjs pipeline-contract.test.mjs intake.test.mjs ports.test.mjs dispatch.test.mjs provider.test.mjs razbor.test.mjs snapshot.test.mjs",
+    "test:unit": "node --test --test-reporter=tap engine.test.mjs method-audit.test.mjs oracle.test.mjs pipeline-contract.test.mjs intake.test.mjs ports.test.mjs dispatch.test.mjs provider.test.mjs razbor.test.mjs"
   },
   "exports": "./engine.mjs",
   "engines": {

@@ -1,8 +1,8 @@
 import {checkCancellation,executionContext} from '../shared/lab.mjs';
-import { fork, spawnSync } from 'node:child_process';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import {drainSlot,recordOnce,stopOwnedGroup,stopSlot} from './worker-processes.mjs';
+import { fork } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { performance } from 'node:perf_hooks';
 
 const defaults = {
@@ -20,16 +20,16 @@ export function workerLimits(config,scope) {
 }
 
 // The parent controls admission to every model turn, including provider reassignment.
-export function supervised(module,input,limits,deadline) {
+export function supervised(module,input,limits,deadline,slot) {
   return new Promise((resolve,reject)=>{
     if (process.platform==='win32') return reject(Error('작업자 프로세스 그룹 종료를 지원하는 호스트가 필요합니다.'));
     const remaining=deadline-performance.now();
     if (remaining<=0) return reject(Object.assign(Error('WALL_CLOCK_TIMEOUT'),{code:'ETIMEDOUT'}));
-    const scratch=realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-worker-session-')));
-    const container=input.container;
+    const scratch=join(slot,'scratch');
+    mkdirSync(scratch,{mode:0o700});
     const context=executionContext.getStore();
-    const child=fork(module,['--worker-session',container],{detached:true,stdio:['ignore','ignore','ignore','ipc'],
-      env:{...process.env,...(context?{LUBYANKA_ACTIVE_CANCEL_FILE:context.marker,LUBYANKA_CONTAINER_OWNER:context.owner}:{}),TMPDIR:scratch,LUBYANKA_RESERVED_CONTAINER:container},execArgv:[]});
+    const child=fork(module,['--worker-session'],{detached:true,stdio:['ignore','ignore','ignore','ipc'],
+      env:{...process.env,...(context?{LUBYANKA_ACTIVE_CANCEL_FILE:context.marker}:{}),TMPDIR:scratch,LUBYANKA_WORKER_SLOT:slot},execArgv:[]});
     let done=false,turns=0,checkpoint;
     const timer=setTimeout(()=>finish(Object.assign(Error('WALL_CLOCK_TIMEOUT'),{code:'ETIMEDOUT'})),remaining);
     const cancelTimer=setInterval(()=>{
@@ -40,15 +40,21 @@ export function supervised(module,input,limits,deadline) {
       done=true;
       clearTimeout(timer);
       clearInterval(cancelTimer);
-      if (child.pid) {
-        try { process.kill(-child.pid,'SIGKILL'); }
-        catch (signalError) { if (signalError.code!=='ESRCH') error=signalError; }
-      }
-      const cleanup=spawnSync('docker',['rm','-f',container],{encoding:'utf8',timeout:5000});
-      if (cleanup.error || cleanup.status!==0 && !/No such container/i.test(cleanup.stderr ?? '')) error=Error('워커 컨테이너 정리 실패');
-      try { rmSync(scratch,{recursive:true,force:true}); } catch (cleanupError) { error=cleanupError; }
-      const complete=()=>{ if (error) reject(error); else resolve({...value,turns}); };
-      if (child.pid && child.exitCode===null && child.signalCode===null) child.once('close',complete);
+      stopSlot(slot);
+      let waitForReap;
+      try {waitForReap=stopOwnedGroup(child);}
+      catch(signalError){error=signalError;}
+      const complete=async()=>{
+        try {
+          await drainSlot(slot);
+          if(error)reject(error);else resolve({...value,turns});
+        } catch(cleanupError){
+          if(child.connected)child.disconnect();
+          child.unref();
+          reject(cleanupError);
+        }
+      };
+      if (!waitForReap && child.pid && child.exitCode===null && child.signalCode===null) child.once('close',complete);
       else complete();
     }
     child.on('message',event=>{
@@ -69,7 +75,11 @@ export function supervised(module,input,limits,deadline) {
     });
     child.once('error',finish);
     child.once('exit',()=>{if (!done) finish(Error('워커가 판정 없이 종료됐습니다.'));});
-    child.send({input:{...input,container}});
+    if(!Number.isSafeInteger(child.pid) || child.pid<=1)return;
+    try {
+      recordOnce(join(slot,'worker-group'),String(child.pid));
+      child.send({input,owner:process.pid});
+    } catch(error){finish(error);}
   });
 }
 
