@@ -166,7 +166,7 @@ test('Linux verification confines candidate files, environment, network and dead
     else process.env[key]=prior;
   }
   const positive=verify(['node','-e','process.stdout.write(require("fs").readFileSync("file"))']);
-  assert.throws(()=>verify(['/missing-command']),/검증 명령 실행 확인 실패/u);
+  assert.equal(verify(['/missing-command']).runtimeCode,'LAUNCH_FAILED');
   assert.equal(verify(['/bin/false']).exitCode,1);
   assert.equal(positive.exitCode,0,positive.stderr);assert.equal(positive.stdout,'candidate');
   assert.notEqual(verify(['/bin/cat',outside]).exitCode,0);
@@ -189,6 +189,7 @@ test('a SHA-256 repository accepts its complete tree ID and refuses a 40-digit a
   git('init','--template=','--object-format=sha256','-q');
   writeFileSync(join(repo,'file'),'verified');git('add','file');const tree=git('write-tree');
   assert.equal(tree.length,64);
+  assert.throws(()=>runLab(repo,tree.slice(0,40),'native',['/usr/bin/true']),/전체 Git 지문/u);
   assert.throws(()=>prepareSnapshot(repo,tree.slice(0,40),out),/전체 Git 지문/u);
   assert.deepEqual(readdirSync(out),[]);
   assert.equal(readFileSync(join(prepareSnapshot(repo,tree,out),'file'),'utf8'),'verified');
@@ -203,6 +204,8 @@ test('default lab runs the sealed Git candidate, receives both inputs, and rejec
   writeFileSync(source,'working copy');
   const id=imageId(repo,'native');
   assert.equal(imageId(repo,id),id);
+  assert.throws(()=>imageId(repo,'image@sha256:'+'a'.repeat(64)),{code:'RUNTIME_CHANGED'});
+  assert.throws(()=>imageId(repo,'ubuntu:22.04'),{code:'RUNTIME_CHANGED'});
   assert.throws(()=>imageId(repo,'sha256:'+'0'.repeat(64)),{code:'RUNTIME_CHANGED'});
   const inspect=[
     "const fs=require('node:fs');",
@@ -233,4 +236,61 @@ test('a scout receives its packet in an empty directory and a worker build sees 
   const write=runPacket(repo,id,['node','-e',"require('node:fs').writeFileSync('visible','replacement')"],undefined,workspace);
   assert.notEqual(write.exitCode,0);
   assert.equal(readFileSync(join(workspace,'visible'),'utf8'),'input');
+});
+
+test('cancel during a running native command returns the persisted cancellation receipt',async t=>{
+  const {repo,dir}=fixture(t);
+  const marker=join(dir,'cancel.json');
+  const row={status:'cancelled',task:'fixture'};
+  const {spawn}=await import('node:child_process');
+  const script=`import {runPacket} from ${JSON.stringify(new URL('./src/core/shared/lab.mjs',import.meta.url).href)};
+    try {
+      runPacket(process.cwd(),'native',['/bin/sleep','10']);
+      process.exitCode=1;
+    } catch(error) {console.log(JSON.stringify([error.code,error.receipt]));}
+  `;
+  const child=spawn(process.execPath,['--input-type=module','-e',script],{cwd:repo,env:{...process.env,LUBYANKA_ACTIVE_CANCEL_FILE:marker}});
+  const chunks=[];child.stdout.on('data',v=>chunks.push(v));
+  const timer=setTimeout(()=>writeFileSync(marker,JSON.stringify(row)),1200);
+  try {
+    const code=await new Promise((resolve,reject)=>{child.once('error',reject);child.once('close',resolve);});
+    assert.equal(code,0);
+    assert.deepEqual(JSON.parse(Buffer.concat(chunks)),['CANCELLED',row]);
+  } finally {clearTimeout(timer);}
+});
+
+test('macOS worker group shutdown reaps its running tool',{skip:process.platform!=='darwin'},async t=>{
+  const {repo,dir}=fixture(t);
+  const {spawn,spawnSync}=await import('node:child_process');
+  const {setTimeout:delay}=await import('node:timers/promises');
+  const probe="require('node:fs').writeFileSync(process.env.TMPDIR+'/ready',String(process.pid));setInterval(()=>{},1000)";
+  const script=`import {runPacket} from ${JSON.stringify(new URL('./src/core/shared/lab.mjs',import.meta.url).href)};
+    runPacket(process.cwd(),'native',['node','-e',${JSON.stringify(probe)}]);
+  `;
+  const child=spawn(process.execPath,['--input-type=module','-e',script],{
+    cwd:repo,env:{...process.env,TMPDIR:dir},detached:true,stdio:'ignore',
+  });
+  const closed=new Promise((resolve,reject)=>{child.once('close',resolve);child.once('error',reject);});
+  let pid,killed=false;
+  const group=()=>{
+    const run=spawnSync('/bin/ps',['-p',String(pid),'-o','pgid=,stat='],{encoding:'utf8'});
+    const [pgid,state]=run.stdout.trim().split(/\s+/u);
+    return state && !state.startsWith('Z')?Number(pgid):undefined;
+  };
+  try {
+    for (let i=0;i<100 && !pid;i++) {
+      for (const name of readdirSync(dir).filter(name=>name.startsWith('lubyanka-native-'))) {
+        try {pid=Number(readFileSync(join(dir,name,'scratch','ready'),'utf8'));}
+        catch (error) {if (error.code!=='ENOENT') throw error;}
+      }
+      if (!pid) await delay(50);
+    }
+    assert.ok(Number.isSafeInteger(pid) && pid>1,'sandboxed tool did not signal readiness');
+    assert.equal(group(),child.pid);
+    process.kill(-child.pid,'SIGKILL');killed=true;await closed;
+    for (let i=0;i<40 && group()!==undefined;i++) await delay(50);
+    assert.equal(group(),undefined);
+  } finally {
+    if (!killed) {try {process.kill(-child.pid,'SIGKILL');} catch(error) {if (error.code!=='ESRCH') throw error;} await closed;}
+  }
 });

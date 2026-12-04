@@ -6,7 +6,7 @@ import {prepareSnapshot} from '../../src/core/shared/snapshot.mjs';
 
 const {root,tree,args,timeout,report,plan,writable=false,cancelFile,packetOnly=false,workspace}=JSON.parse(readFileSync(0,'utf8'));
 if (process.platform!=='linux') throw Error('Linux verification requires a Linux runner');
-if (!Array.isArray(args) || !args.length || args.some(arg=>typeof arg!=='string' || arg.includes('\0')) ||
+if (!Array.isArray(args) || typeof args[0]!=='string' || !args[0] || args[0].startsWith('-') || args.some(arg=>typeof arg!=='string' || arg.includes('\0')) ||
     !Number.isSafeInteger(timeout) || timeout<1 || timeout>2147483647)
   throw Error('검증 명령 또는 시간 한도 오류');
 const directory=mkdtempSync(join(tmpdir(),'lubyanka-linux-'));
@@ -55,7 +55,7 @@ try {
       const records=statusRecords.trim().split('\n').filter(Boolean).map(line=>JSON.parse(line));
       const completed=records.filter(record=>Object.hasOwn(record,'exit-code'));
       if (completed.length!==1 || !Number.isInteger(code) || completed[0]['exit-code']!==code)
-        throw Error('Linux 검증 명령 실행 확인 실패 · '+Buffer.concat(output.stderr).toString().trim());
+        failure='LAUNCH_FAILED';
     }
     console.log(JSON.stringify({exitCode:failure?1:code??1,stdout:Buffer.concat(output.stdout).toString(),
       stderr:failure||Buffer.concat(output.stderr).toString(),...(failure && {runtimeCode:failure})}));

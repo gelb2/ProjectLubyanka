@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "integrationBranch": "develop",
-  "image": "node:22-bookworm-slim",
+  "image": "native",
   "contract": "governance/LUBYANKA.md",
   "oracle": "lubyanka-oracle.json",
   "oracleProfile": "producer",

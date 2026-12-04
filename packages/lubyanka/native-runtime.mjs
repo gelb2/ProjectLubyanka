@@ -16,6 +16,8 @@ function platformRunner() {
 export function identify(configuration) {
   if (typeof configuration!=='string' || !/^[a-zA-Z0-9][a-zA-Z0-9./:@_-]{0,255}$/u.test(configuration))
     throw Error('실행기 설정 또는 고정 지문이 필요합니다.');
+  if (configuration!=='native' && !/^sha256:[0-9a-f]{64}$/u.test(configuration))
+    throw Object.assign(Error('기존 이미지 설정을 native로 전환한 뒤 실행기를 다시 봉인하세요.'),{code:'RUNTIME_CHANGED'});
   const {name,executable,entry}=platformRunner();
   const inputs=[entry,fileURLToPath(import.meta.url),fileURLToPath(new URL('./src/core/shared/snapshot.mjs',import.meta.url)),
     process.execPath,executable,'/bin/sh'];

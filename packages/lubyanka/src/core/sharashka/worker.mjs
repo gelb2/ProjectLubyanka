@@ -106,6 +106,9 @@ function localCheck(root,space,image,args) {
     space.materialize(dir);
     const result=runPacket(root,image,args,undefined,dir);
     return {exitCode:result.exitCode,output:(result.stdout+result.stderr).slice(-8000)};
+  } catch(error) {
+    if (!['LAUNCH_FAILED','TARGET_SIGNALED','OUTPUT_LIMIT','TIMEOUT'].includes(error.code)) throw error;
+    return {exitCode:null,runtimeCode:error.code,output:error.message.slice(-8000)};
   } finally {
     rmSync(dir,{recursive:true,force:true});
   }

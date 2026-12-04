@@ -43,7 +43,7 @@ try {
   const profile='(version 1)(deny default)(import "system.sb")(allow process-exec sysctl-read)(deny process-fork)'+
     '(allow file-read-metadata '+metadata+')'+
     '(allow file-read* file-map-executable '+allowed+executable+')(allow file-write* (subpath '+JSON.stringify(scratch)+')'+candidateWrite+' (literal "/dev/null"))';
-  const child=spawn('/usr/bin/sandbox-exec',['-p',profile,helper,args[0]==='node'?node:args[0],...args.slice(1)],{cwd:src,detached:true,stdio:[input??'ignore','pipe','pipe','pipe'],
+  const child=spawn('/usr/bin/sandbox-exec',['-p',profile,helper,args[0]==='node'?node:args[0],...args.slice(1)],{cwd:src,detached:false,stdio:[input??'ignore','pipe','pipe','pipe'],
     env:{...(plan===undefined?{}:{LUBYANKA_PLAN_JSON:plan}),PATH:'/usr/bin:/bin:/usr/sbin:/sbin',HOME:scratch,TMPDIR:scratch,CLANG_MODULE_CACHE_PATH:join(scratch,'modules'),DEVELOPER_DIR:developer}});
   let failure='',size=0,pipeDeadline,launchRecord='';
   child.stdio[3].setEncoding('utf8').on('data',text=>{launchRecord+=text;});
@@ -55,10 +55,8 @@ try {
       child.stdout.destroy();child.stderr.destroy();child.stdio[3].destroy();
     },1000);
     if (!child.pid) return;
-    try {process.kill(-child.pid,'SIGKILL');} catch (error) {if (error.code!=='ESRCH') {
-      const groups=execFileSync('/bin/ps',['-axo','pgid=,stat='],{encoding:'utf8'});
-      if (groups.split('\n').some(row=>{const [group,state]=row.trim().split(/\s+/u);return +group===child.pid && !state.startsWith('Z');})) failure ||= error.message;
-    }}
+    try {child.kill('SIGKILL');}
+    catch (error) {if (error.code!=='ESRCH') failure ||= error.message;}
   }
   for (const key of Object.keys(output)) child[key].on('data',chunk=>{
     size+=chunk.length;
@@ -69,7 +67,7 @@ try {
     if (process.ppid!==owner || (cancelFile && existsSync(cancelFile))) stop('INTERRUPTED');
   },100);
   const interrupted=()=>stop('INTERRUPTED');
-  process.once('SIGTERM',interrupted);
+  process.once('SIGTERM',interrupted);process.once('SIGINT',interrupted);
   let exitCode;
   try {
     exitCode=await new Promise((resolve,reject)=>{
@@ -80,6 +78,6 @@ try {
         resolve(status ?? 1);
       });
     });
-  } finally {clearInterval(monitor);clearTimeout(timer);clearTimeout(pipeDeadline);process.off('SIGTERM',interrupted);}
+  } finally {clearInterval(monitor);clearTimeout(timer);clearTimeout(pipeDeadline);process.off('SIGTERM',interrupted);process.off('SIGINT',interrupted);}
   console.log(JSON.stringify({exitCode:failure?1:exitCode,...(failure?{runtimeCode:failure}:{}),stdout:Buffer.concat(output.stdout).toString(),stderr:failure || Buffer.concat(output.stderr).toString()}));
 } finally {if (input!==undefined) closeSync(input);rmSync(dir,{recursive:true,force:true});}
