@@ -19,6 +19,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Install the Linux isolation tool
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install --no-install-recommends -y bubblewrap
       - name: Test the installed snapshot reader
         shell: bash
         run: |

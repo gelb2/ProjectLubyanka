@@ -109,3 +109,26 @@ test('snapshot refuses an oversized blob and leaves no archive or partial candid
   assert.throws(()=>prepareSnapshot(repo,git('write-tree'),out),/128 MiB/u);
   assert.deepEqual(readdirSync(out),[]);
 });
+
+test('Linux verification confines candidate files, environment, network and deadline',{skip:process.platform!=='linux'},async t=>{
+  const {runVerification}=await import('./verify-adapter.mjs');
+  const {createServer}=await import('node:net');
+  const {dir,repo,git}=fixture(t);
+  const outside=join(dir,'secret');writeFileSync(outside,'fixture-secret');
+  writeFileSync(join(repo,'file'),'candidate');git('add','.');git('commit','-qm','base');
+  const tree=git('write-tree');
+  const verify=(args,timeout=5000)=>runVerification(repo,tree,{verifyAdapter:'linux'},args,timeout);
+  const positive=verify(['node','-e','process.stdout.write(require("fs").readFileSync("file"))']);
+  assert.equal(positive.exitCode,0,positive.stderr);assert.equal(positive.stdout,'candidate');
+  assert.notEqual(verify(['/bin/cat',outside]).exitCode,0);
+  assert.notEqual(verify(['/bin/sh','-c','echo changed > file']).exitCode,0);
+  assert.equal(verify(['/bin/sh','-c','printf ok > "$TMPDIR/result" && cat "$TMPDIR/result"']).stdout,'ok');
+  const server=createServer(socket=>socket.end());
+  await new Promise((resolve,reject)=>server.once('error',reject).listen(0,'127.0.0.1',resolve));
+  t.after(()=>server.close());
+  const connect=['-e','const s=require("node:net").connect(Number(process.argv[1]),"127.0.0.1");s.on("connect",()=>process.exit(0));s.on("error",()=>process.exit(1));',String(server.address().port)];
+  execFileSync(process.execPath,connect);
+  assert.notEqual(verify(['node',...connect]).exitCode,0);
+  assert.equal(verify(['/bin/sleep','5'],200).runtimeCode,'TIMEOUT');
+  assert.equal(readFileSync(outside,'utf8'),'fixture-secret');assert.equal(readFileSync(join(repo,'file'),'utf8'),'candidate');
+});
