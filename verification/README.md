@@ -1,5 +1,7 @@
 # 릴리스 검증
 
+[Docker 제거 후보의 의존성 점검](dependency-audit-2026-12-04.md)
+
 [0.13.0 개발 후보의 자동 보정 시험 결과](continuation-producer.md)
 
 
