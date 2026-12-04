@@ -324,10 +324,11 @@ export async function dispatch(root) {
   const task = selectTask(ledger);
   if (!task || !['PENDING','PURGED'].includes(task.state)) throw new Error('새 배차를 허용할 선두 태스크가 없습니다.');
   if (gitText(root, ['rev-parse', ledger.ref]) !== ledger.head) throw new Error('승인한 기준 커밋이 이동했습니다.');
-  if (ledger.ref === 'refs/heads/main') throw new Error('main에서는 생산을 배차할 수 없습니다. 기능 브랜치에서 시작하세요.');
   if (gitText(root,['symbolic-ref','HEAD']) !== ledger.ref) throw new Error('배차할 작업 브랜치가 다릅니다.');
+  const approved = await approvedPlan(root, ledger);
+  if (ledger.ref === approved.releaseRef) throw new Error('배포 브랜치에서는 생산을 배차할 수 없습니다. 기능 브랜치에서 시작하세요.');
   if (ledger.dependencies) ledger.active=task.id;
-  ledger.plan = (await approvedPlan(root, ledger)).binding;
+  ledger.plan = approved.binding;
   const source = recordDir(root, ledger.inputRevision);
   const inputs = {};
   for (const [name, digest] of Object.entries(ledger.digests)) {

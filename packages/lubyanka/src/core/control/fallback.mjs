@@ -239,8 +239,8 @@ export async function settle(root,action,approvalFile) {
     }
   }
   if (task?.state !== 'POLITRUK_PASS') throw new Error('양쪽 판정이 필요한 작업입니다.');
-  if (currentRef(root) !== ledger.ref || ledger.ref === 'refs/heads/main') throw new Error('배차된 작업 브랜치에서 실행하세요. main은 배포 승격 절차를 사용합니다.');
-  const {integrationRef} = await approvedPlan(root,ledger);
+  const {integrationRef,releaseRef} = await approvedPlan(root,ledger);
+  if (currentRef(root) !== ledger.ref || ledger.ref === releaseRef) throw new Error('배차된 작업 브랜치에서 실행하세요. 배포 브랜치는 배포 승격 절차를 사용합니다.');
   if (!ledger.plan) throw new Error('승인된 계획으로 새로 배차하세요.');
   const locked = await lockedPacket(root,task);
   const candidate = task.worker.candidates.find(c=>c.id === task.winner);
@@ -340,9 +340,10 @@ export async function sealedPromotion(root,ref,old,next) {
   const ledger = await latest(root);
   if (ledger?.portProtocol!==portProtocol) return false;
   const task = selectTask(ledger);
-  if (!ledger?.plan || ledger.ref !== ref || ref === 'refs/heads/main' ||
+  if (!ledger?.plan || ledger.ref !== ref ||
       task?.state !== 'POLITRUK_PASS' || task.head !== old || task.offer?.merge !== next) return false;
-  const {integrationRef} = await approvedPlan(root,ledger);
+  const {integrationRef,releaseRef} = await approvedPlan(root,ledger);
+  if (ref === releaseRef) return false;
   const candidate = await checkedCandidate(root,task,true);
   return offerParents(root,task,next,ref === integrationRef) &&
     gitText(root,['rev-parse',next + '^{tree}']) === candidate.tree;

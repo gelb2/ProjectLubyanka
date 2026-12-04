@@ -20,7 +20,7 @@ import { voenpred } from './voenpred.mjs';
 import { politruk } from './politruk.mjs';
 import { recover, retry, settle } from './fallback.mjs';
 import {taskExecution,controlLease,completeCancellation,cancelled,cancellationPath} from './src/core/control/halt.mjs';
-import {stateDir} from './src/core/shared/project.mjs';
+import {loadState,stateDir} from './src/core/shared/project.mjs';
 import { execute } from './execute.mjs';
 
 async function main() {
@@ -99,7 +99,7 @@ async function main() {
   if (action==='gosplan' && arg==='status') return report(await gosplan(root,arg,source));
   if (['execute','gosplan','worker','voenpred','politruk','retry','recover','settle','verify','finish','intake','plan','permit','review-draft'].includes(action)) {
     const directory=stateDir(root);
-    const activeTask=async ()=>JSON.parse(await readFile(join(directory,'task.json'))).task;
+    const activeTask=async ()=>(await loadState(directory)).task;
     const task=await activeTask();
     return taskExecution(root,task,async ()=>{
       if (await activeTask()!==task) throw Error('대기 중 승인 과업이 변경됐습니다.');

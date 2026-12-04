@@ -40,25 +40,36 @@ export async function cancelled(root,task) {
   return receipt;
 }
 
+// The operating system reuses process IDs. A lease names its owner by ID and start time.
+function processStart(pid) {
+  // A sandboxed caller may not be allowed to run ps. Its lease then follows the ID-only rule.
+  try {
+    const row=command('/bin/ps',['-o','lstart=','-p',String(pid)],'/',{env:{...process.env,LC_ALL:'C',TZ:'UTC'}});
+    return row.status===0 ? row.stdout.toString().trim() : '';
+  } catch { return ''; }
+}
+
 // Git compare-and-swap prevents competing recoverers from deleting a replacement lease.
 export async function controlLease(root,purpose,action) {
   const directory=stateDir(root);
   const released=oid=>join(directory,'released-'+oid);
   const ref='refs/lubyanka/leases/'+hash(directory)+'/'+purpose;
-  const value=command('git',['hash-object','-w','--stdin'],root,{input:JSON.stringify({pid:process.pid,nonce:randomUUID()})});
+  const value=command('git',['hash-object','-w','--stdin'],root,{input:JSON.stringify({pid:process.pid,started:processStart(process.pid),nonce:randomUUID()})});
   if (value.status!==0) throw Error('실행 예약 생성 실패');
   const oid=value.stdout.toString().trim();
   let conflicts=0;
   for (;;) {
     const prior=gitText(root,['for-each-ref','--format=%(objectname)',ref]);
     if (prior) {
-      const {pid}=JSON.parse(gitText(root,['cat-file','blob',prior]));
+      const {pid,started}=JSON.parse(gitText(root,['cat-file','blob',prior]));
       if (!Number.isSafeInteger(pid) || pid<1) throw Error('실행 예약 소유 기록 오류');
       const finished=await access(released(prior)).then(()=>true,error=>{
         if (error.code==='ENOENT') return false;
         throw error;
       });
-      if (!finished) try {
+      // A lease written before the start time was recorded keeps the earlier ID-only rule.
+      const replaced=!finished && typeof started==='string' && started && processStart(pid)!==started;
+      if (!finished && !replaced) try {
         process.kill(pid,0);
         await new Promise(resolve=>setTimeout(resolve,50));
         continue;

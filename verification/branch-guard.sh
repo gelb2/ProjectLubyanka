@@ -20,6 +20,14 @@ while read -r old new ref; do
     old=$(git rev-parse --verify --quiet "$ref") || old=$zero
   fi
   [ "$old" != "$new" ] || continue
+  # A shared branch mirrors origin once the remote branch is known to this clone.
+  case "$ref" in refs/heads/main|refs/heads/develop)
+    if mirror=$(git rev-parse --verify --quiet "refs/remotes/origin/${ref#refs/heads/}"); then
+      [ "$new" = "$mirror" ] ||
+        { echo "${ref#refs/heads/}은 origin의 같은 커밋으로만 갱신합니다. 변경은 풀 리퀘스트로 반영하세요." >&2; exit 1; }
+      continue
+    fi ;;
+  esac
   case "$ref" in
     refs/heads/main)
       [ "$new" != "$zero" ] && [ "$(git show -s --format=%P "$new")" = "$old $integration" ] &&

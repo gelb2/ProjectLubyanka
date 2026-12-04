@@ -56,7 +56,9 @@ export async function approvedPlan(root, ledger) {
   }
   const binding = {task:state.task, head:base, instruction:original, receipt:receipt.evidenceHash, ...(intake ? {intakeSeal:intake.seal} : {})};
   if (ledger.plan && !isDeepStrictEqual(ledger.plan, binding)) throw new Error('배차 때 승인한 계획이 변경되었습니다.');
-  return {binding, integrationRef:'refs/heads/' + docs.config.integrationBranch};
+  // The host names its release branch. Hosts adopted before this setting keep main.
+  return {binding, integrationRef:'refs/heads/' + docs.config.integrationBranch,
+    releaseRef:'refs/heads/' + (docs.config.releaseBranch ?? 'main')};
 }
 
 export async function requireDispatchPlan(root, ledger) {

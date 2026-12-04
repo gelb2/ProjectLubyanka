@@ -4,7 +4,7 @@ import { access, chmod, mkdir, readFile, readdir, writeFile } from 'node:fs/prom
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { command, gitText } from './src/core/shared/lab.mjs';
-import { hash, json, readProject, save, stateDir } from './src/core/shared/project.mjs';
+import { hash, json, readProject, recordIntegrationTips, save, stateDir } from './src/core/shared/project.mjs';
 import { readRegularFile } from './src/core/shared/lifecycle.mjs';
 
 const required = ['pre-commit', 'reference-transaction'];
@@ -123,6 +123,7 @@ export async function installHooks(root) {
     gitText(root, ['config', scope, 'core.hooksPath', target]);
     await save(directory, 'hook-receipt.json', receipt);
     await requireHooks(root, directory);
+    await recordIntegrationTips(root, [gitText(root, ['rev-parse', '--verify', `refs/heads/${config.integrationBranch}^{commit}`])]);
     return { status: 'installed', hooks: target, preserved: true };
   });
 }
