@@ -16,9 +16,12 @@ import { Worker, parentPort, workerData } from 'node:worker_threads';
 import { baseFile, latest, publish, taskLock } from '../gosplan/gosplan.mjs';
 import { runPacket,command, git, gitText, imageId } from '../shared/lab.mjs';
 import { hash, json,stateDir } from '../shared/project.mjs';
-import { providerExecutable, assign, oneShot, otherProvider, Unavailable } from '../shared/provider.mjs';
+import { providerExecutable, assign, oneShot, otherProvider, takeCalls, Unavailable } from '../shared/provider.mjs';
 
 const instruction = 'Use supplied product_documents as the approved behavior specification. Only change product files. Implement the original order using only the supplied files. Reply with {"status":"PROPOSED","changes":[{"path":"exact writable path","text":"full new UTF-8 file contents"}],"dissent":""}. Use {"path":"...","remove":true} for deletion or {"path":"...","base64":"..."} for binary data. Use {"status":"ABORT","dissent":"one line"} if impossible. Do not claim that your own work passed.';
+
+// A long or multi-line note is recorded as one line. The candidate's files decide its fate.
+export const recordedDissent = text => text.replace(/\s+/gu,' ').trim().slice(0,500);
 
 export async function lockedPacket(root, task) {
   if (hash(JSON.stringify(task.lockHashes)) !== task.lockHash) throw new Error('원장의 잠금 지문이 다릅니다.');
@@ -154,11 +157,12 @@ async function produce({root,fixture,packet,preferred,workspace,modelTimeout}) {
     }
   }
   if (fixture) return {provider:'fixture',response:await drive('fixture')};
-  try { return {preferred,provider:preferred,response:await drive(preferred),executable:providerExecutable(preferred)}; }
+  takeCalls();
+  try { return {preferred,provider:preferred,response:await drive(preferred),executable:providerExecutable(preferred),calls:takeCalls()}; }
   catch (error) {
     if (!(error instanceof Unavailable)) throw error;
     const alternate=otherProvider(preferred);
-    return {preferred,provider:alternate,fallback:error.message,response:await drive(alternate),executable:providerExecutable(alternate)};
+    return {preferred,provider:alternate,fallback:error.message,response:await drive(alternate),executable:providerExecutable(alternate),calls:takeCalls()};
   }
 }
 
@@ -247,7 +251,8 @@ export async function worker(root, fixturePath) {
             task.worker.aborts.push(claim.minimal_proof);
             continue;
           }
-          if (typeof response?.dissent !== 'string' || /[\r\n]/u.test(response.dissent) || response.dissent.length > 500) throw new Error('이견은 한 줄로 기록하세요.');
+          if (typeof response?.dissent !== 'string') throw new Error('이견은 문자열로 기록하세요.');
+          response.dissent = recordedDissent(response.dissent);
           if (response.status === 'ABORT' && Object.keys(response).sort().join(',') === 'dissent,status') throw new Error('워커가 실행 불가를 반환했습니다.');
           if (response.status !== 'PROPOSED' || Object.keys(response).sort().join(',') !== 'changes,dissent,status') throw new Error('후보 응답 형식 오류');
           const tree = candidateTree(root, workingTree, locked['scope.json'], response.changes);
