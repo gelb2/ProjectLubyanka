@@ -19,7 +19,7 @@ try {
     for (let parent=dirname(path); !parents.has(parent); parent=dirname(parent)) parents.add(parent);
   }
   const metadata=[...parents].map(path=>'(literal '+JSON.stringify(path)+')').join(' ');
-  const profile='(version 1)(deny default)(import "system.sb")(allow process-exec process-fork sysctl-read)'+
+  const profile='(version 1)(deny default)(import "system.sb")(allow process-exec sysctl-read)(deny process-fork)'+
     '(allow file-read-metadata '+metadata+')'+
     '(allow file-read* file-map-executable '+allowed+')(allow file-write* (subpath '+JSON.stringify(scratch)+') (literal "/dev/null"))';
   const child=spawn('/usr/bin/sandbox-exec',['-p',profile,'/usr/bin/env',...args],{cwd:src,detached:true,stdio:['ignore','pipe','pipe'],

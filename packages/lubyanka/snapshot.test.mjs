@@ -3,7 +3,7 @@ import test from 'node:test';
 import {execFileSync} from 'node:child_process';
 import {closeSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readlinkSync, readSync, readdirSync, rmSync, symlinkSync, writeFileSync, writeSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {join,relative} from 'node:path';
 import {prepareSnapshot} from './src/core/shared/snapshot.mjs';
 import {executionContext} from './src/core/shared/lab.mjs';
 
@@ -66,6 +66,24 @@ test('snapshot rejects gitlinks and cancelled work without leaving partial files
   assert.deepEqual(readdirSync(out),[]);
 });
 
+test('a nested checkout and relative output preserve the full tree and reject forbidden links',t=>{
+  const {dir,repo,out,git}=fixture(t);
+  const sub=join(repo,'sub');
+  mkdirSync(sub);
+  writeFileSync(join(repo,'root-file'),'root');
+  writeFileSync(join(sub,'.gitattributes'),'data export-ignore\n');
+  writeFileSync(join(sub,'data'),'nested');
+  git('add','.');
+  const tree=git('write-tree');
+  const copy=prepareSnapshot(sub,tree,relative(process.cwd(),out),{allowSymlinks:false});
+  assert.equal(readFileSync(join(copy,'root-file'),'utf8'),'root');
+  assert.equal(readFileSync(join(copy,'sub','data'),'utf8'),'nested');
+  symlinkSync(join(dir,'outside'),join(sub,'link'));
+  git('add','sub/link');
+  assert.throws(()=>prepareSnapshot(sub,git('write-tree'),out,{allowSymlinks:false}),/일반 파일/u);
+  assert.equal(readdirSync(out).length,1);
+});
+
 test('filesystem aliases are preserved separately or the whole candidate is refused',t=>{
   const {repo,out,git}=fixture(t);
   const oid=text=>execFileSync('git',['hash-object','-w','--stdin'],{cwd:repo,input:text,encoding:'utf8'}).trim();
@@ -89,10 +107,13 @@ test('macOS verification reads the candidate, confines writes, and enforces its 
   const tree=git('write-tree');
   const verify=(args,timeout=5000)=>runVerification(repo,tree,{verifyAdapter:'macos'},args,timeout);
   assert.equal(verify(['/bin/cat','file']).stdout,'candidate');
+  const fork=verify(['/bin/sh','-c','(/bin/echo child) & wait "$!"']);
+  assert.notEqual(fork.exitCode,0);
+  assert.equal(fork.stdout,'');
   assert.notEqual(verify(['/bin/cat',outside]).exitCode,0);
   assert.notEqual(verify(['/bin/test','-e',outside]).exitCode,0);
   assert.notEqual(verify(['/bin/sh','-c','echo changed > file']).exitCode,0);
-  assert.equal(verify(['/bin/sh','-c','printf ok > "$TMPDIR/result" && cat "$TMPDIR/result"']).stdout,'ok');
+  assert.equal(verify(['/bin/sh','-c','printf ok > "$TMPDIR/result" && exec cat "$TMPDIR/result"']).stdout,'ok');
   const server=createServer(socket=>socket.end());
   await new Promise((resolve,reject)=>server.once('error',reject).listen(0,'127.0.0.1',resolve));
   t.after(()=>server.close());
