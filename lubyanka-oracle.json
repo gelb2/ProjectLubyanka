@@ -35,9 +35,9 @@
           "inputs": "npm run test:unit에서 실패·건너뛴 시험·통과 수와 종료 코드를 읽는다. 자체 격리를 여는 snapshot.test.mjs는 호스트의 설치본 npm test에서 실행한다.",
           "comparator": "range",
           "assertion": {
-            "min": 40
+            "min": 41
           },
-          "expectedOrRule": "기존 회귀 시험 40건 이상을 통과하고 실패가 0건이다.",
+          "expectedOrRule": "기존 회귀 시험 41건 이상을 통과하고 실패가 0건이다.",
           "requiredEvidence": [
             "격리 단위 시험의 통과 수와 종료 코드"
           ],

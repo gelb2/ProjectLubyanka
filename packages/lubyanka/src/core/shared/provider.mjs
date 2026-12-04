@@ -42,7 +42,7 @@ export function unavailable(reason) {
   if (/connection refused|connection reset|connection failed|workspace routing discovery failed|could not connect|service unavailable|server overloaded|stream disconnected|unable to connect|\b(?:502|503|504)\b/i.test(reason)) return 'service';
 }
 
-export function oneShot(provider, instruction, packet, images = [], isolation) {
+export function oneShot(provider, instruction, packet, images = [], isolation, { timeout = 180000 } = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'lubyanka-model-')));
   const output = join(dir, 'reply.json');
   let input = instruction + '\nReturn a single JSON object without Markdown. Do not invoke tools.\n' + JSON.stringify(packet);
@@ -73,7 +73,7 @@ export function oneShot(provider, instruction, packet, images = [], isolation) {
     } else if (isolation && provider === 'claude') {
       args.splice(-1, 1, 'stream-json', '--verbose');
     }
-    const options = { cwd: dir, input, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, timeout: 180000, killSignal: 'SIGKILL' };
+    const options = { cwd: dir, input, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, timeout, killSignal: 'SIGKILL' };
     checkCancellation();
     const run = isolation ? confined(provider,args,options,isolation) : spawnSync(provider,args,options);
     if (['ENOENT', 'EACCES', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH'].includes(run.error?.code)) throw Object.assign(new Unavailable(provider + '/' + run.error.code),{code:run.error.code});

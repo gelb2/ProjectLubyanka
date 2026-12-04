@@ -115,13 +115,14 @@ function localCheck(root,space,image,args) {
   }
 }
 
-const toolContract=' For ABORT return exactly {status:"ABORT",abort_reason:"TYPE_IMPOSSIBLE|MISSING_DEPENDENCY|AXIOM_CONFLICT|UNDER_SCOPED" (choose one),blocking_coord:"path:line or axiom ID",minimal_proof:"one line"}. To use the workspace send {"status":"TOOLS","calls":[{"tool":"read","path":"..."},{"tool":"write","change":{"path":"...","text":"..."}},{"tool":"build"}]}. Read and write use exact repository paths. Only registered build/lint tools exist. Output PROPOSED with changes, or an empty changes array to submit staged writes.';
+const toolContract=' For ABORT return exactly {status:"ABORT",abort_reason:"TYPE_IMPOSSIBLE|MISSING_DEPENDENCY|AXIOM_CONFLICT|UNDER_SCOPED" (choose one),blocking_coord:"path:line or axiom ID",minimal_proof:"one line"}. To use the workspace send {"status":"TOOLS","calls":[{"tool":"read","path":"..."},{"tool":"write","change":{"path":"...","text":"..."}} or for a small edit of a large file {"tool":"write","change":{"path":"...","patch":[{"old_text":"exact existing block that occurs once","new_text":"replacement"}]}},{"tool":"build"}]}. Read and write use exact repository paths. Only registered build/lint tools exist. Output PROPOSED with changes, or an empty changes array to submit staged writes. A PROPOSED change may use the same patch form instead of full text.';
 
 const measurementContract = ' An independent verifier measures the candidate after you submit it. In submit_candidate, implement the order using its specified initial or default behavior when supplied, then submit the candidate for measurement. In correct_candidate, use the current candidate and supplied delta. A pending post-submission measurement alone does not prevent a proposal. Report a separate genuine blocker through ABORT.';
 
-async function produce({root,fixture,packet,preferred,workspace}) {
+async function produce({root,fixture,packet,preferred,workspace,modelTimeout}) {
+  const call=modelTimeout ? {timeout:modelTimeout} : undefined;
   if (!workspace) return fixture ? {provider:'fixture',response:sandbox(root,fixture,packet)}
-    : assign(preferred,name=>oneShot(name,instruction,packet));
+    : assign(preferred,name=>oneShot(name,instruction,packet,[],undefined,call));
   async function drive(provider) {
     process.send({kind:'checkpoint',provider,changes:[]});
     const space=workerSpace(root,workspace.tree,packet.scope,workspace.locked,{origin:workspace.origin});
@@ -137,7 +138,7 @@ async function produce({root,fixture,packet,preferred,workspace}) {
     for (;;) {
       await requestTurn();
       input.exchanges=exchanges;
-      const response=fixture ? sandbox(root,fixture,input) : oneShot(provider,instruction+toolContract+(input.measurement_stage ? measurementContract : ''),input);
+      const response=fixture ? sandbox(root,fixture,input) : oneShot(provider,instruction+toolContract+(input.measurement_stage ? measurementContract : ''),input,[],undefined,call);
       if (response.status!=='TOOLS') {
         if (response.status==='PROPOSED') {
           if (!Array.isArray(response.changes) || new Set(response.changes.map(c=>c.path)).size!==response.changes.length) throw Error('후보 변경 중복 또는 형식 오류');
@@ -216,7 +217,7 @@ export async function worker(root, fixturePath) {
     if (task.patchReason) packet.delta = task.patchReason;
     const workspace=ledger.intakeSeal ? {tree:workingTree,origin:ledger.originHead,locked,
       image:locked['checks.json']?.image ?? imageId(root,JSON.parse(baseFile(root,ledger.originHead,'lubyanka.json')).image)} : undefined;
-    const input = { kind:'sharashka', root, fixture, packet, workspace, preferred:task.preferred ?? 'codex' };
+    const input = { kind:'sharashka', root, fixture, packet, workspace, preferred:task.preferred ?? 'codex', modelTimeout:limits?.model_timeout };
     const {running}=await admission(root,ledger.plan?.task,async ()=>{
       reserved=await publish(root,ledger);
       return {running:Promise.allSettled(Array.from({length:count},(_,index)=>limits

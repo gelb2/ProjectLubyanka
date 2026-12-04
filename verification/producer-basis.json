@@ -32,10 +32,10 @@
         "source": "생산자 자체 디버깅과 검증 없는 완료 금지 지시",
         "scope": "격리 작업 안에서 실행하는 공용 패키지 단위 시험",
         "inputs": "npm run test:unit에서 실패·건너뛴 시험·통과 수와 종료 코드를 읽는다. 자체 격리를 여는 snapshot.test.mjs는 호스트의 설치본 npm test에서 실행한다.",
-        "expectedOrRule": "기존 회귀 시험 40건 이상을 통과하고 실패가 0건이다.",
+        "expectedOrRule": "기존 회귀 시험 41건 이상을 통과하고 실패가 0건이다.",
         "comparator": "range",
         "assertion": {
-          "min": 40
+          "min": 41
         },
         "requiredEvidence": [
           "격리 단위 시험의 통과 수와 종료 코드"
@@ -46,8 +46,8 @@
           "merge"
         ]
       },
-      "accept": 40,
-      "reject": 39
+      "accept": 41,
+      "reject": 40
     }
   ],
   "incidents": [

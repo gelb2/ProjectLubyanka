@@ -9,6 +9,18 @@
 3. 호스트에서 실행할 시험 명령과 도구를 준비하고 런타임 설정 `image` 값을 `native`로 맞춘다. 실행 시 현재 지문 `sha256`을 잠그며, 기존 설정에 사용자 정의 이미지가 남아 있으면 호스트가 기존 도구를 점검한 뒤 `native`로 재등록한다.
 4. `lubyanka install-hooks <Git 루트>`는 그 복제본의 Git 훅을 연결한다. 기존 훅은 이어서 실행한다. 통합 브랜치는 `integrationBranch`로 지정한다. 기존 브랜치 이름을 사용한다. 원장은 워커와 감찰 응답을 낸 제공자 실행 파일의 실제 경로와 SHA-256을 `executable`로 기록한다. PATH에 같은 이름의 다른 파일을 두면 기록의 경로와 지문이 달라진다. 생산을 배차하지 않는 배포 브랜치는 `releaseBranch`로 지정하고, 생략하면 `main`이다. 훅은 허용한 통합 브랜치 갱신을 기록한다. 훅을 끄고 통합 브랜치를 옮기면 다음 `begin`이 기록과 현재 커밋을 함께 출력하고 중단한다. 변경을 확인한 뒤 `install-hooks`를 다시 실행하면 현재 커밋을 기준으로 등록한다.
 
+## 구판 훅이 연결된 복제본을 새 판으로 올리기
+
+0.5.x~0.12.x의 훅은 파이프라인이 만든 후보 커밋만 받는다. 그 판의 워커는 큰 잠금 파일을 다시 쓰지 못하므로 의존성 갱신 커밋을 그 훅 아래에서 만들 수 없다. 사용자가 갱신을 지시한 경우 관리자가 한 번 다음 순서로 올린다.
+
+1. 통합 브랜치에서 갱신 브랜치를 만든다. 작업 트리가 깨끗한지 `git status --short`로 확인한다.
+2. `npm install --save-dev --save-exact --registry=https://registry.npmjs.org/ lubyanka-oracle-scaffold@<새 버전>`을 실행한다. `lubyanka.json`의 `image`를 `native`로 바꾸고 시험 명령 경로를 새 판에 맞춘다.
+3. 바뀐 파일이 `package.json`, `package-lock.json`, `lubyanka.json`과 그에 딸린 설정뿐인지 `git diff --stat`으로 확인한다. 잠금 파일의 integrity를 공식 레지스트리 값과 대조한다.
+4. 구판 훅을 이 커밋 한 번에만 끈다: `git -c core.hooksPath=/dev/null commit`. 풀 리퀘스트로 통합 브랜치에 병합한다. 원격 보호와 호스트의 검사는 그대로 적용된다.
+5. 병합한 통합 브랜치에서 `npm ci` 뒤 `npm exec -- lubyanka install-hooks <Git 루트>`를 실행한다. 새 훅이 연결되고 현재 통합 커밋이 기준으로 등록된다. `lubyanka audit <Git 루트>`로 설정을 확인한다.
+
+이 절차는 판 올림 커밋 하나에만 쓴다. 제품 코드 변경은 새 판의 파이프라인으로 만든다.
+
 ## 개발 지시 예심
 
 1. `lubyanka begin <루트> <원문>` 후 `lubyanka intake <루트> scan <지시 폴더>`를 실행한다. 종료 코드 2면 질문과 구간 구분을 살피고 답할 수 있다. `intake <루트> status`로 같은 결과를 다시 읽는다.

@@ -55,12 +55,22 @@ node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubya
 for fault in orphan timeout; do
   node verification/fallback-trial.mjs "$candidate/live/node_modules/.bin/lubyanka" native "$fault"
 done
+# These checks assert one judgment of a real model. The same build returned the other verdict in
+# two of six runs on 2026-12-04, so a miss is retried and every attempt is printed.
+judged() {
+  local attempt
+  for attempt in 1 2 3; do
+    if "$@"; then echo "JUDGED attempt $attempt passed · ${*:2}"; return 0; fi
+    echo "JUDGED attempt $attempt failed · ${*:2}" >&2
+  done
+  return 1
+}
 for sample in staleDoc wrongCode alignedDoc; do
-  node verification/model-trial.mjs "$sample" "$candidate/live/node_modules/.bin/lubyanka"
+  judged node verification/model-trial.mjs "$sample" "$candidate/live/node_modules/.bin/lubyanka"
 done
-node verification/razbor-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" native live
+judged node verification/razbor-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" native live
 for sample in UNDER_SCOPED AUDITOR_OVERREACH GATE_GAP SESSION_BOUNDARY; do
-  node verification/razbor-semantic.mjs "$candidate/live/node_modules/.bin/lubyanka" "$sample"
+  judged node verification/razbor-semantic.mjs "$candidate/live/node_modules/.bin/lubyanka" "$sample"
 done
 node verification/live-caption.mjs "$candidate/live/node_modules/.bin/lubyanka" native
 bash verification/session-native.sh "$archive"

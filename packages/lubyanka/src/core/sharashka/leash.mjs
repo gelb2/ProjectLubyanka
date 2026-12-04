@@ -16,7 +16,11 @@ export function workerLimits(config,scope) {
   if (!limits || !Number.isSafeInteger(limits.max_turns) || limits.max_turns<1 ||
       !Number.isSafeInteger(limits.wall_clock_timeout) || limits.wall_clock_timeout<1 ||
       limits.wall_clock_timeout>2147483647) throw Error('워커의 양의 정수 턴·시간 한도가 필요합니다.');
-  return {difficulty,max_turns:limits.max_turns,wall_clock_timeout:limits.wall_clock_timeout};
+  // A host with large files may allow one model call more than the default three minutes.
+  if (limits.model_timeout!==undefined && (!Number.isSafeInteger(limits.model_timeout) || limits.model_timeout<1000 ||
+      limits.model_timeout>limits.wall_clock_timeout)) throw Error('모델 호출 시간 한도는 1초 이상이고 워커 시간 한도 이하여야 합니다.');
+  return {difficulty,max_turns:limits.max_turns,wall_clock_timeout:limits.wall_clock_timeout,
+    ...(limits.model_timeout!==undefined ? {model_timeout:limits.model_timeout} : {})};
 }
 
 // The parent controls admission to every model turn, including provider reassignment.
