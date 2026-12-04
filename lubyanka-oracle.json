@@ -399,6 +399,33 @@
         "문서·코드 의미 불일치 양방향 반려와 일치 후보 통과"
       ],
       "unresolved": []
+    },
+    {
+      "requirementId": "NATIVE-SNAPSHOT-01",
+      "source": "개발자 지시 · 공용 패키지의 Docker 의존 제거와 기존 검증 절차 유지",
+      "scope": "macOS와 Linux의 후보 스냅숏 준비",
+      "inputs": "Git 트리, 미커밋 변경, 링크, 대용량 파일, 이름 충돌, 서브모듈",
+      "comparator": "invariant",
+      "expectedOrRule": "지정한 트리만 빠짐없이 꺼내고, 불가능하면 거부한다. 원본 저장소는 바꾸지 않는다.",
+      "requiredEvidence": [
+        "OS별 시험 원본 출력"
+      ],
+      "unresolved": []
+    },
+    {
+      "requirementId": "NATIVE-ISOLATION-01",
+      "source": "개발자 지시 · 공용 패키지의 Docker 의존 제거와 기존 검증 절차 유지",
+      "scope": "Docker 없는 후보 실행",
+      "inputs": "runLab의 각 제한을 위반하는 프로그램",
+      "comparator": "invariant",
+      "expectedOrRule": "runLab의 모든 보장을 OS가 강제한다.",
+      "requiredEvidence": [
+        "OS별 제한 위반 차단 기록"
+      ],
+      "unresolved": [
+        "macOS 자원 상한·자손 정리·전용 UID",
+        "도구 고정 방식"
+      ]
     }
   ]
 }
