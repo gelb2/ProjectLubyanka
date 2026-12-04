@@ -51,6 +51,7 @@
     "leash.mjs",
     "voenpred.mjs",
     "verify-adapter.mjs",
+    "native-runtime.mjs",
     "visual-evidence.mjs",
     "fallback.mjs",
     "execute.mjs",

@@ -5,7 +5,7 @@ import {closeSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, mkdtempSync, 
 import {tmpdir} from 'node:os';
 import {join,relative} from 'node:path';
 import {prepareSnapshot} from './src/core/shared/snapshot.mjs';
-import {executionContext} from './src/core/shared/lab.mjs';
+import {executionContext,imageId,runLab,runPacket} from './src/core/shared/lab.mjs';
 
 function fixture(t) {
   const dir=mkdtempSync(join(tmpdir(),'lubyanka-snapshot-test-'));
@@ -109,7 +109,9 @@ test('macOS verification reads the candidate, confines writes, and enforces its 
   assert.equal(verify(['/bin/cat','file']).stdout,'candidate');
   assert.throws(()=>verify([]),/검증 명령/u);
   assert.throws(()=>verify(['-i']),/검증 명령/u);
-  assert.notEqual(verify(['ONLY=VALUE']).exitCode,0);
+  assert.equal(verify(['ONLY=VALUE']).runtimeCode,'LAUNCH_FAILED');
+  assert.equal(verify(['/bin/sh','-c','exit 71']).exitCode,71);
+  assert.equal(verify(['/bin/sh','-c','kill -TERM $$']).runtimeCode,'TARGET_SIGNALED');
   const fork=verify(['/bin/sh','-c','(/bin/echo child) & wait "$!"']);
   assert.notEqual(fork.exitCode,0);
   assert.equal(fork.stdout,'');
@@ -190,4 +192,45 @@ test('a SHA-256 repository accepts its complete tree ID and refuses a 40-digit a
   assert.throws(()=>prepareSnapshot(repo,tree.slice(0,40),out),/전체 Git 지문/u);
   assert.deepEqual(readdirSync(out),[]);
   assert.equal(readFileSync(join(prepareSnapshot(repo,tree,out),'file'),'utf8'),'verified');
+});
+
+test('default lab runs the sealed Git candidate, receives both inputs, and rejects stale runtime receipts',t=>{
+  const {repo,git}=fixture(t);
+  const source=join(repo,'file');
+  writeFileSync(source,'committed');
+  git('add','.');git('commit','-qm','candidate');
+  const head=git('rev-parse','HEAD');
+  writeFileSync(source,'working copy');
+  const id=imageId(repo,'native');
+  assert.equal(imageId(repo,id),id);
+  assert.throws(()=>imageId(repo,'sha256:'+'0'.repeat(64)),{code:'RUNTIME_CHANGED'});
+  const inspect=[
+    "const fs=require('node:fs');",
+    "const before=fs.readFileSync('file','utf8');",
+    "fs.writeFileSync('file','temporary');",
+    "console.log(JSON.stringify([before,JSON.parse(process.env.LUBYANKA_PLAN_JSON),JSON.parse(fs.readFileSync(0,'utf8'))]));",
+  ].join('\n');
+  const result=runLab(repo,head,id,['node','-e',inspect],{plan:'sealed'},{reportInput:{task:'review'}});
+  assert.equal(result.exitCode,0,result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout),['committed',{plan:'sealed'},{task:'review'}]);
+  assert.equal(readFileSync(source,'utf8'),'working copy');
+  assert.equal(runLab(repo,git('rev-parse','HEAD^{tree}'),id,['/usr/bin/false']).exitCode,1);
+  assert.throws(()=>runLab(repo,head,id,['/bin/sleep','5'],undefined,{timeout:100}),{code:'TIMEOUT'});
+});
+
+test('a scout receives its packet in an empty directory and a worker build sees only the materialized workspace',t=>{
+  const {dir,repo}=fixture(t);
+  writeFileSync(join(repo,'hidden'),'source');
+  const id=imageId(repo,'native');
+  const check="const fs=require('node:fs');console.log(JSON.stringify([fs.readdirSync('.'),JSON.parse(fs.readFileSync(0,'utf8'))]))";
+  const scout=runPacket(repo,id,['node','-e',check],{instruction:'only this'});
+  assert.equal(scout.exitCode,0,scout.stderr);
+  assert.deepEqual(JSON.parse(scout.stdout),[[],{instruction:'only this'}]);
+  const workspace=join(dir,'materialized');mkdirSync(workspace);
+  writeFileSync(join(workspace,'visible'),'input');
+  const build=runPacket(repo,id,['node','-e',"console.log(require('node:fs').readdirSync('.').join(','))"],undefined,workspace);
+  assert.equal(build.exitCode,0,build.stderr);assert.equal(build.stdout.trim(),'visible');
+  const write=runPacket(repo,id,['node','-e',"require('node:fs').writeFileSync('visible','replacement')"],undefined,workspace);
+  assert.notEqual(write.exitCode,0);
+  assert.equal(readFileSync(join(workspace,'visible'),'utf8'),'input');
 });

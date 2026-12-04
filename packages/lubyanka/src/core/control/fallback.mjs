@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises';
 
 import { latest, publish, recordDir } from '../gosplan/gosplan.mjs';
 import { approvedPlan } from '../../../plan-authority.mjs';
-import { command,git,gitText } from '../shared/lab.mjs';
+import { git,gitText } from '../shared/lab.mjs';
 import { hasWorktreeChanges, hash } from '../shared/project.mjs';
 import { lockedPacket } from '../sharashka/worker.mjs';
 import { signedRows } from '../politruk/politruk.mjs';
@@ -54,16 +54,7 @@ async function workerFault(root,ledger,task,details) {
   const policy=retryBudget(ledger.retryVersion);
   const used=(task.decisions ?? []).filter(ref=>ref.action==='RECOVER').length;
   if (details.code==='ESRCH' && task.worker?.status==='RUNNING' && task.worker.containers) {
-    const lease=task.worker;
-    if (!Array.isArray(lease.containers) || !lease.containers.length || lease.containers.some((name,i)=>name!=='lubyanka-worker-'+lease.session+'-'+i))
-      throw Error('실종 워커 컨테이너의 소유권을 확인할 수 없습니다.');
-    for (const name of lease.containers) {
-      const removed=command('docker',['rm','-f',name],root);
-      if (removed.status!==0 && !/No such container/i.test(removed.stderr.toString()))
-        throw Error('실종 워커 컨테이너를 회수할 수 없습니다.');
-      const remaining=command('docker',['ps','-a','--filter','name=^/'+name+'$','--format','{{.Names}}'],root);
-      if (remaining.status!==0 || remaining.stdout.toString().trim()) throw Error('실종 컨테이너 회수 확인 실패');
-    }
+    throw Error('이전 실행기의 워커 정리를 확인할 수 없습니다.');
   }
   if (used < (policy.recoveries ?? 0) && recoverableWorker(task,details.code)) {
     recordDecision(ledger,task,'RECOVER',details,files);

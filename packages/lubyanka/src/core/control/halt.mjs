@@ -131,19 +131,7 @@ export async function completeCancellation(root,receipt) {
     if (error.code==='ENOENT') return false;
     throw error;
   });
-  if (usedContainers) {
-    const label='label=lubyanka.task='+hash(cancellationPath(root,persisted.task));
-    const list=()=>command('docker',['ps','-aq','--no-trunc','--filter',label],root);
-    const result=list();
-    if (result.status!==0) throw Error('취소된 과업의 컨테이너 조회 실패');
-    const ids=result.stdout.toString().trim().split(/\s+/u).filter(Boolean);
-    if (ids.length) {
-      if (!ids.every(id=>/^[a-f0-9]{64}$/u.test(id))) throw Error('취소 컨테이너 ID 오류');
-      command('docker',['rm','-f',...ids],root);
-      const remaining=list();
-      if (remaining.status!==0 || remaining.stdout.toString().trim()) throw Error('취소 컨테이너 정리 확인 실패');
-    }
-  }
+  if (usedContainers) throw Error('이전 실행기의 과업 정리를 확인할 수 없습니다.');
   const directory=stateDir(root);
   await withProjectLock(root,directory,async ()=>{
     const state=JSON.parse(await readFile(join(directory,'task.json')));
@@ -165,7 +153,7 @@ export async function taskExecution(root,task,action) {
     const receipt=await cancelled(root,task);
     if (receipt) throw Object.assign(Error('취소된 과업입니다.'),{code:'CANCELLED',receipt:await completeCancellation(root,receipt)});
     const marker=cancellationPath(root,task);
-    try {return await executionContext.run({marker,owner:hash(marker)},action);}
+    try {return await executionContext.run({marker},action);}
     catch(error) {
       if (error.code==='CANCELLED' && error.receipt) error.receipt=await completeCancellation(root,error.receipt);
       throw error;
@@ -215,7 +203,7 @@ if (parentPort && workerData?.kind==='candidate-check') setImmediate(async ()=>{
     const receipt=await cancelled(root,task);
     if (receipt) throw Object.assign(Error('취소된 검사입니다.'),{code:'CANCELLED',receipt});
     const marker=cancellationPath(root,task);
-    const value=await executionContext.run({marker,owner:hash(marker)},async ()=>{
+    const value=await executionContext.run({marker},async ()=>{
       if (operation==='measure') return (await import('../voenpred/voenpred.mjs')).inspect(...args);
       if (operation==='audit') return (await import('../politruk/politruk.mjs')).reviewCandidate(...args);
       throw Error('알 수 없는 검사 단계입니다.');
