@@ -34,7 +34,7 @@ node verification/standalone.mjs
 node verification/release.mjs
 ```
 
-`release.mjs`는 설치 시험 14개를 나란히 실행한다. GitHub 검사는 `LUBYANKA_RELEASE_PART=suites`와 `LUBYANKA_SUITE_SHARD=<번호>/4`로 네 러너에 나눠 실행하고, 필수 검사 `Package for …`가 `LUBYANKA_RELEASE_PART=inline`으로 나머지를 실행한다. 로컬에서 변수 없이 실행하면 전부 돈다.
+풀 리퀘스트 필수 검사는 문서 링크, 브랜치 경로, 아키텍처 경계, 단위 시험이다. `standalone.mjs`와 `release.mjs`(설치 시험 14개), 실모델 시험 30개는 필수 검사와 공개 관문에 들어 있지 않다. `bash verification/full-suite.sh`가 전부 실행하고 `--installed`는 모델이 필요 없는 구간만 실행한다. `release.mjs`의 `LUBYANKA_RELEASE_PART`와 `LUBYANKA_SUITE_SHARD`는 설치 시험을 나눠 돌릴 때 쓴다.
 
 마지막 명령은 별도 이미지 없이 `native` 런타임(`image` 값 `native`)으로 호스트가 등록한 검증 명령을 실행한다. npm 후보를 패킹해 빈 임시 폴더에 오프라인으로 설치한 뒤, Git 후보 스냅샷에서 파일·네트워크 범위를 제한해 실행하고 임시 디렉터리를 폐기한다. 시험 Git 저장소와 시험 지침·정답지·계정 상태로 동작을 재현한다.
 
@@ -99,13 +99,13 @@ main을 원격에 반영한 다음 깨끗한 main에서 다음 명령을 실행�
 bash verification/main-release.sh --publish
 ```
 
-명령은 원격 main·develop 및 병합 트리를 대조하고 커밋에서 tarball을 한 번 만든다. 문서·브랜치·단위·스캐폴드·설치본 시험은 main 풀 리퀘스트의 필수 검사가 같은 트리에서 실행한다. 이 명령은 그 tarball을 빈 프로젝트에 설치해 실제 모델 세션이 필요한 검사를 실행한다. 공개 직전 참조와 해시를 확인하고 npm에 같은 파일을 제출한다. 공개 후 공식 레지스트리 설치와 integrity를 확인한다. 사용 앱은 정식 버전과 lockfile을 사용하고 개발 사본을 제거한 뒤 npm ci로 다시 설치한다. [npm publish의 tarball 계약](https://docs.npmjs.com/cli/v10/commands/npm-publish/) · [설립·적용 진단](diagnosis-2026-11-28.md)
+명령은 원격 main·develop 및 병합 트리를 대조하고 커밋에서 tarball을 한 번 만든다. 빈 프로젝트에 설치해 외부 데몬 없는 실행과 실행 예약 시험을 돌리고 해시를 다시 대조한 뒤 npm에 같은 파일을 제출한다. 공개 후 공식 레지스트리 설치와 integrity를 확인한다. 사용 앱은 정식 버전과 lockfile을 사용하고 개발 사본을 제거한 뒤 npm ci로 다시 설치한다. [npm publish의 tarball 계약](https://docs.npmjs.com/cli/v10/commands/npm-publish/) · [설립·적용 진단](diagnosis-2026-11-28.md)
 
 사용 앱에서 설치를 마친 뒤 패키지 저장소의 `node verification/endpoint-install.mjs <앱 npm 루트>`를 실행한다. 명세·잠금 파일·실제 CLI 경로와 전체 설치 파일을 공식 tarball에 대조한다.
 
 ### npm 게시 인증
 
-유지관리자가 위 명령을 실행하면 설치본의 실모델 시험을 마친 뒤 같은 main 커밋에 `release/installed-candidate` 상태와 tarball SHA-512를 등록한다. GitHub의 `npm-publish.yml`은 같은 커밋에서 다시 패킹하고, 유지관리자 계정이 남긴 최신 성공 상태와 바이트가 일치할 때만 공식 npm에 게시한다. 공개 직후에는 npm 출처 증명, `latest`, 빈 프로젝트의 설치 파일과 공개 API를 확인한다. 기존 버전으로 다시 실행하면 같은 파일의 공개 결과를 검증한다.
+유지관리자가 위 명령을 실행하면 설치 검사를 마친 뒤 같은 main 커밋에 `release/installed-candidate` 상태와 tarball SHA-512를 등록한다. GitHub의 `npm-publish.yml`은 같은 커밋에서 다시 패킹하고, 유지관리자 계정이 남긴 최신 성공 상태와 바이트가 일치할 때만 공식 npm에 게시한다. 공개 직후에는 npm 출처 증명, `latest`, 빈 프로젝트의 설치 파일과 공개 API를 확인한다. 기존 버전으로 다시 실행하면 같은 파일의 공개 결과를 검증한다.
 
 npm 패키지의 GitHub 신뢰 게시자는 `gelb2/ProjectLubyanka`, `npm-publish.yml`, `npm-public` 환경으로 등록한다. GitHub 환경에서 허용할 브랜치는 `main` 하나다. 최초 권한 등록은 npm 계정의 패스키로 승인한다. 이후 게시에는 GitHub 호스팅 러너가 받은 단기 OIDC 자격증명을 쓴다. 실행 전제는 유지관리자의 GitHub CLI 로그인과 로컬 실모델·`native` 런타임 시험 환경이다. [npm 신뢰 게시자](https://docs.npmjs.com/trusted-publishers/) · [GitHub 커밋 상태](https://docs.github.com/en/rest/commits/statuses)
 

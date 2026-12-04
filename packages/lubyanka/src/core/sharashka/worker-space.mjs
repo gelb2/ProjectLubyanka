@@ -13,6 +13,20 @@ export const previousPacketDocuments = new RegExp(previous.packetDocuments,'iu')
 const denied=(message='작업 공간 접근 거부')=>Object.assign(Error(message),{code:'EACCES'});
 const missing=()=>Object.assign(Error('해당 파일이 작업 공간에 없습니다.'),{code:'ENOENT'});
 
+// A large file is changed by exact replacements. Each old block must occur once in the current text.
+export function applyPatch(text, patch) {
+  if (typeof text!=='string' || !Array.isArray(patch) || !patch.length) throw Error('부분 변경 형식 오류');
+  let result=text;
+  for (const step of patch) {
+    if (!step || Object.keys(step).sort().join(',')!=='new_text,old_text' || typeof step.old_text!=='string' ||
+        !step.old_text || typeof step.new_text!=='string' || step.old_text===step.new_text) throw Error('부분 변경 형식 오류');
+    const at=result.indexOf(step.old_text);
+    if (at<0 || result.indexOf(step.old_text,at+1)>=0) throw Error('부분 변경의 이전 본문은 현재 파일에 한 번만 있어야 합니다.');
+    result=result.slice(0,at)+step.new_text+result.slice(at+step.old_text.length);
+  }
+  return result;
+}
+
 export function workerSpace(root,tree,scope,locked,policy) {
   const rows=git(root,['ls-tree','-r','-z',tree]).toString().split('\0').filter(Boolean);
   const objects=new Map();
@@ -75,6 +89,12 @@ export function workerSpace(root,tree,scope,locked,policy) {
   function write(change) {
     if (!change || !repoPath(change.path) || !writable.has(change.path) || hidden(change.path)) throw denied();
     const fields=Object.keys(change).sort().join(',');
+    if (fields==='patch,path') {
+      const current=read(change.path);
+      if (typeof current?.text!=='string') throw Error('부분 변경은 기존 텍스트 파일에만 적용합니다.');
+      overlay.set(change.path,{path:change.path,text:applyPatch(current.text,change.patch)});
+      return;
+    }
     if (!(fields==='path,text' && typeof change.text==='string') &&
         !(fields==='base64,path' && typeof change.base64==='string' && Buffer.from(change.base64,'base64').toString('base64')===change.base64) &&
         !(fields==='path,remove' && change.remove===true && objects.has(change.path))) throw Error('쓰기 자료 형식 오류');
