@@ -25,11 +25,14 @@ export function violations(source,file,{adapter=false}={}) {
   catch (error) {return [file+':'+(error.loc?.line ?? 1)+' · parse'];}
   const sourcePath=file.startsWith('packages/lubyanka/') ? resolve(root,file) : resolve(pkg,file);
   // The provider port may only re-export these two functions from the shipped adapter.
-  const [entry]=ast.body;
-  if (sourcePath===join(pkg,'razbor-sandbox.mjs') && ast.body.length===1 &&
-      entry.type==='ExportNamedDeclaration' && entry.source?.value==='./adapters/macos/razbor.mjs' &&
+  if (sourcePath===join(pkg,'razbor-sandbox.mjs')) {
+    const [entry]=ast.body;
+    const forwardsPort=ast.body.length===1 && entry.type==='ExportNamedDeclaration' &&
+      entry.source?.value==='./adapters/macos/razbor.mjs' &&
       entry.specifiers.every(spec=>spec.type==='ExportSpecifier' && spec.local.name===spec.exported.name) &&
-      entry.specifiers.map(spec=>spec.local.name).sort().join(',')==='confined,sealAuditProviders') return [];
+      entry.specifiers.map(spec=>spec.local.name).sort().join(',')==='confined,sealAuditProviders';
+    return forwardsPort?[]:[file+':1 · provider port'];
+  }
   function permittedModule(specifier) {
     if (isBuiltin(specifier)) return true;
     if (!/^\.\.?\//u.test(specifier) || /[%?#\\]/u.test(specifier)) return false;

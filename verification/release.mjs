@@ -23,8 +23,8 @@ const env = {
 const image = 'native';
 const vasari = process.env.LUBYANKA_VASARI_EVIDENCE;
 
-function run(executable, args, cwd, expected = 0) {
-  const result = spawnSync(executable, args, { cwd, env, encoding: 'utf8', timeout: 120_000 });
+function run(executable, args, cwd, expected = 0, timeout = 120_000) {
+  const result = spawnSync(executable, args, { cwd, env, encoding: 'utf8', timeout });
   assert.ifError(result.error);
   if (expected === 'failure') {
     assert.ok(result.status > 0, `${executable} ${args.join(' ')}\n${result.stdout}\n${result.stderr}`);
@@ -44,23 +44,19 @@ try {
   await mkdir(install);
   run('npm', ['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', archive], install);
   const bin = join(install, 'node_modules', '.bin', 'lubyanka');
-  const sessionTest=fileURLToPath(new URL('./session-installed.mjs',import.meta.url));
-  process.stdout.write(run(process.execPath,[sessionTest,bin,image],temp).stdout);
-  const amendment=fileURLToPath(new URL('./amendment-v11-installed.mjs',import.meta.url));
-  for (const mode of ['normal','turn','timeout','abort']) process.stdout.write(run(process.execPath,[amendment,bin,image,mode],install).stdout);
-  process.stdout.write(run(process.execPath,[fileURLToPath(new URL('./interface-installed.mjs',import.meta.url)),bin],install).stdout);
-  process.stdout.write(run(process.execPath,[fileURLToPath(new URL('./partial-installed.mjs',import.meta.url)),bin,image],install).stdout);
-  process.stdout.write(run(process.execPath,[fileURLToPath(new URL('./partial-installed.mjs',import.meta.url)),bin,image,'portable'],install).stdout);
-  process.stdout.write(run(process.execPath,[fileURLToPath(new URL('./portability-installed.mjs',import.meta.url)),bin,image],install).stdout);
-  process.stdout.write(run(process.execPath,[fileURLToPath(new URL('./producer-boundary.mjs',import.meta.url)),bin,image],install).stdout);
-  const pipeline = fileURLToPath(new URL('./pipeline.mjs', import.meta.url));
-  process.stdout.write(run(process.execPath, [pipeline, bin, image], install).stdout);
-  const producer = fileURLToPath(new URL('./producer-smoke.mjs', import.meta.url));
-  process.stdout.write(run(process.execPath,[producer,bin],install).stdout);
-  const razbor = fileURLToPath(new URL('./razbor-installed.mjs',import.meta.url));
-  process.stdout.write(run(process.execPath,[razbor,bin,image,'series'],install).stdout);
-  const fallback = fileURLToPath(new URL('./fallback-trial.mjs', import.meta.url));
-  process.stdout.write(run(process.execPath,[fallback,bin,image],install).stdout);
+  // A suite runs many separately timed product commands. CI must allow the whole sequence to finish.
+  const suites = [
+    ['session-installed.mjs',image],
+    ...['normal','turn','timeout','abort'].map(mode=>['amendment-v11-installed.mjs',image,mode]),
+    ['interface-installed.mjs'], ['partial-installed.mjs',image], ['partial-installed.mjs',image,'portable'],
+    ['portability-installed.mjs',image], ['producer-boundary.mjs',image], ['pipeline.mjs',image],
+    ['producer-smoke.mjs'], ['razbor-installed.mjs',image,'series'], ['fallback-trial.mjs',image],
+  ];
+  for (const [name,...options] of suites) {
+    const path=fileURLToPath(new URL(name,import.meta.url));
+    const cwd=name==='session-installed.mjs'?temp:install;
+    process.stdout.write(run(process.execPath,[path,bin,...options],cwd,0,600_000).stdout);
+  }
   const legacy = join(install, 'node_modules', '.bin', 'lubyanka-oracle');
   run(process.execPath, ['--input-type=module', '-e',
     "import { evaluateOracle } from 'lubyanka-oracle-scaffold'; if (typeof evaluateOracle !== 'function') process.exit(1);"], install);
