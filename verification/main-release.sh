@@ -22,13 +22,8 @@ version=$(node -p "require('./$pkg/package.json').version")
 archive="$candidate/$name-$version.tgz"
 hash_file() { node -e "const fs=require('node:fs'),c=require('node:crypto');console.log(c.createHash('sha512').update(fs.readFileSync(process.argv[1])).digest('base64'))" "$1"; }
 digest=$(hash_file "$archive")
-python3 verification/document-links.py
-bash verification/wait-npm-run-test.sh
-node --test verification/npm-candidate.test.mjs
-bash verification/branch-route-test.sh
-npm --prefix "$pkg" test --offline
-node verification/standalone.mjs
-node verification/release.mjs "$archive"
+# The main pull request already ran the document, branch, unit, standalone and installed suites on this tree.
+# check_main confirmed that HEAD is that merge. This script adds the checks that need real model sessions.
 mkdir "$candidate/live"
 (cd "$candidate/live"; npm install --offline --ignore-scripts --no-fund --no-audit "$archive")
 node verification/daemon-free.mjs "$candidate/live/node_modules/$name"
