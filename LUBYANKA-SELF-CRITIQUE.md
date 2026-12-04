@@ -115,6 +115,6 @@ ADR-001에 따라 코드 분석·빌드·금지 규칙을 호출하는 위치와
 
 호스트가 `lubyanka.json`에 등록한 `verifyTools`는 GOST 검증 명령에만 전달됐다. 단계별 `checks` 명령과 계획·종료 검토기는 옵션 없이 실행돼 의존성 사본을 읽지 못했고, 시간 한도는 120초로 고정이었다. Next.js와 vitest를 쓰는 호스트가 0.13.2 도입 중에 물어 확인했다. 통합 기준 커밋의 `verifyTools`와 새 설정 `checkTimeoutMs`를 이 명령들에 전달한다. 1초 한도에서 검사가 중단되고, 미등록 디렉터리는 읽지 못하며, 등록한 디렉터리와 긴 한도에서는 같은 검사가 통과하는 것을 설치본으로 확인했다. 실제 Next.js 호스트의 완주는 그 호스트에서 확인한다. [설치본 시험](verification/host-limits.mjs) · [설정 안내](packages/lubyanka/managed.md)
 
-## 주간·월간 한도 문구 미분류
+## 세션·주간·월 지출 한도 문구 미분류
 
-2026-12-04에 Claude CLI가 `You've hit your weekly limit`를 반환했을 때, `packages/lubyanka/src/core/shared/provider.mjs`의 판별식은 `N-hour limit`만 한도로 분류했다. 주간 한도와 월 지출 한도에서는 다른 제공자로 전환하지 못하고 실행이 실패하는 경로였다. 세 문구를 함수에 직접 넣어 두 건이 미분류임을 재현했다. 실제로 관측한 두 문구를 판별식과 [단위 시험](packages/lubyanka/provider.test.mjs)에 추가했다.
+2026-12-04에 Claude CLI가 `You've hit your weekly limit`를 반환했을 때, `packages/lubyanka/src/core/shared/provider.mjs`의 판별식은 `N-hour limit`만 한도로 분류했다. 다른 한도에서는 제공자를 전환하지 못하고 실행이 실패하는 경로였다. 첫 수정은 주간·월 지출 한도만 추가했다. CLI가 남긴 오류 기록을 전부 대조하자 `session limit`도 나왔고, 판별식과 [단위 시험](packages/lubyanka/provider.test.mjs)에 함께 추가했다.
