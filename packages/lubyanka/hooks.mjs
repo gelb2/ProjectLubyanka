@@ -4,7 +4,7 @@ import { access, chmod, mkdir, readFile, readdir, writeFile } from 'node:fs/prom
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { command, gitText } from './src/core/shared/lab.mjs';
-import { hash, json, readProject, recordIntegrationTips, recordRemotes, save, stateDir } from './src/core/shared/project.mjs';
+import { hash, json, readProject, recordIntegrationTips, recordReleaseTips, recordRemotes, releaseBranchOf, save, stateDir } from './src/core/shared/project.mjs';
 import { readRegularFile } from './src/core/shared/lifecycle.mjs';
 
 const required = ['pre-commit', 'reference-transaction'];
@@ -90,6 +90,7 @@ export async function installHooks(root) {
       });
       if (!origin) {
         await requireHooks(root, directory);
+        await recordBaseline(root, config);
         return { status: 'installed', hooks: target, preserved: true };
       }
       ({ previous } = json(origin, originName));
@@ -126,8 +127,19 @@ export async function installHooks(root) {
     gitText(root, ['config', scope, 'core.hooksPath', target]);
     await save(directory, 'hook-receipt.json', receipt);
     await requireHooks(root, directory);
-    await recordIntegrationTips(root, [gitText(root, ['rev-parse', '--verify', `refs/heads/${config.integrationBranch}^{commit}`])]);
-    await recordRemotes(root);
+    await recordBaseline(root, config);
     return { status: 'installed', hooks: target, preserved: true };
   });
+}
+
+// What the guards compare against from now on: the tips of both protected branches and the remote addresses.
+// The release branch is the one the guards use, named by the configuration committed on the integration branch.
+async function recordBaseline(root, config) {
+  await recordIntegrationTips(root, [gitText(root, ['rev-parse', '--verify', `refs/heads/${config.integrationBranch}^{commit}`])]);
+  const release = releaseBranchOf(root, config.integrationBranch);
+  if (release !== config.integrationBranch) {
+    const tip = command('git', ['show-ref', '--verify', '--hash', `refs/heads/${release}`], root);
+    await recordReleaseTips(root, release, tip.status === 0 ? [tip.stdout.toString().trim()] : []);
+  }
+  await recordRemotes(root);
 }

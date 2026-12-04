@@ -242,23 +242,48 @@ export async function save(dir, name, value) {
 }
 
 // Every permitted update of the integration branch passes the reference hook, which records it here.
-// A tip that the hook never saw was written with the hook disabled.
-const tipRecord = root => join(gitText(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']), 'lubyanka', 'integration-tip.json');
-export async function recordIntegrationTips(root, tips) {
-  const path = tipRecord(root);
+// A tip that the hooks never saw was written with the hooks disabled, or by a command that calls no hook:
+// a branch copy, the new name of a rename, a file written into the ref store. Each protected branch has
+// its own record, so a writer for one never rewrites the other.
+const tipRecord = (root, name) => join(gitText(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']), 'lubyanka', name);
+async function recordedTips(root, name, label) {
+  try { return json(await readFile(tipRecord(root, name)), label); }
+  catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+}
+async function recordTips(root, name, record) {
+  const path = tipRecord(root, name);
   await mkdir(join(path, '..'), { recursive: true, mode: 0o700 });
   const temp = path + '.' + randomUUID();
-  await writeFile(temp, JSON.stringify({ tips }), { mode: 0o600 });
+  await writeFile(temp, JSON.stringify(record), { mode: 0o600 });
   await rename(temp, path);
 }
-export async function checkIntegrationTip(root, tip) {
-  let record;
-  try { record = json(await readFile(tipRecord(root)), '통합 브랜치 기록'); }
-  catch (error) { if (error.code === 'ENOENT') return; throw error; }
-  if (tip && Array.isArray(record.tips) && !record.tips.includes(tip)) {
-    throw new Error('통합 브랜치가 검증 훅을 거치지 않고 갱신됐습니다 · 기록 ' + record.tips.at(-1) + ' · 현재 ' + tip +
+export const recordIntegrationTips = (root, tips) => recordTips(root, 'integration-tip.json', { tips });
+export const recordReleaseTips = (root, branch, tips) => recordTips(root, 'release-tip.json', { branch, tips });
+function seen(kind, tips, tip) {
+  if (tip && Array.isArray(tips) && !tips.includes(tip)) {
+    throw new Error(kind + ' 브랜치가 검증 훅을 거치지 않고 갱신됐습니다 · 기록 ' + (tips.at(-1) ?? '없음') + ' · 현재 ' + tip +
       '. 변경 내용을 확인한 뒤 install-hooks로 기준을 다시 등록하세요.');
   }
+}
+export async function checkIntegrationTip(root, tip) {
+  seen('통합', (await recordedTips(root, 'integration-tip.json', '통합 브랜치 기록'))?.tips, tip);
+}
+// The record names the branch it was taken for. After the release branch is renamed in the configuration,
+// the old record says nothing about the new branch.
+export async function checkReleaseTip(root, branch, tip) {
+  const record = await recordedTips(root, 'release-tip.json', '배포 브랜치 기록');
+  if (record?.branch === branch) seen('배포', record.tips, tip);
+}
+
+// The release branch is named by the configuration committed on the integration branch. A working copy
+// may hold an edit that is not integrated yet, and a replacement ref may show another commit: the guards
+// run with replacement refs off, so every reader of this name does the same.
+export function releaseBranchOf(root, integrationBranch) {
+  const shown = command('git', ['show', `refs/heads/${integrationBranch}:${configName}`], root,
+    { env: { ...process.env, GIT_NO_REPLACE_OBJECTS: '1' } });
+  let config = {};
+  if (shown.status === 0) { try { config = JSON.parse(shown.stdout.toString()); } catch { config = {}; } }
+  return typeof config?.releaseBranch === 'string' && config.releaseBranch.trim() ? config.releaseBranch : 'main';
 }
 
 const commonDir = root => join(gitText(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']), 'lubyanka');
