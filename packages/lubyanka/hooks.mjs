@@ -4,10 +4,12 @@ import { access, chmod, mkdir, readFile, readdir, writeFile } from 'node:fs/prom
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { command, gitText } from './src/core/shared/lab.mjs';
-import { hash, json, readProject, recordIntegrationTips, save, stateDir } from './src/core/shared/project.mjs';
+import { hash, json, readProject, recordIntegrationTips, recordRemotes, save, stateDir } from './src/core/shared/project.mjs';
 import { readRegularFile } from './src/core/shared/lifecycle.mjs';
 
 const required = ['pre-commit', 'reference-transaction'];
+// Installed from 0.13.4. A clone connected by an earlier version has no pre-push receipt.
+const guarded = [...required, 'pre-push'];
 
 function quote(value) {
   return "'" + value.replaceAll("'", "'\\''") + "'";
@@ -18,7 +20,7 @@ async function executable(path) {
     await access(path, constants.X_OK);
     return true;
   } catch (error) {
-    if (['ENOENT', 'EACCES'].includes(error.code)) return false;
+    if (['ENOENT', 'EACCES', 'ENOTDIR'].includes(error.code)) return false;
     throw error;
   }
 }
@@ -29,7 +31,7 @@ export async function requireHooks(root, directory) {
   try {
     const receipt = json(await readFile(join(directory, 'hook-receipt.json')), 'Git 훅');
     if (configured.status === 0 && configured.stdout.toString().trim() === target) {
-      for (const name of required) {
+      for (const name of guarded.filter(name => required.includes(name) || receipt[name])) {
         const path = join(target, name);
         if (!(await executable(path)) || hash((await readRegularFile(path, name)).content) !== receipt[name]) {
           throw new Error('실행 훅이 저장한 내용과 다릅니다.');
@@ -99,31 +101,33 @@ export async function installHooks(root) {
     }
 
     await mkdir(target, { recursive: true });
+    // core.hooksPath may name a file such as /dev/null. Such a clone has no previous hooks.
     const files = await readdir(previous).catch(error => {
-      if (error.code !== 'ENOENT') throw error;
+      if (!['ENOENT', 'ENOTDIR'].includes(error.code)) throw error;
       return [];
     });
     const entry = fileURLToPath(new URL('./managed.mjs', import.meta.url));
     const receipt = {};
-    for (const name of new Set([...required, ...files])) {
+    for (const name of new Set([...guarded, ...files])) {
       if (!/^[a-z][a-z-]+$/.test(name)) continue;
       const prior = join(previous, name);
       const hasPrior = await executable(prior);
       const args = [process.execPath, entry, '_hook', root, name, config.integrationBranch, hasPrior ? prior : ''].map(quote).join(' ');
-      const script = required.includes(name) ? `exec ${args} "$@"` :
+      const script = guarded.includes(name) ? `exec ${args} "$@"` :
         hasPrior ? `exec ${quote(prior)} "$@"` : '';
       if (script) {
         const destination = join(target, name);
         const wrapper = `#!/bin/sh\n${script}\n`;
         await writeFile(destination, wrapper, { mode: 0o755 });
         await chmod(destination, 0o755);
-        if (required.includes(name)) receipt[name] = hash(wrapper);
+        if (guarded.includes(name)) receipt[name] = hash(wrapper);
       }
     }
     gitText(root, ['config', scope, 'core.hooksPath', target]);
     await save(directory, 'hook-receipt.json', receipt);
     await requireHooks(root, directory);
     await recordIntegrationTips(root, [gitText(root, ['rev-parse', '--verify', `refs/heads/${config.integrationBranch}^{commit}`])]);
+    await recordRemotes(root);
     return { status: 'installed', hooks: target, preserved: true };
   });
 }

@@ -9,17 +9,40 @@
 3. 호스트에서 실행할 시험 명령과 도구를 준비하고 런타임 설정 `image` 값을 `native`로 맞춘다. 실행 시 현재 지문 `sha256`을 잠그며, 기존 설정에 사용자 정의 이미지가 남아 있으면 호스트가 기존 도구를 점검한 뒤 `native`로 재등록한다.
 4. `lubyanka install-hooks <Git 루트>`는 그 복제본의 Git 훅을 연결한다. 기존 훅은 이어서 실행한다. 통합 브랜치는 `integrationBranch`로 지정한다. 기존 브랜치 이름을 사용한다. 원장은 워커와 감찰 응답을 낸 제공자 실행 파일의 실제 경로와 SHA-256을 `executable`로 기록한다. PATH에 같은 이름의 다른 파일을 두면 기록의 경로와 지문이 달라진다. 생산을 배차하지 않는 배포 브랜치는 `releaseBranch`로 지정하고, 생략하면 `main`이다. 훅은 허용한 통합 브랜치 갱신을 기록한다. 훅을 끄고 통합 브랜치를 옮기면 다음 `begin`이 기록과 현재 커밋을 함께 출력하고 중단한다. 변경을 확인한 뒤 `install-hooks`를 다시 실행하면 현재 커밋을 기준으로 등록한다.
 
-## 구판 훅이 연결된 복제본을 새 판으로 올리기
+## 설치된 판을 새 판으로 올리기
 
-0.5.x~0.12.x의 훅은 파이프라인이 만든 후보 커밋만 받는다. 그 판의 워커는 큰 잠금 파일을 다시 쓰지 못하므로 의존성 갱신 커밋을 그 훅 아래에서 만들 수 없다. 사용자가 갱신을 지시한 경우 관리자가 한 번 다음 순서로 올린다.
+훅은 파이프라인이 만든 후보 커밋만 받는다. 의존성과 설정을 바꾸는 판 올림 커밋은 파이프라인 밖에서 관리자가 만든다. 연결된 훅의 판과 무관하게 같은 순서를 쓴다. 사용자가 갱신을 지시한 경우에 한다.
 
 1. 통합 브랜치에서 갱신 브랜치를 만든다. 작업 트리가 깨끗한지 `git status --short`로 확인한다.
-2. `npm install --save-dev --save-exact --registry=https://registry.npmjs.org/ lubyanka-oracle-scaffold@<새 버전>`을 실행한다. `lubyanka.json`의 `image`를 `native`로 바꾸고 시험 명령 경로를 새 판에 맞춘다.
-3. 바뀐 파일이 `package.json`, `package-lock.json`, `lubyanka.json`과 그에 딸린 설정뿐인지 `git diff --stat`으로 확인한다. 잠금 파일의 integrity를 공식 레지스트리 값과 대조한다.
-4. 구판 훅을 이 커밋 한 번에만 끈다: `git -c core.hooksPath=/dev/null commit`. 풀 리퀘스트로 통합 브랜치에 병합한다. 원격 보호와 호스트의 검사는 그대로 적용된다.
-5. 병합한 통합 브랜치에서 `npm ci` 뒤 `npm exec -- lubyanka install-hooks <Git 루트>`를 실행한다. 새 훅이 연결되고 현재 통합 커밋이 기준으로 등록된다. `lubyanka audit <Git 루트>`로 설정을 확인한다.
+2. `npm install --save-dev --save-exact --registry=https://registry.npmjs.org/ lubyanka-oracle-scaffold@<새 버전>`을 실행한다. `lubyanka.json`의 `image`를 `native`로 두고 시험 명령 경로를 새 판에 맞춘다. 훅 래퍼는 `node_modules`의 패키지를 실행하므로 이 시점부터 새 판의 검사가 적용된다.
+3. `npm exec -- lubyanka install-hooks <Git 루트>`를 실행한다. 새 판의 훅이 연결되고 현재 통합 커밋과 원격 주소가 기록된다.
+4. 바뀐 파일이 `package.json`, `package-lock.json`, `lubyanka.json`과 그에 딸린 설정뿐인지 `git diff --stat`으로 확인한다. 잠금 파일의 integrity를 공식 레지스트리 값과 대조한다.
+5. 이 커밋 한 번만 훅을 끈다: `git -c core.hooksPath=/dev/null commit`.
+6. 원격이 있는 호스트는 갱신 브랜치를 올려 풀 리퀘스트로 통합 브랜치에 병합하고, 로컬 통합 브랜치에서 `git pull --ff-only`를 실행한다. 훅이 원격의 커밋임을 확인하고 받는다. 원격이 없는 호스트는 관리자가 `git -c core.hooksPath=/dev/null merge --ff-only <갱신 브랜치>`로 통합 브랜치에 반영한 뒤 `install-hooks`를 다시 실행해 기준을 등록한다.
+7. `npm ci` 뒤 `lubyanka audit <Git 루트>`로 설정을 확인한다.
 
 이 절차는 판 올림 커밋 하나에만 쓴다. 제품 코드 변경은 새 판의 파이프라인으로 만든다.
+
+## 원격과 로컬 브랜치
+
+훅은 통합 브랜치와 배포 브랜치가 받는 커밋을 다음으로 제한한다. 브랜치 이름은 통합 브랜치에 커밋된 `lubyanka.json`에서 읽는다.
+
+| 브랜치 | 받는 커밋 |
+| --- | --- |
+| 통합 브랜치 | 검증한 병합 후보. 또는 원격의 같은 브랜치가 지금 가진 커밋으로의 fast-forward |
+| 배포 브랜치(`releaseBranch`) | 통합 브랜치에 반영된 커밋으로의 fast-forward. 그 커밋을 두 번째 부모로 하고 트리가 같은 병합 커밋. 또는 원격 배포 브랜치가 지금 가진 커밋으로의 fast-forward |
+
+원격의 커밋은 훅이 `git ls-remote`로 원격에 직접 묻는다. 로컬의 원격 추적 참조는 근거로 쓰지 않는다. 원격 주소는 `install-hooks`가 기록한다. 주소를 바꾸거나 원격을 새로 추가하면 `install-hooks`를 다시 실행한다. 원격에 닿지 못하면 갱신을 거부한다.
+
+원격의 통합·배포 브랜치에는 로컬의 같은 브랜치만 올릴 수 있다. `git push origin <다른 커밋>:<통합 브랜치>`는 pre-push 훅이 거부한다. 이 훅은 0.13.4의 `install-hooks`부터 연결되므로 이전 판으로 연결한 복제본은 `install-hooks`를 다시 실행한다.
+
+훅이 fast-forward를 거부하면 Git이 병합 내용을 인덱스와 작업 트리에 남긴다. 다른 변경이 없으면 `git reset --hard HEAD`로 되돌린다. `git push --no-verify`와 `git -c core.hooksPath=...`는 훅을 거치지 않는다. 원격 통합 브랜치는 호스트의 원격 보호 규칙으로 지킨다.
+
+## 증거 보관과 계획 검토 기록
+
+`verify`와 `finish`는 증거, 종료 보고, 작업 검토 파일의 사본을 공용 Git 디렉터리의 `lubyanka/archive/<과업 ID>/`에 둔다. 연결된 작업 트리를 지워도 사본은 남는다. `verify`의 출력은 사본 경로를 `archive`로 알린다.
+
+계획 검토기의 `coverage`가 어떤 구절에도 연결하지 않은 요구 ID는 `verify plan` 출력의 `unlinkedRequirements`와 증거의 `planReview.unlinked`에 남는다. 이번 지시와 무관한 상시 요구는 연결되지 않을 수 있어 기본은 통과다. 통합 기준 `lubyanka.json`에 `"strictPlanCoverage": true`를 두면 연결되지 않은 요구가 있는 계획을 거부한다.
 
 ## 개발 지시 예심
 

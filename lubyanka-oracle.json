@@ -35,9 +35,9 @@
           "inputs": "npm run test:unit에서 실패·건너뛴 시험·통과 수와 종료 코드를 읽는다. 자체 격리를 여는 snapshot.test.mjs는 호스트의 설치본 npm test에서 실행한다.",
           "comparator": "range",
           "assertion": {
-            "min": 41
+            "min": 42
           },
-          "expectedOrRule": "기존 회귀 시험 41건 이상을 통과하고 실패가 0건이다.",
+          "expectedOrRule": "기존 회귀 시험 42건 이상을 통과하고 실패가 0건이다.",
           "requiredEvidence": [
             "격리 단위 시험의 통과 수와 종료 코드"
           ],
@@ -451,6 +451,21 @@
         "완료 보고에 실은 git worktree list와 git status --short 출력"
       ],
       "unresolved": []
+    },
+    {
+      "requirementId": "HOST-FEEDBACK-01",
+      "source": "2026-12-04 사용자 지시 · 패키지 사용 프로젝트의 피드백을 접수·재현·판정·공개·통지 흐름으로 처리한다.",
+      "scope": "사용 앱이 보고한 패키지 이슈와 피드백 회귀 시험",
+      "inputs": "검토 세션이 보낸 재현 명령을 현재 소스에 실행하고, 수정한 사례를 verification/feedback-retest.mjs의 합성 저장소에서 정상 경우와 반례로 실행한다.",
+      "comparator": "invariant",
+      "expectedOrRule": "이슈마다 수정, 의도된 동작, 보류 중 하나의 판정과 근거가 있고, 수정한 이슈는 회귀 시험이 통과하며, 공개한 판본을 검토 세션에 알린다. 사용 앱의 이름과 로컬 경로는 저장소에 없다.",
+      "requiredEvidence": [
+        "피드백 회귀 시험의 종료 코드와 출력",
+        "이슈별 판정 통지"
+      ],
+      "unresolved": [
+        "문서만 바꾸는 지시를 완료로 처리하는 경로는 개발자 결정 대기"
+      ]
     }
   ]
 }

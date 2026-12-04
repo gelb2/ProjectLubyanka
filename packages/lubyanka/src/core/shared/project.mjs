@@ -260,3 +260,31 @@ export async function checkIntegrationTip(root, tip) {
       '. 변경 내용을 확인한 뒤 install-hooks로 기준을 다시 등록하세요.');
   }
 }
+
+const commonDir = root => join(gitText(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']), 'lubyanka');
+
+// Evidence written inside a linked worktree disappears with that worktree. Keep a copy beside the ledger.
+export async function archive(root, task, name, content) {
+  const dir = join(commonDir(root), 'archive', task);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const temp = join(dir, '.' + name + '.' + randomUUID());
+  await writeFile(temp, content, { mode: 0o600 });
+  await rename(temp, join(dir, name));
+  return join(dir, name);
+}
+
+// install-hooks records where each remote pointed. A remote repointed later is not accepted as the same authority.
+export async function recordRemotes(root) {
+  const remotes = {};
+  for (const name of gitText(root, ['remote']).split('\n').filter(Boolean)) remotes[name] = gitText(root, ['remote', 'get-url', name]);
+  const dir = commonDir(root);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const temp = join(dir, 'remotes.json.' + randomUUID());
+  await writeFile(temp, JSON.stringify(remotes), { mode: 0o600 });
+  await rename(temp, join(dir, 'remotes.json'));
+  return remotes;
+}
+export async function recordedRemotes(root) {
+  try { return json(await readFile(join(commonDir(root), 'remotes.json')), '원격 기록'); }
+  catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+}

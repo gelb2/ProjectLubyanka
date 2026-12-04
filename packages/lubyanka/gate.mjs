@@ -10,7 +10,7 @@ import { evaluateOracle, findUnresolved, phases, rulesForPhase } from './engine.
 import { command, git, gitText, imageId, runLab } from './src/core/shared/lab.mjs';
 import { requireHooks } from './hooks.mjs';
 import { finish as documentReport, invalidReview, validateReview, readCodeReview, readRegularFile, resolveDocuments, start } from './src/core/shared/lifecycle.mjs';
-import { checkIntegrationTip, configName, hasText, hash, json, projectOracle, readProject, recordIntegrationTips, save, stateDir } from './src/core/shared/project.mjs';
+import { archive, checkIntegrationTip, configName, hasText, hash, json, projectOracle, readProject, recordedRemotes, recordIntegrationTips, save, stateDir } from './src/core/shared/project.mjs';
 import { checkFinishExtension, checkHarness, reportPolicy, verifyReport } from './report.mjs';
 import { auditMethod } from './method-audit.mjs';
 import { executeScenarioGate, scenarioContract } from './src/core/sharashka/sharashka.mjs';
@@ -23,6 +23,8 @@ const procedure = 'LUBYANKA-ORACLE.md';
 function oracleIssues(name, content, profile) {
   return findUnresolved(projectOracle(json(content, name),profile));
 }
+
+const comparable = text => text.normalize('NFKC').replace(/\s+/g, ' ');
 
 function integration(root, docs, optional = false) {
   const args = ['rev-parse', '--verify', `refs/heads/${docs.config.integrationBranch}^{commit}`];
@@ -63,7 +65,7 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
     const task = randomUUID();
     let reviewPath = join(directory, `review-${task}.json`);
     let previousFailure;
-    let recoveryRequired = kind === 'development' && (docs.config.recoveryPhrases ?? []).some(s=>instruction.includes(s));
+    let recoveryRequired = kind === 'development' && (docs.config.recoveryPhrases ?? []).some(s=>comparable(instruction).includes(comparable(s)));
     const prior = await readFile(join(directory, 'task.json')).then(bytes => json(bytes, '작업 상태'), error => {
       if (error.code !== 'ENOENT') throw error;
     });
@@ -106,8 +108,9 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
 }
 
 async function checkDraft(directory, state, texts) {
-  const draft = texts.filter(hasText).join('\n').normalize('NFKC').replace(/\s+/g, ' ');
-  const triggers = (state.reconsiderPhrases ?? []).filter(phrase => draft.includes(phrase));
+  // The draft and the registered phrases are compared in the same Unicode form.
+  const draft = comparable(texts.filter(hasText).join('\n'));
+  const triggers = (state.reconsiderPhrases ?? []).filter(phrase => draft.includes(comparable(phrase)));
   if (!triggers.length) return { status: 'clear' };
   const failure = { task: state.task, draftHash: hash(draft), triggers };
   const filename = `draft-recheck-${state.task}.json`;
@@ -338,6 +341,12 @@ async function measureCandidate(root, docs, state, evidence, matrix, manualFile,
     if (!coversInstruction(state.plan, output.coverage)) {
       throw new Error('독립 계획 검토에서 사용자 지시 원문에 대응하는 시험 범위가 빠졌습니다.');
     }
+    // A requirement may be unrelated to this order. The record shows which ones the reviewer linked to no passage.
+    const linked = new Set(output.coverage.flatMap(row => row.ids));
+    evidence.planReview.unlinked = state.plan.decisions.map(row => row.id).filter(id => !linked.has(id));
+    if (evidence.planReview.unlinked.length && baselineConfig.strictPlanCoverage === true) {
+      throw new Error('독립 계획 검토가 요구를 지시 원문의 구절에 연결하지 않았습니다 · ' + evidence.planReview.unlinked.join(', '));
+    }
   }
   for (const args of checks) {
     const result = runLab(root, tree, evidence.image, args, undefined, limits);
@@ -429,16 +438,18 @@ export async function verify(root, phase, source, { manualFile, scenarioFile, re
         delete settled.finishBinding;
       }
       const evidenceHash = await save(directory, filename, evidence);
+      const archived = await archive(root, state.task, filename, await readFile(join(directory, filename)));
       if (evidence.verdict.status !== 'pass') {
         await save(directory, 'task.json', { ...settled, receipts: {}, failed: { task: state.task, phase, filename, evidenceHash } });
-        return { ...evidence.verdict, evidence: join(directory, filename), next: reread };
+        return { ...evidence.verdict, evidence: join(directory, filename), archive: archived, next: reread };
       }
       const receipts = { ...state.receipts };
       for (const following of phases.slice(phases.indexOf(phase) + 1)) delete receipts[following];
       receipts[phase] = { ...snapshot, filename, evidenceHash };
       const previousFailure = state.previousFailure?.phase === phase ? undefined : state.previousFailure;
       await save(directory, 'task.json', { ...settled, receipts, previousFailure });
-      return { ...evidence.verdict, evidence: join(directory, filename), tree: snapshot.tree };
+      return { ...evidence.verdict, evidence: join(directory, filename), archive: archived, tree: snapshot.tree,
+        ...(evidence.planReview?.unlinked?.length ? { unlinkedRequirements: evidence.planReview.unlinked } : {}) };
     });
   });
 }
@@ -451,6 +462,58 @@ export async function permit(root, task) {
   const receipt = await receiptFor(directory, state, 'plan');
   if (state.intakeVersion && receipt.evidence.intakeSeal !== approvedIntake(state).seal) throw Error('현재 예심 승인이 필요합니다.');
   return { status: 'permitted', task };
+}
+
+// A hook reads the host's branch names from the integration baseline, not from the working tree.
+function hostBranches(root, protectedBranch) {
+  const shown = command('git', ['show', `refs/heads/${protectedBranch}:${configName}`], root);
+  let config = {};
+  if (shown.status === 0) { try { config = JSON.parse(shown.stdout.toString()); } catch { config = {}; } }
+  const release = typeof config.releaseBranch === 'string' && config.releaseBranch.trim() ? config.releaseBranch : 'main';
+  return { integrationRef: `refs/heads/${protectedBranch}`, releaseRef: `refs/heads/${release}` };
+}
+
+const ancestor = (root, older, newer) => command('git', ['merge-base', '--is-ancestor', older, newer], root).status === 0;
+
+// A release commit carries only what the integration branch already holds: a fast-forward to an
+// integrated commit, or a merge of one whose tree is that commit's tree.
+function integratedRelease(root, integrationRef, old, next) {
+  const tip = command('git', ['rev-parse', '--verify', integrationRef + '^{commit}'], root);
+  if (tip.status !== 0 || !/^[a-f0-9]{40,64}$/u.test(old)) return false;
+  const integrated = tip.stdout.toString().trim();
+  if (ancestor(root, old, next) && ancestor(root, next, integrated)) return true;
+  const parents = parentsOf(root, next);
+  return parents.length === 2 && parents[0] === old && ancestor(root, parents[1], integrated) &&
+    treeOf(root, next) === treeOf(root, parents[1]);
+}
+
+// A shared branch may fast-forward to the commit its remote branch has now. The hook asks the remote
+// that install-hooks recorded: a local remote-tracking ref or a repointed remote is not evidence.
+async function mirrorsRemote(root, name, old, next) {
+  if (!/^[a-f0-9]{40,64}$/u.test(old) || !ancestor(root, old, next)) return false;
+  const short = name.slice('refs/heads/'.length);
+  const configured = command('git', ['config', '--get', `branch.${short}.remote`], root);
+  const remote = configured.status === 0 ? configured.stdout.toString().trim() : 'origin';
+  const recorded = await recordedRemotes(root);
+  const url = command('git', ['remote', 'get-url', remote], root);
+  if (!recorded || url.status !== 0 || recorded[remote] !== url.stdout.toString().trim()) return false;
+  try {
+    const listed = command('git', ['ls-remote', '--refs', '--', recorded[remote], name], root, { timeout: 20000 });
+    return listed.status === 0 && listed.stdout.toString().split('\n').includes(next + '\t' + name);
+  } catch { return false; }
+}
+
+// Only the local branch of the same name is pushed to the remote integration or release branch.
+export async function guardPush(root, protectedBranch, text) {
+  const host = hostBranches(root, protectedBranch);
+  for (const line of text.split('\n')) {
+    const [, localSha, remoteRef] = line.split(' ');
+    if (![host.integrationRef, host.releaseRef].includes(remoteRef)) continue;
+    const own = command('git', ['rev-parse', '--verify', remoteRef + '^{commit}'], root);
+    if (/^0+$/.test(localSha) || own.status !== 0 || own.stdout.toString().trim() !== localSha) {
+      throw new Error('원격 ' + remoteRef.slice('refs/heads/'.length) + '에는 로컬의 같은 브랜치만 올립니다. 다른 커밋은 풀 리퀘스트로 병합하세요.');
+    }
+  }
 }
 
 export async function guardCommit(root, protectedBranch) {
@@ -483,6 +546,7 @@ async function prunesPackedCopy(root, name, old) {
 
 export async function guardReferences(root, protectedBranch, text) {
   const ref = `refs/heads/${protectedBranch}`;
+  const host = hostBranches(root, protectedBranch);
   for (const line of text.split('\n')) {
     const [previous, next, name] = line.split(' ');
     if (!name?.startsWith('refs/heads/')) continue;
@@ -499,9 +563,18 @@ export async function guardReferences(root, protectedBranch, text) {
     }
     const old = existing ? existing.stdout.toString().trim() : previous;
     if (old === next) continue;
+    if (name === host.releaseRef && !target) {
+      if (integratedRelease(root, ref, old, next) || await mirrorsRemote(root, name, old, next)) continue;
+      throw new Error('배포 브랜치는 통합 브랜치에 반영된 커밋이나 원격 배포 브랜치가 가진 커밋으로만 갱신합니다.');
+    }
     if (await sealedPromotion(root,name,old,next)) {
       await requireHooks(root,stateDir(root));
       if (target) await recordIntegrationTips(root,[old,next]);
+      continue;
+    }
+    if (target && await mirrorsRemote(root, name, old, next)) {
+      await requireHooks(root,stateDir(root));
+      await recordIntegrationTips(root,[old,next]);
       continue;
     }
     const directory = stateDir(root);
@@ -703,6 +776,8 @@ export async function finish(root, stage, recovered) {
         const owner = submitted ?? (stage === 'merge' && state.finishBinding?.session ? state.finishBinding :
           await nativeOwner(directory,state.task));
         const reportHash = await save(directory, `report-${state.task}-${stage}.json`, approved);
+        await archive(root, state.task, `report-${state.task}-${stage}.json`, await readFile(join(directory, `report-${state.task}-${stage}.json`)));
+        await archive(root, state.task, basename(state.reviewPath), await readFile(state.reviewPath));
         if (!failed) await save(directory, 'task.json', { ...state, pendingRequest: undefined, rejectedFinish: undefined, finished: stage,
           finishBinding: { tree: result.tree, baseline: state.baseline, mergedHead: stage === 'merge' ? integration(root,latest) : undefined,
             session: owner.session, submission: owner.submission, envelopeDigest: requestDigest(review), reportHash } });
