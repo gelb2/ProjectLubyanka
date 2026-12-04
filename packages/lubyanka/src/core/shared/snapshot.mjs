@@ -30,6 +30,17 @@ export function prepareSnapshot(root,tree,directory,{allowSymlinks=true}={}) {
     throw Error('후보 트리의 전체 Git 지문이 필요합니다.');
   const listing=inspect(['ls-tree','-r','-t','-l','-z','--full-tree',tree]);
   const rows=new TextDecoder('utf-8',{fatal:true}).decode(listing).split('\0').filter(Boolean);
+  // The host may raise the size limit in the lubyanka.json of the same tree. The default stays 128 MiB.
+  let limit=128;
+  const host=command('git',['cat-file','blob',tree+':lubyanka.json'],root,{env});
+  if (host.status===0) {
+    let configured;
+    try { configured=JSON.parse(host.stdout.toString()).snapshotLimitMiB; } catch { configured=undefined; }
+    if (configured!==undefined) {
+      if (!Number.isSafeInteger(configured) || configured<1 || configured>16384) throw Error('snapshotLimitMiB는 1 이상 16384 이하의 정수입니다.');
+      limit=configured;
+    }
+  }
   let totalBytes=0;
   // Count directory entries as well as blobs before allocating any filesystem objects.
   if (rows.length>32768) throw Error('후보의 파일·디렉터리가 32768개를 초과합니다.');
@@ -41,13 +52,19 @@ export function prepareSnapshot(root,tree,directory,{allowSymlinks=true}={}) {
       directories.push(directoryMatch[1]);
       continue;
     }
+    // A submodule entry names a commit of another repository. Its directory stays empty, as in git archive.
+    const submodule=/^160000 commit [a-f0-9]+ +-\t(.+)$/u.exec(row);
+    if (submodule && repoPath(submodule[1])) {
+      directories.push(submodule[1]);
+      continue;
+    }
     const match=/^(100644|100755|120000) blob ([a-f0-9]+) +([0-9]+)\t(.+)$/u.exec(row);
     if (!match || !repoPath(match[4])) throw Error('지원하지 않는 후보 경로 또는 Git 항목입니다.');
     const [,mode,oid,bytes,path]=match;
     if (mode==='120000' && !allowSymlinks) throw Error('검증 후보에는 일반 파일만 허용합니다.');
     const size=Number(bytes);
     totalBytes+=size;
-    if (totalBytes>128*1024*1024) throw Error('후보가 128 MiB를 초과합니다.');
+    if (totalBytes>limit*1024*1024) throw Error('후보가 '+limit+' MiB를 초과합니다. 호스트의 lubyanka.json에 snapshotLimitMiB를 지정하세요.');
     entries.push({mode,oid,size,path});
   }
   const scratch=mkdtempSync(join(directory,'objects-'));
