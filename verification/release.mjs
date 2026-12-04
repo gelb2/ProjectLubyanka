@@ -1,10 +1,10 @@
 import {hostListener,connectionProbe} from './network-probe.mjs';
 import { approveIntakeFixture, scoutCommand } from './workflow-project.mjs';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, open, readFile, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -52,10 +52,27 @@ try {
     ['portability-installed.mjs',image], ['producer-boundary.mjs',image], ['pipeline.mjs',image],
     ['producer-smoke.mjs'], ['razbor-installed.mjs',image,'series'], ['fallback-trial.mjs',image],
   ];
-  for (const [name,...options] of suites) {
+  // Each suite builds its own temporary repositories. Run them side by side and report in order.
+  const started=suites.map(()=>undefined);
+  let next=0;
+  const launch=index=>new Promise(resolve=>{
+    const [name,...options]=suites[index];
     const path=fileURLToPath(new URL(name,import.meta.url));
     const cwd=name==='session-installed.mjs'?temp:install;
-    process.stdout.write(run(process.execPath,[path,bin,...options],cwd,0,600_000).stdout);
+    const child=spawn(process.execPath,[path,bin,...options],{cwd,env,stdio:['ignore','pipe','pipe']});
+    let stdout='',stderr='';
+    child.stdout.on('data',chunk=>{stdout+=chunk;});child.stderr.on('data',chunk=>{stderr+=chunk;});
+    const timer=setTimeout(()=>child.kill('SIGKILL'),600_000);
+    child.once('error',error=>{clearTimeout(timer);resolve({name,options,error});});
+    child.once('close',(status,signal)=>{clearTimeout(timer);resolve({name,options,status,signal,stdout,stderr});});
+  });
+  const worker=async()=>{ while(next<suites.length){ const index=next++; started[index]=await launch(index); } };
+  const lanes=Math.max(1,Math.min(Number(process.env.LUBYANKA_SUITE_LANES)||Math.min(4,availableParallelism()),suites.length));
+  await Promise.all(Array.from({length:lanes},worker));
+  for (const result of started) {
+    assert.ifError(result.error);
+    assert.equal(result.status,0,`${result.name} ${result.options.join(' ')} · ${result.signal ?? result.status}\n${result.stdout}\n${result.stderr}`);
+    process.stdout.write(result.stdout);
   }
   const legacy = join(install, 'node_modules', '.bin', 'lubyanka-oracle');
   run(process.execPath, ['--input-type=module', '-e',
