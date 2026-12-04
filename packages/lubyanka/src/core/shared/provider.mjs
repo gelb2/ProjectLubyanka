@@ -22,7 +22,7 @@ export function assign(preferred, invoke) {
 export function unavailable(reason) {
   if (/rate.limit|quota|usage.limit|out of extra usage|hit your \d+[- ]hour limit/i.test(reason)) return 'quota';
   if (/not logged in|login required|unauthorized|authentication failed|invalid.*token|please run.*login/i.test(reason)) return 'authentication';
-  if (/connection refused|connection reset|could not connect|service unavailable|server overloaded|stream disconnected|unable to connect|\b(?:502|503|504)\b/i.test(reason)) return 'service';
+  if (/connection refused|connection reset|connection failed|workspace routing discovery failed|could not connect|service unavailable|server overloaded|stream disconnected|unable to connect|\b(?:502|503|504)\b/i.test(reason)) return 'service';
 }
 
 export function oneShot(provider, instruction, packet, images = [], isolation) {
@@ -31,12 +31,17 @@ export function oneShot(provider, instruction, packet, images = [], isolation) {
   let input = instruction + '\nReturn a single JSON object without Markdown. Do not invoke tools.\n' + JSON.stringify(packet);
   try {
     const disabled = ['shell_tool', 'unified_exec', 'apps', 'multi_agent', 'memories', 'skill_search', 'hooks', 'plugins'];
+    if (isolation) disabled.push('code_mode_host', 'browser_use', 'computer_use', 'image_generation', 'view_image',
+      'multi_agent_v2', 'remote_plugin', 'goals', 'tool_suggest', 'sleep_tool', 'shell_snapshot', 'workspace_dependencies');
+    const auditCodex = isolation ? ['--ignore-rules', '--enable', 'skip_host_skill_discovery',
+      '-c', 'skills.include_instructions=false', '-c', 'mcp_servers={}', '-c', 'history.persistence="none"',
+      '-c', 'analytics.enabled=false', '-c', 'tools.update_plan.enabled=false'] : [];
     const args = provider === 'codex'
-      ? ['exec', '--ignore-user-config', '--ephemeral', '--skip-git-repo-check', '--json',
+      ? [...(isolation ? ['--no-daemon'] : []), 'exec', ...auditCodex, '--ignore-user-config', '--ephemeral', '--skip-git-repo-check', '--json',
         ...disabled.flatMap(feature => ['--disable', feature]), '-c', 'web_search="disabled"',
         '-c', 'project_doc_max_bytes=0', '-c', 'approval_policy="never"', '-c', 'default_permissions="pipeline"',
         '-c', 'permissions.pipeline.filesystem={":workspace_roots"="read"}', '-c', 'permissions.pipeline.network.enabled=false', '-o', output, '-']
-      : ['-p', '--restricted', '--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
+      : ['-p', ...(isolation ? ['--safe-mode', '--permission-mode', 'dontAsk', '--max-turns', '1'] : []), '--restricted', '--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
         '--disable-slash-commands', '--no-session-persistence', '--setting-sources', '', '--output-format', 'json'];
     if (images.length && provider === 'codex') {
       for (const [index, image] of images.entries()) {
@@ -48,6 +53,8 @@ export function oneShot(provider, instruction, packet, images = [], isolation) {
       args.splice(-1,1,'stream-json','--input-format','stream-json','--verbose');
       const content = [{type:'text',text:input}, ...images.map(data=>({type:'image',source:{type:'base64',media_type:'image/png',data}}))];
       input = JSON.stringify({type:'user',message:{role:'user',content}}) + '\n';
+    } else if (isolation && provider === 'claude') {
+      args.splice(-1, 1, 'stream-json', '--verbose');
     }
     const options = { cwd: dir, input, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, timeout: 180000, killSignal: 'SIGKILL' };
     checkCancellation();
@@ -58,12 +65,20 @@ export function oneShot(provider, instruction, packet, images = [], isolation) {
     let diagnostic = '';
     if (provider === 'claude') {
       const raw = run.stdout.trim();
-      const envelope = raw && images.length ? raw.split('\n').map(line=>JSON.parse(line)).findLast(event=>event.type === 'result') ?? {} : raw ? JSON.parse(raw) : {};
+      const events = raw && (images.length || isolation) ? raw.split('\n').map(line=>JSON.parse(line)) : [];
+      const envelope = events.length ? events.findLast(event=>event.type === 'result') ?? {} : raw ? JSON.parse(raw) : {};
+      if (isolation && run.status === 0 && envelope.subtype === 'success') {
+        const init = events.find(event=>event.type === 'system' && event.subtype === 'init');
+        if (!Array.isArray(init?.tools) || init.tools.length || !Array.isArray(init.mcp_servers) || init.mcp_servers.length ||
+            events.some(event=>event.message?.content?.some?.(block=>block.type.includes('tool_use'))) ||
+            envelope.num_turns !== 1 || envelope.permission_denials?.length) throw Error('허용되지 않은 감사 세션 또는 모델 도구 호출입니다.');
+      }
       if (envelope.is_error || run.status !== 0) diagnostic = String(envelope.result ?? run.stderr);
       else if (envelope.subtype === 'success') response = envelope.result;
     } else {
       const events = run.stdout.trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
-      if (events.some(e => e.item && /command_execution|mcp_tool_call|web_search|file_change/.test(e.item.type))) throw new Error('허용되지 않은 모델 도구 호출입니다.');
+      if (events.some(e => e.item && (isolation ? !['reasoning', 'agent_message', 'error'].includes(e.item.type)
+        : /command_execution|mcp_tool_call|web_search|file_change/.test(e.item.type)))) throw new Error('허용되지 않은 모델 도구 호출입니다.');
       if (run.status === 0 && events.some(e => e.type === 'turn.completed')) response = readFileSync(output, 'utf8');
       else diagnostic = events.filter(e => e.type === 'error' || e.type === 'turn.failed').map(e => e.message ?? e.error?.message).join(' ') || run.stderr;
     }

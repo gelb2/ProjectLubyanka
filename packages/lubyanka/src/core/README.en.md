@@ -40,7 +40,7 @@ It invokes Codex by default and falls back to Claude when unavailable, constrain
 
 ## Voenpred
 
-It runs host-registered verification commands and measurement checks from the GOST policy contract in order inside Docker or a macOS sandbox, binding observations, exit codes, and output summaries to the ledger report. Only candidates passing all required checks advance to independent review, while metric shortfalls and simple build errors matching a host-registered pattern enter the local correction path. Tampering with approved documents or protected files triggers TAMPER rejection, bound document failures record DOC_DRIFT, and missing inputs or unreadable measurement files fail inspection.
+It runs host-registered verification commands and measurement checks from the GOST policy contract in order inside a file- and network-restricted native execution environment or a macOS sandbox, binding observations, exit codes, and output summaries to the ledger report. Only candidates passing all required checks advance to independent review, while metric shortfalls and simple build errors matching a host-registered pattern enter the local correction path. Tampering with approved documents or protected files triggers TAMPER rejection, bound document failures record DOC_DRIFT, and missing inputs or unreadable measurement files fail inspection.
 
 - Theory · [0003](../../../../docs/THEORY.en.md#m0003) · [0008](../../../../docs/THEORY.en.md#m0008) · [0009](../../../../docs/THEORY.en.md#m0009)
 - Code · [voenpred.mjs](voenpred/voenpred.mjs)
@@ -51,7 +51,7 @@ It runs host-registered verification commands and measurement checks from the GO
 
 ## Politruk
 
-It prioritizes the provider different from candidate production—assigning Claude when Codex produced the candidate and Codex when Claude did—falling back to the alternate provider only on service, authentication, quota, or timeout failures and never on wrong answers or rejections alone. Each review feeds candidate evidence and line or image coordinates to a fresh, tool-less session to issue PASS or a classified rejection (MISSING_REQ, SCOPE_SHRINK, REGRESSION, CHEAT, OVERREACH, or VISUAL_DRIFT), binding one-line evidence to the report and advancing passed candidates to ledger recording and the shared control settlement path. It rejects doc-code mismatches, missing requirements, deception, and overreach, while relying on pinned orders and independent checks to mitigate shared model misreadings.
+It prioritizes the provider different from candidate production—assigning Claude when Codex produced the candidate and Codex when Claude did—falling back to the alternate provider only on service, authentication, quota, or timeout failures and never on wrong answers or rejections alone. Politruk sends candidate evidence along with line and image coordinates to a fresh session for each review. The reviewer issues PASS or a classified rejection (MISSING_REQ, SCOPE_SHRINK, REGRESSION, CHEAT, OVERREACH, or VISUAL_DRIFT), binding one-line evidence to the report and advancing passed candidates to ledger recording and the shared control settlement path. It rejects doc-code mismatches, missing requirements, deception, and overreach, while relying on pinned orders and independent checks to mitigate shared model misreadings.
 
 - Theory · [0001](../../../../docs/THEORY.en.md#m0001) · [0002](../../../../docs/THEORY.en.md#m0002) · [0004](../../../../docs/THEORY.en.md#m0004)
 - Code · [politruk.mjs](politruk/politruk.mjs) · [visual-evidence.mjs](politruk/visual-evidence.mjs)
@@ -62,12 +62,12 @@ It prioritizes the provider different from candidate production—assigning Clau
 
 ## Razbor
 
-It analyzes sealed termination events and failed candidate evidence in a tool-less isolated container that mounts only its own temporary workspace without mounting the host source repository or control area; routine completions may be skipped, and JSON preconditions, document sections, source declarations, and gate rules are mechanically validated. Valid ECNs wait in a pending queue for user Ed25519 ratification, which prepares patches only in a dedicated branch and worktree of the owning repository without auto-applying to product branches. Any invalid item discards the entire proposal, model-generated shell commands never execute, and a moved base commit marks the ECN as STALE.
+Razbor invokes a fresh CLI session in a new temporary directory with sealed termination events and failed candidate evidence, rejecting any response that records tool calls. It can skip routine completions and checks JSON, documentation sections, source declarations, and detection rules. Valid ECNs wait in a pending queue for user Ed25519 ratification, which prepares patches only in a dedicated branch and worktree of the owning repository without auto-applying to product branches. Any invalid item discards the entire proposal, model-generated shell commands never execute, and a moved base commit marks the ECN as STALE.
 
 - Theory · [0007](../../../../docs/THEORY.en.md#m0007) · [0008](../../../../docs/THEORY.en.md#m0008)
 - Code · [razbor.mjs](razbor/razbor.mjs) · [razbor-evidence.mjs](razbor/razbor-evidence.mjs) · [ecn.mjs](razbor/ecn.mjs) · [razbor-store.mjs](razbor/razbor-store.mjs)
 - Contract and plan · [Execution contract (Korean)](../../pipeline.md#라즈보르-사후-감사와-gost-v2) · [Implementation plan (Korean)](../../../../notes-research/module-plans/RAZBOR.md)
-- Verification · [Razbor 0.6.0 verification (Korean)](../../../../verification/razbor-0.6.0.md) · [razbor-installed.mjs](../../../../verification/razbor-installed.mjs) · [razbor-ratification.test.mjs](../../../../verification/razbor-ratification.test.mjs)
+- Verification · [Razbor 0.6.0 verification (Korean)](../../../../verification/razbor-0.6.0.md) · [razbor-installed.mjs](../../../../verification/razbor-installed.mjs) · [Installed audit results](../../../../verification/razbor-native-results.json) · [razbor-ratification.test.mjs](../../../../verification/razbor-ratification.test.mjs)
 
 <a id="control"></a>
 
@@ -81,7 +81,7 @@ The shared control layer orchestrates stage transitions, retry and purge branchi
 
 ## Host policy and GOST
 
-Under ADR-001, the core owns execution order, isolation, integrity, and verdicts, while the host supplies build and verify commands, forbidden patterns, protected and hidden paths, and product documents via the root GOST contract and lubyanka.json. Verification adapters run read-only candidate checks in a host-specified local Docker image or macOS sandbox, and analysis adapters connect language-specific import, interface, and patch parsers. Because host and core depend only on configuration, containment, verification, and evidence port contracts, the core remains agnostic to host languages and frameworks.
+Under ADR-001, the core owns execution order, isolation, integrity, and verdicts, while the host supplies build and verify commands, forbidden patterns, protected and hidden paths, and product documents via the root GOST contract and lubyanka.json. Verification adapters run host-registered checks on a temporary Git candidate snapshot under the `native` runtime (`image`: `native`) with file and network scope restrictions before discarding the temporary directory. Explicit verification adapters keep candidate files read-only. Source analysis adapters connect language-specific import, interface, and patch parsers. Because host and core depend only on configuration, containment, verification, and evidence port contracts, the core remains agnostic to host languages and frameworks.
 
 [ADR-001](../../../../docs/THEORY.en.md#m0009) · [ports.mjs](shared/ports.mjs) · [ssot.mjs](shared/ssot.mjs) · [adapters](../../adapters) · [Host settings and ports (Korean)](../../pipeline.md#호스트-정책-포트) · [portability-installed.mjs](../../../../verification/portability-installed.mjs)
 

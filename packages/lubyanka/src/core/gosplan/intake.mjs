@@ -1,12 +1,11 @@
 import {withProjectLock} from '../control/halt.mjs';
 import {documentEdits,documentInstruction,documentTargets,readProductDocument} from './product-documents.mjs';
 import {policyFiles,validateCheckOwnership,verifyGoalReferences} from '../shared/ports.mjs';
-import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { baseFile, splitOrders } from './gosplan.mjs';
-import { command, gitText, imageId } from '../shared/lab.mjs';
+import { runPacket, gitText, imageId } from '../shared/lab.mjs';
 import { readRegularFile } from '../shared/lifecycle.mjs';
 import { current } from '../../../plan-authority.mjs';
 import { hash, hasText, json, save, stateDir } from '../shared/project.mjs';
@@ -123,15 +122,9 @@ function scout(root,config,prompt,packet) {
   if (config.intakeScout) {
     const argv=config.intakeScout;
     if (!Array.isArray(argv) || !argv.length || !argv.every(hasText)) throw Error('정찰 실행 명령이 올바르지 않습니다.');
-    const name='lubyanka-scout-'+randomUUID();
-    try {
-      const result=command('docker',['run','--pull=never','--rm','-i','--name',name,'--network=none','--read-only',
-        '--cap-drop=ALL','--security-opt=no-new-privileges','--user=65532:65532','--pids-limit=64','--memory=256m',
-        '--entrypoint',argv[0],imageId(root,config.image),...argv.slice(1)],root,
-        {input:JSON.stringify(packet),maxBuffer:2*1024*1024});
-      if (result.status!==0) throw Error('읽기 전용 정찰기 실행 실패');
-      return json(result.stdout,'정찰기 출력');
-    } finally { command('docker',['rm','-f',name],root,{timeout:5000}); }
+    const result=runPacket(root,config.image,argv,packet);
+    if (result.exitCode!==0) throw Error('읽기 전용 정찰기 실행 실패');
+    return json(result.stdout,'정찰기 출력');
   }
   return assign('codex',provider=>oneShot(provider,prompt,packet)).response;
 }
@@ -164,7 +157,7 @@ async function makeDraft(root,state,control) {
     const validation=checks[key] ?? {};
     validateCheckOwnership(policy,validation);
     const bound=policy.ssot_docs?.length ? sealDocuments(root,state.head,policy,scope,{
-      ...validation,verify_commands:policy.verify_commands,verifyAdapter:ownerConfig.verifyAdapter,
+      ...validation,verify_commands:policy.verify_commands,verifyAdapter:ownerConfig.verifyAdapter,verifyTools:ownerConfig.verifyTools,
       image:imageId(root,validation.image ?? ownerConfig.image),
     }) : [];
     for (const document of bound) sections.set(document.path,document.text);

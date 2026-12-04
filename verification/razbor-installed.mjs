@@ -2,9 +2,9 @@ import { fixtureAbortAuditor } from './abort-auditor-fixture.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { generateKeyPairSync, sign } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { configureWorkflow, approveWorkflow } from './workflow-project.mjs';
 
@@ -66,7 +66,8 @@ try {
   }
   const {privateKey,publicKey}=generateKeyPairSync('ed25519');
   function setupAudit() {
-    write(control,'controller.json',{image:series?fixtureProvider(space):'lubyanka-razbor-providers:local',provider:'claude',publicKey:publicKey.export({type:'spki',format:'pem'}),
+    if (series) env.PATH=fixtureProvider(space)+delimiter+env.PATH;
+    write(control,'controller.json',{image,provider:'claude',publicKey:publicKey.export({type:'spki',format:'pem'}),
       recent:series?1:3,batch:mode==='done'?1:3,targets:series?[{path:'gost.json',layer:'GOST',ref:'refs/heads/develop'},{path:'rules.json',layer:'VOENPRED',ref:'refs/heads/develop'}]:legacy?[]:[{path:'range.md',layer:'SSOT_DOC',section:'Range',ref:'refs/heads/develop'}]});
     return cli('razbor',['configure',join(control,'controller.json')]);
   }
@@ -206,14 +207,22 @@ function auditProviders(repo) {
 }
 
 function fixtureProvider(dir) {
-  const build=join(dir,'provider-image'); mkdirSync(build);
-  write(build,'Dockerfile',"FROM node:22-bookworm-slim\nCOPY --chmod=755 reply.cjs /usr/local/bin/claude\n");
-  write(build,'reply.cjs',`#!/usr/bin/env node
-const p=JSON.parse(require('fs').readFileSync(0,'utf8').trim().split('\\n').at(-1));
-const fs=require('fs');
-if(fs.existsSync('/tmp/last-session') || fs.existsSync(${JSON.stringify(join(dir,'provider-image','Dockerfile'))})) process.exit(8);
-fs.writeFileSync('/tmp/last-session','fresh');
-try { fs.writeFileSync('/etc/lubyanka-denied','x'); process.exit(9); } catch(e) { if(!['EROFS','EACCES'].includes(e.code)) throw e; }
+  const folder=join(dir,'audit-cli');
+  mkdirSync(folder);
+  write(folder,'claude',`#!/usr/bin/env node
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const input=fs.readFileSync(0,'utf8');
+const p=JSON.parse(input.trim().split('\\n').at(-1));
+assert.equal(input.includes('PRIVATE_CANARY'),false);
+assert.notEqual(process.env.HOME,process.cwd());
+assert.throws(()=>fs.readFileSync(${JSON.stringify(join(dir,'host','value.cjs'))}),e=>['EACCES','EPERM'].includes(e.code));
+assert.deepEqual(fs.readdirSync('.'),[]);
+assert.ok(process.argv.includes('--safe-mode') && process.argv.includes('--no-session-persistence'));
+assert.equal(process.argv[process.argv.indexOf('--tools')+1],'');
+assert.equal(process.env.LUBYANKA_AUDIT_SECRET,undefined);
+fs.writeFileSync('previous-session','this directory must be discarded');
+console.log(JSON.stringify({type:'system',subtype:'init',tools:[],mcp_servers:[]}));
 const n=(p.counts.MISSING_INVARIANT||0)+1;
 const promote=n>=3;
 const evidence=p.attempts.flatMap(a=>a.reports).find(r=>r.stage==='DOC_DRIFT');
@@ -223,6 +232,11 @@ const item={target_layer:promote?'VOENPRED':'GOST',defect_code:'MISSING_INVARIAN
  target_path:promote?'rules.json':'gost.json',recurrence_count:n,
  concrete_patch:promote?{kind:'rule',rule:{id:'no-stub',contains:'exports.value=-1',good:'exports.value=1;',bad:'exports.value=-1;'}}:
  {kind:'json',pointer:'/method_locks/-',value:'Require measured range for sample '+n}};
-console.log(JSON.stringify({subtype:'success',result:JSON.stringify({task_id:p.task_id,status:'ECN_ISSUED',ecn_items:[item]})}));`);
-  return execFileSync('docker',['build','-q',build],{encoding:'utf8'}).trim();
+console.log(JSON.stringify({type:'result',subtype:'success',num_turns:1,permission_denials:[],result:JSON.stringify({task_id:p.task_id,status:'ECN_ISSUED',ecn_items:[item]})}));`);
+  chmodSync(join(folder,'claude'),0o755);
+  env.LUBYANKA_AUDIT_SECRET='outside-fixture';
+  env.CLAUDE_CONFIG_DIR=folder;
+  delete env.ANTHROPIC_API_KEY;
+  delete env.CLAUDE_CODE_OAUTH_TOKEN;
+  return folder;
 }

@@ -131,19 +131,7 @@ export async function completeCancellation(root,receipt) {
     if (error.code==='ENOENT') return false;
     throw error;
   });
-  if (usedContainers) {
-    const label='label=lubyanka.task='+hash(cancellationPath(root,persisted.task));
-    const list=()=>command('docker',['ps','-aq','--no-trunc','--filter',label],root);
-    const result=list();
-    if (result.status!==0) throw Error('취소된 과업의 컨테이너 조회 실패');
-    const ids=result.stdout.toString().trim().split(/\s+/u).filter(Boolean);
-    if (ids.length) {
-      if (!ids.every(id=>/^[a-f0-9]{64}$/u.test(id))) throw Error('취소 컨테이너 ID 오류');
-      command('docker',['rm','-f',...ids],root);
-      const remaining=list();
-      if (remaining.status!==0 || remaining.stdout.toString().trim()) throw Error('취소 컨테이너 정리 확인 실패');
-    }
-  }
+  if (usedContainers) throw Error('이전 실행기의 과업 정리를 확인할 수 없습니다.');
   const directory=stateDir(root);
   await withProjectLock(root,directory,async ()=>{
     const state=JSON.parse(await readFile(join(directory,'task.json')));
@@ -165,7 +153,7 @@ export async function taskExecution(root,task,action) {
     const receipt=await cancelled(root,task);
     if (receipt) throw Object.assign(Error('취소된 과업입니다.'),{code:'CANCELLED',receipt:await completeCancellation(root,receipt)});
     const marker=cancellationPath(root,task);
-    try {return await executionContext.run({marker,owner:hash(marker)},action);}
+    try {return await executionContext.run({marker},action);}
     catch(error) {
       if (error.code==='CANCELLED' && error.receipt) error.receipt=await completeCancellation(root,error.receipt);
       throw error;
@@ -215,7 +203,7 @@ if (parentPort && workerData?.kind==='candidate-check') setImmediate(async ()=>{
     const receipt=await cancelled(root,task);
     if (receipt) throw Object.assign(Error('취소된 검사입니다.'),{code:'CANCELLED',receipt});
     const marker=cancellationPath(root,task);
-    const value=await executionContext.run({marker,owner:hash(marker)},async ()=>{
+    const value=await executionContext.run({marker},async ()=>{
       if (operation==='measure') return (await import('../voenpred/voenpred.mjs')).inspect(...args);
       if (operation==='audit') return (await import('../politruk/politruk.mjs')).reviewCandidate(...args);
       throw Error('알 수 없는 검사 단계입니다.');
@@ -287,7 +275,7 @@ async function verifiedRemeasurement(root,ledger,event,until) {
   throw invalid();
 }
 
-async function verifyOrigin(root,ledger,event,previousRefs) {
+async function verifyOrigin(root,ledger,event,previousRefs,files) {
   const before=JSON.parse(await readFile(join(recordDir(root,event.revision-1),'ledger.json')));
   const task=before.tasks.find(row=>row.id===event.id);
   if (before.campaign!==ledger.campaign || before.inputRevision!==ledger.inputRevision ||
@@ -316,6 +304,12 @@ async function verifyOrigin(root,ledger,event,previousRefs) {
     const lease=task.politruk?.status==='RUNNING' ? task.politruk : task.worker;
     const orphaned=event.code==='ESRCH' && Number.isSafeInteger(event.pid) && event.pid===lease.pid;
     if (event.action==='RECOVER' && (!recoverableWorker(task,event.code) || event.reportHash)) throw invalid();
+    if (task.worker?.processes && recoverableWorker(task,event.code)) {
+      const bytes=files?.['worker-drain.json'] ?? await readFile(join(recordDir(root,event.revision),'worker-drain.json'),'utf8');
+      const evidence=JSON.parse(bytes);
+      if (hash(bytes)!==event.drainHash || evidence.session!==task.worker.session ||
+          !Array.isArray(evidence.slots) || evidence.slots.length!==task.worker.processes.slots)throw invalid();
+    }
     if (!orphaned && (task.worker.status!=='FAILED' || task.worker.faultCode!==event.code)) throw invalid();
   }
   if (event.action==='PURGE' && !event.prior?.refutation_evidence) throw invalid();
@@ -332,7 +326,7 @@ async function eventsFor(root,ledger,task,files) {
     const event=JSON.parse(body);
     if (event.action!==ref.action || event.id!==task.id || event.campaign!==ledger.campaign || event.inputRevision!==ledger.inputRevision ||
         event.revision!==ref.revision || !event.session) throw invalid();
-    const sourceRevision=await verifyOrigin(root,ledger,event,task.decisions.slice(0,events.length));
+    const sourceRevision=await verifyOrigin(root,ledger,event,task.decisions.slice(0,events.length),ref.revision===ledger.revision+1?files:undefined);
     events.push({...event,sourceRevision});
     last=ref.revision;
   }

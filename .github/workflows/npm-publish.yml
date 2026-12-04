@@ -7,7 +7,7 @@ concurrency:
 jobs:
   publish:
     if: github.repository == 'gelb2/ProjectLubyanka' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     environment: npm-public
     timeout-minutes: 15
     permissions:

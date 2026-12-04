@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 const [entry,image] = process.argv.slice(2);
-if (!entry || !image) throw new Error('Provide the installed CLI and local Docker image ID.');
+if (!entry || !image) throw new Error('Provide the installed CLI and sealed verification runtime.');
 const cliPath=resolve(entry);
 const space=mkdtempSync(join(tmpdir(),'lubyanka-live-caption-'));
 const root=join(space,'project'), control=join(space,'control');
@@ -58,10 +58,11 @@ console.log(JSON.stringify({accepted,reasons:['Compared the measured caption wit
   const scope={write:['store.cjs'],read:[],snapshots:[],intentional_constraints:['reads the same UTF-8 value']};
   write('scope.json',{'TASK-01':scope,'TASK-02':{...scope,write:['ui.cjs'],read:['store.cjs'],intentional_constraints:[]}});
   write('basis.json',{contract:'contract.md'});
-  const save="require('./store.cjs').save('/tmp/cap','한글 caption')";
-  const prepare="const cp=require('node:child_process'); cp.execFileSync(process.execPath,['-e',"+JSON.stringify(save)+"]);";
-  const first=prepare+"const s=require('./store.cjs');console.log(JSON.stringify({caption:s.load('/tmp/cap'),missing:s.load('/tmp/absent')}));";
-  const second=prepare+"const u=require('./ui.cjs');console.log(JSON.stringify({caption:u.display('/tmp/cap'),empty:u.display('/tmp/absent')}));";
+  const paths="const join=require('node:path').join,tmp=require('node:os').tmpdir();const cap=join(tmp,'cap'),absent=join(tmp,'absent');";
+  const save=paths+"require('./store.cjs').save(cap,'한글 caption')";
+  const prepare=paths+"const cp=require('node:child_process'); cp.execFileSync(process.execPath,['-e',"+JSON.stringify(save)+"]);";
+  const first=prepare+"const s=require('./store.cjs');console.log(JSON.stringify({caption:s.load(cap),missing:s.load(absent)}));";
+  const second=prepare+"const u=require('./ui.cjs');console.log(JSON.stringify({caption:u.display(cap),empty:u.display(absent)}));";
   const checks=(file,probe,expected)=>({image,build:['node','--check',file],oracle:{command:['node','-e',probe],expected}});
   write('checks.json',{'TASK-01':{...checks('store.cjs',first,{caption:'한글 caption',missing:null}),promote:[{quote:scope.intentional_constraints[0],metric:'caption'}]},'TASK-02':{...checks('ui.cjs',second,{caption:'한글 caption',empty:''}),risk:'high'}});
   run('gosplan',['prepare',control],1);run('gosplan',['dispatch'],1);

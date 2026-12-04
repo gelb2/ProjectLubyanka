@@ -27,7 +27,7 @@ try {
     return inspect(root,task,candidate,locked);
   }
   assert.equal(measure('export const check=code=>code===0;\n').verdict,'PASS');
-  for (const code of ['export const check=host=>host==="react-native";', "export {mount} from 'svelte';", "readFileSync(join(root,'package.json'));", "spawnSync('npm',['test']);", "spawnSync('npx',['tool']);", "join(root,'node_modules');", "if(file.endsWith('.tsx')) run();"]) {
+  for (const code of ['export const check=host=>host==="react-native";', "export {mount} from 'svelte';", "readFileSync(join(root,'package.json'));", "spawnSync('docker',['run']);", "spawn('/usr/bin/bwrap',args);", "spawnSync('npm',['test']);", "spawnSync('npx',['tool']);", "join(root,'node_modules');", "if(file.endsWith('.tsx')) run();"]) {
     const rejected=measure(code+'\n');
     assert.equal(rejected.verdict,'REJECT');assert.equal(rejected.rule_id,'ARCHITECTURE_VIOLATION');
     assert.ok(rejected.evidence.includes(path+':1'));

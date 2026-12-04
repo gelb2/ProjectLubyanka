@@ -19,6 +19,9 @@ exists=$(jq -er --arg v "$version" '
   (if type == "string" then [.] else . end)
   | if type != "array" or any(.[]; type != "string") then error("Invalid npm versions") else . end
   | if index($v) == null then "new" else "published" end' <<< "$versions")
+candidate_host=$(mktemp -d)
+npm install --prefix "$candidate_host" --offline --ignore-scripts --no-audit --no-fund "$archive"
+node verification/daemon-free.mjs "$candidate_host/node_modules/$name" --require-no-daemon
 if [[ "$exists" == new ]]; then
   # Supply no npm token. The npm CLI authenticates this hosted job with OIDC.
   npm publish "$archive" --access public --tag latest --ignore-scripts --registry="$registry"
@@ -35,3 +38,4 @@ fresh=$(mktemp -d)
 (cd "$fresh" && npm install --save-exact --ignore-scripts --no-fund --no-audit --registry="$registry" "$name@$version")
 node verification/endpoint-install.mjs "$fresh"
 (cd "$fresh" && node --input-type=module -e "import { evaluateOracle } from 'lubyanka-oracle-scaffold'; if (typeof evaluateOracle !== 'function') process.exit(1)")
+node verification/daemon-free.mjs "$fresh/node_modules/$name" --require-no-daemon

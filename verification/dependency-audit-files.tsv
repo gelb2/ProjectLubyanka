@@ -1,0 +1,239 @@
+경로	역할	후보 SHA-256	main과 후보	npm 공개본과 후보	후보 검색 좌표(분류별 최초 4행)	main 변경본 검색 좌표	npm 변경본 검색 좌표
+.agents/skills/gemini-writing/SKILL.md	유지관리 글쓰기 스킬	0ad01e8ba225bfb32ed5224d670fd3438bb857cc51fe6eb1a4b2699bcda8ff9b	일치	해당 파일 없음	패키지·언어@13,23,24 | 모델·계정@2,3,6,10 외 2행	—	—
+.agents/skills/gemini-writing/scripts/draft.py	유지관리 글쓰기 스킬	f250a824c6d937c4f5965ad8174b032edb943ec5a91d2723ff27b092d8180ae8	일치	해당 파일 없음	셸·OS·고정경로@1 | 패키지·언어@1 | 모델·계정@2,19,27,28 외 7행	—	—
+.agents/skills/gemini-writing/scripts/resume_guard.py	유지관리 글쓰기 스킬	016ab70eb1e577739928a0b39c3bc8f9c1d958252bb4ee9c2d9dc117e77bc8e8	일치	해당 파일 없음	검색식 일치 없음	—	—
+.agents/skills/gemini-writing/scripts/test_resume_guard.py	유지관리 글쓰기 스킬	05429fa47fc032ca671e0e81e92246282055bb38693a91dbdf44a6acc0cebc7f	일치	해당 파일 없음	Apple 도구@25	—	—
+.agents/skills/write-project-text/SKILL.md	유지관리 글쓰기 스킬	5b2c85edb4bbd6abb3d523d6865cb4ac5d750347078f929047a053a27fd3f9ad	일치	해당 파일 없음	검색식 일치 없음	—	—
+.agents/skills/write-project-text/references/editorial-examples.md	유지관리 글쓰기 스킬	040269c4bc53d17530a37cbeaf0e070b83d425f05ebe43e1b1810a8375579958	일치	해당 파일 없음	호스트·제품@17 | 모델·계정@6	—	—
+.github/workflows/branch-route.yml	제작자 CI	491c8d1577332ebf4ab24d8ca0c4a5ca0446d636154767d7c8541347d7287feb	일치	해당 파일 없음	Docker·이미지@46 | Linux·Ubuntu·bwrap@10,26 | 패키지·언어@45,47,48,52 | 호스트·제품@50 | 배포·관리 도구@17 | Git·봉인@38,39,40	—	—
+.github/workflows/native-snapshot.yml	제작자 CI	c554ed2e83207f277c27ee88f7a6035ddbcc80668004baff63591e9273bde92d	해당 파일 없음	해당 파일 없음	Linux·Ubuntu·bwrap@13,22,23,24 | Apple 도구@13 | 패키지·언어@29,30,31	—	—
+.github/workflows/npm-publish.yml	제작자 CI	edc00c38d9fe5f2ddaf6f0872940f798b9cc7a72a26d0b5086f41bd2ba194dcd	일치	해당 파일 없음	Linux·Ubuntu·bwrap@10 | 패키지·언어@1,5,11,28 외 2행 | 배포·관리 도구@9,16,30,31 외 1행 | Git·봉인@30	—	—
+.gitignore	저장소 설정·정답지	63edb613f4ad0e8fb35ecf08a37c63012efbaafa08012d85b1aa608964606016	일치	해당 파일 없음	패키지·언어@1	—	—
+AGENTS.md	정본·사용 지침·설명	5622bc36be145624850bfa736d2893298550ada8e282cd22f4652a4aef06e0bf	다름	해당 파일 없음	브라우저@19,21 | 호스트·제품@13 | 모델·계정@23,25,27	브라우저@19,21 | 호스트·제품@13 | 모델·계정@23,25	—
+LUBYANKA-SELF-CRITIQUE.md	정본·사용 지침·설명	a704145fae4b7c051f290eba44bff783fc82971f6de18c7db18c8f54cd0590af	일치	해당 파일 없음	Docker·이미지@22 | 가상화·서버·SSH@86 | 브라우저@74 | 패키지·언어@5,22,46,48 외 1행 | 호스트·제품@22,26,28,44 외 4행 | Git·봉인@18,20,22,58 외 2행	—	—
+README.en.md	정본·사용 지침·설명	bc45a57f1882a895b046b5f609ac69912c95983b9f9837137484c8b35c6093ed	일치	해당 파일 없음	Docker·이미지@55 | 패키지·언어@47,50 | 모델·계정@47 | Git·봉인@55	—	—
+README.md	정본·사용 지침·설명	13765eb6f3a04bc216a4d5b4c091da1c6dff4da41643277f8b8b5c4ff40804e3	일치	해당 파일 없음	Docker·이미지@58 | 패키지·언어@46,48,53 | 모델·계정@48	—	—
+docs/DEVELOPER-STATEMENT.en.md	정본·사용 지침·설명	3a8980dbd653d0e0b032ffd4cfb930f9025e58d796ceb3b9d79e4052ffb2c1f4	일치	해당 파일 없음	호스트·제품@18 | 모델·계정@14	—	—
+docs/DEVELOPER-STATEMENT.md	정본·사용 지침·설명	afee3875f4d306099bff6a208c79e25d75447a58daba1acf24d6084c05c06158	일치	해당 파일 없음	호스트·제품@18	—	—
+docs/THEORY.en.md	정본·사용 지침·설명	92612f9c13225de4b81802907f092e1c77ebacb5308c46dde34b2e99049698c4	일치	해당 파일 없음	검색식 일치 없음	—	—
+docs/이론적-근거.md	정본·사용 지침·설명	a5c0b7b4ec385b4468963543e802d6fe2ce74a9c9818b86439171701396b5aef	일치	해당 파일 없음	Apple 도구@511,528,539,577 외 3행 | 패키지·언어@329 | 호스트·제품@117,130,173,511 외 7행 | 모델·계정@700 | 자원·한도@463,464,590,616 | Git·봉인@68,73,147,168 외 9행	—	—
+gost.json	저장소 설정·정답지	fda19068e76f5798ae177529898359370434e82f10d73c9a3fd740f15f2cbe86	일치	해당 파일 없음	자원·한도@19	—	—
+governance/LUBYANKA.md	정본·사용 지침·설명	c15f9e9439302e55d58aa6474f5dd69f0c7fa4dec30b37bbe6c0ba23abec8018	일치	해당 파일 없음	패키지·언어@141,143 | 모델·계정@127	—	—
+governance/PROJECT-CHARTER.md	정본·사용 지침·설명	4be0337283af184bae85bc1bcbb3c3b48e0da8c97e84fe2f52191fc80ab02ddd	일치	해당 파일 없음	패키지·언어@36 | 호스트·제품@26,36,38,42 외 2행	—	—
+lubyanka-oracle.json	저장소 설정·정답지	c5ff213d3fdb61fed1dd919337886086f617d7ca168e2da800aed8228a293184	다름	해당 파일 없음	Docker·이미지@199,204,227,233 외 3행 | Apple 도구@364,406,426 | 브라우저@301,365 | 패키지·언어@35,137,184,185 외 7행 | 호스트·제품@145,198,205,260 외 11행 | 모델·계정@285,382 | 배포·관리 도구@249 | Git·봉인@77,91,92,93 외 11행	Docker·이미지@199,204,227,233 | Apple 도구@364 | 브라우저@301,365 | 패키지·언어@35,137,184,185 외 7행 | 호스트·제품@145,198,205,260 외 11행 | 모델·계정@285,382 | 배포·관리 도구@249 | Git·봉인@77,91,92,93 외 10행	—
+lubyanka.json	저장소 설정·정답지	c006d28d8530418ed9cd7356d75dffdac481d5c06a1848fa7f54bbda11c4887b	다름	해당 파일 없음	검색식 일치 없음	Docker·이미지@4	—
+notes-research/CANON-AND-ADOPTION-PLAN.md	계획·연구·검토	b76be8e80fbd1feae625925685fc56dec1b3de7e6481a9fae73b346c8491c8dd	일치	해당 파일 없음	브라우저@36,40 | 패키지·언어@18,40 | 호스트·제품@18,46,53,57 외 1행 | 모델·계정@40 | Git·봉인@15,30,36,42	—	—
+notes-research/LUBYANKA-SHARASHKA-IMPLEMENTATION-PLAN.md	계획·연구·검토	002cb8ce7d9851d674681d512c4dc0ba9cf0d3c8dbc45e2a95ce3c11f62cc643	일치	해당 파일 없음	Docker·이미지@115 | 패키지·언어@1,3,7,62 외 4행 | 모델·계정@3,56,69,130 외 2행 | 배포·관리 도구@146	—	—
+notes-research/LUBYANKA-SHARASHKA-ORACLE-RESEARCH.md	계획·연구·검토	64d1181b95c76fb7181f4bee6abce322a0e0a2c9d5ad87742547ea302ac4d5dd	일치	해당 파일 없음	패키지·언어@47,54	—	—
+notes-research/METHODOLOGY-UPGRADE-PLAN.md	계획·연구·검토	b8322ce2623bd255ce2b0b36af28e156c685b4e7d74f8b94deb6bf08876e1b62	일치	해당 파일 없음	Docker·이미지@32,72 | 패키지·언어@48 | 호스트·제품@33,73,76,78 외 1행 | 모델·계정@46 | Git·봉인@32,53,85,86	—	—
+notes-research/README-PLAN.md	계획·연구·검토	c1032a0fc6dc3873772b90c71f2e6e8b4ced8c6422e03ce4deddf02192fa39fa	일치	해당 파일 없음	Docker·이미지@10 | 패키지·언어@10,17,27 | 호스트·제품@25 | Git·봉인@8,10	—	—
+notes-research/README.md	계획·연구·검토	5b886adc4a759293c85a66e8f0ac717c26d90c9310476489d2c48fa7af48f55d	일치	해당 파일 없음	패키지·언어@10	—	—
+notes-research/SHARASHKA-GAME-VALIDATION-CASES.md	계획·연구·검토	5c5bb1b5d71ba114c68d92ae9537acfa55d955ffe2a9cd867d7830c04007674e	일치	해당 파일 없음	Apple 도구@59 | 브라우저@47 | Git·봉인@73	—	—
+notes-research/manuscripts/.gitattributes	계획·연구·검토	bbe27afb1fea7578c729740e30dd0091bd7a766bbe5a21ebd505490658cb46ce	일치	해당 파일 없음	검색식 일치 없음	—	—
+notes-research/manuscripts/README.md	계획·연구·검토	78024ea5d8476455798c65d63c1e05f4b54996419252d449eabdb7d88c39529b	일치	해당 파일 없음	검색식 일치 없음	—	—
+notes-research/manuscripts/originals/0001/chat.txt	보존 원고	38bc2026650ab8679b67f0a88e0512b4225c8be41b6394d68d4f720e85c42046	일치	해당 파일 없음	검색식 일치 없음	—	—
+notes-research/manuscripts/originals/0002/chat.txt	보존 원고	c22d646300060a7ce04f1ce6a4476d58032aad4253bcc676d50ea558b4e85ce3	일치	해당 파일 없음	Git·봉인@19,24	—	—
+notes-research/manuscripts/originals/0003/chat.txt	보존 원고	17fc3597c8c6a651e0db60eee8c43d63a16cb1c3cd29b763b387c88aeccbbb22	일치	해당 파일 없음	호스트·제품@5,18	—	—
+notes-research/manuscripts/originals/0004/chat.txt	보존 원고	822fd2ff5a9da41e9621adbd597fbe46befb17c243ddf56b9c8749cfdffa19e2	일치	해당 파일 없음	호스트·제품@31 | Git·봉인@5,26,41,49	—	—
+notes-research/manuscripts/originals/0005/chat.txt	보존 원고	c16d93ceba427f296e4bd51fa73936fd7715590166f4e3d55d744b6898730bca	일치	해당 파일 없음	Git·봉인@14,39	—	—
+notes-research/manuscripts/originals/0006/chat.txt	보존 원고	893eaf1a7fdda4b5feeeb58968d3d75b108312a1bce2d4b78f5e216c0fd02b23	일치	해당 파일 없음	검색식 일치 없음	—	—
+notes-research/manuscripts/originals/0007/chat.txt	보존 원고	cf0d9dc00ffa4d001e4345e0dbbc910cbda4097376cc6ceadfd6d2d997a7727a	일치	해당 파일 없음	패키지·언어@44 | Git·봉인@77	—	—
+notes-research/manuscripts/originals/0008/chat.txt	보존 원고	78a165cd9700763bd27b81d4ce834cfb9963e0e92c5fadaf0534e7f9b4f50704	일치	해당 파일 없음	자원·한도@50,51 | Git·봉인@52,73	—	—
+notes-research/manuscripts/originals/0009/chat.txt	보존 원고	bb24a8b21d35a0724601bd1544397d08be9101cc8caf5f4865d66b9b8db2506f	일치	해당 파일 없음	Apple 도구@9,26,37,75 외 3행 | 호스트·제품@9,25,26,37 외 3행 | 자원·한도@88,114 | Git·봉인@59,87	—	—
+notes-research/manuscripts/originals/0010/chat.txt	보존 원고	cea517d2a458cc4a4eb66596011f6975ec8ce35afe09e04acb069a90b0672569	일치	해당 파일 없음	검색식 일치 없음	—	—
+notes-research/manuscripts/originals/0011/chat.txt	보존 원고	062f21960940958feca0ad3840915c7118edca53bdabc41a25b165f8145faab3	일치	해당 파일 없음	검색식 일치 없음	—	—
+notes-research/manuscripts/originals/0012/chat.txt	보존 원고	f3c8677bb108a1928a4bb81d95fe09f39df69e5b5fde5964b5e03247f7045a6b	일치	해당 파일 없음	모델·계정@4	—	—
+notes-research/manuscripts/reviews/ADR-003-full-corpus.md	계획·연구·검토	946654524e0bc84f69d662bbf5aacdbbcc9b52d8e9eac5412e5ddbffc2835320	일치	해당 파일 없음	Apple 도구@68 | 호스트·제품@68 | 모델·계정@3 | Git·봉인@86	—	—
+notes-research/manuscripts/reviews/ADR-003-task-tiers.md	계획·연구·검토	31c77030d983f802de3fa1a2c4ec4d790d2e05836900778a0691184441c7af65	일치	해당 파일 없음	모델·계정@5,13,40,43	—	—
+notes-research/manuscripts/reviews/ADR-003.md	계획·연구·검토	d029d5352ed1a3d4d838dd648cdbad5d7b9367902726a5b4d2ac2735c4c6a796	일치	해당 파일 없음	모델·계정@3	—	—
+notes-research/module-plans/ADR-001.md	계획·연구·검토	8bb2572a49e9d231487e53d05d32ef9d59e9ca9bc54692a7add62d97c1c5f8fd	일치	해당 파일 없음	Apple 도구@17,25 | 브라우저@7 | 패키지·언어@3,16,17 | 호스트·제품@17,25 | 모델·계정@17	—	—
+notes-research/module-plans/ADR-002.md	계획·연구·검토	d941d06a87c8545883397aaa56b2cf46d4fa2e08cdd96fdb967448cbacfd8cbd	일치	해당 파일 없음	패키지·언어@3 | 호스트·제품@7,61 | 모델·계정@13,59,65,66	—	—
+notes-research/module-plans/ADR-003.md	계획·연구·검토	34d649e2e45efa93b963958429d32068266df93f3845e73608f7f978f66936da	일치	해당 파일 없음	브라우저@56	—	—
+notes-research/module-plans/AMENDMENT-V1.1.md	계획·연구·검토	108f94cea085fa9acd6e37f75bd7b264a90e956596cfc5c1b59f7f2acd412490	일치	해당 파일 없음	Docker·이미지@22,29,59 | 패키지·언어@22,108,109,115 외 1행 | 호스트·제품@109,116 | 모델·계정@109,115 | 자원·한도@63 | Git·봉인@17,55,56,59 외 3행	—	—
+notes-research/module-plans/CONTINUATION-ACCEPTANCE.md	계획·연구·검토	b3e276663ace88f5fc427b89beb7726c8358620438e495346a9ad6a3aa5bbc33	일치	해당 파일 없음	브라우저@14,28 | 패키지·언어@16,17,23,30 외 1행 | 호스트·제품@17,18,32 | 모델·계정@29 | Git·봉인@17,23	—	—
+notes-research/module-plans/CONTINUATION-REMEDIATION.md	계획·연구·검토	764e6885b508fb63f0fdb693620c8a8ccceb081c2078a22ffd0c7ba061ef8a82	일치	해당 파일 없음	브라우저@14 | 패키지·언어@35 | 호스트·제품@9,36 | 모델·계정@7,14,35 | Git·봉인@12	—	—
+notes-research/module-plans/EXISTING-MODULE-CONTINUATION.md	계획·연구·검토	7134eca9123b81bea27d16ec26d9be91c866433c830770e9583b8a1b8742450c	일치	해당 파일 없음	호스트·제품@5,36 | 모델·계정@42	—	—
+notes-research/module-plans/FALLBACK.md	계획·연구·검토	e3daf793429e598911a14dc6ebdf35e26861260517a890bcb163719145ef8456	일치	해당 파일 없음	검색식 일치 없음	—	—
+notes-research/module-plans/GOSPLAN.md	계획·연구·검토	1518c734cd8c6543b774c1445c01cd763a0314b9f172d07b6c7eab58a7ed955b	일치	해당 파일 없음	Git·봉인@6,7	—	—
+notes-research/module-plans/MODULE-LAYOUT.md	계획·연구·검토	d9b06a3b54cbb175ec2a638aaa8312051357d83bd56c893249d7bb0518608c20	일치	해당 파일 없음	패키지·언어@10 | Git·봉인@18	—	—
+notes-research/module-plans/NATIVE-LAB.md	계획·연구·검토	44e0dca1dc14bdbc49bad30edfa4b214bf9b1d706bca98851a1d869951691e21	해당 파일 없음	해당 파일 없음	Docker·이미지@1,11,17 | Linux·Ubuntu·bwrap@9 | Apple 도구@9,11 | 브라우저@15 | 패키지·언어@15 | 모델·계정@5 | 자원·한도@9 | Git·봉인@9	—	—
+notes-research/module-plans/POLITRUK.md	계획·연구·검토	16cc75bc08df252ef0fa67b885e20fb4e4fca7e9fad5541867ab0c31742c16c9	일치	해당 파일 없음	모델·계정@6,8	—	—
+notes-research/module-plans/PRODUCER.md	계획·연구·검토	14c74c8d9d2a55f3c47e4f64907bb7aeb7e545fa42a6aefc428618c9f0ee74e3	일치	해당 파일 없음	Docker·이미지@3 | 호스트·제품@8	—	—
+notes-research/module-plans/RAZBOR.md	계획·연구·검토	e8e92db43bbeaa26e800ca24e98f5527d57fdabb16380237f79a32a6c88110a2	일치	해당 파일 없음	Docker·이미지@99 | 패키지·언어@112 | 호스트·제품@112 | 모델·계정@45 | Git·봉인@21,28,45,67 외 2행	—	—
+notes-research/module-plans/RELEASE-0.5.md	계획·연구·검토	2a3963a6f039259050f32c847c4c457e77483e4ceca302d126ce1f69b7c1a780	일치	해당 파일 없음	패키지·언어@7 | 호스트·제품@7 | 모델·계정@6	—	—
+notes-research/module-plans/SHARASHKA.md	계획·연구·검토	bff632de8459928b043752bcde7e9ccb8024643a8a26a183f503998ee31772cc	일치	해당 파일 없음	Git·봉인@6	—	—
+notes-research/module-plans/VERIFY-FINISH-RECEIPTS.md	계획·연구·검토	4bc3965dc958470929949460e254cf766a57f82665c55fb70ec956e05e0fb728	일치	해당 파일 없음	호스트·제품@3,46 | 모델·계정@46	—	—
+notes-research/module-plans/VOENPRED.md	계획·연구·검토	51ba60f376ac435310777e031818b2aa9eb9a470f5eae52e0aeae6df36a982c2	일치	해당 파일 없음	Docker·이미지@6,9	—	—
+packages/lubyanka/README.en.md	정본·사용 지침·설명	ca2615a0ab029f15779aec5ae897a2faababf24f5da16ccf22667701db2187b4	일치	일치	Docker·이미지@9 | 패키지·언어@5,9,12,13 외 2행 | 모델·계정@17 | 배포·관리 도구@12,13 | Git·봉인@9,14,17,29	—	—
+packages/lubyanka/README.md	정본·사용 지침·설명	c5be0e8ec4675d73d77dcb2e7bf9e0fb05870201f4393679d1c502e2708b44cc	일치	일치	Docker·이미지@7,15 | 브라우저@23 | 패키지·언어@5,13,18,19 외 2행 | 모델·계정@9,23 | 배포·관리 도구@18,19 | Git·봉인@7,9,15,20 외 1행	—	—
+packages/lubyanka/abort-review.mjs	패키지 구성·실행	e977b01ab311594de1ac614fede3795368464bde1aa2f5167e6163db904ea4d6	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/adapters/followup-0.8.0.mjs	패키지 구성·실행	f1e0b077b794938945e60e619cd93c533566ab65d56baa501305b8d3a3948221	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/adapters/javascript/analysis.mjs	패키지 구성·실행	bd911bde9e911f5445de3e4664dab2f5d1e4cd3e339ccc3ba0a85565fa4daa81	일치	일치	패키지·언어@3,55,56	—	—
+packages/lubyanka/adapters/linux/verify.mjs	패키지 구성·실행	6c6497dfb173ab8c5e2018e181e8380338c1297573370ca04b6827a633c74c8e	해당 파일 없음	해당 파일 없음	Linux·Ubuntu·bwrap@8,12,31 | 셸·OS·고정경로@31 | 자원·한도@17,29	—	—
+packages/lubyanka/adapters/macos/exec-guard.c	패키지 구성·실행	80271746372c50856a367d84619f9a7ab3003ac5622513d0db73855850042856	해당 파일 없음	해당 파일 없음	검색식 일치 없음	—	—
+packages/lubyanka/adapters/macos/verify.mjs	패키지 구성·실행	3347fcb14beaa30d46a8e528da4e43ec6d1fec8ed2f1215ab7679a68cb10cb8e	다름	다름	Apple 도구@9,27,30,31 외 4행 | 셸·OS·고정경로@27,30,46 | 자원·한도@20	Apple 도구@9,21,22,24 외 2행 | 셸·OS·고정경로@21,26 | Git·봉인@5,14,19	Apple 도구@9,21,22,24 외 2행 | 셸·OS·고정경로@21,26 | Git·봉인@5,14,19
+packages/lubyanka/dispatch.mjs	패키지 구성·실행	6d016740e71b3c2dbca68b4e57ca747f323cc531477a1072bde0dcc2434ff0b7	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/dispatch.test.mjs	패키지 시험	d13b829f63bd09df62d6a3e7bc528280e6dce22fa9e3297462579c2d8d63b5ee	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/ecn.mjs	패키지 구성·실행	1b68689f1c3588fb40f4f10b02dedc132e82499c661b03d0fbd468f1f53f91a3	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/engine.mjs	패키지 구성·실행	2d59865c95ecdfdacbc339119a178ce4d8a77902175689dacc0eea91d8dd89ff	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/engine.test.mjs	패키지 시험	8b043f63ed690148f7e4ce43ecb5b3f04521c3ba7fb9083e8c768e5f4caf4fc0	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/execute.mjs	패키지 구성·실행	09119beb415d0e5dccaa93516104ff8584ce8038fe7af348c60d537b1bc14aac	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/fallback.mjs	패키지 구성·실행	7be14ab873df7fbad0b32fb96ec2c38f38cfdc26b5b1968a8f3b8d415612866c	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/gate.mjs	패키지 구성·실행	44116409b81b63637b877265144a6180c2e803596b4a549d5835d1abc9b95b76	일치	다름	Git·봉인@10,30,51,182 외 5행	—	Git·봉인@10,30,51,178 외 4행
+packages/lubyanka/gosplan.mjs	패키지 구성·실행	d3ad16cef1b94646291a4943f3887b576291930eaf295b928785d75b89417256	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/hooks.mjs	패키지 구성·실행	a548090cf72f1a054493f1a530624a661e511c12706110bf28d3f355d531b0bb	일치	다름	셸·OS·고정경로@117 | 브라우저@41,43 | Git·봉인@28,30,47,48 외 15행	—	셸·OS·고정경로@116 | 브라우저@40,42 | Git·봉인@27,29,46,47 외 15행
+packages/lubyanka/intake.mjs	패키지 구성·실행	01e5c4b74a6ed27ade83809fc9771c931e2304170a42de72a94d000b9112f232	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/intake.test.mjs	패키지 시험	de002b38834afd8c913e21efb67b33d8134ac924c02aed6a42356fc59405367a	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/interface-handoff.mjs	패키지 구성·실행	b285a40f70755d7872484d18fea4aed090e1f777e575f44f97ec7d37a308c53c	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/lab.mjs	패키지 구성·실행	5127bc21de96fca09f84d4ca849bfd920440884a4c7ad1a1fd52b59fe8215be3	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/leash.mjs	패키지 구성·실행	8f849d11b9663c1db6088b24e53e133967b955631af61357e0d8c6fae67e40a8	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/lifecycle.mjs	패키지 구성·실행	a754d3d3b52ad09f165722176903e63b2e25fc212e03ce8613f341b55677e66d	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/managed.md	정본·사용 지침·설명	d722aec963e1963e575a83fefea20657eac3a502b7c2bbcbb42685b7f9a172c2	일치	다름	Docker·이미지@3,8,9,42 외 3행 | 브라우저@10,46,48,73 외 1행 | 패키지·언어@133,134,173 | 호스트·제품@84 | 모델·계정@116,118,120,122 외 2행 | 자원·한도@153 | Git·봉인@3,7,10,36 외 16행	—	Docker·이미지@3,8,9,42 외 3행 | 브라우저@10,46,48,73 외 1행 | 패키지·언어@129,130,169 | 호스트·제품@84 | 모델·계정@112,114,116,118 외 2행 | 자원·한도@149 | Git·봉인@3,7,10,36 외 16행
+packages/lubyanka/managed.mjs	패키지 구성·실행	613f414ab8d269768160a745fd571a13b2249b628020225508004307e6acf7b9	다름	다름	셸·OS·고정경로@1 | Git·봉인@44,140,141,142 외 13행	셸·OS·고정경로@1 | Git·봉인@44,141,142,143 외 13행	셸·OS·고정경로@1 | Git·봉인@44,141,142,143 외 13행
+packages/lubyanka/method-audit.mjs	패키지 구성·실행	1e52ade25169337cfc361af895e38d8e898393de9a154a39ef29ee5491ed24ce	일치	일치	Git·봉인@3,53	—	—
+packages/lubyanka/method-audit.test.mjs	패키지 시험	6169591eeb21c3f4df3168ff0564517b4941e0cc5f8880012f1ef94c7c6e83df	일치	일치	Git·봉인@48	—	—
+packages/lubyanka/migrations/agents-0.5.2.txt	과거 설정 호환	722d7c670d86d0d21b794fbe7e4e1af89a81b1a30b0e7a8c330cf028e2605f50	일치	일치	브라우저@2,3,4	—	—
+packages/lubyanka/migrations/containment-0.8.0.json	과거 설정 호환	61d4551c6d67538d8641985f4350982efa0c49a6473f63c5183cba716af9b249	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/native-runtime.mjs	패키지 구성·실행	54080be760f9ad9e569c22ccded8eb5838cc1a776fd72ec1156b91fc37ad39c7	해당 파일 없음	해당 파일 없음	Linux·Ubuntu·bwrap@9,11 | Apple 도구@9,11,24 | 셸·OS·고정경로@11,23,24 | Git·봉인@19,25,29,36 외 1행	—	—
+packages/lubyanka/oracle.mjs	패키지 구성·실행	aaa56bc5c63a499e8212491c4e6c71ab0e9f6afbf197214e305358f1073e72e6	일치	일치	셸·OS·고정경로@1	—	—
+packages/lubyanka/oracle.test.mjs	패키지 시험	588c36f3846565874be37280291949e4ea73ca01a8de769a9a90eaace4d1dc56	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/package.json	패키지 구성·실행	097031c2c01ba0b7f50242be5382290b829f9e474c61a68ea78e2acfeffec364	다름	다름	Docker·이미지@42 | 패키지·언어@50 | 배포·관리 도구@13 | Git·봉인@5,6,9	Docker·이미지@42 | 패키지·언어@50 | 배포·관리 도구@13 | Git·봉인@5,6,9	Docker·이미지@42 | 패키지·언어@50 | 배포·관리 도구@13 | Git·봉인@5,6,9
+packages/lubyanka/pipeline-contract.mjs	패키지 구성·실행	4689261f1aa872ab4b468078cbf862386d78f4844dbf41048d87e45b211768f0	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/pipeline-contract.test.mjs	패키지 시험	83ba9279ab2234d555e6faf61ffb7302da6506836b58f3b06569fcd725f5a969	일치	일치	Git·봉인@12	—	—
+packages/lubyanka/pipeline.md	정본·사용 지침·설명	24e98cf1f5efe4f97ccad8ad5b4e6b646fc351600a0d3b3b1135e2233f418d81	일치	일치	Docker·이미지@37,41,45,90 외 1행 | Apple 도구@143 | 브라우저@150 | 모델·계정@35,41,51,90 | 자원·한도@39,136 | Git·봉인@12,15,21,23 외 12행	—	—
+packages/lubyanka/plan-authority.mjs	패키지 구성·실행	fff687d1ccdedbdb16abe9349bfdfa4b9d73ab60fd7cb3ea54de3ac370398d13	일치	다름	Git·봉인@38	—	Git·봉인@34
+packages/lubyanka/politruk.mjs	패키지 구성·실행	24ff5af105617e6d32a683eb4d878e04b857dbbe80537bc9f4581d0966d464a1	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/ports.test.mjs	패키지 시험	08eb3086a4663cd00f1db3cb11ffbb0404017e2d80ffd1d0a5b61fc49cb447cd	일치	일치	자원·한도@8,15 | Git·봉인@53,54,60,63	—	—
+packages/lubyanka/procedure.md	정본·사용 지침·설명	8f904f33ac290d11dcc2df7b8b81d55d7d32532482033e83803437ed2ffedff7	일치	일치	Docker·이미지@10	—	—
+packages/lubyanka/project.mjs	패키지 구성·실행	9062feb647579560cfcffe2fa3f0bdbebd618af2934a799622ceece3a85ce3ae	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/provider.mjs	패키지 구성·실행	5ca32454d7465d08eac460ad35178a0cb2302e745d364496adb2d28a236827ad	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/provider.test.mjs	패키지 시험	ac0dca3c2650605b6ad2fa5d49c7c0794a6402bf3bacf15374646ee9171a99ce	일치	일치	모델·계정@8	—	—
+packages/lubyanka/razbor-evidence.mjs	패키지 구성·실행	6e5ef06c3eb5c1a65d57a35dfc6cccd89a822499417fbdf200edf0405b0fc79f	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/razbor-provider.Dockerfile	패키지 구성·실행	ec4a882dc2674ab2a9a7b3c0c2fc5a4607e204929a048d566a652ebcc354a897	일치	일치	Docker·이미지@1 | 셸·OS·고정경로@3 | 패키지·언어@2 | 모델·계정@2	—	—
+packages/lubyanka/razbor-sandbox.mjs	패키지 구성·실행	9e68b54f828bc3f61e6c9dfd91a51eed1eac928cfbf5a15394d1e8661556c601	일치	일치	Docker·이미지@23,24 | 셸·OS·고정경로@19 | 모델·계정@9,10,11,12 외 4행 | 자원·한도@19 | Git·봉인@7	—	—
+packages/lubyanka/razbor-store.mjs	패키지 구성·실행	708e7b29ae6b45292e2499ccb730053ea6b63327b443e5639c431b4a191fe793	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/razbor.mjs	패키지 구성·실행	ab2096686590161df064535dfa214bcaadf780b1168fb525e75b1bde1b1dc41d	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/razbor.test.mjs	패키지 시험	5896cd07c9a6c5e71b48fda6ed67b0857c1d7f3a2daca4d86bfae93a4e1546e6	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/report.mjs	패키지 구성·실행	3fce085759dc70c773ec83b60f59cd34890e997bf3747ba1a8d0a37b101d52f8	일치	다름	Git·봉인@4,25,48,64 외 6행	—	Git·봉인@4,25,48,64 외 6행
+packages/lubyanka/self-critique.md	정본·사용 지침·설명	8480825c0af535f2663727e787dba7f18e5a1d331b85c36e4a99f3d3fbd2bc28	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/session-install.mjs	패키지 구성·실행	2b33bcaf82b1e57e632100bb3fdd72cb12977a8f3ceea279328df180677880a0	일치	일치	셸·OS·고정경로@44 | 모델·계정@85,92,99,123 외 1행 | Git·봉인@38	—	—
+packages/lubyanka/session-run.mjs	패키지 구성·실행	b04ee62c93b11818cae296581a6103e6169511aca556ab4fa09daf7def328521	일치	일치	모델·계정@10,28 | Git·봉인@27	—	—
+packages/lubyanka/session.mjs	패키지 구성·실행	63dc889638cfaa6868afeca16bd9c413baf71087b12de52f777273b5d97c35dd	일치	다름	셸·OS·고정경로@1 | 모델·계정@442 | Git·봉인@8,18,487,700	—	셸·OS·고정경로@1 | 모델·계정@338 | Git·봉인@8,17,381,584
+packages/lubyanka/sharashka.mjs	패키지 구성·실행	5dcc018287e5eb732be4a27cb21a03d1b0a48f5e42e7dd2b94bfe91f7889b7a8	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/snapshot.test.mjs	패키지 시험	f8ee5a4802e70b27f8eeda96a1e3f2b7a554604ddb715f26846522d7e7af0e20	해당 파일 없음	해당 파일 없음	Linux·Ubuntu·bwrap@151,158,208 | Apple 도구@100,108,262 | 셸·OS·고정경로@113,114,115,120 외 7행 | 자원·한도@147 | Git·봉인@15,16,17,21 외 42행	—	—
+packages/lubyanka/source-analysis.mjs	패키지 구성·실행	bb03212cf8b2d67bf4b435de9344cda8057f35ab3452642cd719349c0aabb2d4	일치	일치	Git·봉인@4,7	—	—
+packages/lubyanka/src/core/README.en.md	정본·사용 지침·설명	3dc187ee06b74b7164d2a8e98ce6869cced54251d5cd31dff4142b84741d606d	일치	일치	Docker·이미지@43,84 | Apple 도구@43,84 | 가상화·서버·SSH@92 | 패키지·언어@98,100 | 모델·계정@32,54,94 | Git·봉인@32,65,92	—	—
+packages/lubyanka/src/core/README.md	정본·사용 지침·설명	cb024d1d35c4e5f1c92f9f38090bc6c56de9d3d54ac2fe6914a7c0a9e8a5417c	일치	일치	Docker·이미지@43,84 | Apple 도구@43,84 | 가상화·서버·SSH@92 | 패키지·언어@98,100 | 모델·계정@32,54,94 | Git·봉인@32,92	—	—
+packages/lubyanka/src/core/control/execute.mjs	패키지 구성·실행	9f4153c4d4ea3e3583c2c7dd069901a66e3531981feb5faa5aa6b26506855ca4	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/src/core/control/fallback.mjs	패키지 구성·실행	25fb9f04bfc63be0668501debd818530213b8786ea8025e6e72b4e582fae0f46	다름	다름	Docker·이미지@56 | 모델·계정@90,129,137,194 외 1행 | Git·봉인@11,12,205,265 외 7행	Docker·이미지@56,58,60,61 외 1행 | 모델·계정@99,138,146,203 외 1행 | Git·봉인@11,12,214,274 외 7행	Docker·이미지@56,58,60,61 외 1행 | 모델·계정@99,138,146,203 외 1행 | Git·봉인@11,12,214,274 외 7행
+packages/lubyanka/src/core/control/halt.mjs	패키지 구성·실행	b55c77492942b479f83d43e39ba1212d666c86071d37d8b9ff8847cbfeb0e041	다름	다름	Docker·이미지@130 | Git·봉인@43,48,67,81 외 3행	Docker·이미지@130,136,142 | Git·봉인@43,48,67,81 외 3행	Docker·이미지@110,116,122 | Git·봉인@43,48,67,81 외 2행
+packages/lubyanka/src/core/gosplan/dispatch.mjs	패키지 구성·실행	7cb103c367081860ccef30575c404240ab2534afdf8162aa3a7a860ef4754796	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/src/core/gosplan/gosplan.mjs	패키지 구성·실행	aeb3c0044b3bcbc5048e37e9812c8d9ecea7ef36787dda9e3f4c8c6aa55cf24f	일치	일치	Git·봉인@19,21,123,138 외 5행	—	—
+packages/lubyanka/src/core/gosplan/intake.mjs	패키지 구성·실행	4b5c3ade21cafe16b97f60c8e850dce1e65a65e3b1081d6bdfb199ed58152241	다름	다름	모델·계정@129,196,240	Docker·이미지@128,134 | 모델·계정@136,203,247 | 자원·한도@129	Docker·이미지@127,133 | 모델·계정@135,202,246 | 자원·한도@128
+packages/lubyanka/src/core/gosplan/interface-handoff.mjs	패키지 구성·실행	0d5a34a26822dd4e53e01fa096e5c82e167fdefd4654f7d1fea821db483e5f6b	일치	일치	Git·봉인@2,26	—	—
+packages/lubyanka/src/core/gosplan/product-documents.mjs	패키지 구성·실행	babd0233bb7544e71fc57c859dc8ed924e6ccdb50c173bc39321deb09c95ea38	일치	일치	Git·봉인@2,11	—	—
+packages/lubyanka/src/core/politruk/politruk.mjs	패키지 구성·실행	21142d4ce26d5d44cffd5e13e4ad4bec1ab7f40b73e1270f841f80910e816155	일치	일치	모델·계정@114 | Git·봉인@8,45,55	—	—
+packages/lubyanka/src/core/politruk/visual-evidence.mjs	패키지 구성·실행	8aa23d76fabf7a71280fa32506f3df073b3db34fdc99c7fb4a4aac437c263f77	일치	일치	자원·한도@26,38 | Git·봉인@12,25,29	—	—
+packages/lubyanka/src/core/razbor/ecn.mjs	패키지 구성·실행	753241bae554c1fcebf495e2f6ec51bf0f7a1353f789abdb303897fc35836cca	일치	일치	가상화·서버·SSH@1 | Git·봉인@146	—	—
+packages/lubyanka/src/core/razbor/razbor-evidence.mjs	패키지 구성·실행	96547c38d505063d8651eed05dbd9aeb928604664577de1cc6049e20fb04f835	일치	일치	Git·봉인@7,17,29	—	—
+packages/lubyanka/src/core/razbor/razbor-store.mjs	패키지 구성·실행	6fd71ed91b8e6fc8755f0226e9441406614c6b9196eefd57b46b060b986781b7	일치	일치	Git·봉인@27,36,39,41	—	—
+packages/lubyanka/src/core/razbor/razbor.mjs	패키지 구성·실행	3eb6c446a7a05ae65d12962c6054198b38fbea4e7cc6f4706ca605f361c49e4e	일치	일치	모델·계정@33 | Git·봉인@24,41,209,212 외 3행	—	—
+packages/lubyanka/src/core/sharashka/abort-review.mjs	패키지 구성·실행	672a1220a1a82ef2882ce4620defb4ca699b3a0f578dbaed552f16526b026cd4	일치	일치	모델·계정@69	—	—
+packages/lubyanka/src/core/sharashka/leash.mjs	패키지 구성·실행	77839e378491142feecd9f7862f99550128488643937890c1378ec9d6258f178	다름	다름	셸·OS·고정경로@25 | 자원·한도@9,10,11,16 외 9행	Docker·이미지@47 | 셸·OS·고정경로@25 | 자원·한도@9,10,11,16 외 9행	Docker·이미지@47 | 셸·OS·고정경로@25 | 자원·한도@9,10,11,16 외 9행
+packages/lubyanka/src/core/sharashka/sharashka.mjs	패키지 구성·실행	2b90cd94c2bc9b9f41a1319efb9732c7a60fa36fac729663b048c23223994c17	일치	다름	Git·봉인@2,9,14,44 외 2행	—	Git·봉인@2,9,14,44 외 2행
+packages/lubyanka/src/core/sharashka/worker-space.mjs	패키지 구성·실행	92790d7d48844ac7b171d54e6ba6ab325c05fc5017819b01c2ace1a8230f939a	일치	일치	Docker·이미지@59 | 가상화·서버·SSH@8 | 모델·계정@8 | Git·봉인@4,8,17,59 외 1행	—	—
+packages/lubyanka/src/core/sharashka/worker.mjs	패키지 구성·실행	9f45970bb731b8b2f1c7a66243f4a3d8da30c4bbe4d88cbc8f805089b49840f0	다름	다름	모델·계정@212 | 자원·한도@198 | Git·봉인@16,64,245	Docker·이미지@16,102,109,119 외 2행 | 모델·계정@225 | 자원·한도@103,120,211 | Git·봉인@16,64,258	Docker·이미지@16,102,109,119 외 2행 | 모델·계정@225 | 자원·한도@103,120,211 | Git·봉인@16,64,258
+packages/lubyanka/src/core/shared/lab.mjs	패키지 구성·실행	58b15390c1f6fb20dd66960bca5881ad98bf3a1a672a411f974721d4961628ff	다름	다름	자원·한도@55,66 | Git·봉인@28,29,30,35 외 5행	Docker·이미지@24,28,84,86 외 5행 | 셸·OS·고정경로@118 | 자원·한도@106,114,115 | 배포·관리 도구@57,72,109,110 | Git·봉인@38,39,40,45 외 8행	Docker·이미지@24,28,84,86 외 5행 | 셸·OS·고정경로@118 | 자원·한도@106,114,115 | 배포·관리 도구@57,72,109,110 | Git·봉인@38,39,40,45 외 8행
+packages/lubyanka/src/core/shared/ledger-paths.mjs	패키지 구성·실행	62a80da3d4d8dd4bc0438d8273ab63c94b8f0e03f445178112ebbba0e8163d07	일치	일치	Git·봉인@5,6	—	—
+packages/lubyanka/src/core/shared/lifecycle.mjs	패키지 구성·실행	d2b535433d1377019ae298bb90b7dc9e8b99db19c942adb7288ef4b470349225	일치	다름	Git·봉인@61,80,81,109 외 2행	—	Git·봉인@61,80,81,109 외 2행
+packages/lubyanka/src/core/shared/pipeline-contract.mjs	패키지 구성·실행	e9944378dc8c0cf7ca466e1c410e184f005ac31b29fd3f5caeb601ac7645577c	일치	일치	Git·봉인@17	—	—
+packages/lubyanka/src/core/shared/ports.mjs	패키지 구성·실행	7666b8039fb88cc681cba2ecfa0ab624ac1e3edb4e3a7026340651f4ce4c67c9	일치	일치	셸·OS·고정경로@39,110 | 가상화·서버·SSH@3 | 자원·한도@65,81 | Git·봉인@12,68,69,90 외 3행	—	—
+packages/lubyanka/src/core/shared/project.mjs	패키지 구성·실행	5a113ff0b5038ed52eac83e97c52063fa5ed96d7720122f63a3049e39b1fe18e	일치	다름	Git·봉인@7,34,43,44 외 6행	—	Git·봉인@6,33,42,43 외 6행
+packages/lubyanka/src/core/shared/provider.mjs	패키지 구성·실행	1db32a636838ece5af4a1d037b57209f81760b9759f7a64a5f384d5d7f5fff1c	일치	일치	모델·계정@9,12,34,41 외 1행 | Git·봉인@35	—	—
+packages/lubyanka/src/core/shared/snapshot.mjs	패키지 구성·실행	b130ea73e1e0db33ceef775eae84b426788e91d79c14dfebc8b47450700ceb4d	해당 파일 없음	해당 파일 없음	자원·한도@35,50 | 배포·관리 도구@16 | Git·봉인@16,19,25,30 외 3행	—	—
+packages/lubyanka/src/core/shared/ssot.mjs	패키지 구성·실행	04a1b3ea5628ba8e6abb63454afd724a99f1fc9d8eeb041715b6f6680a279893	일치	일치	자원·한도@44 | Git·봉인@5,60	—	—
+packages/lubyanka/src/core/voenpred/voenpred.mjs	패키지 구성·실행	5b598255d2d9258af13fbd2e791c228e492519bd18c49d59ebaa5d2950098c6f	일치	일치	자원·한도@124 | Git·봉인@10,15,47	—	—
+packages/lubyanka/ssot.mjs	패키지 구성·실행	2b52352770e0c5427e091ed41fdfeb6b667c1dd70860d1f949f0546e96d5919f	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/vendor/acorn/LICENSE	배포 동봉 외부 소스·라이선스	76a876cf886ff9be2a8b5e2e86514fed06223c8c9f0c1e9ee9606e93841e00b7	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/vendor/acorn/acorn.mjs	배포 동봉 외부 소스·라이선스	1cbcbf252a5800e496dc505c706f309a9dd4e1789392e12963c77ae9497ff6f7	일치	일치	패키지·언어@384,390,443,2627 외 10행 | Git·봉인@6245,6247,6248	—	—
+packages/lubyanka/verify-adapter.mjs	패키지 구성·실행	cfb0739143cafaafdb8a9a9a633c5ab3ad4432624744decbe54cec3f9a2b63e1	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/visual-evidence.mjs	패키지 구성·실행	973dc8870df016f02f9c64d7e2c03f00798a0fab45a90dc4053ff22ca265ec6c	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/voenpred.mjs	패키지 구성·실행	5ad7cd6f3624836e0843e871bf62018a8232b89b825e433c282a03267ff6e5b9	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/worker-space.mjs	패키지 구성·실행	02292a0c89a77a16bda6a7efdd369fa065d7c5e98750bbb8ae252b6fd20fe3b9	일치	일치	검색식 일치 없음	—	—
+packages/lubyanka/worker.mjs	패키지 구성·실행	b410a15ef27d9a7cc9cb17d9cc9733181468714b9fd8a644b3208479a8d39e34	일치	일치	검색식 일치 없음	—	—
+research-history/01_하네스_비교분석_2026-07-13.md	연구 이력	0ca202dacb3a6b15e2acd4a4dc134c39d38035d00fa550dbb48dbe1537ccc83b	일치	해당 파일 없음	셸·OS·고정경로@172 | 브라우저@125 | 패키지·언어@177 | 모델·계정@17,18,21,31 외 22행 | Git·봉인@31,114,117,172 외 1행	—	—
+research-history/02_루비얀카_방법론_규명과기획_2026-07-13.md	연구 이력	7fdf4f817b6a8a20b621783794fb8088161ab1b8a3a9add2ba2f3439e8f8b06e	일치	해당 파일 없음	모델·계정@117,118,119 | Git·봉인@50	—	—
+research-history/03_루비얀카_방법론_기술검증_2026-07-13.md	연구 이력	6ebc7921c1ea23a84d49f2ae7290b6a97bfe7659b0155baf49d1c1f41c53db71	일치	해당 파일 없음	검색식 일치 없음	—	—
+research-history/05_루비얀카_방법론_Notes기술문서_초안_2026-07-13.md	연구 이력	440991bada934773cc40bbffa2918cedcf0fdc9cf48e7012dfdf461582ae0457	일치	해당 파일 없음	검색식 일치 없음	—	—
+research-history/06_두_패키지_아키텍처_설계_2026-07-13.md	연구 이력	a271a4e97f8fbe0a21793c411d5eb915c90e0e59428e233e2f40080e62dd12a5	일치	해당 파일 없음	Apple 도구@49,51,52,59 | 브라우저@52 | 패키지·언어@16,51,59,60 외 2행 | 호스트·제품@51,52 | 모델·계정@6,16,30,33 외 5행	—	—
+research-history/10_공통_스캐폴드_lubyanka_init_청사진_2026-07-13.md	연구 이력	6b28e4db98728565a918e32ac58e72138b0f32a732d7e75b9dd7b5f9ddf24012	일치	해당 파일 없음	모델·계정@1,5,12,20 외 10행 | Git·봉인@12,27,43,58 외 2행	—	—
+research-history/11_루비얀카_방법론_소프트웨어편_초안_2026-07-13.md	연구 이력	346550abe274ec8c8b85132ad80c809dc6db9e4a9cf785177b6343c3a2612adc	일치	해당 파일 없음	모델·계정@119	—	—
+research-history/12_방법론_자기감사_시운전로드맵_2026-07-13.md	연구 이력	e914571002ac3226a8dc96c3bd18e089ecf0eeee32c7f0a103c9492910eac012	일치	해당 파일 없음	모델·계정@67 | Git·봉인@16,21	—	—
+research-history/LUBYANKA-LIBRARY-PLAN.md	연구 이력	d4b2a86ad1439f19717c3151e484cbb49e6aae901873edfb7a4add0e672c5ac7	일치	해당 파일 없음	Apple 도구@45,47 | 패키지·언어@5,36 | 모델·계정@51,53 | Git·봉인@37,43	—	—
+research-history/README.md	연구 이력	bfb674f650f4672f56f987bf3738f69d8fcc1cf2f96eea5d8ffa66a11f605cb4	일치	해당 파일 없음	검색식 일치 없음	—	—
+verification/README.md	제작자 검증·기록	f3f2111cf3d4467daa3137eca579f883eca25fb9f02219e829bcfcd7ed90cc59	일치	해당 파일 없음	Docker·이미지@33,37,44,52 외 5행 | 가상화·서버·SSH@8 | 브라우저@45,52,65,88 | 패키지·언어@28,33,41,47 외 8행 | 호스트·제품@21,23,52,65 외 8행 | 모델·계정@12,82 | 배포·관리 도구@104 | Git·봉인@19,33,37,42 외 7행	—	—
+verification/abort-auditor-fixture.mjs	제작자 검증·기록	81328aab9e4fdeb0283d488fff7d12857098fdf08106f14c6388c4aaa9165bd4	일치	해당 파일 없음	셸·OS·고정경로@8 | 모델·계정@7	—	—
+verification/adr-003-session-continuation.md	제작자 검증·기록	a1a7db0beb07c9c2a76dcb257dbf53d8258caf311d01fe58ebfe6ae4ef9bf421	일치	해당 파일 없음	호스트·제품@3,7,25,26 외 3행 | 모델·계정@17 | Git·봉인@26,31	—	—
+verification/agnostic-baseline.mjs	제작자 검증·기록	7f1056a30e244c21ea2648df372af011573ba915c76b197ac6167be2dd6abbed	일치	해당 파일 없음	Docker·이미지@32 | 브라우저@34 | 패키지·언어@25,26,27,35 | 호스트·제품@1 | 배포·관리 도구@22,24 | Git·봉인@12,23,29,37 외 1행	—	—
+verification/agnostic-before-amendment.md	제작자 검증·기록	99025fb78347d5a8604baa52ca6ef16fc0ddf5a16a378c98218c3de121519219	일치	해당 파일 없음	브라우저@11,12,26,36 | 패키지·언어@20 | 호스트·제품@7,14,18,19 외 2행 | 배포·관리 도구@28 | Git·봉인@18	—	—
+verification/amendment-v11-baseline.mjs	제작자 검증·기록	d4bcebc17025738e609b88211b9cbc8629ba3d36a376862371f15919e95cbe18	일치	해당 파일 없음	Docker·이미지@16 | 패키지·언어@27,28,29 | 배포·관리 도구@24,26 | Git·봉인@25,30,37,44 외 4행	—	—
+verification/amendment-v11-installed.mjs	제작자 검증·기록	f60abded8c543e86e92fd369f57116f3ca66a1b1091d66e1238ca3df8a61c712	일치	해당 파일 없음	Docker·이미지@173 | 자원·한도@32,33,171,178 | Git·봉인@22,23,45,62 외 11행	—	—
+verification/architecture-boundary.mjs	제작자 검증·기록	d487aaa055b7b057a8eda0c7514be9cc6a6f6af03f2d9296219d3d3de6f6a103	일치	해당 파일 없음	Apple 도구@10 | 브라우저@10 | 패키지·언어@5,10,12,24 외 2행 | 호스트·제품@10 | Git·봉인@48	—	—
+verification/architecture-boundary.test.mjs	제작자 검증·기록	badc2d26c90893142733c60c12b106b22e1c217812680a418daf5a2f0ca0700d	일치	해당 파일 없음	Apple 도구@6,18 | 셸·OS·고정경로@14 | 패키지·언어@12,13,14 | 호스트·제품@6,8	—	—
+verification/branch-guard.sh	제작자 검증·기록	cf99b388d828b10368b2a6f793e7c51ed44b7c0162b4cf1af7bfcd8981c09c08	일치	해당 파일 없음	셸·OS·고정경로@1 | Git·봉인@2,6,12,13 외 4행	—	—
+verification/branch-route-test.sh	제작자 검증·기록	afa799360db790ff0cef021668bcf4fcef7c25084bfe9e058377003137fb03b6	일치	해당 파일 없음	셸·OS·고정경로@1 | Git·봉인@8,9,10,13 외 21행	—	—
+verification/browser-lifecycle.md	제작자 검증·기록	502ccfeb6326132419ee844a7801714763acb682ae420ebd1965bf994aee7edc	일치	해당 파일 없음	브라우저@1,3,4,5 외 1행	—	—
+verification/check-main.sh	제작자 검증·기록	a815800dc76b3592b7b932b8ca6d161e539684b0488f814a145086861da4b9c5	일치	해당 파일 없음	셸·OS·고정경로@1 | Git·봉인@4,8,9,10	—	—
+verification/continuation-browser.Dockerfile	제작자 검증·기록	4a03f026f897b684d3526e86f9e092fe9252c34f8099ec16a456b000162cd65e	일치	해당 파일 없음	Docker·이미지@1 | Linux·Ubuntu·bwrap@2 | 브라우저@2	—	—
+verification/continuation-native.mjs	제작자 검증·기록	70cd46c8a3be350aee52e665f32cff522a2955792f8bdc46b592c7582a98b4de	일치	해당 파일 없음	Docker·이미지@79,219,223,224 외 1행 | 셸·OS·고정경로@215,223 | 모델·계정@13,203,204,213 외 3행 | Git·봉인@33,34,58,78 외 3행	—	—
+verification/continuation-probe.cjs	제작자 검증·기록	d3088797fa1c89198c09f8d69934a2748a7f12a96256d39029bdf6f50a241405	일치	해당 파일 없음	브라우저@26,39,43 | Git·봉인@18,23,49	—	—
+verification/continuation-producer.md	제작자 검증·기록	ea05e78f5bb745b66e660884c89bb2e4b6250879ad45cccf26b1366d2708bc28	일치	해당 파일 없음	브라우저@7,15 | 호스트·제품@21,22 | 모델·계정@7,13,15	—	—
+verification/control-lease.mjs	제작자 검증·기록	11c8543b2cf4b9d04320be9bdcbff934a819da205aa1ac06433a01e70d9c53e9	일치	해당 파일 없음	셸·OS·고정경로@17 | Git·봉인@1,11,14,15 외 3행	—	—
+verification/diagnosis-2026-11-28.md	제작자 검증·기록	a649dc21e2837cd2713eeea2a3eb6065f1996e53d0df34b2bb252df543b22614	일치	해당 파일 없음	Docker·이미지@12,38 | 브라우저@30,32 | 패키지·언어@12,23,24,25 외 1행 | 호스트·제품@3,13,22,24 외 6행 | 모델·계정@15,36 | Git·봉인@12,36,38	—	—
+verification/document-links.py	제작자 검증·기록	c27bdac4a7220fd7090f58bc2f6109ce9360d88f493cd4e8f6bb6e18675e0b4b	일치	해당 파일 없음	패키지·언어@9 | Git·봉인@1,9	—	—
+verification/endpoint-install.mjs	제작자 검증·기록	061fb2fdf41ff6849a0c16356fb3c837dcca46463773285944e7803ee047ef98	일치	해당 파일 없음	패키지·언어@1,31,32,37 외 6행 | 배포·관리 도구@10,48,54 | Git·봉인@21	—	—
+verification/fallback-trial.mjs	제작자 검증·기록	9104262d7954733166a37e57b95c456a3fd4046f747154ae4b89b8523ed9b1df	일치	해당 파일 없음	자원·한도@43 | Git·봉인@33,34,46,111 외 1행	—	—
+verification/halt-history.mjs	제작자 검증·기록	757e922e9ade2ebd97eb2d1f7acbfaeeb8664b35ddfe63ba9a29f2aaf0c89f4e	일치	해당 파일 없음	Git·봉인@14,23,24,25	—	—
+verification/install-branch-guard.sh	제작자 검증·기록	f3605b0c76b306637169191a5f9784de47d5e9c4fc80d44c9bca488ef57e3fd2	일치	해당 파일 없음	셸·OS·고정경로@1,19 | Git·봉인@3,5,6,33	—	—
+verification/interface-installed.mjs	제작자 검증·기록	a806a24e5a318bf8cf00022fb93b1d9d218f7cb356f52a69709a3545bd391772	일치	해당 파일 없음	Git·봉인@9,11,12,14 외 3행	—	—
+verification/live-caption.mjs	제작자 검증·기록	7e36d065bf647709085d653c55a24faca5382e3a59c91439adb04cf6672956cd	일치	해당 파일 없음	Docker·이미지@9 | 셸·OS·고정경로@26,55 | 모델·계정@22,26,95,96 | Git·봉인@19,29,35,52 외 18행	—	—
+verification/main-release.sh	제작자 검증·기록	a4b89013101a0f4bedcd57b4eecaed3d779f8540a4fea38e425ae21048f23cd4	일치	해당 파일 없음	Docker·이미지@35,36,37,38 외 16행 | 셸·OS·고정경로@1 | 패키지·언어@19,20,21,25 외 31행 | 배포·관리 도구@15,16,23,44 외 8행 | Git·봉인@4,7,8,15 외 2행	—	—
+verification/manuscript-inventory.mjs	제작자 검증·기록	3b4e14161b1cfb6c537dda76bd8726c51204276d1b7b3ae155f6d975ee389d4b	일치	해당 파일 없음	Git·봉인@23	—	—
+verification/manuscript-inventory.test.mjs	제작자 검증·기록	d2f06ce6a6d49a7146a9429e452827f4988a0c2bd35f74a8cffd9e83a3920a3c	일치	해당 파일 없음	Git·봉인@10,16,20,21 외 2행	—	—
+verification/model-trial.mjs	제작자 검증·기록	a3c1d9c7049d88e8de9de3380c24bf49594b506fa6c295a09c4e2dd74dc36a60	일치	해당 파일 없음	모델·계정@49 | Git·봉인@29,31,33,34 외 5행	—	—
+verification/module-layout-and-documents.md	제작자 검증·기록	31d40bb0b0220a4ba2878b2b31b9159b30c6680873c6fe4335bd0002df3c1552	일치	해당 파일 없음	Docker·이미지@20 | Apple 도구@10 | 가상화·서버·SSH@14,16,18 | 호스트·제품@10 | 모델·계정@7,9,18 | Git·봉인@16,26	—	—
+verification/module-layout-audit.md	제작자 검증·기록	e7f6bcf8e8493407a7f3c3bc9d83b8955690664d6a5bafdf6d6225decca87af6	일치	해당 파일 없음	브라우저@34 | 패키지·언어@18,32,36,42 | 호스트·제품@34 | Git·봉인@25	—	—
+verification/npm-candidate.mjs	제작자 검증·기록	2e8bec612fa63335b1c50b90f6fc0f1b4d33bc997636a50c0e46f94095c9ac2b	일치	해당 파일 없음	배포·관리 도구@17	—	—
+verification/npm-candidate.test.mjs	제작자 검증·기록	f5d1c210809aa1b17b1e44f4c42f90fd9976b7a43b30d2761318b605cc78452e	일치	해당 파일 없음	패키지·언어@3 | 배포·관리 도구@6,7,9	—	—
+verification/npm-publish.sh	제작자 검증·기록	8b7f4758897a1a83871c1379e344192a428c00873071c3968b2eb75c45a3e566	일치	해당 파일 없음	셸·OS·고정경로@1 | 패키지·언어@6,16,17,20 외 5행 | 배포·관리 도구@4,15,18,23 외 2행 | Git·봉인@11	—	—
+verification/package-debug-observations.json	제작자 검증·기록	243fc5fbfc798fd9fdbd62a02920039d3d68c58991fd3564ac036d50e1332942	일치	해당 파일 없음	Docker·이미지@57,60,61 | 패키지·언어@55 | Git·봉인@59,61	—	—
+verification/package-debug-readiness.md	제작자 검증·기록	04e0efe164c8b60eeb0c008a4def34cc6a29db181c3fa60e7db783f1724d6886	일치	해당 파일 없음	Docker·이미지@20,32 | 브라우저@31 | 패키지·언어@23,29,37 | Git·봉인@20	—	—
+verification/partial-installed.mjs	제작자 검증·기록	3816d04bc85b2931a72786d531004ebc878de167573bef84af798bed362bd25f	일치	해당 파일 없음	Docker·이미지@74,76,86 | 셸·OS·고정경로@51,76 | 모델·계정@69,90 | 자원·한도@38 | Git·봉인@14,27,41,123	—	—
+verification/pipeline.mjs	제작자 검증·기록	ffc788cf829f83fd2dc566f18dd3e6ebacebc62ff1409b5d0b3601c813736d2d	일치	해당 파일 없음	Git·봉인@18,23,28,29 외 12행	—	—
+verification/plan-coverage-2026-11-28.json	제작자 검증·기록	91d2f7c528f7ab519a2e199216a0879c235f33e952bb84c34aa321d21536493b	일치	해당 파일 없음	Git·봉인@6	—	—
+verification/portability-installed.mjs	제작자 검증·기록	a768e1c2bff10f3431838fc1797df187ac9f5e09b4c47e702a68e29b71776a58	일치	해당 파일 없음	Docker·이미지@149,150,151,154 외 1행 | Apple 도구@22,45,47,50 외 5행 | 셸·OS·고정경로@50,66,71,149 외 5행 | 브라우저@55 | 패키지·언어@21 | 호스트·제품@21,22,182,186 | 자원·한도@66,71,160,161 | Git·봉인@30,35,75,88 외 7행	—	—
+verification/producer-basis.json	제작자 검증·기록	47c48f1a9ce51a897e16b6b7828449cd9c0f1975c5225052c70992d1d3f8abf4	일치	해당 파일 없음	패키지·언어@34	—	—
+verification/producer-boundary.mjs	제작자 검증·기록	4ced9d73c34e343f443ed8ea2debcd6fe4f2ca6e5b03f1b4f25e2e250bf33d86	일치	해당 파일 없음	패키지·언어@30 | 호스트·제품@30 | Git·봉인@13,18,19,20 외 1행	—	—
+verification/producer-check.mjs	제작자 검증·기록	f217d26f29125a95f224b38c1cbc44fb0b82da5d545b8695f8ec06d47081f020	일치	해당 파일 없음	패키지·언어@10,15	—	—
+verification/producer-smoke.mjs	제작자 검증·기록	bdd3a9b6eb9a748a0259d07629cbf4b7d4996449277196e7cead842c39999427	일치	해당 파일 없음	패키지·언어@22,33 | Git·봉인@24,25,26,49	—	—
+verification/razbor-0.6.0.md	제작자 검증·기록	26c7df0ddd950702ccaed8ce54fa5a42a0a1f3f8919cb1829f68bf6fd952804a	일치	해당 파일 없음	Docker·이미지@17 | 패키지·언어@3,15 | 호스트·제품@15 | 모델·계정@12 | 배포·관리 도구@3 | Git·봉인@9	—	—
+verification/razbor-installed.mjs	제작자 검증·기록	d873ee8d1fcf701c9f41b347ff043acdf812dc5049148cd06b66be441fb35821	일치	해당 파일 없음	Docker·이미지@210,214,227 | 셸·OS·고정경로@210,211,216 | 모델·계정@69,210 | Git·봉인@17,30,51,52 외 11행	—	—
+verification/razbor-plan.test.mjs	제작자 검증·기록	badd498c1b3536a49c935b1636ea0c5abf375ecfa81d650bfbd70f3387296148	일치	해당 파일 없음	Docker·이미지@157,158,170 | 배포·관리 도구@51 | Git·봉인@33,34,39,40 외 23행	—	—
+verification/razbor-ratification.test.mjs	제작자 검증·기록	c17c3b6ccda40449df451d06b95f6428b98dbbdabb68252502a7ed431247bff5	일치	해당 파일 없음	Git·봉인@27,28,30,37 외 3행	—	—
+verification/razbor-semantic.mjs	제작자 검증·기록	cf835b0f4169e1165d8d2bdfebf3447b00dc872717cb4dd879bc37f38460d6ae	일치	해당 파일 없음	모델·계정@9	—	—
+verification/receipt-restart.mjs	제작자 검증·기록	8972eb55c0be35836d986b2a0c3285b3c75f3907ea79fca280cd066ab292c557	일치	해당 파일 없음	검색식 일치 없음	—	—
+verification/release.mjs	제작자 검증·기록	48fe554b64df85a49da4736e2e77ef6f4a3ea5850552ae0866db55eb6e66e3c0	일치	해당 파일 없음	Docker·이미지@22,410,639,640 | 셸·OS·고정경로@230,232,273,410 | 브라우저@110,493 | 패키지·언어@19,20,39,44 외 3행 | 호스트·제품@23,212,480,481 외 2행 | Git·봉인@69,73,102,103 외 37행	—	—
+verification/session-installed.mjs	제작자 검증·기록	637662a44e48ee1f67f96839800d17064bba7ae9b8157731340d80eafc4e72ad	일치	해당 파일 없음	Docker·이미지@119,524,526 | 셸·OS·고정경로@153,526 | 패키지·언어@40,41 | 모델·계정@136,146,147,226 외 5행 | 자원·한도@100,132 | 배포·관리 도구@40 | Git·봉인@26,45,46,47 외 31행	—	—
+verification/session-native.Dockerfile	제작자 검증·기록	aa9daf7c3cd9c44dc414bb44569e10ca90071dab5aae9c071c8d5066d7ab33c8	일치	해당 파일 없음	Docker·이미지@1 | Linux·Ubuntu·bwrap@2 | Git·봉인@2	—	—
+verification/session-native.mjs	제작자 검증·기록	15c4ad2edd1f9854b4fe7502ae231d698b366a03e33b6837b5f4ec8dc78368f3	일치	해당 파일 없음	모델·계정@23,107,128 | Git·봉인@13,15,16,17 외 3행	—	—
+verification/session-native.sh	제작자 검증·기록	2aefb182431a5be3703af7ad2a6832b354e5ebe987993db39957aaa5ea8d54b7	일치	해당 파일 없음	Docker·이미지@16,17,22,23 외 6행 | 셸·OS·고정경로@1,24,28,30 외 6행 | 패키지·언어@24,29,41,45 외 1행 | 모델·계정@24,28,30,51	—	—
+verification/standalone.mjs	제작자 검증·기록	321f4804eb439416e33afa72124a0a452be8aec7934da1e660b05f9b3ab36b8e	일치	해당 파일 없음	Docker·이미지@39 | Apple 도구@37 | 셸·OS·고정경로@65,66 | 패키지·언어@12,13,14,32 외 8행 | 배포·관리 도구@52	—	—
+verification/vasari-consumer-0.5.1-observations.json	제작자 검증·기록	ef25ecaba6224ef2cf97553102778a9551125e2f0c8acd5d8e34b35fe3931096	일치	해당 파일 없음	브라우저@159,163,167,183 | 호스트·제품@11 | 모델·계정@42,43,53,54 외 3행 | 배포·관리 도구@6	—	—
+verification/vasari-consumer-0.5.1.md	제작자 검증·기록	d60e2fb94ea41f0bcee3db00acb78bb81b17dd7ee12b16aa1a494c2716768628	일치	해당 파일 없음	패키지·언어@48,50,75 | 호스트·제품@1,3,9,13 외 25행 | 모델·계정@16,24,57,59 | Git·봉인@7,13,15,18 외 2행	—	—
+verification/vasari-consumer-0.5.2.md	제작자 검증·기록	14ed8dfc85a91f07b84443ffff9bb6326671b3307fdca0f5381c5523516ba68e	일치	해당 파일 없음	Docker·이미지@9 | 브라우저@16 | 패키지·언어@5,18 | 호스트·제품@1,3,5,10 외 7행 | 모델·계정@11 | 배포·관리 도구@5 | Git·봉인@9,12,16	—	—
+verification/vasari-events.mjs	제작자 검증·기록	6966f3142bf51505f62549ff28a73c74539f414598292b512cda6f42b1b1a422	일치	해당 파일 없음	호스트·제품@7,30,55	—	—
+verification/vasari-events.test.mjs	제작자 검증·기록	38fc084129f35826c28c8eb3037826c1496d27d26725412e22e5458d644eea86	일치	해당 파일 없음	호스트·제품@10,20	—	—
+verification/vasari-report-audit.md	제작자 검증·기록	5f12a2d83bc42d91e9f551131845f7d71a472fdfba89e396be171102ea4f9468	일치	해당 파일 없음	Docker·이미지@20 | 브라우저@3 | 패키지·언어@20 | 호스트·제품@1,3,20 | Git·봉인@12	—	—
+verification/wait-npm-run-test.sh	제작자 검증·기록	e3e9eb037fe2a9fb866f649d2506d676b5910de0a847a6de9693c34e62080f3e	일치	해당 파일 없음	셸·OS·고정경로@1,9,18 | 패키지·언어@20	—	—
+verification/wait-npm-run.sh	제작자 검증·기록	8bf01643e19e58bd7c1f6b1844b1cc782b5340e1209b6bb6a87f8dd14e2d0b26	일치	해당 파일 없음	셸·OS·고정경로@1 | 패키지·언어@11 | 배포·관리 도구@6	—	—
+verification/workflow-project.mjs	제작자 검증·기록	1e566f43235088d2349aa356590ea91e8a0a4ff019b5d9117ba3e5db03997ce0	일치	해당 파일 없음	검색식 일치 없음	—	—

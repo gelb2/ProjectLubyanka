@@ -1,3 +1,4 @@
+import {hostListener,connectionProbe} from './network-probe.mjs';
 import { configureWorkflow, approveWorkflow } from './workflow-project.mjs';
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
@@ -95,12 +96,13 @@ async function testPipeline() {
     await writeFile(rawPath, order1);
     assert.equal((await lockedPacket(root, task))['raw_order.txt'], order1);
     assert.throws(() => candidateTree(root, original, scope, [{path:'reference.txt',text:'x'}]), /범위/);
+    const port=await hostListener();
     const code = [
       "const fs=require('fs'), assert=require('assert/strict');",
       "const input=JSON.parse(fs.readFileSync(0)); assert.deepEqual(Object.keys(input.files), ['app.js']);",
       "assert.equal(input.raw_order," + JSON.stringify(order1) + "); assert.deepEqual(fs.readdirSync('.'),[]);",
-      "assert.equal(fs.existsSync('/work/.git'), false); fs.writeFileSync('scratch','local');",
-      "assert.equal(Object.values(require('os').networkInterfaces()).flat().filter(a=>!a.internal).length,0);",
+      "assert.equal(fs.existsSync('.git'),false); fs.writeFileSync(require('node:path').join(require('node:os').tmpdir(),'scratch'),'local');",
+      "const net=require('node:net'); ("+connectionProbe(port)+").then(denied=>assert.equal(denied,true));",
       "console.log(JSON.stringify({status:'PROPOSED',dissent:'',changes:[{path:'app.js',text:'exports.run = n => n + 2;\\n'}]}));"
     ].join('\n');
     await jsonFile('fixture.json', {image,command:['node','-e',code]});

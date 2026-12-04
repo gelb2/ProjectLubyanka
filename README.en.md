@@ -53,6 +53,6 @@ node verification/standalone.mjs
 node verification/release.mjs
 ```
 
-Full verification requires a running Docker daemon and a local `node:22-bookworm-slim` image. The `lubyanka-oracle` CLI provides templates and checks them. The `lubyanka` CLI ties the work order, plan, Docker tests, Git changes, and completion records together. [Adoption and execution (Korean)](packages/lubyanka/managed.md) · [Release verification records (Korean)](verification/README.md)
+Verification runs host-registered commands on a Git candidate snapshot with the runtime `image` key set to `native`. macOS runs these commands with its built-in sandbox. The `lubyanka-oracle` CLI provides templates and checks them. The `lubyanka` CLI ties the work order, plan, native host tests, Git changes, and completion records together. [Adoption and execution (Korean)](packages/lubyanka/managed.md) · [Release verification records (Korean)](verification/README.md)
 
 This repository began with research and planning documents imported from Sass Control at commit `9e12d5dcf632573d01a38899de92c3216aa0e5cd` on `docs/lubyanka-library-plan-20261123`. Its integration branch was `dev` at the time of import and is now `develop`.

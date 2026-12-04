@@ -1,0 +1,348 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {execFileSync,spawn,spawnSync} from 'node:child_process';
+import {drainSlot,groupMayExist,stopOwnedGroup} from './src/core/sharashka/worker-processes.mjs';
+import {verifyCommands} from './src/core/shared/ports.mjs';
+import {closeSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readlinkSync, readSync, readdirSync, rmSync, symlinkSync, writeFileSync, writeSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join,relative} from 'node:path';
+import {prepareSnapshot} from './src/core/shared/snapshot.mjs';
+import {executionContext,imageId,runLab,runPacket} from './src/core/shared/lab.mjs';
+
+function fixture(t) {
+  const dir=mkdtempSync(join(tmpdir(),'lubyanka-snapshot-test-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const repo=join(dir,'repo'),out=join(dir,'out');
+  mkdirSync(repo);mkdirSync(out);
+  const git=(...args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8'}).trim();
+  git('init','--template=','-q');git('config','user.name','Fixture');git('config','user.email','test@example.invalid');
+  return {dir,repo,out,git};
+}
+
+test('snapshot uses the named tree, includes export-ignored bytes and preserves regular, executable and symlink entries',t=>{
+  const {dir,repo,out,git}=fixture(t);
+  const external=join(dir,'untouched');
+  writeFileSync(external,'outside');symlinkSync(external,join(repo,'link'));
+  writeFileSync(join(repo,'.gitattributes'),'data export-ignore\n한글 export-subst\n*.bat text eol=crlf\n');
+  writeFileSync(join(repo,'한글'),'$Format:%H$\n',{mode:0o755});
+  const longName='가'.repeat(34)+'.md';
+  writeFileSync(join(repo,longName),'long UTF-8');
+  writeFileSync(join(repo,'._README.md'),'tracked bytes');
+  writeFileSync(join(repo,'line.bat'),'echo hi\n');
+  const bytes=65*1024*1024+1;
+  const fd=openSync(join(repo,'data'),'w');
+  try {writeSync(fd,Buffer.from([0x7b]),0,1,bytes-1);} finally {closeSync(fd);}
+  git('add','.');git('commit','-qm','fixture');
+  const head=git('rev-parse','HEAD'),tree=git('write-tree');
+  writeFileSync(join(repo,'한글'),'unstaged');
+  assert.throws(()=>prepareSnapshot(repo,head,out),/전체 Git 지문/u);
+  const copy=prepareSnapshot(repo,tree,out);
+  assert.equal(readFileSync(join(copy,'한글'),'utf8'),'$Format:%H$\n');
+  assert.ok(lstatSync(join(copy,'한글')).mode & 0o100);
+  assert.ok(readdirSync(copy).includes(longName));
+  assert.equal(readFileSync(join(copy,'._README.md'),'utf8'),'tracked bytes');
+  assert.equal(readFileSync(join(copy,longName),'utf8'),'long UTF-8');
+  assert.equal(readFileSync(join(copy,'line.bat'),'utf8'),'echo hi\n');
+  assert.equal(readlinkSync(join(copy,'link')),external);
+  const large=openSync(join(copy,'data'),'r');
+  try {
+    assert.equal(fstatSync(large).size,bytes);
+    const last=Buffer.alloc(1);assert.equal(readSync(large,last,0,1,bytes-1),1);assert.equal(last[0],0x7b);
+  } finally {closeSync(large);}
+  assert.equal(readFileSync(external,'utf8'),'outside');assert.equal(readFileSync(join(repo,'한글'),'utf8'),'unstaged');
+  assert.equal(git('rev-parse','HEAD'),head);assert.equal(git('write-tree'),tree);
+  assert.equal(readdirSync(out).length,1);
+});
+
+test('snapshot rejects gitlinks and cancelled work without leaving partial files',async t=>{
+  const {dir,repo,out,git}=fixture(t);
+  writeFileSync(join(repo,'file'),'one');git('add','.');git('commit','-qm','base');
+  git('update-index','--add','--cacheinfo','160000,'+git('rev-parse','HEAD')+',sub');
+  const tree=git('write-tree');
+  git('replace',tree,git('rev-parse','HEAD^{tree}'));
+  assert.throws(()=>prepareSnapshot(repo,tree,out),/Git 항목/u);
+  const marker=join(dir,'cancel');writeFileSync(marker,JSON.stringify({status:'cancelled'}));
+  await executionContext.run({marker},async()=>{
+    assert.throws(()=>prepareSnapshot(repo,tree,out),{code:'CANCELLED'});
+  });
+  assert.deepEqual(readdirSync(out),[]);
+});
+
+test('a nested checkout and relative output preserve the full tree and reject forbidden links',t=>{
+  const {dir,repo,out,git}=fixture(t);
+  const sub=join(repo,'sub');
+  mkdirSync(sub);
+  writeFileSync(join(repo,'root-file'),'root');
+  writeFileSync(join(sub,'.gitattributes'),'data export-ignore\n');
+  writeFileSync(join(sub,'data'),'nested');
+  git('add','.');
+  const tree=git('write-tree');
+  const copy=prepareSnapshot(sub,tree,relative(process.cwd(),out),{allowSymlinks:false});
+  assert.equal(readFileSync(join(copy,'root-file'),'utf8'),'root');
+  assert.equal(readFileSync(join(copy,'sub','data'),'utf8'),'nested');
+  symlinkSync(join(dir,'outside'),join(sub,'link'));
+  git('add','sub/link');
+  assert.throws(()=>prepareSnapshot(sub,git('write-tree'),out,{allowSymlinks:false}),/일반 파일/u);
+  assert.equal(readdirSync(out).length,1);
+});
+
+test('filesystem aliases are preserved separately or the whole candidate is refused',t=>{
+  const {repo,out,git}=fixture(t);
+  const oid=text=>execFileSync('git',['hash-object','-w','--stdin'],{cwd:repo,input:text,encoding:'utf8'}).trim();
+  const tree=execFileSync('git',['mktree'],{cwd:repo,input:
+    '100644 blob '+oid('upper')+'\tA.txt\n100644 blob '+oid('lower')+'\ta.txt\n',encoding:'utf8'}).trim();
+  let copy;
+  try {copy=prepareSnapshot(repo,tree,out);} catch (error) {
+    assert.equal(error.code,'EEXIST');assert.deepEqual(readdirSync(out),[]);return;
+  }
+  assert.equal(readFileSync(join(copy,'A.txt'),'utf8'),'upper');
+  assert.equal(readFileSync(join(copy,'a.txt'),'utf8'),'lower');
+});
+
+test('macOS verification reads the candidate, confines writes, and enforces its deadline',{skip:process.platform!=='darwin'},async t=>{
+  const {runVerification}=await import('./verify-adapter.mjs');
+  const {createServer}=await import('node:net');
+  const {dir,repo,git}=fixture(t);
+  const outside=join(dir,'unregistered');
+  writeFileSync(outside,'private');writeFileSync(join(repo,'file'),'candidate');
+  git('add','.');git('commit','-qm','base');
+  const tree=git('write-tree');
+  const verify=(args,timeout=5000)=>runVerification(repo,tree,{verifyAdapter:'macos'},args,timeout);
+  assert.equal(verify(['/bin/cat','file']).stdout,'candidate');
+  assert.throws(()=>verify([]),/검증 명령/u);
+  assert.throws(()=>verify(['-i']),/검증 명령/u);
+  assert.equal(verify(['ONLY=VALUE']).runtimeCode,'LAUNCH_FAILED');
+  assert.equal(verify(['/bin/sh','-c','exit 71']).exitCode,71);
+  assert.equal(verify(['/bin/sh','-c','kill -TERM $$']).runtimeCode,'TARGET_SIGNALED');
+  const fork=verify(['/bin/sh','-c','(/bin/echo child) & wait "$!"']);
+  assert.equal(fork.exitCode,0,fork.stderr);
+  assert.equal(fork.stdout,'child\n');
+  assert.equal(verify(['/bin/sh','-c','/bin/echo one && /bin/echo two']).stdout,'one\ntwo\n');
+  assert.notEqual(verify(['/bin/cat',outside]).exitCode,0);
+  assert.notEqual(verify(['/bin/test','-e',outside]).exitCode,0);
+  assert.notEqual(verify(['/bin/sh','-c','echo changed > file']).exitCode,0);
+  assert.equal(verify(['/bin/sh','-c','printf ok > "$TMPDIR/result" && exec cat "$TMPDIR/result"']).stdout,'ok');
+  const observations=[];
+  verifyCommands([{id:'count',required:true,cmd:['/bin/sh','-c','printf 1 > "$LUBYANKA_MEASUREMENT_FILE"'],
+    measurement:{metric:'count',expected:1}}],(_,args)=>verify(args),observations);
+  assert.equal(observations[0].measurement.observed,1);
+  for (const [command,limit,expectedFailure] of [
+    ['sleep 5 & echo "$!"; exit 0',5000,undefined],
+    ['sleep 5 & echo "$!"; wait',450,'TIMEOUT'],
+  ]) {
+    const outcome=verify(['/bin/sh','-c',command],limit);
+    assert.equal(outcome.runtimeCode,expectedFailure,outcome.stderr);
+    const pid=Number(outcome.stdout.trim());assert.ok(Number.isSafeInteger(pid) && pid>1);
+    let state;
+    for (let i=0;i<20;i++) {
+      state=spawnSync('/bin/ps',['-p',String(pid),'-o','stat='],{encoding:'utf8'}).stdout.trim();
+      if (!state || state.startsWith('Z')) break;
+      await new Promise(resolve=>setTimeout(resolve,20));
+    }
+    assert.ok(!state || state.startsWith('Z'),'background child still running');
+  }
+  const server=createServer(socket=>socket.end());
+  await new Promise((resolve,reject)=>server.once('error',reject).listen(0,'127.0.0.1',resolve));
+  t.after(()=>server.close());
+  const probe=['-z','-w','1','127.0.0.1',String(server.address().port)];
+  execFileSync('/usr/bin/nc',probe,{stdio:'ignore'});
+  assert.notEqual(verify(['/usr/bin/nc',...probe]).exitCode,0);
+  assert.equal(verify(['/bin/sleep','5'],100).runtimeCode,'TIMEOUT');
+  assert.equal(readFileSync(outside,'utf8'),'private');
+  assert.equal(readFileSync(join(repo,'file'),'utf8'),'candidate');
+});
+
+test('snapshot refuses an oversized blob and leaves no archive or partial candidate',t=>{
+  const {repo,out,git}=fixture(t);
+  const fd=openSync(join(repo,'large'),'w');
+  try {ftruncateSync(fd,129*1024*1024);} finally {closeSync(fd);}
+  git('add','large');
+  assert.throws(()=>prepareSnapshot(repo,git('write-tree'),out),/128 MiB/u);
+  assert.deepEqual(readdirSync(out),[]);
+});
+
+test('snapshot refuses excessive empty entries before writing candidates',t=>{
+  const {repo,out}=fixture(t);
+  const blob=execFileSync('git',['hash-object','-w','--stdin'],{cwd:repo,input:'',encoding:'utf8'}).trim();
+  const input=Array.from({length:32769},(_,index)=>'100644 blob '+blob+'\tf'+index+'\n').join('');
+  const tree=execFileSync('git',['mktree'],{cwd:repo,input,encoding:'utf8'}).trim();
+  assert.throws(()=>prepareSnapshot(repo,tree,out),/32768/u);
+  assert.deepEqual(readdirSync(out),[]);
+});
+
+test('Linux verification confines candidate files, environment, network and deadline',{skip:process.platform!=='linux'},async t=>{
+  const {runVerification}=await import('./verify-adapter.mjs');
+  const {createServer}=await import('node:net');
+  const {dir,repo,git}=fixture(t);
+  const outside=join(dir,'secret');writeFileSync(outside,'fixture-secret');
+  writeFileSync(join(repo,'file'),'candidate');git('add','.');git('commit','-qm','base');
+  const tree=git('write-tree');
+  const verify=(args,timeout=5000)=>runVerification(repo,tree,{verifyAdapter:'linux'},args,timeout);
+  const key='LUBYANKA_VERIFY_TEST_PRIVATE';
+  const prior=process.env[key];
+  try {
+    process.env[key]='host-only';
+    assert.equal(verify(['node','-p','Object.hasOwn(process.env,"LUBYANKA_VERIFY_TEST_PRIVATE")']).stdout.trim(),'false');
+  } finally {
+    if (prior===undefined) delete process.env[key];
+    else process.env[key]=prior;
+  }
+  const positive=verify(['node','-e','process.stdout.write(require("fs").readFileSync("file"))']);
+  assert.equal(verify(['/missing-command']).runtimeCode,'LAUNCH_FAILED');
+  assert.equal(verify(['/bin/false']).exitCode,1);
+  assert.equal(positive.exitCode,0,positive.stderr);assert.equal(positive.stdout,'candidate');
+  assert.notEqual(verify(['/bin/cat',outside]).exitCode,0);
+  assert.notEqual(verify(['/bin/sh','-c','echo changed > file']).exitCode,0);
+  assert.equal(verify(['/bin/sh','-c','printf ok > "$TMPDIR/result" && cat "$TMPDIR/result"']).stdout,'ok');
+  const server=createServer(socket=>socket.end());
+  await new Promise((resolve,reject)=>server.once('error',reject).listen(0,'127.0.0.1',resolve));
+  t.after(()=>server.close());
+  const connect=['-e','const s=require("node:net").connect(Number(process.argv[1]),"127.0.0.1");s.on("connect",()=>process.exit(0));s.on("error",()=>process.exit(1));',String(server.address().port)];
+  execFileSync(process.execPath,connect);
+  assert.notEqual(verify(['node',...connect]).exitCode,0);
+  assert.equal(verify(['/bin/sleep','5'],200).runtimeCode,'TIMEOUT');
+  assert.equal(readFileSync(outside,'utf8'),'fixture-secret');assert.equal(readFileSync(join(repo,'file'),'utf8'),'candidate');
+});
+
+test('a SHA-256 repository accepts its complete tree ID and refuses a 40-digit abbreviation',t=>{
+  const {dir,out}=fixture(t);
+  const repo=join(dir,'sha256');mkdirSync(repo);
+  const git=(...args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8'}).trim();
+  git('init','--template=','--object-format=sha256','-q');
+  writeFileSync(join(repo,'file'),'verified');git('add','file');const tree=git('write-tree');
+  assert.equal(tree.length,64);
+  assert.throws(()=>runLab(repo,tree.slice(0,40),'native',['/usr/bin/true']),/전체 Git 지문/u);
+  assert.throws(()=>prepareSnapshot(repo,tree.slice(0,40),out),/전체 Git 지문/u);
+  assert.deepEqual(readdirSync(out),[]);
+  assert.equal(readFileSync(join(prepareSnapshot(repo,tree,out),'file'),'utf8'),'verified');
+});
+
+test('default lab runs the sealed Git candidate, receives both inputs, and rejects stale runtime receipts',t=>{
+  const {repo,git}=fixture(t);
+  const source=join(repo,'file');
+  writeFileSync(source,'committed');
+  git('add','.');git('commit','-qm','candidate');
+  const head=git('rev-parse','HEAD');
+  writeFileSync(source,'working copy');
+  const id=imageId(repo,'native');
+  assert.equal(imageId(repo,id),id);
+  assert.throws(()=>imageId(repo,'image@sha256:'+'a'.repeat(64)),{code:'RUNTIME_CHANGED'});
+  assert.throws(()=>imageId(repo,'unregistered-runtime:1'),{code:'RUNTIME_CHANGED'});
+  assert.throws(()=>imageId(repo,'sha256:'+'0'.repeat(64)),{code:'RUNTIME_CHANGED'});
+  const inspect=[
+    "const fs=require('node:fs');",
+    "const before=fs.readFileSync('file','utf8');",
+    "fs.writeFileSync('file','temporary');",
+    "console.log(JSON.stringify([before,JSON.parse(process.env.LUBYANKA_PLAN_JSON),JSON.parse(fs.readFileSync(0,'utf8'))]));",
+  ].join('\n');
+  const result=runLab(repo,head,id,['node','-e',inspect],{plan:'sealed'},{reportInput:{task:'review'}});
+  assert.equal(result.exitCode,0,result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout),['committed',{plan:'sealed'},{task:'review'}]);
+  assert.equal(readFileSync(source,'utf8'),'working copy');
+  assert.equal(runLab(repo,git('rev-parse','HEAD^{tree}'),id,['/usr/bin/false']).exitCode,1);
+  assert.throws(()=>runLab(repo,head,id,['/bin/sleep','5'],undefined,{timeout:100}),{code:'TIMEOUT'});
+});
+
+test('a scout receives its packet in an empty directory and a worker build sees only the materialized workspace',t=>{
+  const {dir,repo}=fixture(t);
+  writeFileSync(join(repo,'hidden'),'source');
+  const id=imageId(repo,'native');
+  const check="const fs=require('node:fs');console.log(JSON.stringify([fs.readdirSync('.'),JSON.parse(fs.readFileSync(0,'utf8'))]))";
+  const scout=runPacket(repo,id,['node','-e',check],{instruction:'only this'});
+  assert.equal(scout.exitCode,0,scout.stderr);
+  assert.deepEqual(JSON.parse(scout.stdout),[[],{instruction:'only this'}]);
+  const workspace=join(dir,'materialized');mkdirSync(workspace);
+  writeFileSync(join(workspace,'visible'),'input');
+  const build=runPacket(repo,id,['node','-e',"console.log(require('node:fs').readdirSync('.').join(','))"],undefined,workspace);
+  assert.equal(build.exitCode,0,build.stderr);assert.equal(build.stdout.trim(),'visible');
+  const write=runPacket(repo,id,['node','-e',"require('node:fs').writeFileSync('visible','replacement')"],undefined,workspace);
+  assert.notEqual(write.exitCode,0);
+  assert.equal(readFileSync(join(workspace,'visible'),'utf8'),'input');
+});
+
+test('cancel during a running native command returns the persisted cancellation receipt',async t=>{
+  const {repo,dir}=fixture(t);
+  const marker=join(dir,'cancel.json');
+  const row={status:'cancelled',task:'fixture'};
+  const {spawn}=await import('node:child_process');
+  const script=`import {runPacket} from ${JSON.stringify(new URL('./src/core/shared/lab.mjs',import.meta.url).href)};
+    try {
+      runPacket(process.cwd(),'native',['/bin/sleep','10']);
+      process.exitCode=1;
+    } catch(error) {console.log(JSON.stringify([error.code,error.receipt]));}
+  `;
+  const child=spawn(process.execPath,['--input-type=module','-e',script],{cwd:repo,env:{...process.env,LUBYANKA_ACTIVE_CANCEL_FILE:marker}});
+  const chunks=[];child.stdout.on('data',v=>chunks.push(v));
+  const timer=setTimeout(()=>writeFileSync(marker,JSON.stringify(row)),1200);
+  try {
+    const code=await new Promise((resolve,reject)=>{child.once('error',reject);child.once('close',resolve);});
+    assert.equal(code,0);
+    assert.deepEqual(JSON.parse(Buffer.concat(chunks)),['CANCELLED',row]);
+  } finally {clearTimeout(timer);}
+});
+
+test('macOS worker group shutdown reaps its running tool',{skip:process.platform!=='darwin'},async t=>{
+  const {repo,dir}=fixture(t);
+  const {spawn,spawnSync}=await import('node:child_process');
+  const {setTimeout:delay}=await import('node:timers/promises');
+  const probe="require('node:fs').writeFileSync(process.env.TMPDIR+'/ready',String(process.pid));setInterval(()=>{},1000)";
+  const script=`import {runPacket} from ${JSON.stringify(new URL('./src/core/shared/lab.mjs',import.meta.url).href)};
+    runPacket(process.cwd(),'native',['node','-e',${JSON.stringify(probe)}]);
+  `;
+  const child=spawn(process.execPath,['--input-type=module','-e',script],{
+    cwd:repo,env:{...process.env,TMPDIR:dir},detached:true,stdio:'ignore',
+  });
+  const closed=new Promise((resolve,reject)=>{child.once('close',resolve);child.once('error',reject);});
+  let pid,killed=false;
+  const group=()=>{
+    const run=spawnSync('/bin/ps',['-p',String(pid),'-o','pgid=,stat='],{encoding:'utf8'});
+    const [pgid,state]=run.stdout.trim().split(/\s+/u);
+    return state && !state.startsWith('Z')?Number(pgid):undefined;
+  };
+  try {
+    for (let i=0;i<100 && !pid;i++) {
+      for (const name of readdirSync(dir).filter(name=>name.startsWith('lubyanka-native-'))) {
+        try {pid=Number(readFileSync(join(dir,name,'scratch','ready'),'utf8'));}
+        catch (error) {if (error.code!=='ENOENT') throw error;}
+      }
+      if (!pid) await delay(50);
+    }
+    assert.ok(Number.isSafeInteger(pid) && pid>1,'sandboxed tool did not signal readiness');
+    assert.ok(group()>1);
+    process.kill(-child.pid,'SIGKILL');killed=true;await closed;
+    for (let i=0;i<40 && group()!==undefined;i++) await delay(50);
+    assert.equal(group(),undefined);
+  } finally {
+    if (!killed) {try {process.kill(-child.pid,'SIGKILL');} catch(error) {if (error.code!=='ESRCH') throw error;} await closed;}
+  }
+});
+
+test('a Darwin group remains unconfirmed until its exiting leader has been reaped',{skip:process.platform!=='darwin'},async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'lubyanka-test-reap-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const child=spawn('/usr/bin/true',[],{detached:true,stdio:'ignore'});
+  const closed=new Promise((resolve,reject)=>{child.once('close',resolve);child.once('error',reject);});
+  writeFileSync(join(dir,'worker-group'),String(child.pid));
+  // Let the target exit while this parent deliberately postpones libuv's waitpid.
+  const until=Date.now()+2000;
+  while(Date.now()<until) {
+    try {process.kill(-child.pid,0);}
+    catch(error){assert.equal(error.code,'EPERM');break;}
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,5);
+  }
+  assert.equal(groupMayExist(child.pid),true);
+  assert.equal(stopOwnedGroup(child),'await-reap');
+  await closed;
+  assert.equal(groupMayExist(child.pid),false);
+
+  // An enduring permission denial is not a receipt, even if the process is gone.
+  const kill=process.kill;
+  const denial=t.mock.method(process,'kill',(id,signal)=>{
+    if(id===-child.pid && signal===0)throw Object.assign(Error('denied'),{code:'EPERM'});
+    return kill.call(process,id,signal);
+  });
+  await assert.rejects(()=>drainSlot(dir),/종료를 확인할 수 없습니다/u);
+  assert.equal(readdirSync(dir).includes('drained.json'),false);
+  denial.mock.restore();
+  assert.equal((await drainSlot(dir)).workerGroup,child.pid);
+});

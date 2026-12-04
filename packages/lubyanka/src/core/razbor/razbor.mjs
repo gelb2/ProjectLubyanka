@@ -9,6 +9,7 @@ import { command, gitText, imageId } from '../shared/lab.mjs';
 import { hash } from '../shared/project.mjs';
 import { layers, validateECN } from './ecn.mjs';
 import { repoPath } from '../shared/pipeline-contract.mjs';
+import { sealAuditProviders } from '../../../razbor-sandbox.mjs';
 import { oneShot, assign } from '../shared/provider.mjs';
 
 
@@ -46,18 +47,27 @@ async function validateControl(root,input) {
     paths.add(t.path);
     targets.push({...t,owner});
   }
-  return {provider:input.provider,image:imageId(root,input.image),publicKey:input.publicKey,recent:input.recent,batch:input.batch,targets};
+  return {provider:input.provider,image:imageId(root,input.image),providers:sealAuditProviders(),publicKey:input.publicKey,recent:input.recent,batch:input.batch,targets};
 }
 
 export async function configure(root,path) {
-  const config=await validateControl(root,JSON.parse(await readFile(path)));
+  const input=JSON.parse(await readFile(path));
+  const config=await validateControl(root,input);
   await mkdir(auditDir(root),{recursive:true,mode:0o700});
   // Changing a trust root is a separate control-plane operation.
   return exclusive(root,async()=>{
     const prior=await configFor(root);
-    if (prior && JSON.stringify(prior)!==JSON.stringify(config)) throw Error('다른 감사 제어 설정이 이미 등록되었습니다.');
+    const changed = prior && JSON.stringify(prior)!==JSON.stringify(config);
+    if (changed) {
+      if (input.image!=='native' || !/^sha256:[0-9a-f]{64}$/u.test(prior.image) ||
+          JSON.stringify({...prior,image:config.image,providers:undefined})!==JSON.stringify({...config,providers:undefined})) throw Error('다른 감사 제어 설정이 이미 등록되었습니다.');
+      // Save the exact previous registration before replacing it. Retrying the same transition is idempotent.
+      const dir=join(auditDir(root),'registrations');
+      await mkdir(dir,{recursive:true,mode:0o700});
+      await atomicFile(dir,hash(JSON.stringify(prior))+'.json',JSON.stringify(prior));
+    }
     await atomicFile(auditDir(root),'control.json',JSON.stringify(config));
-    return {status:'configured',targets:config.targets.length};
+    return {status:'configured',targets:config.targets.length,...(changed && {previousRuntime:prior.image,runtime:config.image})};
   });
 }
 
@@ -158,7 +168,7 @@ async function auditEvent(root,config,log,task,kind,batchTasks) {
       const target=targets.find(t=>t.path===change.item.target_path);
       proposals.push({...change,base:target.base,id:hash(id+change.fingerprint),event:packet.event.id});
     }
-    await log.append({id,kind,event:packet.event.id,session,provider:result.provider,status:result.response.status,
+    await log.append({id,kind,event:packet.event.id,session,provider:result.provider,providerSha256:config.providers[result.provider].sha256,runtime:config.image,status:result.response.status,
       tags:[...new Set(changes.map(c=>c.item.defect_code))],symptoms,proposals,suppressed});
   } catch (error) {
     if (error instanceof SyntaxError && failure==='UNAVAILABLE') failure='INVALID_RAZBOR';

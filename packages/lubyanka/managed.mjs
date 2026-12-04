@@ -20,7 +20,7 @@ import { voenpred } from './voenpred.mjs';
 import { politruk } from './politruk.mjs';
 import { recover, retry, settle } from './fallback.mjs';
 import {taskExecution,controlLease,completeCancellation,cancelled,cancellationPath} from './src/core/control/halt.mjs';
-import {hash,stateDir} from './src/core/shared/project.mjs';
+import {stateDir} from './src/core/shared/project.mjs';
 import { execute } from './execute.mjs';
 
 async function main() {
@@ -104,7 +104,6 @@ async function main() {
     return taskExecution(root,task,async ()=>{
       if (await activeTask()!==task) throw Error('대기 중 승인 과업이 변경됐습니다.');
       process.env.LUBYANKA_ACTIVE_CANCEL_FILE=cancellationPath(root,task);
-      process.env.LUBYANKA_CONTAINER_OWNER=hash(process.env.LUBYANKA_ACTIVE_CANCEL_FILE);
       if (action === 'execute' && !source) return reportTask(await execute(root,arg));
       if (action === 'worker' && arg === 'run') return report(await worker(root, source));
       if (action === 'voenpred' && !arg) return report(await voenpred(root));

@@ -1,3 +1,4 @@
+import {hostListener,connectionProbe} from './network-probe.mjs';
 import { approveIntakeFixture, scoutCommand } from './workflow-project.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -19,11 +20,11 @@ const env = {
   npm_config_userconfig: join(temp, 'npm-user.conf'),
   npm_config_globalconfig: join(temp, 'npm-global.conf'),
 };
-const image = process.env.LUBYANKA_TEST_IMAGE || 'node:22-bookworm-slim';
+const image = 'native';
 const vasari = process.env.LUBYANKA_VASARI_EVIDENCE;
 
-function run(executable, args, cwd, expected = 0) {
-  const result = spawnSync(executable, args, { cwd, env, encoding: 'utf8', timeout: 120_000 });
+function run(executable, args, cwd, expected = 0, timeout = 120_000) {
+  const result = spawnSync(executable, args, { cwd, env, encoding: 'utf8', timeout });
   assert.ifError(result.error);
   if (expected === 'failure') {
     assert.ok(result.status > 0, `${executable} ${args.join(' ')}\n${result.stdout}\n${result.stderr}`);
@@ -43,23 +44,19 @@ try {
   await mkdir(install);
   run('npm', ['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', archive], install);
   const bin = join(install, 'node_modules', '.bin', 'lubyanka');
-  const sessionTest=fileURLToPath(new URL('./session-installed.mjs',import.meta.url));
-  process.stdout.write(run(process.execPath,[sessionTest,bin,image],temp).stdout);
-  const amendment=fileURLToPath(new URL('./amendment-v11-installed.mjs',import.meta.url));
-  for (const mode of ['normal','turn','timeout','abort']) process.stdout.write(run(process.execPath,[amendment,bin,image,mode],install).stdout);
-  process.stdout.write(run(process.execPath,[fileURLToPath(new URL('./interface-installed.mjs',import.meta.url)),bin],install).stdout);
-  process.stdout.write(run(process.execPath,[fileURLToPath(new URL('./partial-installed.mjs',import.meta.url)),bin,image],install).stdout);
-  process.stdout.write(run(process.execPath,[fileURLToPath(new URL('./partial-installed.mjs',import.meta.url)),bin,image,'portable'],install).stdout);
-  process.stdout.write(run(process.execPath,[fileURLToPath(new URL('./portability-installed.mjs',import.meta.url)),bin,image],install).stdout);
-  process.stdout.write(run(process.execPath,[fileURLToPath(new URL('./producer-boundary.mjs',import.meta.url)),bin,image],install).stdout);
-  const pipeline = fileURLToPath(new URL('./pipeline.mjs', import.meta.url));
-  process.stdout.write(run(process.execPath, [pipeline, bin, image], install).stdout);
-  const producer = fileURLToPath(new URL('./producer-smoke.mjs', import.meta.url));
-  process.stdout.write(run(process.execPath,[producer,bin],install).stdout);
-  const razbor = fileURLToPath(new URL('./razbor-installed.mjs',import.meta.url));
-  process.stdout.write(run(process.execPath,[razbor,bin,image,'series'],install).stdout);
-  const fallback = fileURLToPath(new URL('./fallback-trial.mjs', import.meta.url));
-  process.stdout.write(run(process.execPath,[fallback,bin,image],install).stdout);
+  // A suite runs many separately timed product commands. CI must allow the whole sequence to finish.
+  const suites = [
+    ['session-installed.mjs',image],
+    ...['normal','turn','timeout','abort'].map(mode=>['amendment-v11-installed.mjs',image,mode]),
+    ['interface-installed.mjs'], ['partial-installed.mjs',image], ['partial-installed.mjs',image,'portable'],
+    ['portability-installed.mjs',image], ['producer-boundary.mjs',image], ['pipeline.mjs',image],
+    ['producer-smoke.mjs'], ['razbor-installed.mjs',image,'series'], ['fallback-trial.mjs',image],
+  ];
+  for (const [name,...options] of suites) {
+    const path=fileURLToPath(new URL(name,import.meta.url));
+    const cwd=name==='session-installed.mjs'?temp:install;
+    process.stdout.write(run(process.execPath,[path,bin,...options],cwd,0,600_000).stdout);
+  }
   const legacy = join(install, 'node_modules', '.bin', 'lubyanka-oracle');
   run(process.execPath, ['--input-type=module', '-e',
     "import { evaluateOracle } from 'lubyanka-oracle-scaffold'; if (typeof evaluateOracle !== 'function') process.exit(1);"], install);
@@ -104,8 +101,13 @@ export function createStore() {
   cli(['begin', request], 1);
   await writeFile(join(project,'AGENTS.md'),(await readFile(join(project,'AGENTS.md'),'utf8')) + '\n<!-- lubyanka-managed -->\n기존 도입 문구 보존\n');
   cli(['adopt']);
+  const adoptedConfig=join(project,'lubyanka.json');
+  const adopted=await read(adoptedConfig);
+  assert.equal(adopted.image,'native');
+  await write(adoptedConfig,{...adopted,image:'node:22-bookworm-slim'});
   const firstAgents = await readFile(join(project, 'AGENTS.md'), 'utf8');
   cli(['adopt']);
+  assert.deepEqual(await read(adoptedConfig),adopted);
   assert.equal(await readFile(join(project, 'AGENTS.md'), 'utf8'), firstAgents);
   assert.doesNotMatch(firstAgents,/lubyanka-browser-lifecycle|테스트용 복제본/u);
   assert.match(firstAgents,/기존 도입 문구 보존/);
@@ -154,16 +156,17 @@ export function createStore() {
   await writeFile(join(project, 'docs-critique.md'), '# 경로별 자아비판\n차단 상태에서 저장을 확인한다.\n');
   config.pathCritiques = ['docs-critique.md'];
   await write(configPath, config);
+  const port=await hostListener();
   const outside = join(temp, 'host-only.txt');
   await writeFile(outside, '호스트 전용 합성 데이터');
   await writeFile(join(project, 'exercise.mjs'), `
 import fs from 'node:fs';
-import os from 'node:os';
+import net from 'node:net';
 import { version, accepts, createStore } from './service.mjs';
 if (process.argv[2] === 'plan') {
   let outsideRead = false;
   try { fs.readFileSync(${JSON.stringify(outside)}); outsideRead = true; } catch {}
-  const isolated = !outsideRead && Object.keys(os.networkInterfaces()).every(name => name === 'lo');
+  const isolated = !outsideRead && await ${connectionProbe(port)};
   const fd = fs.openSync('archive-size-fixture.bin', 'r');
   const last = Buffer.alloc(1);
   const intact = fs.fstatSync(fd).size === ${fixtureSize} && fs.readSync(fd, last, 0, 1, ${fixtureSize - 1}) === 1 && last[0] === 0x5a;
@@ -404,22 +407,20 @@ console.log(JSON.stringify(output));
   const savedState=await readFile(stateFile);
   const unexpected=join(temp,'unexpected-scenario.json');
   await write(unexpected,'merge');
-  const probe=join(temp,'scenario-preflight');
-  await mkdir(probe);
-  const marker=join(probe,'called');
-  await writeFile(join(probe,'docker'),'#!/bin/sh\ntouch "$LUBYANKA_TEST_MARKER"\nexit 125\n',{mode:0o755});
-  const originalPath=env.PATH;
+  const trace=join(temp,'scenario-preflight.jsonl');
+  const previousOptions=env.NODE_OPTIONS;
+  env.NODE_OPTIONS='--require='+JSON.stringify(fileURLToPath(new URL('./runtime-probe.cjs',import.meta.url)));
+  env.LUBYANKA_TEST_TRACE=trace;
   try {
-    env.PATH=probe+':'+originalPath;
-    env.LUBYANKA_TEST_MARKER=marker;
     for (const phase of ['plan','feature']) {
       const refused=JSON.parse(cli(['verify',phase,'--scenario-file',unexpected],1).stdout);
       assert.match(refused.reason,/미등록 시나리오/u);
-      await assert.rejects(readFile(marker),{code:'ENOENT'});
+      await assert.rejects(readFile(trace),{code:'ENOENT'});
     }
   } finally {
-    env.PATH=originalPath;
-    delete env.LUBYANKA_TEST_MARKER;
+    if (previousOptions===undefined) delete env.NODE_OPTIONS;
+    else env.NODE_OPTIONS=previousOptions;
+    delete env.LUBYANKA_TEST_TRACE;
   }
   assert.equal(await readFile(feature.evidence,'utf8'),savedEvidence);
   assert.deepEqual(await readFile(stateFile),savedState);
@@ -636,8 +637,8 @@ console.log(JSON.stringify(claims.map(claim => ({
   await assert.rejects(legacyCheck({fail:true}),/host refused/u);
   console.log(`릴리스 후보 ${basename(archive)}의 오프라인 설치와 API import 통과`);
   console.log('기존·빈 프로젝트 도입, 기존 지침과 Git 훅 보존, 자아비판 전문 전달 확인');
-  console.log('배포 제외 속성의 영향을 받지 않는 Docker 계획·기능·병합 시험, 호스트 파일·네트워크 격리, 동시 실행과 정책 차단 검사 통과');
-  console.log('64 MiB 초과 Git 아카이브를 Docker에 전달하고 파일 끝까지 보존 확인');
+  console.log('배포 제외 속성의 영향을 받지 않는 격리된 계획·기능·병합 시험, 호스트 파일·네트워크 격리, 동시 실행과 정책 차단 검사 통과');
+  console.log('64 MiB 초과 Git 후보를 격리 실행기에 전달하고 파일 끝까지 보존 확인');
   console.log('동일한 인용을 단 계획도 독립 검토에서 적용 근거가 빠지면 거부');
   console.log('계획·시험 누락, --no-verify 커밋, 잘못된 관측, 바뀐 스테이징·정본·시험 기록과 미설치 훅 거부 확인');
   console.log('네 단계 없는 기능 반영·종료 거부, 재독 후 실패 보고와 단순 질문 보고 통과');

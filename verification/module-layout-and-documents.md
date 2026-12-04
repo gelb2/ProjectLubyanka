@@ -17,7 +17,7 @@
 
 사용자는 기존 프로젝트 세션에서 예심부터 검증까지 진행하도록 지시했다. 정리 전 후보는 운영자가 연결한 작업 사본에서 SSH 경로를 선택했다. 0.12.0에서 원격 실행기와 수신기를 삭제했다. 개발 지시와 승인된 문서·코드 후보는 같은 작업 사본에서 처리한다. [호스트 세션 실행](../packages/lubyanka/managed.md#codex-세션에서-개발-지시-받기) · [로컬 설치 시험](session-installed.mjs)
 
-공개판 0.10.0이 설치된 시험 프로젝트에 0.12.0 후보를 설치했다. npm이 옛 원격 CLI 두 개를 제거했고, 설치 폴더에는 `lubyanka`와 `lubyanka-oracle`만 남았다. 후보의 파일 목록과 CLI 목록도 대조했다. 네이티브 세션 시험은 Git과 일반 사용자 계정으로 실행한다. [패키지 파일 시험](standalone.mjs) · [네이티브 시험 환경](session-native.Dockerfile)
+공개판 0.10.0이 설치된 시험 프로젝트에 0.12.0 후보를 설치했다. npm이 옛 원격 CLI 두 개를 제거했고, 설치 폴더에는 `lubyanka`와 `lubyanka-oracle`만 남았다. 후보의 파일 목록과 CLI 목록도 대조했다. 네이티브 세션 시험은 Git과 일반 사용자 계정으로 실행한다. [패키지 파일 시험](standalone.mjs) · [네이티브 시험 환경](https://github.com/gelb2/ProjectLubyanka/blob/52f2f3e6f2f2352d0938579ef8a22d47cba4ff92/verification/session-native.Dockerfile)
 
 ## 문서에서 발견한 차이
 

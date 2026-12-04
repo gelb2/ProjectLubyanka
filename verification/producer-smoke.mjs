@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync,execFileSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +16,18 @@ const cli=(action,args=[],code=0)=>{
 const read=path=>JSON.parse(readFileSync(path,'utf8'));
 const write=(path,obj)=>writeFileSync(path,JSON.stringify(obj));
 try {
+  const installed=dirname(realpathSync(bin));
+  const scripts=read(join(installed,'package.json')).scripts;
+  const declared=command=>command.split(/\s+/u).filter(arg=>arg.endsWith('.test.mjs')).sort();
+  const all=readdirSync(installed).filter(file=>file.endsWith('.test.mjs')).sort();
+  assert.deepEqual(declared(scripts.test),all);
+  assert.deepEqual([...declared(scripts['test:unit']),'snapshot.test.mjs'].sort(),all);
+  // The snapshot suite starts its own OS sandbox and Git repositories on this host.
+  const outside=spawnSync('npm',['test','--offline'],{cwd:installed,env,encoding:'utf8',timeout:120000});
+  assert.equal(outside.status,0,outside.stderr+outside.stdout);
+  assert.match(outside.stdout,/^# fail 0$/mu);
+  assert.match(outside.stdout,/^ok \d+ - default lab runs the sealed Git candidate/mu);
+  console.log('Installed package suite on host: '+outside.stdout.match(/^# pass \d+$/mu)[0]+', '+outside.stdout.match(/^# skipped \d+$/mu)[0]+'.');
   mkdirSync(root);
   for (const file of ['lubyanka.json','lubyanka-oracle.json','AGENTS.md','LUBYANKA-SELF-CRITIQUE.md','governance/LUBYANKA.md',
     'notes-research/manuscripts','packages/lubyanka','verification/producer-basis.json','verification/producer-check.mjs','verification/manuscript-inventory.mjs','verification/architecture-boundary.mjs','gost.json']) {
@@ -49,5 +61,5 @@ try {
       statement:r.requirementId+'='+observations[r.requirementId],evidence:[{kind:'measurement',path:'measurement.json',sha256:createHash('sha256').update(bytes).digest('hex')}]}))};
   write(task.reviewPath,record);
   assert.equal(cli('finish',['plan']).verification.stage,'plan');
-  console.log('Producer config: original manifests, independent audit, begin, plan, actual unit and manuscript observations, signed finish.');
+  console.log('Producer sandbox: '+observations['PRODUCER-UNIT']+' unit tests passed, '+observations['PRODUCER-RAW']+' manuscript digests matched. Plan audit and signed finish passed.');
 } finally {rmSync(space,{recursive:true,force:true});}
