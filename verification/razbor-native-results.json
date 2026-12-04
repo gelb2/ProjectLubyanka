@@ -236,6 +236,130 @@
     "references": [
       "https://learn.chatgpt.com/docs/auth?surface=cli",
       "https://code.claude.com/docs/en/env-vars"
-    ]
-  }
+    ],
+    "status": "Intermediate adapter before npm platform resolution. Fixed-provider series passed. Codex semantic GATE_GAP timed out; live incident stopped at the upstream ABORT review."
+  },
+  "final_adapter_checks": {
+    "distributions": [
+      {
+        "kind": "app",
+        "sha256": "sha256:e1c3d034b7fd295d160d6ab412357f9c54241c8ed7a2a861f4730b8a4dd88ddb",
+        "version": "codex-cli 0.171.0-alpha.13.2"
+      },
+      {
+        "kind": "npm",
+        "sha256": "sha256:f30a99714dc984876864239ef60563949b1e21421a7c9180422f51fd39186bc6",
+        "version": "codex-cli 0.172.0"
+      }
+    ],
+    "real_npm_setup": "npm install --prefix <temporary-prefix> --ignore-scripts --registry=https://registry.npmjs.org @openai/codex@0.172.0",
+    "npm_target": "@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex",
+    "integrity": "The adapter verifies and stages separate copies of the binary, Node wrapper/interpreter when configured, and required signed macOS app resources. It refuses an official npm launcher whose declared platform binary is missing.",
+    "source_tests": {
+      "passed": 22,
+      "failed": 0,
+      "command": "node --test verification/razbor-plan.test.mjs verification/razbor-ratification.test.mjs packages/lubyanka/provider.test.mjs packages/lubyanka/razbor.test.mjs"
+    },
+    "commands": [
+      "node verification/razbor-semantic.mjs <installed-cli> PROVIDER_INSTALL app",
+      "PATH=<npm-prefix>/node_modules/.bin:$PATH node verification/razbor-semantic.mjs <installed-cli> PROVIDER_INSTALL npm"
+    ],
+    "latest_tarball_sha512": "fe883cfe451298a39a693a25f482013233ee11155c5b035a1fe9b59ec92f64af9f5abf05a8c0e226a5c2566266e6423f7e3a2623702fc14929067a9a4e1f4fdc",
+    "source_sha256": {
+      "razbor-sandbox.mjs": "2b65f4b8d554f1cbe9356bb736e71f157d7e2899e5bce3cf1a7d17cddeebdbfa",
+      "adapters/macos/razbor.mjs": "0055f3de1f4ae41d71005f94f9a124efb92cd39e9184bbe0a0915dd4a9366bfe",
+      "native-runtime.mjs": "ba839afecb762f48e4a97106108e9d8f82e9062a1409ff0c645c6607be61f2d3",
+      "src/core/shared/provider.mjs": "57d1e3495d476e6a76e3019577b0efac70c29a69b0c33ae4bf5f93128c41bac6",
+      "src/core/razbor/razbor.mjs": "b11ef069c591aa112125ff07755c773f03d83b93ff1472eaf640a16cd62f7433"
+    },
+    "actual_online": [
+      {
+        "at": "2026-12-04T02:31:25.314Z",
+        "stage": "single",
+        "status": "passed",
+        "provider": "codex",
+        "preferred": "claude",
+        "fallback": "claude/quota"
+      },
+      {
+        "at": "2026-12-04T02:31:35.617Z",
+        "stage": "session",
+        "status": "passed",
+        "provider": "codex",
+        "observed": {
+          "previous": null,
+          "source": null
+        }
+      },
+      {
+        "at": "2026-12-04T02:31:51.918Z",
+        "stage": "incident",
+        "status": "passed",
+        "expected": "GATE_GAP",
+        "observed": [
+          "GATE_GAP"
+        ],
+        "provider": "codex"
+      }
+    ],
+    "installed_series": {
+      "mode": "series",
+      "state": "QUARANTINED",
+      "audits": [
+        {
+          "kind": "task",
+          "status": "ECN_ISSUED",
+          "tags": [
+            "MISSING_INVARIANT"
+          ]
+        }
+      ],
+      "provider": [
+        "claude",
+        "claude",
+        "claude"
+      ]
+    },
+    "installed_series_provider": "Sealed standalone Node fixture for the preferred Claude slot. Verified ADD, ADD, PROMOTE_TO_VOENPRED, signed ratification and rejection of the bad sample under the adopted rule.",
+    "reported_model": "The CLI model/provider banner in this series of runs reported gpt-6.2-sol/openai. Completed JSON responses identify the codex provider and do not give a per-response model ID.",
+    "scope": "This candidate includes the final adapter and runner fingerprint list. The full release suite and publication are separate. The live incident-to-ratification run was in progress when this file was finalized."
+  },
+  "intermediate_checks": [
+    {
+      "sha512": "ad71096f213531d4f129ece11d0c34041dd7f47e76d9bd4924aa6fe351a41e41779ef4430a398041e388b65f9c867862d1757f81b2131398af96cff60c997553",
+      "results": [
+        "The installed series fixture passed. Before adding the system resolver socket, a synthetic HTTPS probe could not resolve the provider name (ENOTFOUND)."
+      ]
+    },
+    {
+      "sha512": "4bae8a4a38bd837935c86be2ca5ddf3e2e0488929ee544170bcda53ae36442180b8a33ca74a8caebde9ecdbbb981ed0837a3242b0d6c567f2d5239fdefba3ca7",
+      "results": [
+        "Installed series passed. Live incident stopped at the upstream ABORT review (INVALID_ABORT_REVIEW). Before selecting the system CA, Codex doctor reported TLS validation failure; semantic GATE_GAP returned a workspace routing discovery error."
+      ]
+    },
+    {
+      "sha512": "9eda56768545c87a6502c3128ee442736a491596d79a4c39a7f97705cce0118185a78696a440272d9814e032090ab646cf14356a3a38a17b21c0488d2a8182e3",
+      "results": [
+        "Installed series passed. The standalone semantic GATE_GAP timed out at 180 seconds. The full live incident stopped at its upstream ABORT review."
+      ]
+    },
+    {
+      "sha512": "95e4bdf6613e1bb95cb9febd5533bac0ca56c6be3794f196faa45076e0ac91e8258f67c485379e77c6319a4c80ce9d8054afc105239b4b6e08236fc04c008ecc",
+      "results": [
+        "Installed official app/npm CLI version checks and fixed-provider series passed. A 60-second diagnostic saw turn.started without a completed reply. Its separate 40-second unrestricted-by-package control, with CLI tool protections retained, also reached turn.started and expired; different diagnostic timeouts do not identify a unique cause."
+      ]
+    },
+    {
+      "sha512": "4126b34cb66eb14e4d41bb93f97f1aed7d424399a95c15a6ade3f696d78e90f36646e6145fbbf6bacec4deaf934171ae4cbd510d35cf9f6ee1356baafb8c0bf7",
+      "results": [
+        "Both single response and UNDER_SCOPED timed out after 180 seconds in Codex. A separate 25-second transport diagnostic reached HTTP 101 and turn.started."
+      ]
+    },
+    {
+      "sha512": "69105c0505cad55f0f7f38801a590af7cc429a241d1a875ec3354c4307ab508aa5da806f351e6f0aaff2b60dd02c78e2d39eee842cb00e7d2cf82ebc8e508d13",
+      "results": [
+        "After moving the adapter under adapters/macos, both official CLI version checks and the installed three-incident fixed-provider series passed. Source tests passed 22/22."
+      ]
+    }
+  ]
 }
