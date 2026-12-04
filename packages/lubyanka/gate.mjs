@@ -10,7 +10,7 @@ import { evaluateOracle, findUnresolved, phases, rulesForPhase } from './engine.
 import { command, git, gitText, imageId, runLab } from './src/core/shared/lab.mjs';
 import { requireHooks } from './hooks.mjs';
 import { finish as documentReport, invalidReview, validateReview, readCodeReview, readRegularFile, resolveDocuments, start } from './src/core/shared/lifecycle.mjs';
-import { archive, checkIntegrationTip, configName, hasText, hash, json, projectOracle, readProject, recordedRemotes, recordIntegrationTips, save, stateDir } from './src/core/shared/project.mjs';
+import { archive, checkIntegrationTip, checkReleaseTip, configName, hasText, hash, json, projectOracle, readProject, recordedRemotes, recordIntegrationTips, recordReleaseTips, releaseBranchOf, save, stateDir } from './src/core/shared/project.mjs';
 import { checkFinishExtension, checkHarness, reportPolicy, verifyReport } from './report.mjs';
 import { auditMethod, methodAuditRegistered } from './method-audit.mjs';
 import { executeScenarioGate, scenarioContract } from './src/core/sharashka/sharashka.mjs';
@@ -60,6 +60,8 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
   return withProjectLock(root, directory, async () => {
     const docs = await readProject(root);
     await checkIntegrationTip(root, integration(root, docs, true));
+    const branches = hostBranches(root, docs.config.integrationBranch);
+    if (branches.releaseRef !== branches.integrationRef) await checkReleaseTip(root, branches.release, branchTip(root, branches.releaseRef));
     const instruction = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(await readFile(requestFile));
     if (!hasText(instruction)) throw new Error('사용자 지시 원문이 필요합니다.');
     const unresolved = findUnresolved(docs.manifest);
@@ -466,12 +468,15 @@ export async function permit(root, task) {
 }
 
 // A hook reads the host's branch names from the integration baseline, not from the working tree.
+// The branch itself, by its full name. A tag or another ref of a similar name is not the branch.
+function branchTip(root, name) {
+  const shown = command('git', ['show-ref', '--verify', '--hash', name], root);
+  return shown.status === 0 ? shown.stdout.toString().trim() : undefined;
+}
+
 function hostBranches(root, protectedBranch) {
-  const shown = command('git', ['show', `refs/heads/${protectedBranch}:${configName}`], root);
-  let config = {};
-  if (shown.status === 0) { try { config = JSON.parse(shown.stdout.toString()); } catch { config = {}; } }
-  const release = typeof config.releaseBranch === 'string' && config.releaseBranch.trim() ? config.releaseBranch : 'main';
-  return { integrationRef: `refs/heads/${protectedBranch}`, releaseRef: `refs/heads/${release}` };
+  const release = releaseBranchOf(root, protectedBranch);
+  return { integrationRef: `refs/heads/${protectedBranch}`, releaseRef: `refs/heads/${release}`, release };
 }
 
 const ancestor = (root, older, newer) => command('git', ['merge-base', '--is-ancestor', older, newer], root).status === 0;
@@ -530,10 +535,12 @@ export async function guardPush(root, protectedBranch, text) {
   for (const line of text.split('\n')) {
     const [, localSha, remoteRef] = line.split(' ');
     if (![host.integrationRef, host.releaseRef].includes(remoteRef)) continue;
-    const own = command('git', ['rev-parse', '--verify', remoteRef + '^{commit}'], root);
-    if (/^0+$/.test(localSha) || own.status !== 0 || own.stdout.toString().trim() !== localSha) {
+    if (/^0+$/.test(localSha) || branchTip(root, remoteRef) !== localSha) {
       throw new Error('원격 ' + remoteRef.slice('refs/heads/'.length) + '에는 로컬의 같은 브랜치만 올립니다. 다른 커밋은 풀 리퀘스트로 병합하세요.');
     }
+    // What leaves for the remote is a tip the hooks accepted.
+    if (remoteRef === host.integrationRef) await checkIntegrationTip(root, localSha);
+    else await checkReleaseTip(root, host.release, localSha);
   }
 }
 
@@ -597,6 +604,9 @@ async function prunesPackedCopy(root, name, old) {
 export async function guardReferences(root, protectedBranch, text) {
   const ref = `refs/heads/${protectedBranch}`;
   const host = hostBranches(root, protectedBranch);
+  // Accepted tips are written once every line of the transaction has passed: a transaction that a later
+  // line refuses moves nothing and must record nothing.
+  const accepted = [];
   for (const line of text.split('\n')) {
     const [previous, next, name] = line.split(' ');
     if (!name?.startsWith('refs/heads/')) continue;
@@ -614,7 +624,10 @@ export async function guardReferences(root, protectedBranch, text) {
     if (existing && existing.status !== 0 && release) {
       // A release branch that is deleted and created again starts where the rule allows, not anywhere.
       const tip = command('git', ['rev-parse', '--verify', ref + '^{commit}'], root);
-      if (tip.status === 0 && ancestor(root, next, tip.stdout.toString().trim()) || await mirrorsRemote(root, name, '', next)) continue;
+      if (tip.status === 0 && ancestor(root, next, tip.stdout.toString().trim()) || await mirrorsRemote(root, name, '', next)) {
+        accepted.push(() => recordReleaseTips(root, host.release, [next]));
+        continue;
+      }
       throw new Error('배포 브랜치는 통합 브랜치에 반영된 커밋이나 원격 배포 브랜치가 가진 커밋에서만 만듭니다.' + await unrecordedRemote(root));
     }
     if (existing && existing.status !== 0 && !target) {
@@ -623,24 +636,33 @@ export async function guardReferences(root, protectedBranch, text) {
     }
     const old = existing ? existing.stdout.toString().trim() : previous;
     if (old === next) continue;
+    // The tip being replaced must be one the hooks accepted. A branch copy, the new name of a rename and a
+    // file written into the ref store call no hook, so such a tip is met here for the first time.
+    if (/^[a-f0-9]{40,64}$/u.test(old)) {
+      if (target) await checkIntegrationTip(root, old);
+      else if (release) await checkReleaseTip(root, host.release, old);
+    }
     if (release) {
-      if (integratedRelease(root, ref, old, next) || await mirrorsRemote(root, name, old, next)) continue;
+      if (integratedRelease(root, ref, old, next) || await mirrorsRemote(root, name, old, next)) {
+        accepted.push(() => recordReleaseTips(root, host.release, [old, next]));
+        continue;
+      }
       throw new Error('배포 브랜치는 통합 브랜치에 반영된 커밋이나 원격 배포 브랜치가 가진 커밋으로만 갱신합니다.' + await unrecordedRemote(root));
     }
     if (await sealedPromotion(root,name,old,next)) {
       await requireHooks(root,stateDir(root));
-      if (target) await recordIntegrationTips(root,[old,next]);
+      if (target) accepted.push(() => recordIntegrationTips(root,[old,next]));
       continue;
     }
     if (target && await mirrorsRemote(root, name, old, next)) {
       await requireHooks(root,stateDir(root));
-      await recordIntegrationTips(root,[old,next]);
+      accepted.push(() => recordIntegrationTips(root,[old,next]));
       continue;
     }
     const proposed = /^[a-f0-9]{40,64}$/u.test(old) ? rawCommit(root, next) : null;
     if (proposed && isDeepStrictEqual(proposed.parents, [old]) && versionRaise(root, old, proposed.tree)) {
       await requireHooks(root,stateDir(root));
-      if (target) await recordIntegrationTips(root,[old,next]);
+      if (target) accepted.push(() => recordIntegrationTips(root,[old,next]));
       continue;
     }
     const directory = stateDir(root);
@@ -661,12 +683,13 @@ export async function guardReferences(root, protectedBranch, text) {
         throw new Error('최신 통합 브랜치와 병합 후보를 함께 샤라시카로 검증하세요.');
       }
       await completedCampaign(root,state,receipt.tree,receipt.source);
-      await recordIntegrationTips(root,[old,next]);
+      accepted.push(() => recordIntegrationTips(root,[old,next]));
     } catch (error) {
       if (target) error.message += await unrecordedRemote(root);
       throw error;
     }
   }
+  for (const record of accepted) await record();
 }
 
 async function failureReport(directory, state) {
