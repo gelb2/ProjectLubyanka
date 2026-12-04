@@ -74,3 +74,28 @@ test('filesystem aliases are preserved separately or the whole candidate is refu
   assert.equal(readFileSync(join(copy,'A.txt'),'utf8'),'upper');
   assert.equal(readFileSync(join(copy,'a.txt'),'utf8'),'lower');
 });
+
+test('macOS verification reads the candidate, confines writes, and enforces its deadline',{skip:process.platform!=='darwin'},async t=>{
+  const {runVerification}=await import('./verify-adapter.mjs');
+  const {createServer}=await import('node:net');
+  const {dir,repo,git}=fixture(t);
+  const outside=join(dir,'unregistered');
+  writeFileSync(outside,'private');writeFileSync(join(repo,'file'),'candidate');
+  git('add','.');git('commit','-qm','base');
+  const tree=git('write-tree');
+  const verify=(args,timeout=5000)=>runVerification(repo,tree,{verifyAdapter:'macos'},args,timeout);
+  assert.equal(verify(['/bin/cat','file']).stdout,'candidate');
+  assert.notEqual(verify(['/bin/cat',outside]).exitCode,0);
+  assert.notEqual(verify(['/bin/test','-e',outside]).exitCode,0);
+  assert.notEqual(verify(['/bin/sh','-c','echo changed > file']).exitCode,0);
+  assert.equal(verify(['/bin/sh','-c','printf ok > "$TMPDIR/result" && cat "$TMPDIR/result"']).stdout,'ok');
+  const server=createServer(socket=>socket.end());
+  await new Promise((resolve,reject)=>server.once('error',reject).listen(0,'127.0.0.1',resolve));
+  t.after(()=>server.close());
+  const probe=['-z','-w','1','127.0.0.1',String(server.address().port)];
+  execFileSync('/usr/bin/nc',probe,{stdio:'ignore'});
+  assert.notEqual(verify(['/usr/bin/nc',...probe]).exitCode,0);
+  assert.equal(verify(['/bin/sleep','5'],100).runtimeCode,'TIMEOUT');
+  assert.equal(readFileSync(outside,'utf8'),'private');
+  assert.equal(readFileSync(join(repo,'file'),'utf8'),'candidate');
+});

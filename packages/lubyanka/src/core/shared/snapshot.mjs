@@ -5,7 +5,7 @@ import {candidateGitEnv, checkCancellation, command, sourceArchive} from './lab.
 
 // Reserve every Git path on the destination filesystem before introducing any
 // symlinks. Case and normalization aliases then fail before archive extraction.
-export function prepareSnapshot(root, tree, directory) {
+export function prepareSnapshot(root, tree, directory, {allowSymlinks=true}={}) {
   if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(tree)) throw Error('후보 트리의 전체 Git 지문이 필요합니다.');
   checkCancellation();
   const env=candidateGitEnv();
@@ -22,6 +22,7 @@ export function prepareSnapshot(root, tree, directory) {
       const match=/^(100644|100755|120000) blob [a-f0-9]+\t(.+)$/u.exec(row);
       if (!match || !repoPath(match[2])) throw Error('지원하지 않는 후보 경로 또는 Git 항목입니다.');
       const [,mode,path]=match;
+      if (mode==='120000' && !allowSymlinks) throw Error('검증 후보에는 일반 파일만 허용합니다.');
       const parts=path.split('/');
       let parent='';
       for (const part of parts.slice(0,-1)) {
