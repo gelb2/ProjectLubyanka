@@ -234,7 +234,8 @@ export async function audit(root) {
   const docs = await readProject(root);
   const baseline = integration(root, docs);
   const result = auditMethod(root, docs, baseline, gitText(root, ['write-tree']), imageId(root, docs.config.image));
-  if (!result) throw new Error('통합 브랜치에 문서와 정답지 검토 기준을 연결하세요.');
+  // The method audit is optional. A host without it has nothing to fail here.
+  if (!result) return { status: 'unconfigured', reason: '자아비판·정답지 검산(methodAudit)을 등록하지 않은 호스트입니다. 이 검사는 선택 기능이며 통합 기준 lubyanka.json의 methodAudit과 methodReview로 등록합니다.' };
   return result;
 }
 
@@ -504,6 +505,12 @@ async function mirrorsRemote(root, name, old, next) {
   } catch { return false; }
 }
 
+// Hooks linked by a version that kept no remote record cannot tell a pulled commit from a local one.
+async function unrecordedRemote(root) {
+  if (await recordedRemotes(root) || command('git', ['remote'], root).stdout.toString().trim() === '') return '';
+  return ' 원격에서 병합한 커밋을 받는 중이라면 설치된 판의 install-hooks를 먼저 실행하세요. 연결된 훅에 원격 주소 기록이 없습니다.';
+}
+
 // Only the local branch of the same name is pushed to the remote integration or release branch.
 export async function guardPush(root, protectedBranch, text) {
   const host = hostBranches(root, protectedBranch);
@@ -579,7 +586,7 @@ export async function guardReferences(root, protectedBranch, text) {
     if (old === next) continue;
     if (name === host.releaseRef && !target) {
       if (integratedRelease(root, ref, old, next) || await mirrorsRemote(root, name, old, next)) continue;
-      throw new Error('배포 브랜치는 통합 브랜치에 반영된 커밋이나 원격 배포 브랜치가 가진 커밋으로만 갱신합니다.');
+      throw new Error('배포 브랜치는 통합 브랜치에 반영된 커밋이나 원격 배포 브랜치가 가진 커밋으로만 갱신합니다.' + await unrecordedRemote(root));
     }
     if (await sealedPromotion(root,name,old,next)) {
       await requireHooks(root,stateDir(root));
@@ -597,23 +604,28 @@ export async function guardReferences(root, protectedBranch, text) {
       continue;
     }
     const directory = stateDir(root);
-    const { state, docs } = await current(root, directory);
-    await requireHooks(root, directory);
-    if (protectedBranch !== docs.config.integrationBranch) throw new Error('설치된 훅과 통합 브랜치 설정이 다릅니다.');
-    if (!target) {
-      const receipt = await receiptFor(directory, state, 'feature');
-      if (receipt.parent !== old || receipt.tree !== treeOf(root, next) ||
-          !isDeepStrictEqual(parentsOf(root, next), [old])) {
-        throw new Error('기능 브랜치 갱신 전에 정확한 후보를 샤라시카로 검증하세요.');
+    try {
+      const { state, docs } = await current(root, directory);
+      await requireHooks(root, directory);
+      if (protectedBranch !== docs.config.integrationBranch) throw new Error('설치된 훅과 통합 브랜치 설정이 다릅니다.');
+      if (!target) {
+        const receipt = await receiptFor(directory, state, 'feature');
+        if (receipt.parent !== old || receipt.tree !== treeOf(root, next) ||
+            !isDeepStrictEqual(parentsOf(root, next), [old])) {
+          throw new Error('기능 브랜치 갱신 전에 정확한 후보를 샤라시카로 검증하세요.');
+        }
+        throw new Error('네 단계의 서명 후보를 settle integrate로 반영하세요.');
       }
-      throw new Error('네 단계의 서명 후보를 settle integrate로 반영하세요.');
+      const receipt = await receiptFor(directory, state, 'merge');
+      if (receipt.target !== old || !isTestedMerge(root, receipt, next)) {
+        throw new Error('최신 통합 브랜치와 병합 후보를 함께 샤라시카로 검증하세요.');
+      }
+      await completedCampaign(root,state,receipt.tree,receipt.source);
+      await recordIntegrationTips(root,[old,next]);
+    } catch (error) {
+      if (target) error.message += await unrecordedRemote(root);
+      throw error;
     }
-    const receipt = await receiptFor(directory, state, 'merge');
-    if (receipt.target !== old || !isTestedMerge(root, receipt, next)) {
-      throw new Error('최신 통합 브랜치와 병합 후보를 함께 샤라시카로 검증하세요.');
-    }
-    await completedCampaign(root,state,receipt.tree,receipt.source);
-    await recordIntegrationTips(root,[old,next]);
   }
 }
 

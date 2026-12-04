@@ -184,6 +184,20 @@ async function followsQuarantinedOrder(root, previous, owner, ref, integrationRe
   return gitText(root,['--literal-pathspecs','diff','--name-only',previous.head,owner.head,'--',...productPaths]) === '';
 }
 
+// An independent audit confirmed that the order cannot be carried out as written. That campaign has
+// ended and a different order may open the next one. A task quarantined because its retries ran out
+// is still owed: it continues by an amended order or a replacement.
+async function haltedWithProof(root, previous) {
+  const quarantined = previous.tasks.filter(task => task.state === 'QUARANTINED');
+  if (!quarantined.length || quarantined.some(task => task.halt_proof?.reason !== 'VALID_ABORT')) return false;
+  try {
+    const runnable = selectTask(previous);
+    if (runnable && runnable.state !== 'QUARANTINED') return false;
+    await validateHalts(root, previous);
+    return true;
+  } catch { return false; }
+}
+
 export async function prepare(root, control, replace = false) {
   const previous = await latest(root);
   const owner=await loadState(stateDir(root));
@@ -214,7 +228,8 @@ export async function prepare(root, control, replace = false) {
     const state = await loadState(stateDir(root));
     if (state.task === previous.plan.task) return previous;
   }
-  const held = !superseded && previous?.tasks.find(t=>t.state !== 'DONE');
+  const halted = !replace && !superseded && Boolean(previous?.plan?.task) && previous.plan.task !== owner.task && await haltedWithProof(root, previous);
+  const held = !superseded && !halted && previous?.tasks.find(t=>t.state !== 'DONE');
   const head = gitText(root, ['rev-parse', ref]);
   const originHead=owner.head;
   const approved = await approvedPlan(root,{head,originHead,ref,digests,tasks,intakeSeal:intake.seal});
@@ -297,7 +312,7 @@ export async function prepare(root, control, replace = false) {
   }
   const revision = previous?.revision ?? 0;
   return publish(root, { version: 1, portProtocol, retryVersion:replace ? retryBudget(previous.retryVersion).version : limits.version, revision, inputRevision: revision + 1, campaign, ref, head, originHead, dependencies,settlements:[],carry,plan:approved.binding, intakeSeal:intake.seal, digests, tasks,
-    invariants:previous?.invariants ?? [], supersedes:replace || amended ? previous.campaign : undefined }, files);
+    invariants:previous?.invariants ?? [], supersedes:replace || amended || halted ? previous.campaign : undefined }, files);
 }
 
 export function observe(root, head, basis, scope) {

@@ -22,7 +22,6 @@ jobs:
           esac
   package:
     name: Package for ${{ github.base_ref }}
-    needs: source
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
