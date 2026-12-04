@@ -40,8 +40,12 @@ try {
     const code=await new Promise((resolve,reject)=>{
       child.once('error',reject);child.once('close',resolve);
     });
-    const started=statusRecords.trim().split('\n').filter(Boolean).some(line=>Number.isInteger(JSON.parse(line)['child-pid']));
-    if (!started && !failure) throw Error('Linux 격리 시작 실패 · '+Buffer.concat(output.stderr).toString().trim());
+    if (!failure) {
+      const records=statusRecords.trim().split('\n').filter(Boolean).map(line=>JSON.parse(line));
+      const completed=records.filter(record=>Object.hasOwn(record,'exit-code'));
+      if (completed.length!==1 || !Number.isInteger(code) || completed[0]['exit-code']!==code)
+        throw Error('Linux 검증 명령 실행 확인 실패 · '+Buffer.concat(output.stderr).toString().trim());
+    }
     console.log(JSON.stringify({exitCode:failure?1:code??1,stdout:Buffer.concat(output.stdout).toString(),
       stderr:failure||Buffer.concat(output.stderr).toString(),...(failure && {runtimeCode:failure})}));
   } finally {clearTimeout(timer);process.off('SIGTERM',interrupted);}

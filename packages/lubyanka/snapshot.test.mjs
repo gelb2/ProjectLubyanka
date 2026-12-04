@@ -122,6 +122,8 @@ test('Linux verification confines candidate files, environment, network and dead
   const tree=git('write-tree');
   const verify=(args,timeout=5000)=>runVerification(repo,tree,{verifyAdapter:'linux'},args,timeout);
   const positive=verify(['node','-e','process.stdout.write(require("fs").readFileSync("file"))']);
+  assert.throws(()=>verify(['/missing-command']),/검증 명령 실행 확인 실패/u);
+  assert.equal(verify(['/bin/false']).exitCode,1);
   assert.equal(positive.exitCode,0,positive.stderr);assert.equal(positive.stdout,'candidate');
   assert.notEqual(verify(['/bin/cat',outside]).exitCode,0);
   assert.notEqual(verify(['/bin/sh','-c','echo changed > file']).exitCode,0);
