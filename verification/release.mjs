@@ -52,6 +52,25 @@ try {
     ['portability-installed.mjs',image], ['producer-boundary.mjs',image], ['pipeline.mjs',image],
     ['producer-smoke.mjs'], ['razbor-installed.mjs',image,'series'], ['fallback-trial.mjs',image],
   ];
+  // CI splits the suites over several runners: LUBYANKA_RELEASE_PART=suites with LUBYANKA_SUITE_SHARD=<index>/<count>
+  // runs one share and stops, and LUBYANKA_RELEASE_PART=inline runs only the checks after them.
+  const part=process.env.LUBYANKA_RELEASE_PART ?? 'all';
+  assert.ok(['all','suites','inline'].includes(part),'LUBYANKA_RELEASE_PART');
+  const shard=/^(\d+)\/(\d+)$/u.exec(process.env.LUBYANKA_SUITE_SHARD ?? '');
+  if (part==='inline') suites.length=0;
+  else if (shard) {
+    const count=Number(shard[2]),index=Number(shard[1]);
+    assert.ok(count>0 && index<count,'LUBYANKA_SUITE_SHARD');
+    // Measured local seconds per suite, in the order above. The longest go first to the emptiest share.
+    const seconds=[30,24,24,25,56,1,81,100,85,5,28,20,128,64];
+    assert.equal(seconds.length,suites.length);
+    const load=Array(count).fill(0),share=suites.map(()=>0);
+    for (const i of seconds.map((_,i)=>i).sort((a,b)=>seconds[b]-seconds[a])) {
+      const target=load.indexOf(Math.min(...load)); share[i]=target; load[target]+=seconds[i];
+    }
+    const mine=suites.filter((_,i)=>share[i]===index);
+    suites.length=0; suites.push(...mine);
+  }
   // Each suite builds its own temporary repositories. Run them side by side and report in order.
   const started=suites.map(()=>undefined);
   let next=0;
@@ -67,12 +86,16 @@ try {
     child.once('close',(status,signal)=>{clearTimeout(timer);resolve({name,options,status,signal,stdout,stderr});});
   });
   const worker=async()=>{ while(next<suites.length){ const index=next++; started[index]=await launch(index); } };
-  const lanes=Math.max(1,Math.min(Number(process.env.LUBYANKA_SUITE_LANES)||Math.min(4,availableParallelism()),suites.length));
+  const lanes=Math.max(1,Math.min(Number(process.env.LUBYANKA_SUITE_LANES)||Math.min(4,availableParallelism()),suites.length || 1));
   await Promise.all(Array.from({length:lanes},worker));
   for (const result of started) {
     assert.ifError(result.error);
     assert.equal(result.status,0,`${result.name} ${result.options.join(' ')} · ${result.signal ?? result.status}\n${result.stdout}\n${result.stderr}`);
     process.stdout.write(result.stdout);
+  }
+  if (part==='suites') {
+    await rm(temp, { recursive: true, force: true });
+    process.exit(0);
   }
   const legacy = join(install, 'node_modules', '.bin', 'lubyanka-oracle');
   run(process.execPath, ['--input-type=module', '-e',
