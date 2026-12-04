@@ -39,7 +39,7 @@ if [[ ${1:-} == --publish ]]; then
   test "$(gh api user --jq .id)" = "$owner"
   gh api --silent "repos/$repo/statuses/$head" -f state=success \
     -f context=release/installed-candidate -f description="sha512-$digest"
-  # A run whose job no runner took has published nothing. It is dispatched again, three times at most.
+  # A run whose job no runner took has published nothing. The workflow is dispatched again: three dispatches at most.
   for attempt in 1 2 3; do
     run=$(gh api -H 'X-GitHub-Api-Version: 2026-03-10' \
       "repos/$repo/actions/workflows/npm-publish.yml/dispatches" -f ref=main --jq .workflow_run_id)

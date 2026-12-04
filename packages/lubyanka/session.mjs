@@ -163,14 +163,15 @@ async function scenarioStatus(root,state) {
   catch (error) { return {scenarioRequired:null,scenarioError:error.message}; }
 }
 
-// The same refusal with no change in the task or the ledger means the session cannot act on it.
+// A refusal with no change in the task or the ledger since the last one means the session cannot act on it.
 // After three in a row the turn ends. The task stays open and the runner still finds no receipt.
 async function refuseStop(root,dir,submission,task,reason) {
   const ledger=await latest(root).catch(()=>undefined);
   const bytes=await readFile(join(stateDir(root),'task.json')).catch(error=>{ if (error.code==='ENOENT') return ''; throw error; });
-  const progress=hash(bytes+'|'+(ledger?.revision ?? 0));
+  const progress=hash(bytes+'|'+JSON.stringify(ledger ?? null));
   const prior=await optionalRecord(join(dir,'illegal-halt.json'));
-  const count=prior?.submission===submission && prior.reason===reason && prior.progress===progress ? (prior.count ?? 1)+1 : 1;
+  // The wording of a refusal may vary. What counts is that nothing moved between refusals.
+  const count=prior?.submission===submission && prior.progress===progress ? (prior.count ?? 1)+1 : 1;
   const released=count>=3;
   await atomic(join(dir,'illegal-halt.json'),JSON.stringify({submission,task,reason,progress,count,...(released?{released:true}:{})}));
   return released ? {} : {decision:'block',reason};
@@ -184,8 +185,10 @@ async function stopDecision(root,session) {
   const owner=await optionalRecord(join(dir,'owner.json'));
   const state=await optionalRecord(join(stateDir(root),'task.json'));
   // A session that holds no open task has nothing to settle. Its reply is prose, never a receipt.
+  // A task the user cancelled is closed by its receipt: the task file keeps its last state.
   const holdsTask=owner && state && state.task===owner.task && !state.finished;
   if (!holdsTask && state?.pendingRequest?.request?.session!==session) return {};
+  if (await cancelled(root,state.task)) return {};
   let next = 'Continue the original workflow. Use its current state; obtain the approved outcome or a verified halt.';
   // A premature stop after plan verification itself dispatches the approved work.
   if (state?.pendingRequest) {

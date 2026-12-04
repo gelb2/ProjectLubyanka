@@ -47,6 +47,10 @@ export function checkMethodWriting(docs, basis) {
   return { status: issues.length ? 'fail' : 'pass', issues, requirements: recorded.size, incidents: basis.incidents.length };
 }
 
+export function methodAuditRegistered(root, docs, baseline) {
+  return Boolean(registeredDocument(root, docs, baseline, 'methodAudit'));
+}
+
 export function auditMethod(root, docs, baseline, tree, image) {
   const contract = registeredDocument(root, docs, baseline, 'methodAudit');
   if (!contract) return undefined;

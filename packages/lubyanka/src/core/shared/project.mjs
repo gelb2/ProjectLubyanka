@@ -276,7 +276,8 @@ export async function archive(root, task, name, content) {
 // install-hooks records where each remote pointed. A remote repointed later is not accepted as the same authority.
 export async function recordRemotes(root) {
   const remotes = {};
-  for (const name of gitText(root, ['remote']).split('\n').filter(Boolean)) remotes[name] = gitText(root, ['remote', 'get-url', name]);
+  // The address is kept byte for byte: a trailing space names another place.
+  for (const name of gitText(root, ['remote']).split('\n').filter(Boolean)) remotes[name] = git(root, ['remote', 'get-url', name]).toString().replace(/\n$/u, '');
   const dir = commonDir(root);
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const temp = join(dir, 'remotes.json.' + randomUUID());
