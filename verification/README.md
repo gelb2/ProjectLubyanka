@@ -97,7 +97,7 @@ main을 원격에 반영한 다음 깨끗한 main에서 다음 명령을 실행�
 bash verification/main-release.sh --publish
 ```
 
-명령은 원격 main·develop 및 병합 트리를 대조하고 커밋에서 tarball을 한 번 만든다. 단위 시험, 스캐폴드 설치, 지정한 tarball의 빈 프로젝트 설치·공개 API·`native` 런타임·Git 정상 및 반례 검사를 실행한다. 공개 직전 참조와 해시를 확인하고 npm에 같은 파일을 제출한다. 공개 후 공식 레지스트리 설치와 integrity를 확인한다. 사용 앱은 정식 버전과 lockfile을 사용하고 개발 사본을 제거한 뒤 npm ci로 다시 설치한다. [npm publish의 tarball 계약](https://docs.npmjs.com/cli/v10/commands/npm-publish/) · [설립·적용 진단](diagnosis-2026-11-28.md)
+명령은 원격 main·develop 및 병합 트리를 대조하고 커밋에서 tarball을 한 번 만든다. 문서·브랜치·단위·스캐폴드·설치본 시험은 main 풀 리퀘스트의 필수 검사가 같은 트리에서 실행한다. 이 명령은 그 tarball을 빈 프로젝트에 설치해 실제 모델 세션이 필요한 검사를 실행한다. 공개 직전 참조와 해시를 확인하고 npm에 같은 파일을 제출한다. 공개 후 공식 레지스트리 설치와 integrity를 확인한다. 사용 앱은 정식 버전과 lockfile을 사용하고 개발 사본을 제거한 뒤 npm ci로 다시 설치한다. [npm publish의 tarball 계약](https://docs.npmjs.com/cli/v10/commands/npm-publish/) · [설립·적용 진단](diagnosis-2026-11-28.md)
 
 사용 앱에서 설치를 마친 뒤 패키지 저장소의 `node verification/endpoint-install.mjs <앱 npm 루트>`를 실행한다. 명세·잠금 파일·실제 CLI 경로와 전체 설치 파일을 공식 tarball에 대조한다.
 
