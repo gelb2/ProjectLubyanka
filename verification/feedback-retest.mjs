@@ -121,5 +121,43 @@ try {
     const missing=p.cli('plan'); assert.equal(missing.code,1); assert.match(missing.out,/lubyanka plan <Git 루트> <계획 JSON>/u);
     const after=p.cli('verify','plan'); assert.equal(after.code,1); assert.match(after.out,/plan 시험을 통과하지 못했습니다/u);
   }
-  console.log('Host feedback: release and integration branches follow integrated or remote commits only, unlinked requirements shown, worktree evidence archived, composed and decomposed phrases matched, hooks installed over a file path, argument and failure messages named.');
+  { // F-03: a commit that only raises this package's version to an official release passes the hooks.
+    const own='lubyanka-oracle-scaffold', url=v=>'https://registry.npmjs.org/'+own+'/-/'+own+'-'+v+'.tgz';
+    const known={'0.13.3':'sha512-H20bnEL+c6D3B5Ry0R8nuRvYfFp5wEAXgXp6m+SZRAc5oWThrtUctAyyZ+OWSWDUfB5Mng4RZyB4OyuCUp/4hw==',
+      '0.13.4':'sha512-kr9Iv9J+tr/jC8oOvDwNVZNZhCPBpnTaOk3UEujEH3hJJb/CN6GHwh3tupqBViZBbEKpjEG9Y/+F48amnqzJLw=='};
+    const manifest=(v,extra={})=>JSON.stringify({private:true,devDependencies:{[own]:v,...extra}},null,2)+'\n';
+    const lock=(v,integrity=known[v])=>JSON.stringify({name:'fixture',lockfileVersion:3,requires:true,packages:{
+      '':{devDependencies:{[own]:v}},['node_modules/'+own]:{version:v,resolved:url(v),integrity,dev:true,license:'UNLICENSED'}}},null,2)+'\n';
+    const p=project();
+    const set=(m,l)=>{ writeFileSync(join(p.root,'package.json'),m); writeFileSync(join(p.root,'package-lock.json'),l); };
+    set(manifest('0.13.3'),lock('0.13.3')); p.git('add','.'); ok(p.git('commit','-qm','pinned package'),'pinned package');
+    ok(p.cli('install-hooks'),'install-hooks'); ok(p.git('checkout','-q','-b','chore/upgrade'),'upgrade branch');
+    const attempt=(m,l,also)=>{ set(m,l); if (also) appendFileSync(join(p.root,'README.md'),'x\n'); p.git('add','-A'); const r=p.git('commit','-qm','upgrade'); if (r.code!==0) { p.git('reset','-q','--hard','HEAD'); } return r; };
+    const forged=attempt(manifest('0.13.4'),lock('0.13.4','sha512-'+'A'.repeat(86)+'=='));
+    assert.notEqual(forged.code,0,'an integrity the registry does not serve'); assert.match(forged.out,/integrity/u);
+    assert.notEqual(attempt(manifest('0.13.4'),lock('0.13.4'),true).code,0,'another file in the same commit');
+    assert.notEqual(attempt(manifest('0.13.4',{left:'1.0.0'}),lock('0.13.4')).code,0,'another dependency in the same commit');
+    ok(attempt(manifest('0.13.4'),lock('0.13.4')),'version raise');
+    assert.notEqual(attempt(manifest('0.13.3'),lock('0.13.3')).code,0,'a lower version');
+    assert.equal(p.git('status','--short').out,'');
+  }
+  { // F-14: a session that started no task may end its turn; a refusal that changes nothing is not repeated forever.
+    const {dirname}=await import('node:path');
+    const p=project(), session=join(dirname(realpathSync(bin)),'session.mjs'), id='0f0e0d0c-0b0a-4908-8706-050403020100';
+    const key=createHash('sha256').update(id).digest('hex');
+    const hook=event=>{ const r=spawnSync(process.execPath,[session,'hook'],{cwd:p.root,env,encoding:'utf8',input:JSON.stringify({session_id:id,cwd:p.root,...event})});
+      assert.equal(r.status,0,r.stderr); return JSON.parse(r.stdout); };
+    assert.ok(hook({hook_event_name:'UserPromptSubmit',prompt:'What does contract.md say?'}).hookSpecificOutput);
+    assert.deepEqual(hook({hook_event_name:'Stop'}),{});
+    // The session now holds an open task and stops without acting on it.
+    const task=JSON.parse(ok(p.cli('begin',p.side('order',p.order)),'begin').stdout).task;
+    const dir=join(p.root,'.git','lubyanka','sessions',key);
+    writeFileSync(join(dir,'owner.json'),JSON.stringify({task,submission:JSON.parse(readFileSync(join(dir,'prompt.json'))).submission,begin:{task}}));
+    assert.equal(hook({hook_event_name:'Stop'}).decision,'block');
+    assert.equal(hook({hook_event_name:'Stop'}).decision,'block');
+    assert.deepEqual(hook({hook_event_name:'Stop'}),{});
+    const record=JSON.parse(readFileSync(join(dir,'illegal-halt.json')));
+    assert.equal(record.count,3); assert.equal(record.released,true); assert.equal(record.task,task);
+  }
+  console.log('Host feedback: release and integration branches follow integrated or remote commits only, unlinked requirements shown, worktree evidence archived, composed and decomposed phrases matched, hooks installed over a file path, argument and failure messages named, an official version raise committed without a task, a session without a task allowed to stop.');
 } finally { rmSync(base,{recursive:true,force:true}); }

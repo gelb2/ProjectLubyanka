@@ -16,6 +16,7 @@ import { auditMethod } from './method-audit.mjs';
 import { executeScenarioGate, scenarioContract } from './src/core/sharashka/sharashka.mjs';
 import { current, receiptFor, reread } from './plan-authority.mjs';
 import { completedCampaign, sealedPromotion } from './fallback.mjs';
+import { selfUpgrade } from './self-upgrade.mjs';
 
 const procedure = 'LUBYANKA-ORACLE.md';
 
@@ -516,8 +517,21 @@ export async function guardPush(root, protectedBranch, text) {
   }
 }
 
+// A commit that only raises this package's own version to an official release needs no task.
+function versionRaise(root, base, tree) {
+  const result = selfUpgrade(root, base, tree);
+  if (result.reason) throw new Error('패키지 판 올림 커밋을 확인할 수 없습니다 · ' + result.reason);
+  return result.upgrade === true;
+}
+
 export async function guardCommit(root, protectedBranch) {
   const directory = stateDir(root);
+  const checkedOut = command('git', ['symbolic-ref', '--short', '-q', 'HEAD'], root);
+  if (checkedOut.status === 0 && 'refs/heads/' + checkedOut.stdout.toString().trim() !== hostBranches(root, protectedBranch).releaseRef &&
+      versionRaise(root, head(root), gitText(root, ['write-tree']))) {
+    await requireHooks(root, directory);
+    return;
+  }
   const { docs, state } = await current(root, directory);
   await requireHooks(root, directory);
   const branch = gitText(root, ['symbolic-ref', '--short', 'HEAD']);
@@ -575,6 +589,11 @@ export async function guardReferences(root, protectedBranch, text) {
     if (target && await mirrorsRemote(root, name, old, next)) {
       await requireHooks(root,stateDir(root));
       await recordIntegrationTips(root,[old,next]);
+      continue;
+    }
+    if (/^[a-f0-9]{40,64}$/u.test(old) && isDeepStrictEqual(parentsOf(root, next), [old]) && versionRaise(root, old, treeOf(root, next))) {
+      await requireHooks(root,stateDir(root));
+      if (target) await recordIntegrationTips(root,[old,next]);
       continue;
     }
     const directory = stateDir(root);
