@@ -1,6 +1,6 @@
 // Host-reported cases, each checked on temporary Git repositories with the installed CLI.
 // The case IDs match the feedback ledger kept outside this repository.
-import {configureWorkflow} from './workflow-project.mjs';
+import {approveWorkflow,configureWorkflow} from './workflow-project.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {appendFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
@@ -159,5 +159,55 @@ try {
     const record=JSON.parse(readFileSync(join(dir,'illegal-halt.json')));
     assert.equal(record.count,3); assert.equal(record.released,true); assert.equal(record.task,task);
   }
-  console.log('Host feedback: release and integration branches follow integrated or remote commits only, unlinked requirements shown, worktree evidence archived, composed and decomposed phrases matched, hooks installed over a file path, argument and failure messages named, an official version raise committed without a task, a session without a task allowed to stop.');
+  { // F-18: hooks linked before remotes were recorded name the missing step, and take the pull after it.
+    const p=project(), remote=join(p.root,'..','remote.git'), other=join(p.root,'..','other');
+    ok(sh('git',['clone','-q','--bare',p.root,remote],base),'remote'); p.git('remote','add','origin',remote); p.git('fetch','-q');
+    p.git('branch','--set-upstream-to=origin/develop','develop'); ok(p.cli('install-hooks'),'install-hooks');
+    rmSync(join(p.root,'.git','lubyanka','remotes.json'));
+    ok(sh('git',['clone','-q',remote,other],base),'clone'); const o=(...a)=>sh('git',a,other);
+    o('checkout','-q','-b','feat/y'); appendFileSync(join(other,'README.md'),'c\n'); o('commit','-qam','pr');
+    o('checkout','-q','develop'); o('merge','-q','--no-ff','-m','Merge PR','feat/y'); ok(o('push','-q','origin','develop'),'push');
+    const refused=p.git('pull','-q','--ff-only');
+    assert.notEqual(refused.code,0,'no recorded remote'); assert.match(refused.out,/install-hooks/u);
+    ok(p.cli('install-hooks'),'install-hooks again'); ok(p.git('pull','-q','--ff-only'),'pull after install-hooks');
+    assert.equal(p.git('rev-parse','develop').out,o('rev-parse','develop').out);
+  }
+  { // F-15: the optional method audit says that it is not registered instead of failing.
+    const p=project(), r=ok(p.cli('audit'),'audit without a registered method audit');
+    assert.equal(JSON.parse(r.stdout).status,'unconfigured'); assert.match(r.stdout,/methodAudit/u);
+  }
+  { // F-16: after an independently confirmed abort, a different order with another task count opens a new ledger.
+    // The refusal after exhausted retries is held by amendment-v11-installed.mjs.
+    const first='1. Return the first value.\n', second='1. Return the first value.\n2. Return the second value.\n';
+    const p=project({order:first,config(c,root) {
+      for (const f of ['a.cjs','b.cjs']) writeFileSync(join(root,f),'exports.value=()=>0;\n');
+      writeFileSync(join(root,'accepted-orders.json'),JSON.stringify([first,second])); }});
+    const control=join(p.root,'..','control'), providers=join(p.root,'..','providers'); mkdirSync(control); mkdirSync(providers);
+    const e={...env,PATH:providers+':'+env.PATH};
+    const run=(action,...a)=>{ const r=spawnSync(process.execPath,[bin,action,p.root,...a],{cwd:p.root,env:e,encoding:'utf8'}); return {code:r.status,out:((r.stdout||'')+(r.stderr||'')).trim(),stdout:r.stdout||''}; };
+    // Stand-ins for the model CLIs: the worker reports a conflict and the reviewer confirms it.
+    const shim='#!'+process.execPath+`
+const fs=require('node:fs'),path=require('node:path'); const raw=fs.readFileSync(0,'utf8'), m='without Markdown. Do not invoke tools.\\n';
+const q=JSON.parse(raw.slice(raw.indexOf(m)+m.length));
+const r=q.claim?{verdict:'VALID_ABORT',coord:q.claim.blocking_coord,evidence:'Fixture confirms the conflict.'}:{status:'ABORT',abort_reason:'AXIOM_CONFLICT',blocking_coord:'a.cjs:1',minimal_proof:'The contract conflicts with the request.'};
+if(path.basename(process.argv[1])==='claude')console.log(JSON.stringify({subtype:'success',result:JSON.stringify(r)}));
+else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(r));console.log('{"type":"turn.completed"}');}
+`;
+    for (const n of ['codex','claude']) writeFileSync(join(providers,n),shim,{mode:0o755});
+    const put=(n,v)=>writeFileSync(join(control,n),typeof v==='string'?v:JSON.stringify(v));
+    const order=(text,files)=>{ put('orders.md',text); put('gost.json',{version:1,method_locks:[],forbidden_shortcuts:[],protected_paths:['contract.md'],visual_tokens:{}}); put('basis.json',{contract:'contract.md'});
+      const ids=files.map((f,i)=>['TASK-0'+(i+1),f]);
+      put('scope.json',Object.fromEntries(ids.map(([id,f])=>[id,{read:[],write:[f],snapshots:[],intentional_constraints:[]}])));
+      put('checks.json',Object.fromEntries(ids.map(([id,f])=>[id,{image:'native',build:['node','--check',f],oracle:{command:['node','-e',"console.log(JSON.stringify({value:require('./"+f+"').value()}))"],expected:{value:1}}}]))); };
+    p.git('switch','-qc','feature/first'); order(first,['a.cjs']);
+    ok(run('install-hooks'),'install-hooks'); approveWorkflow(p.root,bin,e,join(control,'orders.md'),join(control,'plan.json'));
+    const opened=JSON.parse(ok(run('gosplan','prepare',control),'prepare').stdout); run('execute');
+    const halted=JSON.parse(ok(run('gosplan','status'),'status').stdout);
+    assert.equal(halted.tasks[0].state,'QUARANTINED'); assert.ok(halted.tasks[0].halt_proof);
+    order(second,['a.cjs','b.cjs']); approveWorkflow(p.root,bin,e,join(control,'orders.md'),join(control,'plan2.json'));
+    const next=JSON.parse(ok(run('gosplan','prepare',control),'prepare after a proven halt').stdout);
+    assert.equal(next.tasks.length,2); assert.equal(next.supersedes,opened.campaign); assert.notEqual(next.plan.task,opened.plan.task);
+    assert.ok(next.tasks.every(task=>task.state==='PENDING'));
+  }
+  console.log('Host feedback: release and integration branches follow integrated or remote commits only, unlinked requirements shown, worktree evidence archived, composed and decomposed phrases matched, hooks installed over a file path, argument and failure messages named, an official version raise committed without a task, a session without a task allowed to stop, the optional audit named, a new order opened after a confirmed abort, the missing remote record named.');
 } finally { rmSync(base,{recursive:true,force:true}); }

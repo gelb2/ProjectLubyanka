@@ -18,17 +18,18 @@
 ```sh
 git switch -c chore/lubyanka-<새 버전> <통합 브랜치>
 npm install --save-dev --save-exact --registry=https://registry.npmjs.org/ lubyanka-oracle-scaffold@<새 버전>
+npm exec -- lubyanka install-hooks "$(git rev-parse --show-toplevel)"
 git add package.json package-lock.json
 git commit -m "lubyanka-oracle-scaffold <새 버전>"
 ```
 
-훅 래퍼는 `node_modules`의 패키지를 실행하므로 `npm install` 직후부터 새 판의 검사가 적용된다. 훅은 커밋이 다음을 모두 충족하는지 본다. 하나라도 어긋나면 일반 커밋으로 취급해 거부한다.
+`install-hooks`는 `npm install` 바로 다음에 실행한다. 새 판으로 훅을 다시 연결하고 원격 주소와 통합 브랜치의 끝을 기록한다. 0.13.3 이하로 연결한 훅에는 이 기록이 없어, 건너뛰면 병합 뒤의 `git pull --ff-only`가 거부된다. 연결된 작업 트리(`git worktree`)에서 올릴 때는 두 명령을 그 작업 트리에서 실행한다. 훅은 커밋이 다음을 모두 충족하는지 본다. 하나라도 어긋나면 일반 커밋으로 취급해 거부한다.
 
 - 바뀐 파일이 같은 폴더의 `package.json`과 `package-lock.json` 둘뿐이다.
 - `package.json`에서 이 패키지의 판 하나만 정확한 버전으로 올라갔다. 낮추는 변경은 받지 않는다.
 - `package-lock.json`에서 이 패키지 항목만 바뀌었고, 주소가 공식 레지스트리의 해당 tarball이며, integrity가 공식 레지스트리가 그 판에 대해 주는 값과 같다. 훅이 `npm view`로 조회한다. 조회하지 못하면 거부한다.
 
-배포 브랜치를 뺀 모든 브랜치에서 쓸 수 있다. 원격이 있는 호스트는 이 브랜치를 풀 리퀘스트로 병합하고 로컬 통합 브랜치에서 `git pull --ff-only`를 실행한다. 병합 뒤 `npm ci`와 `npm exec -- lubyanka install-hooks <Git 루트>`를 실행한다. 잠금 파일이 npm 형식(lockfileVersion 2 또는 3)이 아니거나 설정 변경이 함께 필요한 갱신은 아래 절차를 쓴다.
+배포 브랜치를 뺀 모든 브랜치에서 쓸 수 있다. 원격이 있는 호스트는 이 브랜치를 풀 리퀘스트로 병합하고 로컬 통합 브랜치에서 `git pull --ff-only`, `npm ci`, `npm exec -- lubyanka install-hooks <Git 루트>`를 차례로 실행한다. 다른 작업 트리에서 올렸다면 주 작업 사본의 `node_modules`는 아직 옛 판이다. 받기 전에 주 작업 사본에서 `npm install --no-save --registry=https://registry.npmjs.org/ lubyanka-oracle-scaffold@<새 버전>`과 `install-hooks`를 먼저 실행한다. 잠금 파일이 npm 형식(lockfileVersion 2 또는 3)이 아니거나 설정 변경이 함께 필요한 갱신은 아래 절차를 쓴다.
 
 ### 설정을 함께 바꾸는 판 올림
 
@@ -40,7 +41,7 @@ git commit -m "lubyanka-oracle-scaffold <새 버전>"
 4. 바뀐 파일이 `package.json`, `package-lock.json`, `lubyanka.json`과 그에 딸린 설정뿐인지 `git diff --stat`으로 확인한다. 잠금 파일의 integrity를 공식 레지스트리 값과 대조한다.
 5. 이 커밋 한 번만 훅을 끈다: `git -c core.hooksPath=/dev/null commit`.
 6. 원격이 있는 호스트는 갱신 브랜치를 올려 풀 리퀘스트로 통합 브랜치에 병합하고, 로컬 통합 브랜치에서 `git pull --ff-only`를 실행한다. 훅이 원격의 커밋임을 확인하고 받는다. 원격이 없는 호스트는 관리자가 `git -c core.hooksPath=/dev/null merge --ff-only <갱신 브랜치>`로 통합 브랜치에 반영한 뒤 `install-hooks`를 다시 실행해 기준을 등록한다.
-7. `npm ci` 뒤 `lubyanka audit <Git 루트>`로 설정을 확인한다.
+7. `npm ci`를 실행한다. `methodAudit`을 등록한 호스트는 `lubyanka audit <Git 루트>`로 문서·정답지 검산을 다시 확인한다.
 
 이 절차는 판 올림 커밋 하나에만 쓴다. 제품 코드 변경은 새 판의 파이프라인으로 만든다.
 
@@ -61,7 +62,7 @@ git commit -m "lubyanka-oracle-scaffold <새 버전>"
 
 ## 열린 과업과 세션 종료
 
-`begin`만 하고 예심·계획·원장이 없는 과업은 정산할 것이 없다. 다음 `begin`이 그 자리를 대신한다. 세션이 시작한 과업은 그 세션에 `취소 <과업 UUID>` 또는 `cancel <과업 UUID>`를 보내 닫는다. 원장에 끝나지 않은 과업이 있으면 `execute`로 이어 가거나, 지시를 고쳐 `gosplan replace`로 재발령하거나, 실행 예약이 죽은 경우 `recover`로 격리한 뒤 `finish failure`로 보고한다.
+`begin`만 하고 예심·계획·원장이 없는 과업은 정산할 것이 없다. 다음 `begin`이 그 자리를 대신한다. 워커의 실행 불가 주장을 독립 감찰이 인정해(`VALID_ABORT`) 격리된 원장은 끝난 것으로 본다. 다른 지시로 `begin`한 뒤 `gosplan prepare`를 실행하면 과업 수와 무관하게 새 원장이 열리고 이전 원장은 `supersedes`로 남는다. 교정·재시도 횟수를 다 써서 격리된 원장은 끝나지 않았다. 원문 뒤에 내용을 이어 쓴 지시로 `gosplan prepare`를 실행하거나, 같은 과업 수의 고친 지시로 `gosplan replace`를 실행한다. 세션이 시작한 과업은 그 세션에 `취소 <과업 UUID>` 또는 `cancel <과업 UUID>`를 보내 닫는다. 원장에 끝나지 않은 과업이 있으면 `execute`로 이어 가거나, 지시를 고쳐 `gosplan replace`로 재발령하거나, 실행 예약이 죽은 경우 `recover`로 격리한 뒤 `finish failure`로 보고한다.
 
 세션의 Stop 훅은 그 세션이 연 과업이 끝나지 않았을 때만 턴 종료를 막는다. 과업을 시작하지 않은 세션은 그대로 끝난다. 이때 `session-run`은 영수증이 없으므로 `ILLEGAL_HALT`로 보고한다. 과업과 원장에 변화가 없는데 같은 거부가 세 번 이어지면 훅은 턴을 끝내고 `illegal-halt.json`에 `released`를 남긴다. 과업은 열린 채 남는다.
 
@@ -70,6 +71,10 @@ git commit -m "lubyanka-oracle-scaffold <새 버전>"
 `verify`와 `finish`는 증거, 종료 보고, 작업 검토 파일의 사본을 공용 Git 디렉터리의 `lubyanka/archive/<과업 ID>/`에 둔다. 연결된 작업 트리를 지워도 사본은 남는다. `verify`의 출력은 사본 경로를 `archive`로 알린다.
 
 계획 검토기의 `coverage`가 어떤 구절에도 연결하지 않은 요구 ID는 `verify plan` 출력의 `unlinkedRequirements`와 증거의 `planReview.unlinked`에 남는다. 이번 지시와 무관한 상시 요구는 연결되지 않을 수 있어 기본은 통과다. 통합 기준 `lubyanka.json`에 `"strictPlanCoverage": true`를 두면 연결되지 않은 요구가 있는 계획을 거부한다.
+
+## 지시 원문에 적을 것
+
+워커는 지시 원문의 해당 구간, 그 구간에 걸린 예심 결정, 승인한 제품 문서, 범위의 파일을 받는다. 계획의 결정(`plan`의 `decisions`)과 이전 대화는 받지 않는다. 무엇을 어떤 파일에서 어떻게 바꿀지와 지켜야 할 조건을 지시 원문에 적는다. "다시 시작해라", "아까 말한 대로 고쳐라"처럼 원문만으로 할 일을 알 수 없는 지시는 워커가 실행 불가로 답해 격리된다.
 
 ## 개발 지시 예심
 
@@ -163,7 +168,7 @@ macOS 검사에서 추가 도구를 읽어야 하면 호스트 기준 커밋의 
 
 프로젝트 실행기는 `verify … --scenario-file`에 `{target:{task, phase, tree}, observations, details}`를 전달한다. 관측마다 `id`, `mode`, `target`, `entry`, `actions`, `result`, `measurements`를 기록한다. 제한이 확인된 경우 `{id, blocked, attempt}`를 기록한다. 독립 검토기는 격리 실행에서 `{matrix, run}`을 표준 입력으로 받아 원본 관측으로 요약값을 다시 만들고 `{accepted, reasons}`를 응답한다. 선언만 있거나 누락·잘못된 후보·불일치가 발견되면 통과하지 않는다. 시나리오를 등록한 프로젝트에서 기능·병합 검사의 `--scenario-file` 옵션을 생략하면 종료 코드 1과 재시도 안내를 반환한다. 이때 검사 실행과 결과 기록을 시작하기 전이므로 작업 ID와 기존 통과 기록이 유지된다. 같은 작업·단계·후보의 원본을 지정해 다시 실행한다. 제출한 원본의 판정이 실패하거나 미판정이면 기존 재독·재계획 절차를 따른다. 계획에서는 범위를 검증하며 동일한 형식의 사전 실험을 제출할 수도 있다.
 
-`methodAudit`와 `methodReview`를 등록한 프로젝트는 `lubyanka audit <Git 루트>`로 문서·정답지를 검산할 수 있다. `verify` 각 단계도 이 검사를 실행한다. 검산 기준은 `version: 1`, `requirements`, `incidents`를 갖는다. 요구마다 `id`, 독립 근거 `basis`, 승인한 규칙 서술 `approved`, 실제 합격·탈락 입력 `accept`와 `reject`를 등록한다. 수동 판정은 독립 검토기의 조건을 따른다. 자아비판 사건은 `path`, `requirement`, `reason`, `technicalCause`, `correction`, `verification`에 원문과 연결한다. 독립 검토기는 `{oracle, critique, contract, basis}`를 받아 출처의 실제 의미와 실행 코드를 대조하고 `{accepted, reasons}`를 응답한다. 시나리오 원장, 검산 기준, 독립 검토기는 통합 브랜치에 둔다.
+`methodAudit`와 `methodReview`를 등록한 프로젝트는 `lubyanka audit <Git 루트>`로 문서·정답지를 검산할 수 있다. 등록은 선택이다. 등록하지 않은 호스트에서 `audit`은 `status: "unconfigured"`와 종료 코드 0을 반환한다. `verify` 각 단계도 이 검사를 실행한다. 검산 기준은 `version: 1`, `requirements`, `incidents`를 갖는다. 요구마다 `id`, 독립 근거 `basis`, 승인한 규칙 서술 `approved`, 실제 합격·탈락 입력 `accept`와 `reject`를 등록한다. 수동 판정은 독립 검토기의 조건을 따른다. 자아비판 사건은 `path`, `requirement`, `reason`, `technicalCause`, `correction`, `verification`에 원문과 연결한다. 독립 검토기는 `{oracle, critique, contract, basis}`를 받아 출처의 실제 의미와 실행 코드를 대조하고 `{accepted, reasons}`를 응답한다. 시나리오 원장, 검산 기준, 독립 검토기는 통합 브랜치에 둔다.
 
 호스트 종료 검증 명령을 `selfCritiqueFollowup`에 인자 배열로 등록할 수 있다. 봉인한 통합 기준에서 JSON 입력(작업, 단계, 후보 트리, 검토 기록)을 받고 종료 코드와 JSON 출력을 반환한다. 종료 코드가 0이어야 한다.
 
