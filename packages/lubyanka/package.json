@@ -1,6 +1,6 @@
 {
   "name": "lubyanka-oracle-scaffold",
-  "version": "0.13.4",
+  "version": "0.13.5",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/gelb2/ProjectLubyanka.git",
@@ -51,6 +51,7 @@
     "voenpred.mjs",
     "verify-adapter.mjs",
     "native-runtime.mjs",
+    "self-upgrade.mjs",
     "visual-evidence.mjs",
     "fallback.mjs",
     "execute.mjs",

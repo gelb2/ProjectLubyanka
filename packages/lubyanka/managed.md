@@ -11,7 +11,28 @@
 
 ## 설치된 판을 새 판으로 올리기
 
-훅은 파이프라인이 만든 후보 커밋만 받는다. 의존성과 설정을 바꾸는 판 올림 커밋은 파이프라인 밖에서 관리자가 만든다. 연결된 훅의 판과 무관하게 같은 순서를 쓴다. 사용자가 갱신을 지시한 경우에 한다.
+### 판만 올리는 커밋
+
+0.13.5부터 훅은 이 패키지의 판만 올리는 커밋을 과업 없이 받는다. 훅을 끄지 않는다.
+
+```sh
+git switch -c chore/lubyanka-<새 버전> <통합 브랜치>
+npm install --save-dev --save-exact --registry=https://registry.npmjs.org/ lubyanka-oracle-scaffold@<새 버전>
+git add package.json package-lock.json
+git commit -m "lubyanka-oracle-scaffold <새 버전>"
+```
+
+훅 래퍼는 `node_modules`의 패키지를 실행하므로 `npm install` 직후부터 새 판의 검사가 적용된다. 훅은 커밋이 다음을 모두 충족하는지 본다. 하나라도 어긋나면 일반 커밋으로 취급해 거부한다.
+
+- 바뀐 파일이 같은 폴더의 `package.json`과 `package-lock.json` 둘뿐이다.
+- `package.json`에서 이 패키지의 판 하나만 정확한 버전으로 올라갔다. 낮추는 변경은 받지 않는다.
+- `package-lock.json`에서 이 패키지 항목만 바뀌었고, 주소가 공식 레지스트리의 해당 tarball이며, integrity가 공식 레지스트리가 그 판에 대해 주는 값과 같다. 훅이 `npm view`로 조회한다. 조회하지 못하면 거부한다.
+
+배포 브랜치를 뺀 모든 브랜치에서 쓸 수 있다. 원격이 있는 호스트는 이 브랜치를 풀 리퀘스트로 병합하고 로컬 통합 브랜치에서 `git pull --ff-only`를 실행한다. 병합 뒤 `npm ci`와 `npm exec -- lubyanka install-hooks <Git 루트>`를 실행한다. 잠금 파일이 npm 형식(lockfileVersion 2 또는 3)이 아니거나 설정 변경이 함께 필요한 갱신은 아래 절차를 쓴다.
+
+### 설정을 함께 바꾸는 판 올림
+
+훅은 파이프라인이 만든 후보 커밋만 받는다. 설정을 함께 바꾸는 판 올림 커밋은 파이프라인 밖에서 관리자가 만든다. 연결된 훅의 판과 무관하게 같은 순서를 쓴다. 사용자가 갱신을 지시한 경우에 한다. 0.13.4 이하의 판에서 0.13.5 이상으로 올릴 때는 `npm install` 뒤 새 판의 훅이 적용되므로 위의 커밋으로 올릴 수 있다.
 
 1. 통합 브랜치에서 갱신 브랜치를 만든다. 작업 트리가 깨끗한지 `git status --short`로 확인한다.
 2. `npm install --save-dev --save-exact --registry=https://registry.npmjs.org/ lubyanka-oracle-scaffold@<새 버전>`을 실행한다. `lubyanka.json`의 `image`를 `native`로 두고 시험 명령 경로를 새 판에 맞춘다. 훅 래퍼는 `node_modules`의 패키지를 실행하므로 이 시점부터 새 판의 검사가 적용된다.
@@ -37,6 +58,12 @@
 원격의 통합·배포 브랜치에는 로컬의 같은 브랜치만 올릴 수 있다. `git push origin <다른 커밋>:<통합 브랜치>`는 pre-push 훅이 거부한다. 이 훅은 0.13.4의 `install-hooks`부터 연결되므로 이전 판으로 연결한 복제본은 `install-hooks`를 다시 실행한다.
 
 훅이 fast-forward를 거부하면 Git이 병합 내용을 인덱스와 작업 트리에 남긴다. 다른 변경이 없으면 `git reset --hard HEAD`로 되돌린다. `git push --no-verify`와 `git -c core.hooksPath=...`는 훅을 거치지 않는다. 원격 통합 브랜치는 호스트의 원격 보호 규칙으로 지킨다.
+
+## 열린 과업과 세션 종료
+
+`begin`만 하고 예심·계획·원장이 없는 과업은 정산할 것이 없다. 다음 `begin`이 그 자리를 대신한다. 세션이 시작한 과업은 그 세션에 `취소 <과업 UUID>` 또는 `cancel <과업 UUID>`를 보내 닫는다. 원장에 끝나지 않은 과업이 있으면 `execute`로 이어 가거나, 지시를 고쳐 `gosplan replace`로 재발령하거나, 실행 예약이 죽은 경우 `recover`로 격리한 뒤 `finish failure`로 보고한다.
+
+세션의 Stop 훅은 그 세션이 연 과업이 끝나지 않았을 때만 턴 종료를 막는다. 과업을 시작하지 않은 세션은 그대로 끝난다. 이때 `session-run`은 영수증이 없으므로 `ILLEGAL_HALT`로 보고한다. 과업과 원장에 변화가 없는데 같은 거부가 세 번 이어지면 훅은 턴을 끝내고 `illegal-halt.json`에 `released`를 남긴다. 과업은 열린 채 남는다.
 
 ## 증거 보관과 계획 검토 기록
 
