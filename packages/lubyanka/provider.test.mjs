@@ -59,3 +59,25 @@ test('the assignment records which executable answered as the provider', async (
     assert.equal(record.sha256, createHash('sha256').update(body).digest('hex'));
   } finally { process.env.PATH = prior; rmSync(dir,{recursive:true,force:true}); }
 });
+
+test('a model call records its duration and the usage the CLI reported', async () => {
+  const {mkdtempSync,writeFileSync,chmodSync,rmSync,realpathSync} = await import('node:fs');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const {oneShot} = await import('./src/core/shared/provider.mjs');
+  const dir = realpathSync(mkdtempSync(join(tmpdir(),'provider-usage-')));
+  const prior = process.env.PATH;
+  try {
+    const envelope = {type:'result',subtype:'success',is_error:false,result:'{"ok":true}',
+      usage:{input_tokens:11,output_tokens:3,cache_read_input_tokens:5},total_cost_usd:0.01};
+    writeFileSync(join(dir,'claude'),"#!/bin/sh\ncat >/dev/null\necho '"+JSON.stringify(envelope)+"'\n"); chmodSync(join(dir,'claude'),0o755);
+    process.env.PATH = dir + ':' + prior;
+    const result = assign('claude',name=>oneShot(name,'instruction',{}));
+    assert.deepEqual(result.response,{ok:true});
+    assert.equal(result.calls.length,1);
+    const {ms,...figures} = result.calls[0];
+    assert.deepEqual(figures,{provider:'claude',input_tokens:11,output_tokens:3,cached_input_tokens:5,cost_usd:0.01});
+    assert.ok(Number.isSafeInteger(ms) && ms >= 0);
+    assert.equal(Object.hasOwn(assign('claude',()=>({verdict:'PASS'})),'calls'),false);
+  } finally { process.env.PATH = prior; rmSync(dir,{recursive:true,force:true}); }
+});

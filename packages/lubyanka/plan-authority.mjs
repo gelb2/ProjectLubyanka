@@ -14,8 +14,12 @@ export async function current(root, directory, checkPending) {
   const state = await loadState(directory);
   if (checkPending && state.root === root && state.pendingRequest && !state.failed && !state.draftFailure)
     await checkPending(root,directory,state,docs);
-  if (state.root !== root || !isDeepStrictEqual(state.hashes, docs.hashes) || state.failed || state.draftFailure) {
-    throw new Error(`필수 문서가 바뀌었거나 시험을 통과하지 못했습니다. ${reread}`);
+  if (state.root !== root) throw new Error(`다른 경로에서 시작한 작업입니다 · 기록 ${state.root} · 현재 ${root}. ${reread}`);
+  if (state.failed) throw new Error(`${state.failed.phase} 시험을 통과하지 못했습니다 · 증거 ${state.failed.filename}. ${reread}`);
+  if (state.draftFailure) throw new Error(`보고 초안이 재검증 대상입니다 · 근거 ${state.draftFailure.filename}. ${reread}`);
+  if (!isDeepStrictEqual(state.hashes, docs.hashes)) {
+    const changed = [...new Set([...Object.keys(state.hashes ?? {}), ...Object.keys(docs.hashes)])].filter(path => state.hashes?.[path] !== docs.hashes[path]);
+    throw new Error(`착수 뒤 필수 문서가 바뀌었습니다 · ${changed.join(', ')}. ${reread}`);
   }
   return { docs, state };
 }

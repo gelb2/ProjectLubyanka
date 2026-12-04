@@ -1,6 +1,7 @@
 import { checkCancellation } from './lab.mjs';
 import { confined } from '../../../razbor-sandbox.mjs';
 import { spawnSync } from 'node:child_process';
+import { performance } from 'node:perf_hooks';
 import { createHash } from 'node:crypto';
 import { accessSync, constants, statSync } from 'node:fs';
 import { delimiter, isAbsolute } from 'node:path';
@@ -25,14 +26,22 @@ export function providerExecutable(name) {
   return null;
 }
 
+// Each model call leaves its wall-clock time and the token and cost figures the CLI reported.
+// The ledger keeps them beside the assignment so a stage's cost can be read later.
+const finished = [];
+export function takeCalls() { return finished.splice(0); }
+const counted = (target, key, value) => { if (Number.isFinite(value)) target[key] = value; };
+
 export function assign(preferred, invoke) {
   if (!['codex', 'claude'].includes(preferred)) throw new Error('지원하지 않는 모델 제공자입니다.');
+  takeCalls();
+  const recorded = result => { const calls = takeCalls(); return calls.length ? { ...result, calls } : result; };
   try {
-    return { preferred, provider: preferred, response: invoke(preferred), executable: providerExecutable(preferred) };
+    return recorded({ preferred, provider: preferred, response: invoke(preferred), executable: providerExecutable(preferred) });
   } catch (error) {
     if (!(error instanceof Unavailable)) throw error;
     const alternate = otherProvider(preferred);
-    return { preferred, provider: alternate, fallback: error.message, response: invoke(alternate), executable: providerExecutable(alternate) };
+    return recorded({ preferred, provider: alternate, fallback: error.message, response: invoke(alternate), executable: providerExecutable(alternate) });
   }
 }
 
@@ -46,6 +55,7 @@ export function oneShot(provider, instruction, packet, images = [], isolation, {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'lubyanka-model-')));
   const output = join(dir, 'reply.json');
   let input = instruction + '\nReturn a single JSON object without Markdown. Do not invoke tools.\n' + JSON.stringify(packet);
+  const call = { provider }, started = performance.now();
   try {
     const disabled = ['shell_tool', 'unified_exec', 'apps', 'multi_agent', 'memories', 'skill_search', 'hooks', 'plugins'];
     if (isolation) disabled.push('code_mode_host', 'browser_use', 'computer_use', 'image_generation', 'view_image',
@@ -90,12 +100,20 @@ export function oneShot(provider, instruction, packet, images = [], isolation, {
             events.some(event=>event.message?.content?.some?.(block=>block.type.includes('tool_use'))) ||
             envelope.num_turns !== 1 || envelope.permission_denials?.length) throw Error('허용되지 않은 감사 세션 또는 모델 도구 호출입니다.');
       }
+      counted(call, 'input_tokens', envelope.usage?.input_tokens);
+      counted(call, 'output_tokens', envelope.usage?.output_tokens);
+      counted(call, 'cached_input_tokens', envelope.usage?.cache_read_input_tokens);
+      counted(call, 'cost_usd', envelope.total_cost_usd);
       if (envelope.is_error || run.status !== 0) diagnostic = String(envelope.result ?? run.stderr);
       else if (envelope.subtype === 'success') response = envelope.result;
     } else {
       const events = run.stdout.trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
       if (events.some(e => e.item && (isolation ? !['reasoning', 'agent_message', 'error'].includes(e.item.type)
         : /command_execution|mcp_tool_call|web_search|file_change/.test(e.item.type)))) throw new Error('허용되지 않은 모델 도구 호출입니다.');
+      const usage = events.findLast(e => e.type === 'turn.completed')?.usage;
+      counted(call, 'input_tokens', usage?.input_tokens);
+      counted(call, 'output_tokens', usage?.output_tokens);
+      counted(call, 'cached_input_tokens', usage?.cached_input_tokens);
       if (run.status === 0 && events.some(e => e.type === 'turn.completed')) response = readFileSync(output, 'utf8');
       else diagnostic = events.filter(e => e.type === 'error' || e.type === 'turn.failed').map(e => e.message ?? e.error?.message).join(' ') || run.stderr;
     }
@@ -106,6 +124,8 @@ export function oneShot(provider, instruction, packet, images = [], isolation, {
     }
     return JSON.parse(response);
   } finally {
+    call.ms = Math.round(performance.now() - started);
+    finished.push(call);
     rmSync(dir, { recursive: true, force: true });
   }
 }

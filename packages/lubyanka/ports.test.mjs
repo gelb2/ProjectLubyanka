@@ -90,3 +90,10 @@ test('a large file is changed by exact single-occurrence replacements', async ()
   host.workerLimits.standard.model_timeout=900001;
   assert.throws(()=>workerLimits(host,{}),/모델 호출/u);
 });
+
+test('a worker note is recorded as one bounded line instead of discarding the candidate', async () => {
+  const {recordedDissent} = await import('./src/core/sharashka/worker.mjs');
+  assert.equal(recordedDissent('first line\nsecond\r\n third'),'first line second third');
+  assert.equal(recordedDissent('x'.repeat(900)).length,500);
+  assert.equal(recordedDissent(''),'');
+});

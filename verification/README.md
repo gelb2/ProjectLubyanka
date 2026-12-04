@@ -34,7 +34,7 @@ node verification/standalone.mjs
 node verification/release.mjs
 ```
 
-풀 리퀘스트 필수 검사는 문서 링크, 브랜치 경로, 아키텍처 경계, 단위 시험이다. `standalone.mjs`와 `release.mjs`(설치 시험 14개), 실모델 시험 30개는 필수 검사와 공개 관문에 들어 있지 않다. `bash verification/full-suite.sh`가 전부 실행하고 `--installed`는 모델이 필요 없는 구간만 실행한다. `release.mjs`의 `LUBYANKA_RELEASE_PART`와 `LUBYANKA_SUITE_SHARD`는 설치 시험을 나눠 돌릴 때 쓴다.
+풀 리퀘스트 필수 검사는 문서 링크, 브랜치 경로, 아키텍처 경계, 단위 시험이다. `standalone.mjs`와 `release.mjs`(설치 시험 14개), 실모델 시험 30개는 필수 검사와 공개 관문에 들어 있지 않다. `bash verification/full-suite.sh`가 전부 실행하고 `--installed`는 모델이 필요 없는 구간만 실행한다. `release.mjs`의 `LUBYANKA_RELEASE_PART`와 `LUBYANKA_SUITE_SHARD`는 설치 시험을 나눠 돌릴 때 쓴다. 사용 앱이 보고한 사례는 [피드백 회귀 시험](feedback-retest.mjs)이 합성 저장소에서 다시 실행한다. [접수와 판정 순서](../governance/PROJECT-CHARTER.md#사용-앱-피드백의-접수와-판정)
 
 마지막 명령은 별도 이미지 없이 `native` 런타임(`image` 값 `native`)으로 호스트가 등록한 검증 명령을 실행한다. npm 후보를 패킹해 빈 임시 폴더에 오프라인으로 설치한 뒤, Git 후보 스냅샷에서 파일·네트워크 범위를 제한해 실행하고 임시 디렉터리를 폐기한다. 시험 Git 저장소와 시험 지침·정답지·계정 상태로 동작을 재현한다.
 

@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { evaluateOracle } from './engine.mjs';
-import { audit, begin, finish, guardCommit, guardReferences, permit, plan, reviewDraft, verify } from './gate.mjs';
+import { audit, begin, finish, guardCommit, guardPush, guardReferences, permit, plan, reviewDraft, verify } from './gate.mjs';
 import { installHooks } from './hooks.mjs';
 import { command } from './src/core/shared/lab.mjs';
 import { adopt, json } from './src/core/shared/project.mjs';
@@ -23,6 +23,27 @@ import {taskExecution,controlLease,completeCancellation,cancelled,cancellationPa
 import {loadState,stateDir} from './src/core/shared/project.mjs';
 import { execute } from './execute.mjs';
 
+const usage = [
+    'lubyanka <adopt|audit|install-hooks|session-install> <Git 루트>',
+    'lubyanka session-run <Git 루트> <지시 파일> [승인 대기 중인 세션 ID]',
+    'lubyanka session-install <Git 루트> [--workspace 세션폴더] [--allow-workflow]',
+    'lubyanka contract <gost.json> [scope.json]',
+    'lubyanka razbor <Git 루트> <configure 설정|status|drain|ratify 서명|reject 서명>',
+    'lubyanka intake <Git 루트> <scan 지시폴더|status|approve 답변파일>',
+    'lubyanka execute <Git 루트> [지시 폴더]',
+    'lubyanka gosplan <Git 루트> <prepare 지시폴더|replace 지시폴더|dispatch|status>',
+    'lubyanka worker <Git 루트> run [격리 시험 설정]',
+    'lubyanka <voenpred|politruk|retry|recover> <Git 루트>',
+    'lubyanka settle <Git 루트> <offer|integrate|approve 승인파일>',
+    'lubyanka begin <Git 루트> <사용자 지시 파일> [--kind answer|development] [--resume]',
+    'lubyanka plan <Git 루트> <계획 JSON>',
+    'lubyanka permit <Git 루트> <작업 ID>',
+    'lubyanka review-draft <Git 루트> <사용자에게 보낼 초안.txt>',
+    'lubyanka verify <Git 루트> <plan|feature|merge> [병합할 브랜치] [--manual-file 증거.json] [--scenario-file 실측.json]',
+    'lubyanka finish <Git 루트> <plan|feature|merge|failure>',
+    'lubyanka judge <정답지 JSON> <plan|feature|merge> <실측 JSON>',
+  ];
+
 async function main() {
   if (process.argv[2] === '_razbor_drain' && process.argv.length===4) {
     const root=await realpath(process.argv[3]);
@@ -35,8 +56,9 @@ async function main() {
   }
   if (process.argv[2] === '_hook') {
     const [, , , root, hook, branch, prior, ...args] = process.argv;
-    const input = hook === 'reference-transaction' ? readFileSync(0) : undefined;
+    const input = ['reference-transaction', 'pre-push'].includes(hook) ? readFileSync(0) : undefined;
     if (hook === 'pre-commit') await guardCommit(root, branch);
+    if (hook === 'pre-push') await guardPush(root, branch, input.toString());
     if (hook === 'reference-transaction' && args[0] === 'prepared') await guardReferences(root, branch, input.toString());
     if (!prior) return 0;
     if (!input) return command(prior, args, root, { stdio: ['ignore', 'inherit', 'inherit'] }).status ?? 1;
@@ -120,7 +142,8 @@ async function main() {
       }
       if (action === 'finish' && arg && !source) return finish(root, arg);
       if (action==='gosplan') return report(await gosplan(root,arg,source));
-      throw Error('지원하지 않는 실행 인수입니다.');
+      // Name the arguments this action takes.
+      throw Error('인수를 확인하세요.\n' + usage.filter(row => row.split(' ')[1].split(/[<|>]/u).includes(action)).join('\n'));
     });
   }
   if (action === 'adopt' && !arg) return report({ ...await adopt(root), session: await installSession(root) });
@@ -136,26 +159,7 @@ async function main() {
     return report(await begin(root,arg,values));
   });
 
-  throw new Error([
-    'lubyanka <adopt|audit|install-hooks|session-install> <Git 루트>',
-    'lubyanka session-run <Git 루트> <지시 파일> [승인 대기 중인 세션 ID]',
-    'lubyanka session-install <Git 루트> [--workspace 세션폴더] [--allow-workflow]',
-    'lubyanka contract <gost.json> [scope.json]',
-    'lubyanka razbor <Git 루트> <configure 설정|status|drain|ratify 서명|reject 서명>',
-    'lubyanka intake <Git 루트> <scan 지시폴더|status|approve 답변파일>',
-    'lubyanka execute <Git 루트> [지시 폴더]',
-    'lubyanka gosplan <Git 루트> <prepare 지시폴더|replace 지시폴더|dispatch|status>',
-    'lubyanka worker <Git 루트> run [격리 시험 설정]',
-    'lubyanka <voenpred|politruk|retry|recover> <Git 루트>',
-    'lubyanka settle <Git 루트> <offer|integrate|approve 승인파일>',
-    'lubyanka begin <Git 루트> <사용자 지시 파일> [--kind answer|development] [--resume]',
-    'lubyanka plan <Git 루트> <계획 JSON>',
-    'lubyanka permit <Git 루트> <작업 ID>',
-    'lubyanka review-draft <Git 루트> <사용자에게 보낼 초안.txt>',
-    'lubyanka verify <Git 루트> <plan|feature|merge> [병합할 브랜치] [--manual-file 증거.json] [--scenario-file 실측.json]',
-    'lubyanka finish <Git 루트> <plan|feature|merge|failure>',
-    'lubyanka judge <정답지 JSON> <plan|feature|merge> <실측 JSON>',
-  ].join('\n'));
+  throw new Error(usage.join('\n'));
 }
 
 function report(value) {

@@ -168,7 +168,7 @@ async function auditEvent(root,config,log,task,kind,batchTasks) {
       const target=targets.find(t=>t.path===change.item.target_path);
       proposals.push({...change,base:target.base,id:hash(id+change.fingerprint),event:packet.event.id});
     }
-    await log.append({id,kind,event:packet.event.id,session,provider:result.provider,providerSha256:config.providers[result.provider].sha256,runtime:config.image,status:result.response.status,
+    await log.append({id,kind,event:packet.event.id,session,provider:result.provider,calls:result.calls,providerSha256:config.providers[result.provider].sha256,runtime:config.image,status:result.response.status,
       tags:[...new Set(changes.map(c=>c.item.defect_code))],symptoms,proposals,suppressed});
   } catch (error) {
     if (error instanceof SyntaxError && failure==='UNAVAILABLE') failure='INVALID_RAZBOR';

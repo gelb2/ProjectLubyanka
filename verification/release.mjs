@@ -51,7 +51,7 @@ try {
     ['interface-installed.mjs'], ['partial-installed.mjs',image], ['partial-installed.mjs',image,'portable'],
     ['portability-installed.mjs',image], ['producer-boundary.mjs',image], ['pipeline.mjs',image],
     ['producer-smoke.mjs'], ['razbor-installed.mjs',image,'series'], ['fallback-trial.mjs',image],
-    ['host-limits.mjs'],
+    ['host-limits.mjs'], ['feedback-retest.mjs'],
   ];
   // CI splits the suites over several runners: LUBYANKA_RELEASE_PART=suites with LUBYANKA_SUITE_SHARD=<index>/<count>
   // runs one share and stops, and LUBYANKA_RELEASE_PART=inline runs only the checks after them.
@@ -63,7 +63,7 @@ try {
     const count=Number(shard[2]),index=Number(shard[1]);
     assert.ok(count>0 && index<count,'LUBYANKA_SUITE_SHARD');
     // Measured local seconds per suite, in the order above. The longest go first to the emptiest share.
-    const seconds=[30,24,24,25,56,1,81,100,85,5,28,20,128,64,15];
+    const seconds=[30,24,24,25,56,1,81,100,85,5,28,20,128,64,15,18];
     assert.equal(seconds.length,suites.length);
     const load=Array(count).fill(0),share=suites.map(()=>0);
     for (const i of seconds.map((_,i)=>i).sort((a,b)=>seconds[b]-seconds[a])) {
