@@ -21,3 +21,7 @@
 ## 관측된 실패와 현재 상태
 
 macOS 후보는 실행할 때 `clang`으로 C 보조 프로그램을 빌드하고 `sandbox-exec`의 `deny process-fork`로 자식 프로세스를 차단했다. 설치본에서 `echo` 한 번은 통과했다. 명령 두 개를 이어 실행하는 정상 셸과 수치 검증은 `fork: Operation not permitted`로 종료 코드 128을 반환했다. 로컬 진단 커밋 `f8d3b45` 스냅숏에서 라즈보르가 네이티브 실행기 SHA를 Docker 이미지 ID로 넘겼고 배포 검증에도 Docker가 남아 있었다. 기존 정적 검사는 Docker와 `bwrap` 호출을 검사 대상으로 잡지 못했다. 최신 공식 npm은 `0.13.0`, `main` `52f2f3e` 소스는 `0.13.1`이며 두 곳 모두 Docker 실행 경로가 확인된다. 작성 시점에 코드 세션은 제거 후보를 계속 수정하고 있다. [razbor-sandbox.mjs](https://github.com/gelb2/ProjectLubyanka/blob/52f2f3e/packages/lubyanka/razbor-sandbox.mjs) [npm latest](https://registry.npmjs.org/lubyanka-oracle-scaffold/latest)
+
+## 개발자 원문
+
+이 짓거리를 발견하고 나서 느낀점은 하나다. 주유소 앞에서 담배를 태우면 안되는 이유를 열역학 법칙까지 동원해서 설명해줘야 하는가? 코덱스가 2D게임을 복원하면서 도트 하나하나를 UIKit으로 쳐 그리는걸 보고 이 이상 머저리같은 실수는 더 없을 거라고 생각 했는데, 이건 그거보다 더한 중범죄라는 생각이 든다. 아니 정확히는, 이정도의 맥락적 사고 조차 못하는건 저지능도 아니고 중범죄의 신기원이다. 2차대전때 아우슈비츠의 존재를 처음 인지한 서방국가 시민들의 기분이 이런 기분이었나 하는 생각이 든다. 인지와 상식의 붕괴
