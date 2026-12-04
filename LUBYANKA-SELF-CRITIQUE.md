@@ -115,6 +115,10 @@ ADR-001에 따라 코드 분석·빌드·금지 규칙을 호출하는 위치와
 
 호스트가 `lubyanka.json`에 등록한 `verifyTools`는 GOST 검증 명령에만 전달됐다. 단계별 `checks` 명령과 계획·종료 검토기는 옵션 없이 실행돼 의존성 사본을 읽지 못했고, 시간 한도는 120초로 고정이었다. Next.js와 vitest를 쓰는 호스트가 0.13.2 도입 중에 물어 확인했다. 통합 기준 커밋의 `verifyTools`와 새 설정 `checkTimeoutMs`를 이 명령들에 전달한다. 1초 한도에서 검사가 중단되고, 미등록 디렉터리는 읽지 못하며, 등록한 디렉터리와 긴 한도에서는 같은 검사가 통과하는 것을 설치본으로 확인했다. 실제 Next.js 호스트의 완주는 그 호스트에서 확인한다. [설치본 시험](verification/host-limits.mjs) · [설정 안내](packages/lubyanka/managed.md)
 
+## 세션·주간·월 지출 한도 문구 미분류
+
+2026-12-04에 Claude CLI가 `You've hit your weekly limit`를 반환했을 때, `packages/lubyanka/src/core/shared/provider.mjs`의 판별식은 `N-hour limit`만 한도로 분류했다. 다른 한도에서는 제공자를 전환하지 못하고 실행이 실패하는 경로였다. 첫 수정은 주간·월 지출 한도만 추가했다. CLI가 남긴 오류 기록을 전부 대조하자 `session limit`도 나왔고, 판별식과 [단위 시험](packages/lubyanka/provider.test.mjs)에 함께 추가했다.
+
 ## 원격에서 병합하는 호스트를 훅이 막은 일
 
 통합 브랜치는 로컬에서 검증한 병합으로만 갱신된다고 전제했다. 풀 리퀘스트로 원격에서 병합하는 호스트는 그 커밋을 로컬 통합 브랜치로 받을 수 없었고, 로컬 배포 브랜치를 통합 커밋으로 올리는 fast-forward도 거부됐다. 거부된 뒤에는 병합 내용이 인덱스와 작업 트리에 남았다. 사용 앱의 기록 분석에서 일곱 건이 재현됐다. 배포 브랜치는 통합 브랜치에 반영된 커밋을, 통합·배포 브랜치는 `install-hooks`가 기록한 원격이 지금 가진 커밋을 받는다. 훅은 원격에 직접 묻는다. 로컬에서 쓴 원격 추적 참조, 주소를 바꾼 원격, 통합에 없는 커밋은 각각 거부되는 것을 합성 저장소에서 확인했다. 원격 통합 브랜치에 다른 커밋을 올리는 푸시는 pre-push 훅이 거부한다. `--no-verify` 푸시와 훅 경로를 바꾼 명령은 호스트의 원격 보호가 맡는다. [피드백 회귀 시험](verification/feedback-retest.mjs) · [브랜치 규칙](packages/lubyanka/managed.md#원격과-로컬-브랜치) · [Git pre-push 훅](https://git-scm.com/docs/githooks#_pre_push)
@@ -124,4 +128,3 @@ ADR-001에 따라 코드 분석·빌드·금지 규칙을 호출하는 위치와
 ## 원장에 모델 호출의 비용이 없던 일
 
 제공자 응답의 토큰·비용 정보를 읽지 않고 버려 단계별 비용을 원장에서 알 수 없었다. 모델 호출마다 소요 시간과 CLI가 보고한 입력·출력·캐시 토큰, 비용을 배정 기록의 `calls`에 남긴다. 두 CLI의 실제 출력에서 필드 이름을 확인했고, 대역 실행 파일로 기록 내용을 대조하는 단위 시험을 추가했다. 예심 정찰 호출은 원장 밖이라 기록하지 않는다. [배정 기록](packages/lubyanka/src/core/shared/provider.mjs) · [단위 시험](packages/lubyanka/provider.test.mjs)
-
