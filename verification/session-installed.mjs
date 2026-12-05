@@ -75,6 +75,9 @@ try {
   )];
   if (calibration) config.intakeScout[config.intakeScout.length-1]=config.intakeScout.at(-1).replace(
     'The greeting is hello.','The greeting is one line starting with hello, followed by exclamation marks and a newline. Its measured width is 18 units.');
+  // In the modes that ask a question, the same scout names nothing when the task reads the contract.
+  if (!live && !calibration) config.intakeScout[config.intakeScout.length-1]=config.intakeScout.at(-1).replace(
+    "const ask = process.argv[1] !== 'no-questions';","const ask = !Object.values(p.scopes).some(s=>s.read.includes('contract.md'));");
   if (mode === 'live-scout') delete config.intakeScout;
   if ((live && mode !== 'live-scout' || calibration)) config.intakeScout.push('no-questions');
   if (mode==='live') {
@@ -327,9 +330,41 @@ try {
   assert.equal(workflow('begin').task, begun.task);
   scope['TASK-01'].intentional_constraints = ['Preserve contract.md.'];
   const {sessionOutcome}=await import(moduleFor(candidateBin));
-  const scanned = workflow('scan', { scope, basis: { contract: 'contract.md' }, ...(live ? {intake:{kind:'change'}} : {}) });
+  let settled;
+  if (!live) {
+    // The scout found nothing to settle on a large task. The session waits for the user, and neither the
+    // agent nor a message that is not the approval takes the user's place.
+    const unassumed = workflow('scan', { scope: {'TASK-01': {...scope['TASK-01'], read: ['contract.md']}}, basis: { contract: 'contract.md' } });
+    assert.equal(unassumed.status, 'pending'); assert.equal(unassumed.reason, 'NO_ASSUMPTIONS');
+    assert.deepEqual(event('Stop', {}), {});
+    const waiting = await sessionOutcome(root, session);
+    assert.equal(waiting.status, 'input_required'); assert.deepEqual(waiting.questions, []); assert.match(waiting.reason, /승인이라고 답하세요/u);
+    assert.throws(() => workflow('approve'), /승인이라고 답하세요/u);
+    event('UserPromptSubmit', { prompt: '승인합니다. 알아서 진행해' });
+    assert.throws(() => workflow('approve'), /승인이라고 답하세요/u);
+    // The draft is still waiting, so the turn may end on the same request; a call repeated in it changes nothing.
+    assert.deepEqual(event('Stop', {}), {});
+    assert.equal((await sessionOutcome(root, session)).status, 'input_required');
+    assert.throws(() => workflow('approve'), /승인이라고 답하세요/u);
+    if (mode === 'cancel') { event('UserPromptSubmit', { prompt: '승인' }); settled = unassumed; }
+    else {
+      // Scanning the task again as a small change sheds the question, not the duty to ask: the draft waits,
+      // the turn may end on it, and a message that is not the approval does not seal it.
+      const again = workflow('scan', { scope: {'TASK-01': {...scope['TASK-01'], read: ['contract.md']}}, basis: { contract: 'contract.md' }, intake: { kind: 'change' } });
+      assert.equal(again.status, 'pending'); assert.equal(again.reason, undefined); assert.deepEqual(again.record.draft.questions, []);
+      assert.throws(() => workflow('approve'), /다시 정찰해 질문이 없어졌습니다/u);
+      assert.deepEqual(event('Stop', {}), {});
+      const held = await sessionOutcome(root, session);
+      assert.equal(held.status, 'input_required'); assert.match(held.reason, /다시 정찰해 질문이 없어졌습니다/u);
+      event('UserPromptSubmit', { prompt: '아니, 승인 안 해' });
+      assert.throws(() => workflow('approve'), /다시 정찰해 질문이 없어졌습니다/u);
+    }
+  }
+  const scanned = settled ?? workflow('scan', { scope, basis: { contract: 'contract.md' }, ...(live ? {intake:{kind:'change'}} : {}) });
   assert.equal(scanned.status, 'pending');
-  if (mode === 'live-scout') {
+  if (settled) {
+    // The user's approval, and only that, seals it.
+  } else if (mode === 'live-scout') {
     const [edit] = scanned.record.documents['TASK-01'];
     assert.equal(edit.path,productDoc);
     assert.match(edit.new_text,/hello/u);
@@ -396,7 +431,7 @@ try {
     run(process.execPath,[bin,'verify',root,'plan']);
   }
   if (mode==='cancel') {
-    const cancel=(id,task)=>event('UserPromptSubmit',{prompt:'취소 '+task},id);
+    const cancel=(id,task)=>event('UserPromptSubmit',{prompt:'취소 '+task+' 시험에서 과업을 멈춘다'},id);
     assert.equal(cancel('different-session',begun.task).decision,'block');
     assert.equal(cancel('fixture','00000000-0000-0000-0000-000000000000').decision,'block');
     assert.equal(await sessionOutcome(root,session),null);

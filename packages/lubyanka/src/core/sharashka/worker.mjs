@@ -6,6 +6,7 @@ import {workerSlots,watchSupervisor,drainSlot} from './worker-processes.mjs';
 import { supervised, requestTurn } from './leash.mjs';
 import { workerSpace, runWorkerTool, previousPacketDocuments } from './worker-space.mjs';
 import { governs } from '../shared/ssot.mjs';
+import { offersDocumentsOnly } from '../shared/pipeline-contract.mjs';
 import { requireDispatchPlan } from '../../../plan-authority.mjs';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -18,7 +19,7 @@ import { runPacket,command, git, gitText, imageId } from '../shared/lab.mjs';
 import { hash, json,stateDir } from '../shared/project.mjs';
 import { providerExecutable, assign, oneShot, otherProvider, takeCalls, Unavailable } from '../shared/provider.mjs';
 
-const instruction = 'Use supplied product_documents as the approved behavior specification. Only change product files. Implement the original order using only the supplied files. Reply with {"status":"PROPOSED","changes":[{"path":"exact writable path","text":"full new UTF-8 file contents"}],"dissent":""}. Use {"path":"...","remove":true} for deletion or {"path":"...","base64":"..."} for binary data. Use {"status":"ABORT","dissent":"one line"} if impossible. Do not claim that your own work passed.';
+const instruction = 'Use supplied product_documents as the approved behavior specification. Only change product files. Implement the original order using only the supplied files. When a product_documents entry has changed:true and the order asks for nothing beyond that text, reply with "changes":[] and do not invent a product change. Reply with {"status":"PROPOSED","changes":[{"path":"exact writable path","text":"full new UTF-8 file contents"}],"dissent":""}. Use {"path":"...","remove":true} for deletion or {"path":"...","base64":"..."} for binary data. Use {"status":"ABORT","dissent":"one line"} if impossible. Do not claim that your own work passed.';
 
 // A long or multi-line note is recorded as one line. The candidate's files decide its fate.
 export const recordedDissent = text => text.replace(/\s+/gu,' ').trim().slice(0,500);
@@ -255,7 +256,11 @@ export async function worker(root, fixturePath) {
           response.dissent = recordedDissent(response.dissent);
           if (response.status === 'ABORT' && Object.keys(response).sort().join(',') === 'dissent,status') throw new Error('워커가 실행 불가를 반환했습니다.');
           if (response.status !== 'PROPOSED' || Object.keys(response).sort().join(',') !== 'changes,dissent,status') throw new Error('후보 응답 형식 오류');
-          const tree = candidateTree(root, workingTree, locked['scope.json'], response.changes);
+          // The controller has already written the approved documents into the working tree. A worker that
+          // adds nothing to them offers that tree; one that has nothing at all to offer, or nothing to add
+          // to a candidate it was told to correct, offers no candidate.
+          const tree = offersDocumentsOnly(response.changes, locked['product-documents.json'], Boolean(task.patchTree))
+            ? workingTree : candidateTree(root, workingTree, locked['scope.json'], response.changes);
           const id = randomUUID();
           git(root, ['update-ref','refs/lubyanka/candidates/' + id,tree,'']);
           task.worker.candidates.push({ id, tree, head:task.head, lockHash:task.lockHash, attempt:task.attempt, ...assignment, dissent:response.dissent });

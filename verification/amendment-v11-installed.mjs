@@ -82,11 +82,22 @@ try {
   put('orders.md','기능 추가');
   put('intake.json',{kind:'feature'});
   cli('begin',[request]);
-  const lazy=cli('intake',['scan',control],1);
-  assert.equal(lazy.reason,'LAZY_INTAKE');
-  assert.equal(lazy.record.extraction,2);
-  assert.deepEqual(cli('intake',['scan',control],1),lazy);
+  // Two looks found nothing to settle on a large task. That is not a failure: the draft waits for the user's
+  // approval, and the ordinary approval of defaults does not stand in for it.
+  const unassumed=cli('intake',['scan',control],2);
+  assert.equal(unassumed.status,'pending');
+  assert.equal(unassumed.reason,'NO_ASSUMPTIONS');
+  assert.equal(unassumed.record.extraction,2);
+  assert.equal(unassumed.record.draft.unassumed,true);
+  assert.ok(unassumed.record.documents['TASK-01'].length,'the documents are drafted for the approval');
+  assert.deepEqual(cli('intake',['scan',control],2),unassumed);
   cli('gosplan',['prepare',control],1); cli('gosplan',['status'],1);
+  put('unassumed-reply.json',{digest:unassumed.digest,decision:{approveDefaults:true}});
+  const refusal=spawnSync(process.execPath,[binary,'intake',host,'approve',join(control,'unassumed-reply.json')],{env,encoding:'utf8',timeout:60_000});
+  assert.equal(refusal.status,1); assert.match(refusal.stderr+refusal.stdout,/사용자가 지시 원문대로 진행을 승인/u);
+  put('unassumed-reply.json',{digest:unassumed.digest,decision:{approveUnassumed:true}});
+  const settled=cli('intake',['approve',join(control,'unassumed-reply.json')]);
+  assert.equal(settled.status,'approved'); assert.deepEqual(settled.decisions,[]);
   put('orders.md',raw);
   const begin=cli('begin',[request]);
   const quote=begin.selfCritique[0].content.trim().split('\n').find(Boolean);

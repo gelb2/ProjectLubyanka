@@ -128,7 +128,7 @@ export async function nativeCalibration(root,bin,order,env,mode,client) {
       cancelOwner=(client==='cancel-audit'?state.tasks[0].politruk:state.tasks[0].worker).pid;
       assert.ok(Number.isSafeInteger(cancelOwner) && cancelOwner>1);
       process.kill(cancelOwner,0);
-      const cancelRequest='취소 '+state.plan.task;
+      const cancelRequest='취소 '+state.plan.task+' 실행 중인 작업을 시험에서 멈춘다';
       const path=join(temp,'cancel-order.txt');
       writeFileSync(path,cancelRequest);
       const child=spawn(process.execPath,[bin,'session-run',root,path,id],{cwd:root,env:clientEnv,stdio:['ignore','pipe','pipe']});
@@ -148,7 +148,7 @@ export async function nativeCalibration(root,bin,order,env,mode,client) {
       return;
     }
     const stop=client==='duplicate-stop';
-    const evt=stop?{hook_event_name:'Stop'}:{hook_event_name:'UserPromptSubmit',prompt:'취소 '+state.plan.task};
+    const evt=stop?{hook_event_name:'Stop'}:{hook_event_name:'UserPromptSubmit',prompt:'취소 '+state.plan.task+' 실행 중인 작업을 시험에서 멈춘다'};
     const child=spawn(process.execPath,[join(dirname(realpathSync(bin)),'session.mjs'),'hook',root,root],
       {cwd:root,env,stdio:['pipe','pipe','pipe']});
     child.stdin.end(JSON.stringify({...evt,session_id:id,cwd:root}));

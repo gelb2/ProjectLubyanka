@@ -4,8 +4,8 @@ import { auditAssumptions, deriveOrders, decide } from './intake.mjs';
 
 const axes = () => Object.fromEntries(['boundary','compatibility','ownership','method','acceptance'].map(key=>[key,[]]));
 test('다섯 축의 검토와 변경 규모를 각각 판정한다', () => {
-  assert.equal(auditAssumptions({axes:axes(),questions:[]},false,'원문').lazy,false);
-  assert.equal(auditAssumptions({axes:axes(),questions:[]},true,'원문').lazy,true);
+  assert.equal(auditAssumptions({axes:axes(),questions:[]},false,'원문').unassumed,false);
+  assert.equal(auditAssumptions({axes:axes(),questions:[]},true,'원문').unassumed,true);
   const missing=axes(); delete missing.method;
   assert.throws(()=>auditAssumptions({axes:missing,questions:[]},false,'원문'));
 });
@@ -49,4 +49,21 @@ test('seal unique approved passages and preserve surrounding product documentati
   assert.throws(()=>applyDocumentEdit(current+current,sealed),/중복/);
   assert.throws(()=>applyDocumentEdit(current.replace('10','1000').replace('limit is','limit was'),sealed),/사라/);
   assert.equal(applyDocumentEdit(current,{...edit,new_text:edit.old_text}),current);
+});
+
+test('정할 것이 없는 예심은 사용자 승인으로만 확정한다', () => {
+  const unassumed = { ...auditAssumptions({ axes: axes(), questions: [] }, true, '원문') };
+  assert.deepEqual(decide(unassumed, { approveUnassumed: true }), []);
+  for (const reply of [{ approveDefaults: true }, { answers: {} }, {}, { approveUnassumed: false }, { approveUnassumed: 'true' },
+    { approveUnassumed: true, approveDefaults: true }, undefined, null, []])
+    assert.throws(() => decide(unassumed, reply), /사용자가 지시 원문대로 진행을 승인/u, JSON.stringify(reply));
+  // The approval of an order with nothing to settle does not answer a question, nor approve a small draft.
+  const small = auditAssumptions({ axes: axes(), questions: [] }, false, '원문');
+  assert.deepEqual(decide(small, { approveDefaults: true }), []);
+  assert.throws(() => decide(small, { approveUnassumed: true }), /질문마다 답을 확정/u);
+  const asked = { ...axes(), boundary: [{ id: 'A1', quote: '원문', uncertainty: '무엇을', question: 'Q1' }] };
+  const draft = auditAssumptions({ axes: asked, questions: [{ id: 'Q1', prompt: '어느 쪽?', A: '가', B: '나' }] }, true, '원문');
+  assert.equal(draft.unassumed, false);
+  assert.throws(() => decide(draft, { approveUnassumed: true }), /질문마다 답을 확정/u);
+  assert.equal(decide(draft, { answers: { Q1: 'B' } })[0].value, '나');
 });

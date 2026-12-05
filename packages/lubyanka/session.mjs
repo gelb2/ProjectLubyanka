@@ -21,7 +21,7 @@ import { hasWorktreeChanges, hash, readProject, stateDir } from './src/core/shar
 const entry = fileURLToPath(import.meta.url);
 const cli = join(dirname(entry), 'managed.mjs');
 const help =
-  'For development call workflow begin first. Read tracked files with inspect. On scan the package drafts the applicable product documentation before dispatch; check its proposed changes with the requirements. Submit scope and basis with scan, then the reviewed plan with plan, then execute. Only Sharashka edits product files. Quote pending questions to the user. Report the verified task, commit and measurements.';
+  'For development call workflow begin first. Read tracked files with inspect. On scan the package drafts the applicable product documentation before dispatch; check its proposed changes with the requirements. Submit scope and basis with scan, then the reviewed plan with plan, then execute. Only Sharashka edits product files. Quote pending questions to the user. When a scan reports NO_ASSUMPTIONS, tell the user that the scout found nothing to settle and that replying 승인 proceeds with the order as written; do not approve it yourself. Report the verified task, commit and measurements.';
 const tools = [
   {
     name: 'workflow',
@@ -94,9 +94,14 @@ async function optionalRecord(path) {
   catch (error) { if (error.code==='ENOENT') return undefined; throw error; }
 }
 
-export const cancellationOrder=/^(?:취소|cancel)\s+([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.?$/iu;
+// A statement that names a task to cancel, whether or not it is complete. An incomplete one is answered
+// with the form it must take, not taken for a new order.
+export const cancellationAttempt=/^(?:취소|cancel)(?:(?:\s+[a-f0-9-]+)?\.?$|\s+[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})/iu;
+// An order is not given up. The user who cancels one says why, in one line, and the receipt keeps it.
+// The whole statement is that one line: no line break of any kind and no control character but a tab.
+export const cancellationOrder=/^(?:취소|cancel)[ \t]+([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})[ \t]+((?=[^\p{L}\p{N}]*[\p{L}\p{N}])[^\s\p{Cc}](?:[^\p{Cc}\u2028\u2029]|\t){0,499})$/iu;
 
-async function cancelSession(root,session,task,submission) {
+async function cancelSession(root,session,task,submission,reason) {
   const dir=sessionDir(root,session);
   const owner=await jsonFile(join(dir,'owner.json'));
   const active=await jsonFile(join(stateDir(root),'session-owner.json'));
@@ -109,11 +114,16 @@ async function cancelSession(root,session,task,submission) {
   if (row?.offer && gitText(root,['rev-parse',campaign.ref])===row.offer.merge || campaign?.tasks.every(t=>t.state==='DONE'))
     throw Error('이미 반영된 과업의 정산이 진행 중입니다.');
   const interrupted=await jsonFile(join(dir,'prompt.json'));
-  return recordCancellation(root,{status:'cancelled',task,session,submission,originalHash:hash(state.instruction),
+  return recordCancellation(root,{status:'cancelled',task,session,submission,reason,originalHash:hash(state.instruction),
     interruptedSubmission:interrupted.submission,interruptedHash:hash(interrupted.prompt),
     campaign:campaign?.campaign ?? null,revision:campaign?.revision ?? null,id:row?.id ?? null,attempt:row?.attempt ?? null});
 }
 
+const noAssumptions='정찰이 지시에서 정할 것을 찾지 못했습니다. 지시 원문대로 진행하려면 승인이라고 답하세요.';
+const rescanned='사용자 응답을 기다리던 예심을 다시 정찰해 질문이 없어졌습니다. 바뀐 예심대로 진행하려면 승인이라고 답하세요.';
+// A draft with no question still waits for the user when the scout found nothing to settle on a large task,
+// or when an earlier draft of the same task waited and this one was scanned in its place.
+const awaited=(draft,owner)=>draft?.unassumed ? noAssumptions : owner?.owed && !draft?.questions?.length ? rescanned : undefined;
 // Only package-owned state may cross a reporting boundary. Model prose is never a receipt.
 export async function sessionOutcome(root,session) {
   const dir=sessionDir(root,session);
@@ -138,6 +148,8 @@ export async function sessionOutcome(root,session) {
   }
   if (state.intake?.status==='pending' && owner.scan?.submission===prompt.submission) {
     const draft=managed(root,'intake','status');
+    const waiting=draft.status==='pending' && awaited(draft.record?.draft,owner);
+    if (waiting) return {status:'input_required',task:state.task,questions:[],reason:waiting};
     if (draft.status==='pending' && draft.record?.draft?.questions?.length)
       return {status:'input_required',task:state.task,questions:draft.record.draft.questions};
   }
@@ -334,9 +346,9 @@ export async function afterClientExit(root,session,submission) {
 // Both user entry points supply the original command. The MCP workflow exposes no cancel action.
 export async function submitCancellation(root,session,prompt) {
   const request=cancellationOrder.exec(prompt.trim());
-  if (!request) throw Error('취소 명령에 현재 과업 UUID를 지정하세요.');
+  if (!request) throw Error('취소에는 현재 과업 UUID와 이유 한 줄이 필요합니다 · 취소 <과업 UUID> <이유>');
   const receipt=await admission(root,null,async ()=>{
-    const receipt=await cancelSession(root,session,request[1].toLowerCase(),randomUUID());
+    const receipt=await cancelSession(root,session,request[1].toLowerCase(),randomUUID(),request[2].trim());
     await atomic(join(sessionDir(root,session),'prompt.json'),JSON.stringify({prompt,submission:receipt.submission}));
     return receipt;
   });
@@ -373,8 +385,9 @@ export async function hook(event, root) {
     if (continuation && event.prompt===continuation.reason) return {};
     await mkdir(dir, { recursive: true, mode: 0o700 });
     const submission=randomUUID();
-    const request=cancellationOrder.test(event.prompt.trim());
-    if (request || /^(?:취소|cancel)(?:\s+[a-f0-9-]+)?\.?$/iu.test(event.prompt.trim())) {
+    // A statement that sets out to cancel is answered as one: taken when it is complete, refused with the
+    // form when it is not. It is not stored as a new order.
+    if (cancellationAttempt.test(event.prompt.trim())) {
       try {
         const receipt=await submitCancellation(root,session,event.prompt);
         return {hookSpecificOutput:{hookEventName:'UserPromptSubmit',additionalContext:'User cancelled task '+receipt.task}};
@@ -574,6 +587,8 @@ async function workflow(root, args) {
       digest: draft.digest,
       submission: (await jsonFile(join(dir, 'prompt.json'))).submission,
     };
+    // Once a draft of this task has waited for the user, a later draft is not sealed without a word from them.
+    if (draft.record?.draft?.unassumed || draft.record?.draft?.questions?.length) current.owed = true;
     await atomic(owner, JSON.stringify(current));
     return draft;
   }
@@ -584,7 +599,20 @@ async function workflow(root, args) {
     if (!questions || draft.status !== 'pending') throw Error('승인할 예심이 없습니다.');
     if (current.scan?.digest !== draft.digest) throw Error('봉인하기 전에 마지막 예심 범위 검사를 통과하세요.');
     let decision = { approveDefaults: true };
-    if (questions.length) {
+    const waiting = awaited(draft.record.draft, current);
+    if (waiting) {
+      // The agent cannot approve this for the user: the approval is a message the user sends after the scan.
+      if (current.scan.submission === prompt.submission || !/^(?:승인|approve)\.?$/iu.test(prompt.prompt.trim())) {
+        // A message that is not the approval leaves the draft waiting: this turn may end on the same request,
+        // and only a later message can approve.
+        if (current.scan.submission !== prompt.submission) {
+          current.scan = { ...current.scan, submission: prompt.submission };
+          await atomic(owner, JSON.stringify(current));
+        }
+        throw Error(waiting);
+      }
+      if (draft.record.draft.unassumed) decision = { approveUnassumed: true };
+    } else if (questions.length) {
       const response = prompt.prompt.trim();
       if (current.scan.submission === prompt.submission)
         throw Error('예심 질문에 대한 사용자 응답이 필요합니다.');

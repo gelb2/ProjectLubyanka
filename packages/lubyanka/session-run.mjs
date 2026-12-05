@@ -3,7 +3,7 @@ import {createInterface} from 'node:readline';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {hash,stateDir} from './src/core/shared/project.mjs';
-import {sessionOutcome,afterClientExit,cancellationOrder,submitCancellation} from './session.mjs';
+import {sessionOutcome,afterClientExit,cancellationAttempt,submitCancellation} from './session.mjs';
 
 const identifier=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
 
@@ -12,7 +12,7 @@ const identifier=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
 export async function runControlled(root,order,resume) {
   if (!order.trim() || (resume && !identifier.test(resume))) throw Error('지시 원문과 세션 ID를 확인하세요.');
   let priorSubmission;
-  const cancelOrder=cancellationOrder.test(order.trim());
+  const cancelOrder=cancellationAttempt.test(order.trim());
   if (resume) {
     priorSubmission=JSON.parse(await readFile(join(stateDir(root),'sessions',hash(resume),'prompt.json'),'utf8')).submission;
     const prior=await sessionOutcome(root,hash(resume));
