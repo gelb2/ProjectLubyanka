@@ -53,17 +53,21 @@
 
 양자역학의 거장 닐스 보어는 동양의 태극 문양을 보며 힌트를 얻었다고 한다.
 
-보어는 1927년 9월 16일 이탈리아 코모의 볼타 기념 학회에서 상보성을 내놓았고, 그 내용은 이듬해 《Nature》 121권에 실렸다. 1947년 덴마크 코끼리 훈장을 받았을 때 그에게는 프레데릭스보르 성 예배당에 걸 문장(紋章)이 없었다. 그는 태극을 가운데 놓고 ‘Contraria sunt complementa’(대립하는 것은 상보적이다)를 표어로 단 문장을 직접 만들었다. 기록으로 확인되는 건 그가 20년 전에 세운 자기 이론의 모양을 남의 동네 그림에서 알아봤다는 데까지다. [보어의 논문](https://www.nature.com/articles/121580a0) · [닐스 보어 아카이브](https://nbarchive.ku.dk/outreach/bohr-quotations/) · [문장 기록](https://arkiv.dk/en/vis/5956924) · [문장과 표어](https://www.numericana.com/arms/bohr.htm)
+보어가 상보성을 내놓은 건 1927년 코모 강연이다. 20년 뒤인 1947년 덴마크 코끼리 훈장을 받을 때 문장(紋章)이 없던 그는, 태극을 한가운데 박고 "Contraria sunt complementa(대립하는 것은 상보적이다)"를 새긴 문장을 직접 만들었다. 자기 이론의 모양을 지구 반대편의 그림에서 찾아낸 것이다. [보어의 논문](https://www.nature.com/articles/121580a0) · [닐스 보어 아카이브](https://nbarchive.ku.dk/outreach/bohr-quotations/) · [문장 기록](https://arkiv.dk/en/vis/5956924)
 
-과학사를 보면 남의 분야에서 힌트를 훔쳐 온 사람이 또 있다. 다윈은 1838년에 맬서스의 『인구론』을 ‘재미 삼아’ 읽었다고 자서전에 썼다. 살아남으려고 다투다 보면 유리한 변이는 남고 불리한 변이는 사라지리라는 생각이 그때 떠올랐다고 한다. [다윈의 자서전](https://mun.ca/biology/scarr/Darwin_reads_Malthus_1838.html)
+고흐는 유럽에 건너온 도자기 완충재, 상업적 판화에서 일본 우키요에 화풍을 보고 서양의 명암법과 빛의 처리를 다 빼버리고 원색의 평면만 때려박아도 예술이 된다 라고 영감을 얻어서 500년 동안 이어져 온 서양의 원근법 규율을 깨버리고 독자적인 세계를 개척했다. (그래서 일본에선 지금도 고흐 작품이 유난히 인기가 많다. 자기가 죽으면 고흐 작품을 같이 관에 넣어서 묻어달라고 한 악덕 사업가가 여론의 뭇매를 맞고 유언장을 수정한 전적도 있다).
 
-앞에서 내가 인간의 사고 절차를 들먹였는데, AI는 사람의 신경세포에서 벌써 힌트를 빌려 온 적이 있다. 1943년 매컬럭과 피츠는 신경 활동이 켜지거나 꺼진다는 성질을 바탕으로 신경 사건과 그 관계를 명제 논리로 다룰 수 있다고 봤다. 이 논문은 인공 신경망의 첫 수학적 모형으로 꼽힌다. [매컬럭과 피츠의 논문](https://link.springer.com/article/10.1007/BF02478259)
+고흐는 1886~87년 겨울 파리 화상 지크프리트 빙의 다락방을 뒤져 일본 목판화 660점을 사들였다. 1990년 그의 『가셰 박사의 초상』은 8,250만 달러에 일본 사업가의 손에 들어갔고, 그 사업가는 죽으면 그림을 자기와 함께 태우겠다고 했다. [반 고흐 미술관](https://www.vangoghmuseum.nl/en/japanese-prints/about-the-collection) · [The Art Newspaper](https://www.theartnewspaper.com/2019/11/15/where-is-the-portrait-of-dr-gachet-the-mysterious-disappearance-of-van-goghs-most-expensive-painting)
 
-커크패트릭, 겔라트, 베키는 1983년 《Science》 논문에서 통계역학과 조합 최적화 사이에 깊고 쓸모 있는 연결이 있다고 봤다. 고체를 천천히 식히는 담금질에서 절차를 빌려 와 아주 크고 복잡한 시스템을 최적화하는 틀을 짰다. 그게 시뮬레이티드 어닐링이다. [커크패트릭·겔라트·베키의 논문](https://www.dcs.gla.ac.uk/~pat/ads2/java/TxSxP/papers/sa.pdf)
+내가 요즘 찾아보는 아르테미시아 젠틸레스키는 카라바지오의 키아로스쿠로 기법을 보고, 카라바지오도 했는데 내가 못할 것은 무언가? 세상에 줄리어스 시저의 심장을 가진 최초의 여성화가가 도래했음을 증명하겠다 라고 카라바지오의 유디트 보다 더 노골적인 홀로페르네스의 목을 베는 유디트 를 뽑아냈다.
 
-겐트너는 1983년에 유추로 옮겨 가는 것이 대상의 겉모습이 아니라 대상들 사이의 관계라고 설명했다. 어떤 관계를 옮길지는 그 관계들이 맞물려 이루는 더 큰 구조가 정한다. 내가 소련 관료제에서 집어 온 것도 공포나 고문이 아니다. 무식한 관리와 똑똑한 수감자 사이에 봉인된 규칙, 이해관계 없는 검측관, 교차 감찰을 끼워 넣은 구조다. 《시계태엽 오렌지》에서 집어 온 건 뭔가 하려는 순간 몸이 그 행동을 거부하게 되는 관계다. [겐트너의 논문](https://groups.psych.northwestern.edu/gentner/papers/Gentner83.2b.pdf)
+아버지 오라치오부터가 카라바지오의 열렬한 추종자였고, 아르테미시아는 그 명암 대비를 물려받았다. 1616년에는 여성 최초로 피렌체 미술 아카데미에 들어갔고, 1649년 후원자 루포에게 "저에게서 여성의 영혼에 깃든 카이사르의 기백을 보시게 될 겁니다"라고 써 보냈다. [National Geographic](https://www.nationalgeographic.com/history/world-history-magazine/article/artist-artemisia-gentileschi-shocked-17th-century-italy) · [National Gallery](https://www.nationalgallery.org.uk/exhibitions/past/artemisia/artemisia-in-her-own-words)
 
-유추로 건질 수 있는 건 시험해 볼 힌트까지다. 보어의 상보성은 태극을 들여다봐서가 아니라 당시 양자론을 해석하며 나왔다. 다윈의 자연선택도 맬서스를 읽은 뒤 오랜 관찰을 거쳤다. 내 가설도 샤라시카의 격리 시험과 보옌프레드의 독립 검측을 통과해야 살아남는다. [보어의 논문](https://www.nature.com/articles/121580a0) · [다윈의 자서전](https://mun.ca/biology/scarr/Darwin_reads_Malthus_1838.html)
+과학도 다르지 않다. 다윈은 맬서스의 『인구론』을 "재미 삼아" 읽다가 자연선택을 떠올렸다. 커크패트릭 일행은 고체를 천천히 식히는 담금질을 베껴 최적화 알고리즘을 만들었다. AI도 처음부터 남의 것을 베꼈다. 1943년 매컬럭과 피츠는 켜지거나 꺼지는 신경세포를 명제 논리로 옮겨 인공 신경망의 첫 수학 모형을 세웠다. [다윈 자서전 인용](https://mun.ca/biology/scarr/Darwin_reads_Malthus_1838.html) · [커크패트릭 외](https://www.dcs.gla.ac.uk/~pat/ads2/java/TxSxP/papers/sa.pdf) · [매컬럭과 피츠](https://link.springer.com/article/10.1007/BF02478259)
+
+유추로 건너오는 건 겉모습이 아니라 관계다. 겐트너는 1983년 이걸 구조 사상 이론으로 정리했다. 내가 소련에서 가져오는 것도 공포나 고문이 아니다. 무식한 관리와 똑똑한 수감자 사이에 봉인된 규칙, 이해관계 없는 검측관, 교차 감찰을 끼워 넣은 구조다. 《시계태엽 오렌지》에서 가져오는 건 하려는 순간 몸이 먼저 거부하게 만드는 관계다. [겐트너의 논문](https://groups.psych.northwestern.edu/gentner/papers/Gentner83.2b.pdf)
+
+힌트는 힌트일 뿐이다. 보어도 상보성은 태극이 아니라 양자론을 붙들고 세웠다. 그래서 나는 이 힌트들을 샤라시카의 격리 시험과 보옌프레드의 검측에 넣고 돌린다.
 
 그럼 하네스에 대해 0점짜리 답을 낸 인간이 소련의 관료제와 《시계태엽 오렌지》를 보고 AI를 두들겨 팰 힌트를 찾아보겠다고 발악하는 것이 안될 이유는 또 무엇인가?
 
