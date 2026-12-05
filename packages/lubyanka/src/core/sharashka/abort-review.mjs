@@ -1,6 +1,6 @@
 import {protectedPath} from '../shared/ports.mjs';
 import { baseFile } from '../gosplan/gosplan.mjs';
-import { gitText, runLab } from '../shared/lab.mjs';
+import { gitText, hostLimitsOf, runLab } from '../shared/lab.mjs';
 import { repoPath } from '../shared/pipeline-contract.mjs';
 import { hasText } from '../shared/project.mjs';
 import { hostAnalysis, sourceImports } from '../../../source-analysis.mjs';
@@ -49,7 +49,7 @@ export function assessAbort(root,ledger,task,locked,claim,provider) {
       let proof=hostAnalysis(root,ledger.originHead,'scopeProof',{...packet,tree:task.head});
       const checks=locked['checks.json'];
       if (proof===undefined && checks?.build) {
-        const run=runLab(root,task.head,checks.image,checks.build);
+        const run=runLab(root,task.head,checks.image,checks.build,undefined,hostLimitsOf(checks));
         const location=coord.path+':'+coord.line;
         const diagnostic=(run.stderr+'\n'+run.stdout).split(/\r?\n/u).find(row=>{
           const text=row.trim().replace(/^\.\//u,'');

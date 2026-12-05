@@ -44,6 +44,12 @@ const usage = [
     'lubyanka judge <정답지 JSON> <plan|feature|merge> <실측 JSON>',
   ];
 
+// Replacement refs and grafts are local and unverified. No command of this package reads through them:
+// not the guards, and not the pipeline when it reads a configuration or a tree from a fixed commit.
+const inherited = { replace: process.env.GIT_NO_REPLACE_OBJECTS, grafts: process.env.GIT_GRAFT_FILE };
+process.env.GIT_NO_REPLACE_OBJECTS = '1';
+process.env.GIT_GRAFT_FILE = devNull;
+
 async function main() {
   if (process.argv[2] === '_razbor_drain' && process.argv.length===4) {
     const root=await realpath(process.argv[3]);
@@ -57,18 +63,14 @@ async function main() {
   if (process.argv[2] === '_hook') {
     const [, , , root, hook, branch, prior, ...args] = process.argv;
     const input = ['reference-transaction', 'pre-push'].includes(hook) ? readFileSync(0) : undefined;
-    // Replacement refs and grafts are local and unverified. The guards read the objects and the
-    // ancestry the repository really has.
-    const replacing = process.env.GIT_NO_REPLACE_OBJECTS, grafts = process.env.GIT_GRAFT_FILE;
-    process.env.GIT_NO_REPLACE_OBJECTS = '1';
-    process.env.GIT_GRAFT_FILE = devNull;
     if (hook === 'pre-commit') await guardCommit(root, branch);
     if (hook === 'pre-push') await guardPush(root, branch, input.toString());
     if (hook === 'reference-transaction' && args[0] === 'prepared') await guardReferences(root, branch, input.toString());
-    if (replacing === undefined) delete process.env.GIT_NO_REPLACE_OBJECTS;
-    else process.env.GIT_NO_REPLACE_OBJECTS = replacing;
-    if (grafts === undefined) delete process.env.GIT_GRAFT_FILE;
-    else process.env.GIT_GRAFT_FILE = grafts;
+    // The host's own earlier hook runs in the environment Git gave it.
+    for (const [name, value] of [['GIT_NO_REPLACE_OBJECTS', inherited.replace], ['GIT_GRAFT_FILE', inherited.grafts]]) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
     if (!prior) return 0;
     if (!input) return command(prior, args, root, { stdio: ['ignore', 'inherit', 'inherit'] }).status ?? 1;
 
@@ -99,7 +101,7 @@ async function main() {
   const [action, path, arg, source, ...extra] = positionals;
   if (!path || extra.length || (action !== 'session-install' && (values.workspace || values['allow-workflow'])) || (action !== 'begin' && (values.resume || values.kind)) ||
       (action !== 'verify' && (values['manual-file'] !== undefined || values['scenario-file'] !== undefined))) {
-    throw new Error('lubyanka 사용법을 확인하세요.');
+    throw new Error('lubyanka 사용법을 확인하세요.\n' + usage.join('\n'));
   }
   if (action === 'judge' && arg && source) {
     const manifest = json(await readFile(path), '정답지');

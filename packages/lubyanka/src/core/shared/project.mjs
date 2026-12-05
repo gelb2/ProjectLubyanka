@@ -86,7 +86,12 @@ async function getDoc(root, name) {
 }
 
 async function configFor(root) {
-  const file = await getDoc(root, configName);
+  // Hooks are shared by every branch of a repository. A branch made before the configuration was
+  // integrated has no configuration file, and says so in words.
+  const file = await getDoc(root, configName).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    throw new Error(`이 작업 사본에 ${configName}이 없습니다. 설정을 통합 브랜치에 병합하고 받은 뒤 그 브랜치에서 작업하세요. 훅은 install-hooks로 다시 연결합니다.`);
+  });
   const config = json(file.content, configName);
   if (config?.schemaVersion !== 1 || !hasText(config.integrationBranch) ||
       config.integrationBranch.startsWith('-') || !Array.isArray(config.pathCritiques) ||
@@ -277,13 +282,27 @@ export async function checkReleaseTip(root, branch, tip) {
 
 // The release branch is named by the configuration committed on the integration branch. A working copy
 // may hold an edit that is not integrated yet, and a replacement ref may show another commit: the guards
-// run with replacement refs off, so every reader of this name does the same.
-export function releaseBranchOf(root, integrationBranch) {
-  const shown = command('git', ['show', `refs/heads/${integrationBranch}:${configName}`], root,
+// run with replacement refs off, so every reader of this name does the same. The caller passes the commit
+// it has already checked. Without one there is no integration branch here and the default name applies.
+export function releaseBranchOf(root, integrationCommit) {
+  if (!/^[a-f0-9]{40,64}$/u.test(integrationCommit ?? '')) return 'main';
+  const shown = command('git', ['show', `${integrationCommit}:${configName}`], root,
     { env: { ...process.env, GIT_NO_REPLACE_OBJECTS: '1' } });
   let config = {};
   if (shown.status === 0) { try { config = JSON.parse(shown.stdout.toString()); } catch { config = {}; } }
   return typeof config?.releaseBranch === 'string' && config.releaseBranch.trim() ? config.releaseBranch : 'main';
+}
+
+// Tool folders a check may read are objects with one absolute directory. Older configurations listed
+// bare paths: they are named here so that an upgrade says so before the first check fails.
+export function toolFolderProblems(config) {
+  const rows = config?.verifyTools;
+  if (rows === undefined) return [];
+  const valid = Array.isArray(rows) && rows.every(row => row && typeof row === 'object' && !Array.isArray(row) &&
+    ['directory', 'capability,directory'].includes(Object.keys(row).sort().join()) &&
+    (row.capability === undefined || row.capability === 'headless-browser') &&
+    typeof row.directory === 'string' && row.directory.startsWith('/'));
+  return valid ? [] : ['verifyTools의 각 항목은 {"directory": "<절대 경로>"} 형식이어야 합니다. 헤드리스 브라우저만 "capability": "headless-browser"를 더합니다. 통합 브랜치의 ' + configName + '을 고치세요.'];
 }
 
 const commonDir = root => join(gitText(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']), 'lubyanka');

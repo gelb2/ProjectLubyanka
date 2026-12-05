@@ -61,6 +61,9 @@ export async function verify(launch) {
       if (basename(entry)==='npm-cli.js' && basename(dirname(entry))==='bin' &&
           existsSync(join(installation,'package.json')) && JSON.parse(readFileSync(join(installation,'package.json'),'utf8')).name==='npm') {
         symlinkSync(entry,join(bin,'npm'));
+        // Host checks written for the earlier container runner call tools through npx.
+        const runner=join(dirname(entry),'npx-cli.js');
+        if (existsSync(runner)) symlinkSync(runner,join(bin,'npx'));
         readPaths.push(installation);
       }
     }

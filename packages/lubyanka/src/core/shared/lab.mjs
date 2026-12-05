@@ -39,6 +39,21 @@ export function imageId(root, configuration) {
   return identify(configuration);
 }
 
+// The tool folders and the time limit a command runs under are fixed where its task was issued: in the
+// task's sealed checks, or in the configuration of the commit the work starts from. They are passed on
+// from there. Nothing is read from the working copy or from a branch as it stands now, so neither an
+// unfinished edit nor a later commit changes what a running task may read.
+export function hostLimitsOf(config) {
+  const limits={};
+  if (config?.verifyTools!==undefined) limits.verifyTools=config.verifyTools;
+  const ms=config?.checkTimeoutMs;
+  if (ms!==undefined) {
+    if (!Number.isSafeInteger(ms) || ms<1000 || ms>3600000) throw Error('checkTimeoutMs는 1000~3600000 사이의 정수여야 합니다.');
+    limits.timeout=ms;
+  }
+  return limits;
+}
+
 export function runLab(root, revision, runtime, args, planInput, {reportInput, timeout=120000,verifyTools}={}) {
   checkCancellation();
   identify(runtime);
