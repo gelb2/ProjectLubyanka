@@ -224,11 +224,12 @@ async function reissuedAfterLoss(root, previous, owner, ref, integrationRef, tip
   if (!tip || tip !== owner.head || !await integrationTipRecorded(root, tip) || await hasWorktreeChanges(root)) return false;
   const original = await controlFile(recordDir(root, previous.inputRevision), 'original.txt');
   if (hash(original) !== previous.digests['original.txt']) throw Error('격리된 원문의 지문이 다릅니다.');
-  const text = original.toString('utf8');
-  // The same order: as it was, whatever white space ends it, or with something added on a line after it.
-  if (owner.instruction.trimEnd() === text.trimEnd()) return true;
+  // The same order: as it was, whatever white space ends it, or with something added from the next line on.
+  const text = original.toString('utf8').trimEnd();
+  if (!text) return false;
+  if (owner.instruction.trimEnd() === text) return true;
   const addition = owner.instruction.slice(text.length);
-  return owner.instruction.startsWith(text) && Boolean(addition.trim()) && (/[\r\n]$/u.test(text) || /^[\r\n]/u.test(addition));
+  return owner.instruction.startsWith(text) && Boolean(addition.trim()) && /^[^\S\r\n]*[\r\n]/u.test(addition);
 }
 
 // The integrated history has changed what each remaining task was to write, after the order was
@@ -263,7 +264,7 @@ async function settledElsewhere(root, previous, owner, tip) {
   // target, the commits that changed it and are part of neither the state the order was opened on nor the
   // order's own work, newest first and twenty at most.
   const commitsSince = path => {
-    const log = command('git', ['--literal-pathspecs', 'log', '--format=%H', '--max-count=20', tip, '--not', ...reached, '--', path], root);
+    const log = command('git', ['--literal-pathspecs', 'log', '--full-history', '--simplify-merges', '--format=%H', '--max-count=20', tip, '--not', ...reached, '--', path], root);
     if (log.status !== 0) throw Error('다른 경로로 반영된 변경의 이력을 읽을 수 없습니다 · ' + path);
     return log.stdout.toString().split('\n').filter(Boolean);
   };
@@ -328,7 +329,8 @@ export async function prepare(root, control, replace = false) {
   // The integration tip is read once: the settlement is judged against it and the ledger records it.
   const integrationHead = branchHead(root, approved.integrationRef);
   const settled = !replace && held && !amended && await settledElsewhere(root,previous,owner,integrationHead);
-  const reissued = !replace && held && !amended && !settled && await reissuedAfterLoss(root,previous,owner,ref,approved.integrationRef,integrationHead);
+  // An order issued again may also find its targets changed since: the ledger then records both.
+  const reissued = !replace && held && !amended && await reissuedAfterLoss(root,previous,owner,ref,approved.integrationRef,integrationHead);
   if (!replace && held && !amended && !settled && !reissued) throw new Error('미완료 원장이 있어 새 지시 묶음을 열 수 없습니다.');
   const taskChecks=files['checks.json'] ? json(files['checks.json'],'checks.json') : {};
   let rawOffset=0;

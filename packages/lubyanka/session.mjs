@@ -96,7 +96,7 @@ async function optionalRecord(path) {
 
 // A statement that names a task to cancel, whether or not it is complete. An incomplete one is answered
 // with the form it must take, not taken for a new order.
-export const cancellationAttempt=/^(?:취소|cancel)(?:(?:\s+[a-f0-9-]+)?\.?$|\s+[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})/iu;
+export const cancellationAttempt=/^(?:취소|cancel)(?:(?:\s+(?:(?=[a-f0-9-]*[0-9-])[a-f0-9-]+|[a-f0-9]{8,}))?\.?$|\s+[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})/iu;
 // An order is not given up. The user who cancels one says why, in one line, and the receipt keeps it.
 // The whole statement is that one line: no line break of any kind and no control character but a tab.
 export const cancellationOrder=/^(?:취소|cancel)[ \t]+([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})[ \t]+((?=[^\p{L}\p{N}]*[\p{L}\p{N}])[^\s\p{Cc}](?:[^\p{Cc}\u2028\u2029]|\t){0,499})$/iu;
@@ -124,6 +124,7 @@ const rescanned='사용자 응답을 기다리던 예심을 다시 정찰해 질
 // A draft with no question still waits for the user when the scout found nothing to settle on a large task,
 // or when an earlier draft of the same task waited and this one was scanned in its place.
 const awaited=(draft,owner)=>draft?.unassumed ? noAssumptions : owner?.owed && !draft?.questions?.length ? rescanned : undefined;
+const approval=/^(?:승인|approve)\.?$/iu;
 // Only package-owned state may cross a reporting boundary. Model prose is never a receipt.
 export async function sessionOutcome(root,session) {
   const dir=sessionDir(root,session);
@@ -146,11 +147,14 @@ export async function sessionOutcome(root,session) {
     if (!report) return null;
     return {status:'done',task:state.task,verification:report.verification};
   }
-  if (state.intake?.status==='pending' && owner.scan?.submission===prompt.submission) {
+  if (state.intake?.status==='pending' && owner.scan) {
     const draft=managed(root,'intake','status');
-    const waiting=draft.status==='pending' && awaited(draft.record?.draft,owner);
-    if (waiting) return {status:'input_required',task:state.task,questions:[],reason:waiting};
-    if (draft.status==='pending' && draft.record?.draft?.questions?.length)
+    const scanned=owner.scan.submission===prompt.submission;
+    // A draft that waits for the user's approval keeps waiting through any message that is not the approval,
+    // whether or not the agent tried to approve in that turn.
+    const waiting=draft.status==='pending' && owner.scan.digest===draft.digest && awaited(draft.record?.draft,owner);
+    if (waiting && (scanned || !approval.test(prompt.prompt.trim()))) return {status:'input_required',task:state.task,questions:[],reason:waiting};
+    if (scanned && draft.status==='pending' && draft.record?.draft?.questions?.length)
       return {status:'input_required',task:state.task,questions:draft.record.draft.questions};
   }
   const ledger=await latest(root);
@@ -534,7 +538,8 @@ async function workflow(root, args) {
     await atomic(join(control, 'orders.md'), original);
     await atomic(
       owner,
-      JSON.stringify({ task: result.task, submission: prompt.submission, begin: result }),
+      // An order that waited for the user has still waited when it is begun again under a new task id.
+      JSON.stringify({ task: result.task, submission: prompt.submission, begin: result, ...(resume && prior?.owed ? { owed: true } : {}) }),
     );
     await atomic(
       join(stateDir(root), 'session-owner.json'),
@@ -577,6 +582,9 @@ async function workflow(root, args) {
       throw Error('세션 검측에는 기준 커밋에 등록한 GOST v3와 verify_commands가 필요합니다.');
     if (state.intake?.status === 'approved') throw Error('예심이 이미 봉인됐습니다.');
     const lastScan = current.scan;
+    // A draft that an earlier version left waiting for the user counts as one that waited.
+    const earlier = state.intake?.record?.draft;
+    if (state.intake?.status === 'fail' || state.intake?.status === 'pending' && (earlier?.questions?.length || earlier?.unassumed || earlier?.lazy)) current.owed = true;
     delete current.scan;
     await atomic(owner, JSON.stringify(current));
     if (!Object.hasOwn(data, 'intake')) await rm(join(control, 'intake.json'), { force: true });
@@ -602,15 +610,7 @@ async function workflow(root, args) {
     const waiting = awaited(draft.record.draft, current);
     if (waiting) {
       // The agent cannot approve this for the user: the approval is a message the user sends after the scan.
-      if (current.scan.submission === prompt.submission || !/^(?:승인|approve)\.?$/iu.test(prompt.prompt.trim())) {
-        // A message that is not the approval leaves the draft waiting: this turn may end on the same request,
-        // and only a later message can approve.
-        if (current.scan.submission !== prompt.submission) {
-          current.scan = { ...current.scan, submission: prompt.submission };
-          await atomic(owner, JSON.stringify(current));
-        }
-        throw Error(waiting);
-      }
+      if (current.scan.submission === prompt.submission || !approval.test(prompt.prompt.trim())) throw Error(waiting);
       if (draft.record.draft.unassumed) decision = { approveUnassumed: true };
     } else if (questions.length) {
       const response = prompt.prompt.trim();

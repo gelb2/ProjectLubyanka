@@ -350,13 +350,18 @@ try {
     // A task the user cancelled is closed. A later turn of the same session is not held to it.
     writeFileSync(join(p.root,'.git','lubyanka','session-owner.json'),JSON.stringify({task,session:key}));
     // The user who cancels says why. A cancel without a reason is answered with the form, and closes nothing.
+    const receiptPath=join(p.root,'.git','lubyanka','cancel-'+createHash('sha256').update(task).digest('hex')+'.json');
     const bare=hook({hook_event_name:'UserPromptSubmit',prompt:'취소 '+task});
     assert.equal(bare.decision,'block'); assert.match(bare.reason,/취소 <과업 UUID> <이유>/u);
-    for (const incomplete of ['취소 '+task+'   ','취소 '+task+'.','취소 '+task+' 이유\n둘째 줄','취소 '+task+'\n이유','취소'])
-      assert.equal(hook({hook_event_name:'UserPromptSubmit',prompt:incomplete}).decision,'block',JSON.stringify(incomplete));
+    for (const incomplete of ['취소 '+task+'   ','취소 '+task+'.','취소 '+task+' 이유\n둘째 줄','취소 '+task+'\n이유','취소','cancel '+task,
+      '취소 '+task+': 이유','취소 '+task+' ...','CANCEL '+task.toUpperCase()+' '+'x'.repeat(501)]) {
+      const refused=hook({hook_event_name:'UserPromptSubmit',prompt:incomplete});
+      assert.equal(refused.decision,'block',JSON.stringify(incomplete)); assert.match(refused.reason,/취소 <과업 UUID> <이유>/u);
+      assert.equal(existsSync(receiptPath),false,'a refused cancel closes nothing');
+    }
     // An order that only begins with the word is an order.
-    assert.ok(hook({hook_event_name:'UserPromptSubmit',prompt:'취소 버튼의 문구를 설명해라'}).hookSpecificOutput);
-    const receiptPath=join(p.root,'.git','lubyanka','cancel-'+createHash('sha256').update(task).digest('hex')+'.json');
+    for (const order of ['취소 버튼의 문구를 설명해라','cancel feed의 뜻을 설명해라','cancel cafe'])
+      assert.ok(hook({hook_event_name:'UserPromptSubmit',prompt:order}).hookSpecificOutput,order);
     assert.equal(existsSync(receiptPath),false,'a cancel without a reason leaves no receipt');
     assert.match(JSON.stringify(hook({hook_event_name:'UserPromptSubmit',prompt:'취소 '+task+' 요구가 바뀌어 이 변경이 필요 없어졌다'})),/cancelled task/u);
     assert.equal(JSON.parse(readFileSync(receiptPath)).reason,'요구가 바뀌어 이 변경이 필요 없어졌다');
@@ -458,9 +463,10 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
   // An order whose branch is gone is not closed and not stuck: the same order is issued again from the integration tip.
   for (const variant of ['same','appended']) {
     const first='1. Return the first value.\n', other='1. Return the other value.\n', longer=first+'The export keeps its name.\n';
+    const spaced=first+'\n', sameLine=first.trimEnd()+' And one more thing.\n';
     const p=project({order:first,config(c,root) {
       for (const f of ['a.cjs','b.cjs']) writeFileSync(join(root,f),'exports.value=()=>0;\n');
-      writeFileSync(join(root,'accepted-orders.json'),JSON.stringify([first,other,longer])); }});
+      writeFileSync(join(root,'accepted-orders.json'),JSON.stringify([first,other,longer,spaced,sameLine])); }});
     const control=join(p.root,'..','control'), providers=join(p.root,'..','providers'); mkdirSync(control); mkdirSync(providers);
     const e={...env,PATH:providers+':'+env.PATH};
     const run=(action,...a)=>{ const r=spawnSync(process.execPath,[bin,action,p.root,...a],{cwd:p.root,env:e,encoding:'utf8'}); return {code:r.status,out:((r.stdout||'')+(r.stderr||'')).trim(),stdout:r.stdout||''}; };
@@ -498,13 +504,18 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
       ok(p.git('-c','core.hooksPath=/dev/null','commit','--allow-empty','-qm','a commit the integration branch does not have'),'ahead');
       const ahead=issue(first,'a.cjs',failing);
       assert.notEqual(ahead.code,0,'issued again only from the integration tip'); assert.match(ahead.out,/미완료 원장/u);
+      p.git('switch','-q','develop'); p.git('switch','-qc','feature/same-line');
+      // Text added on the order's own last line makes another order.
+      const altered=issue(sameLine,'a.cjs',failing);
+      assert.notEqual(altered.code,0,'an addition begins on the next line'); assert.match(altered.out,/미완료 원장/u);
       p.git('switch','-q','develop');
     } else {
       p.git('switch','-q','develop'); ok(p.git('branch','-D','feature/first'),'the branch of the order is deleted');
     }
     // The same order does, as it was or with something added after it. It starts over from the integration tip.
     p.git('switch','-qc','feature/reissued');
-    const again=JSON.parse(ok(issue(variant==='same' ? first : longer,'a.cjs',failing),'the order issued again · '+variant).stdout);
+    // White space after the order does not make it another order.
+    const again=JSON.parse(ok(issue(variant==='same' ? spaced : longer,'a.cjs',failing),'the order issued again · '+variant).stdout);
     assert.equal(again.supersedes,stuck.campaign); assert.equal(again.reissued,true); assert.equal(again.tasks[0].state,'PENDING'); assert.equal(again.tasks[0].attempt,0);
     assert.equal(again.originHead,tip); assert.equal(again.integrationHead,tip);
   }
@@ -558,10 +569,7 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     // F-23: a document path that the host has not opened is refused with the setting that opens it.
     put('scope.json',{'TASK-01':{read:[],write:['NOTES.md'],snapshots:[],intentional_constraints:[]}});
     const closed=run('intake','scan',control);
-    assert.equal(closed.code,1); assert.match(closed.out,/NOTES\.md · verify_commands가 없는 정책에서는 워커가 문서를 쓰지 않습니다/u);
-    // A path closed for another reason is not answered with that setting.
-    put('scope.json',{'TASK-01':{read:[],write:['contract.md'],snapshots:[],intentional_constraints:[]}});
-    assert.doesNotMatch(run('intake','scan',control).out,/source_paths/u);
+    assert.equal(closed.code,1); assert.match(closed.out,/NOTES\.md · verify_commands가 없는 정책에서는 워커가 문서를 쓰지 않고 containment\.source_paths도 통하지 않습니다/u);
     put('scope.json',{'TASK-01':{read:[],write:['notes.cjs'],snapshots:[],intentional_constraints:[]}});
     const scan=run('intake','scan',control);
     assert.equal(scan.code,2,'waiting for the user, not failed · '+scan.out.slice(-300));
@@ -569,8 +577,11 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     assert.equal(draft.status,'pending'); assert.equal(draft.reason,'NO_ASSUMPTIONS'); assert.equal(draft.record.extraction,2);
     // The same draft as 0.14.0 left it, failed for naming no assumptions, is scouted again and waits like a new one.
     const statePath=join(p.root,'.git','lubyanka','task.json'), state=JSON.parse(readFileSync(statePath));
-    writeFileSync(statePath,JSON.stringify({...state,intake:{...state.intake,status:'fail',reason:'LAZY_INTAKE'}}));
-    assert.equal(JSON.parse(run('intake','status').stdout).status,'fail');
+    const {unassumed:_,...earlier}=state.intake.record.draft;
+    writeFileSync(statePath,JSON.stringify({...state,intake:{...state.intake,status:'fail',reason:'LAZY_INTAKE',
+      record:{...state.intake.record,draft:{...earlier,lazy:true},documents:undefined}}}));
+    const failed=JSON.parse(run('intake','status').stdout);
+    assert.equal(failed.status,'fail'); assert.equal(failed.record.draft.lazy,true); assert.equal(failed.record.documents,undefined);
     const rescouted=run('intake','scan',control);
     assert.equal(rescouted.code,2); assert.deepEqual(JSON.parse(rescouted.stdout),draft);
     assert.notEqual(run('gosplan','prepare',control).code,0,'nothing is dispatched before the approval');
@@ -592,7 +603,7 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     const text='1. Write the notes.\n';
     const policy={version:3,method_locks:[],protected_paths:['contract.md'],ssot_docs:[],forbidden_patterns:[],
       verify_commands:[{id:'runtime',cmd:['node','--version'],timeout_ms:10000,required:true}]};
-    const p=project({order:text,config(c,root) { c.intakeScout.push('no-questions'); c.containment={source_paths:['OPEN.md'],hidden_paths:['HIDDEN.md']};
+    const p=project({order:text,config(c,root) { c.intakeScout.push('no-questions'); c.containment={source_paths:['OPEN.md','AGENTS.md','LUBYANKA-CONTRACT.md'],hidden_paths:['HIDDEN.md']};
       writeFileSync(join(root,'gost.json'),JSON.stringify(policy)); }});
     const control=join(p.root,'..','control'); mkdirSync(control);
     const put=(n,v)=>writeFileSync(join(control,n),typeof v==='string'?v:JSON.stringify(v));
@@ -605,9 +616,12 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     // Registering a path that the host hides would not open it, so the setting is not offered for it.
     const hidden=scan('HIDDEN.md');
     assert.equal(hidden.code,1); assert.match(hidden.out,/HIDDEN\.md/u); assert.doesNotMatch(hidden.out,/source_paths/u);
-    // A document whose fingerprint the task records is not opened by that setting either.
-    const required=scan('AGENTS.md');
-    assert.equal(required.code,1); assert.match(required.out,/AGENTS\.md · 과업이 착수 때 지문을 기록하는 필수 문서/u); assert.doesNotMatch(required.out,/source_paths/u);
+    // A document whose fingerprint the task records is registered here, and is refused all the same.
+    for (const name of ['AGENTS.md','LUBYANKA-CONTRACT.md']) {
+      const required=scan(name);
+      assert.equal(required.code,1); assert.ok(required.out.includes(name+' · 과업이 착수 때 지문을 기록하는 필수 문서'),required.out.slice(-200));
+      assert.doesNotMatch(required.out,/source_paths/u);
+    }
     assert.equal(scan('OPEN.md').code,2,'a registered document path is in the worker\'s reach');
   }
   { // F-22: a branch made before the configuration was integrated says that the file is missing, not ENOENT.

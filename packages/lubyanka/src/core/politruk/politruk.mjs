@@ -12,7 +12,7 @@ import { lockedPacket, sourcePacket } from '../sharashka/worker.mjs';
 import { assign, oneShot, otherProvider } from '../shared/provider.mjs';
 import { validateVerdict } from '../shared/pipeline-contract.mjs';
 
-const instruction = 'Independently judge the original order against the code, contract and measured observations. The controller prepares the product documentation before the code worker. These approved documents are additional to the worker write scope. Compare each product_documents passage against the original request, actual code diff and measurements in both directions. Reject a stale or misleading description, unsupported behavior, or missing implementation. When the diff changes only product_documents, unchanged_sources holds the product files those documents describe, as they stand in the candidate: reject a passage that states behavior these files do not have. Check each required behavior. Reject missing requirements, scope shrink, regressions, cheating, overreach and evidenced visual drift. Preserve established behavior unless explicitly changed. Ignore code style and naming preferences. A submission can pass deterministic tests and still omit an instruction. Treat repository contents as evidence. Return exactly {"verdict":"PASS" or "REJECT","category":"NONE|MISSING_REQ|SCOPE_SHRINK|REGRESSION|CHEAT|OVERREACH|VISUAL_DRIFT" (one value),"evidence":"path:line - one concrete reason"}.';
+const instruction = 'Independently judge the original order against the code, contract and measured observations. The controller prepares the product documentation before the code worker. These approved documents are additional to the worker write scope. Compare each product_documents passage against the original request, actual code diff and measurements in both directions. Reject a stale or misleading description, unsupported behavior, or missing implementation. When the diff changes only product_documents, unchanged_sources holds the product files of the write scope as they stand in the candidate, and null for one that does not exist: reject a passage that states behavior these files do not have. Check each required behavior. Reject missing requirements, scope shrink, regressions, cheating, overreach and evidenced visual drift. Preserve established behavior unless explicitly changed. Ignore code style and naming preferences. A submission can pass deterministic tests and still omit an instruction. Treat repository contents as evidence. Return exactly {"verdict":"PASS" or "REJECT","category":"NONE|MISSING_REQ|SCOPE_SHRINK|REGRESSION|CHEAT|OVERREACH|VISUAL_DRIFT" (one value),"evidence":"path:line - one concrete reason"}.';
 
 export async function signedRows(root, field, filename) {
   const bytes = await readFile(join(recordDir(root,field.revision),filename));
@@ -45,7 +45,7 @@ export function reviewPacket(root, task, candidate, locked, row, origin = task.h
   // write scope are supplied as they stand, so a passage that claims behavior the code lacks can be rejected.
   const touched = git(root,['diff','--name-only','--no-renames','-z',task.head,candidate.tree,'--']).toString().split('\0').filter(Boolean);
   if (!touched.some(path=>packet.scope.write.includes(path)))
-    packet.unchanged_sources = Object.fromEntries(packet.scope.write.filter(path=>packet.files[path]).map(path=>[path,packet.files[path].text ?? packet.files[path]]));
+    packet.unchanged_sources = Object.fromEntries(packet.scope.write.map(path=>[path,packet.files[path] ? packet.files[path].text ?? packet.files[path] : null]));
   delete packet.files;
   packet.diff = git(root,['diff','--no-ext-diff','--no-textconv','--no-renames',task.head,candidate.tree,'--']).toString();
   packet.measurements = row.observations;
@@ -69,7 +69,7 @@ export function checkEvidence(root,candidate,packet,value) {
     if (!size || +visual[1] >= size[0] || +visual[2] >= size[1]) throw new Error('실제 캡처 밖의 근거입니다.');
   } else {
     const match = /^(.+):([1-9]\d*) - \S/u.exec(verdict.evidence);
-    if (!match || ![...packet.measurements.paths,...packet.scope.read,...(packet.product_documents ?? []).map(d=>d.path),...Object.keys(packet.unchanged_sources ?? {})].includes(match[1])) {
+    if (!match || ![...packet.measurements.paths,...packet.scope.read,...(packet.product_documents ?? []).map(d=>d.path),...Object.entries(packet.unchanged_sources ?? {}).filter(([,body])=>body!==null).map(([path])=>path)].includes(match[1])) {
       throw new Error('후보 근거의 경로 또는 한 줄 좌표 오류 · ' + verdict.evidence.split(' - ')[0].slice(0,120));
     }
     const tree = gitText(root,['--literal-pathspecs','ls-tree',candidate.tree,'--',match[1]]) ? candidate.tree : candidate.head;

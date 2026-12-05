@@ -346,7 +346,7 @@ try {
     assert.deepEqual(event('Stop', {}), {});
     assert.equal((await sessionOutcome(root, session)).status, 'input_required');
     assert.throws(() => workflow('approve'), /승인이라고 답하세요/u);
-    if (mode === 'cancel') { event('UserPromptSubmit', { prompt: '승인' }); settled = unassumed; }
+    if (mode === 'cancel') { event('UserPromptSubmit', { prompt: 'Approve.' }); settled = unassumed; }
     else {
       // Scanning the task again as a small change sheds the question, not the duty to ask: the draft waits,
       // the turn may end on it, and a message that is not the approval does not seal it.

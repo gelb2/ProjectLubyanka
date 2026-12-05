@@ -66,7 +66,7 @@ export function workerSpace(root,tree,scope,locked,policy) {
     (portable && !explicit.has(path) && !matches(boundary.readable_paths,path));
   // A task records the fingerprint of these when it starts and is refused once one changes, its own later
   // steps included. They are changed by the manager's procedure, not by a task.
-  for (const path of writable) if (['AGENTS.md',host.contract].some(name=>name && pathsOverlap(name,path)))
+  for (const path of writable) if (['AGENTS.md',host.contract?.replace(/^(?:\.\/)+/u,'')].some(name=>name && pathsOverlap(name,path)))
     throw denied('워커가 쓸 수 없는 경로입니다 · '+path+' · 과업이 착수 때 지문을 기록하는 필수 문서는 과업으로 바꾸지 않습니다. 설명서의 관리자 절차를 따르세요');
   for (const path of writable) if (hidden(path) || bound.has(path)) {
     // A document is closed to the worker until the host opens its path. When that is the only thing that
@@ -76,7 +76,7 @@ export function workerSpace(root,tree,scope,locked,policy) {
     const document=!otherwise && previousDocuments.test(path) && !isSource(path);
     throw denied('워커가 쓸 수 없는 경로입니다 · '+path+(!document ? '' : portable
       ? ' · 문서 경로는 통합 브랜치 lubyanka.json의 containment.source_paths에 등록해야 워커가 씁니다. 이 목록을 정의하면 목록에 든 경로만 제품 소스가 되므로 코드 경로도 함께 등록합니다'
-      : ' · verify_commands가 없는 정책에서는 워커가 문서를 쓰지 않습니다. verify_commands를 둔 GOST v3 정책과 lubyanka.json의 containment.source_paths 등록이 필요합니다'));
+      : ' · verify_commands가 없는 정책에서는 워커가 문서를 쓰지 않고 containment.source_paths도 통하지 않습니다. verify_commands를 둔 GOST v3 정책으로 옮긴 뒤 그 목록에 문서 경로와 코드 경로를 함께 등록합니다'));
   }
   const overlay=new Map();
   const tools=host.workerTools ?? {};
