@@ -27,7 +27,7 @@ export function projectInterface(root,task,origin) {
   const files=[];
   for (let index=0;index<parts.length-1;) {
     const status=parts[index++], before=parts[index++], after=status.startsWith('R')?parts[index++]:before;
-    if (task.documentPaths?.includes(after)) continue;
+    if (task.documentPaths?.includes(after) || task.openedDocuments?.includes(after)) continue;
     if (!repoPath(before) || !repoPath(after) || !/^(?:A|M|D|R\d+)$/u.test(status)) throw Error('공개 인계 파일 변경 종류 오류');
     const row={path:after,change:status[0]};
     if (status.startsWith('R')) row.previousPath=before;

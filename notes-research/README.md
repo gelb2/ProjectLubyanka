@@ -10,6 +10,8 @@
 - [npm 구현과 검증 계획](LUBYANKA-SHARASHKA-IMPLEMENTATION-PLAN.md)
 - [정답지 전제와 판정 기준 연구](LUBYANKA-SHARASHKA-ORACLE-RESEARCH.md)
 - [HeavyMach 1·2와 MachDefense 시험 사례](SHARASHKA-GAME-VALIDATION-CASES.md)
+- [하네스 개발자 피드백과 루비얀카 원고 대조](HARNESS-FEEDBACK-RESEARCH-2026-12-03.md)
+- [일관성과 몰입 원리로 본 LLM 통제](CONSISTENCY-COMMITMENT-RESEARCH-2026-12-06.md)
 
 ## 이관한 초기 원전
 

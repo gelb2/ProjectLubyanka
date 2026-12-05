@@ -23,6 +23,7 @@ node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubya
 node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" native live
 node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" native live-scout
 node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" native cancel
+node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" native openings
 node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" native numeric native
 node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" native visual native
 mkdir "$candidate/previous"
