@@ -53,16 +53,17 @@ function spaceRules(root,tree,scope,locked,policy) {
   ].filter(arg=>typeof arg==='string').map(arg=>({path:localPath(arg),written:/[./]/u.test(arg)})).filter(arg=>repoPath(arg.path));
   // A command word such as "test" or "report" is a check file only when a tracked file bears exactly that
   // name. An argument written as a path ("./check", "tools/check.mjs") is one whatever the case of the
-  // tracked file. When such an argument names a document or test file that is not there yet, and is not
-  // itself a folder of tracked files (the same spelling, case included), it is a check file before the file exists.
+  // tracked file. When such an argument names a document or test file that is not there yet, it is a check
+  // file before the file exists. A folder of tracked files of that name, in any case, is left alone: closing
+  // it would close the files under it, which a task could write before.
   const exactArgs=new Set(checkArgs.map(arg=>arg.path)), foldedArgs=new Set(checkArgs.filter(arg=>arg.written).map(arg=>pathKey(arg.path)));
   const folders=new Set();
   for (const path of objects.keys()) {
     if (exactArgs.has(path) || foldedArgs.has(pathKey(path))) checkFiles.push(path);
-    for (let parent=path; parent.includes('/');) folders.add(parent=parent.slice(0,parent.lastIndexOf('/')));
+    for (let parent=path; parent.includes('/');) folders.add(pathKey(parent=parent.slice(0,parent.lastIndexOf('/'))));
   }
   for (const {path,written} of checkArgs)
-    if (written && !folders.has(path) && posix.basename(path).includes('.') && (previousDocuments.test(path) || previousSuites.test(path))) checkFiles.push(path);
+    if (written && !folders.has(pathKey(path)) && posix.basename(path).includes('.') && (previousDocuments.test(path) || previousSuites.test(path))) checkFiles.push(path);
   const writable=new Set(scope.write);
   const explicit=new Set([...scope.read,...scope.write,...bound]);
   const portable=locked['gost.json'].verify_commands!==undefined;

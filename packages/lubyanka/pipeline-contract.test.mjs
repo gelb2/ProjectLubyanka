@@ -70,4 +70,14 @@ test('경로를 여는 승인은 승인 낱말 뒤에 여는 경로를 빠짐없
   assert.equal(openingApproval('승인 unit.test.cjs,',false,['unit.test.cjs,']),'');
   assert.equal(openingApproval('Q1 B, 승인 NOTES.md, ',true,one),'Q1 B');
   assert.equal(openingApproval('승인 NOTES.md,x',false,one),undefined);
+  assert.equal(openingApproval('Q1 B, 승인 NOTES.md\n,',true,one),'Q1 B');
+  // A comma after a path is not a second path named ",": paths are separated by white space.
+  assert.equal(openingApproval('승인 NOTES.md,',false,[',','NOTES.md']),undefined);
+  assert.equal(openingApproval('승인 NOTES.md ,',false,[',','NOTES.md']),'');
+  // What follows the paths on a later line is not part of the approval.
+  assert.equal(openingApproval('승인 NOTES.md\n그리고 하나 더',false,one),undefined);
+  // Many paths are read without running out of stack.
+  const many=Array.from({length:2500},(_,i)=>'docs/guide-'+String(i).padStart(4,'0')+'.md');
+  assert.equal(openingApproval('승인 '+many.join(' '),false,many),'');
+  assert.equal(openingApproval('승인 '+many.slice(1).join(' '),false,many),undefined);
 });
