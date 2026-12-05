@@ -52,6 +52,46 @@ test('seal unique approved passages and preserve surrounding product documentati
   assert.equal(applyDocumentEdit(current,{...edit,new_text:edit.old_text}),current);
 });
 
+test('bound the approved passage in the sealed text and derive the span of a legacy lock',async()=>{
+  const {editedDocument,changedDocumentSpan}=await import('./src/core/gosplan/product-documents.mjs');
+  const current='Stale.\nThe limit is 10.\nKept.\n';
+  const edit={path:'guide.md',old_text:'limit is 10',new_text:'limit is 20'};
+  const single=editedDocument(current,edit);
+  assert.deepEqual(single,{text:'Stale.\nThe limit is 20.\nKept.\n',span:[2,2]});
+  assert.deepEqual(editedDocument(current,{...edit,old_text:'The limit is 10.\n',new_text:'Limit changed.\nUse whole numbers.\n'}),
+    {text:'Stale.\nLimit changed.\nUse whole numbers.\nKept.\n',span:[2,3]});
+  for (const old of ['Stale.','Stale.\n']) {
+    assert.deepEqual(editedDocument(old,{...edit,old_text:'',new_text:'\n New.\nSecond line. \n'}),
+      {text:'Stale.\n\nNew.\nSecond line.\n',span:[2,4]});
+  }
+  assert.deepEqual(editedDocument('',{...edit,old_text:''}),{text:'limit is 20\n',span:[1,1]});
+  assert.deepEqual(editedDocument(current,{...edit,new_text:edit.old_text}),{text:current});
+  assert.deepEqual(changedDocumentSpan(current,single.text),[2,2]);
+  assert.deepEqual(changedDocumentSpan(current,'Stale.\nNew.\nAlso new.\nKept.\n'),[2,3]);
+  assert.deepEqual(changedDocumentSpan('',single.text),[1,3]);
+  // A text that differs only in its final newline has no line that differs.
+  assert.equal(changedDocumentSpan('Same.','Same.\n'),undefined);
+  assert.equal(changedDocumentSpan('heading\r\nbody\r\n','heading\r\nbody'),undefined);
+  assert.equal(changedDocumentSpan('','\n'),undefined);
+  assert.deepEqual(changedDocumentSpan('a\r\nb\r\nc\r\n','a\r\nB\r\nc\r\n'),[2,2]);
+  assert.deepEqual(changedDocumentSpan('a\r\nb\r\n','a\nb\nc\n'),[3,3]);
+  assert.deepEqual(editedDocument('a\nb\n',{...edit,old_text:'b\n',new_text:'b'}),{text:'a\nb'});
+  assert.deepEqual(editedDocument('old\nkeep\n',{...edit,old_text:'old\nkeep\n',new_text:'new\nkeep'}),{text:'new\nkeep',span:[1,1]});
+  assert.equal(changedDocumentSpan(current,current),undefined);
+  // A line the edit quoted and left as it was is not part of the approved passage.
+  assert.deepEqual(editedDocument('Legacy.\nValue 0.\n',{...edit,old_text:'Legacy.\nValue 0.',new_text:'Legacy.\nValue 1.'}),
+    {text:'Legacy.\nValue 1.\n',span:[2,2]});
+  // A line break put inside a line makes both resulting lines part of it.
+  assert.deepEqual(editedDocument('Value 10 seconds.\n',{...edit,old_text:'10 ',new_text:'20\n'}),
+    {text:'Value 20\nseconds.\n',span:[1,2]});
+  // An edit that only removes lines is carried by the line that now stands where they were.
+  assert.deepEqual(editedDocument(current,{...edit,old_text:'Stale.\nThe limit is 10.\n',new_text:'Stale.\n'}),{text:'Stale.\nKept.\n',span:[2,2]});
+  assert.deepEqual(changedDocumentSpan(current,'Stale.\nKept.\n'),[2,2]);
+  assert.deepEqual(changedDocumentSpan(current,'Stale.\nThe limit is 10.\n'),[2,2]);
+  assert.deepEqual(changedDocumentSpan(current,'The limit is 10.\nKept.\n'),[1,1]);
+  assert.equal(changedDocumentSpan(current,''),undefined);
+});
+
 test('정할 것이 없는 예심은 사용자 승인으로만 확정한다', () => {
   const unassumed = { ...auditAssumptions({ axes: axes(), questions: [] }, true, '원문') };
   assert.deepEqual(decide(unassumed, { approveUnassumed: true }), []);

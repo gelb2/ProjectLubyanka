@@ -6,7 +6,7 @@ import {createHash} from 'node:crypto';
 import {appendFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
-import {join,resolve} from 'node:path';
+import {dirname,join,resolve} from 'node:path';
 
 const bin=resolve(process.argv[2]);
 const base=realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-feedback-')));
@@ -74,6 +74,128 @@ function planned(p,cwd,ids) {
   return cli('verify','plan');
 }
 const commit=(p,file,text,message)=>{ appendFileSync(join(p.root,file),text); ok(p.git('commit','-qam',message),message); return p.git('rev-parse','HEAD').out; };
+
+async function auditGrounds(mode) {
+  const text='1. Return one from a.cjs and document the new value.\n', path='behavior.md';
+  const p=project({order:text,config(c,root) {
+    c.productDocuments=[{path,governs:['a.cjs']}];
+    c.intakeScout[2]=c.intakeScout[2].replace('old_text:t.current,new_text:p.orders[i].trim()',
+      "old_text:'Value is zero.\\n',new_text:'Value is one.'");
+    writeFileSync(join(root,path),'A retired mode is available.\n\nValue is zero.\n\nKeep this note.\n');
+    writeFileSync(join(root,'a.cjs'),'exports.value=()=>0;\nexports.legacy=()=>0;\n');
+    writeFileSync(join(root,'lib.cjs'),'exports.unit=1;\n');
+  }});
+  const control=join(p.root,'..','control'), providers=join(p.root,'..','providers');
+  mkdirSync(control); mkdirSync(providers);
+  const e={...env,PATH:providers+':'+env.PATH};
+  const run=(action,...a)=>{ const r=spawnSync(process.execPath,[bin,action,p.root,...a],{cwd:p.root,env:e,encoding:'utf8'}); return {code:r.status,out:((r.stdout||'')+(r.stderr||'')).trim(),stdout:r.stdout||''}; };
+  const put=(n,v)=>writeFileSync(join(control,n),typeof v==='string'?v:JSON.stringify(v));
+  const shim='#!'+process.execPath+`
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const raw=fs.readFileSync(0,'utf8'), marker='without Markdown. Do not invoke tools.\\n';
+const told=raw.slice(0,raw.indexOf(marker)), q=JSON.parse(raw.slice(raw.indexOf(marker)+marker.length));
+const mode=${JSON.stringify(mode)}, doc=${JSON.stringify(path)}, stale=doc+':1';
+// The order asks for the new value only. In one mode the candidate also drops an export the order did not name,
+// which the measurements do not see.
+let r={status:'PROPOSED',changes:[{path:'a.cjs',text:'exports.value=()=>1;\\n'+(mode==='regrounded'?'':'exports.legacy=()=>0;\\n')}],dissent:''};
+if (q.diff) {
+  assert.equal(q.product_documents[0].path,doc);
+  assert.deepEqual(q.product_documents[0].span,[3,3]);
+  assert.match(told,/passage within its span/);
+  assert.match(told,/List mismatches there in noted and do not reject on those lines/);
+  assert.match(told,/reject on the line of the diff/);
+  assert.match(told,/Other grounds are what they were: the candidate diff, the measurements and the files you are given/);
+  // The first audit describes what it saw and cites a line of the document outside the approved passage.
+  // Two modes make the same claim about the candidate, and it is true of one of them only.
+  const first=['recover','regrounded'].includes(mode) ? {category:'REGRESSION',reason:'The candidate removed exports.legacy.'}
+    : {category:'MISSING_REQ',reason:'The claimed behavior is absent.'};
+  // A repeated audit is told which line was set aside and what the earlier audit said of it.
+  const earlier=q.set_aside?.find(row=>row.at===stale);
+  if (q.set_aside) {
+    assert.match(told,/set_aside lists product-document lines that an earlier audit of this candidate cited.*Check whether the candidate diff or the measurements show that problem; if they do, reject on that ground, and if they do not, list it in noted/);
+    assert.deepEqual(q.set_aside,[{at:stale,...first}]);
+  }
+  fs.appendFileSync(path.join(__dirname,'audits.jsonl'),JSON.stringify({diff:q.diff,session:process.cwd(),set_aside:q.set_aside ?? []})+'\\n');
+  // It follows that instruction by the candidate, not by the mode: a reason the diff shows is rejected on the
+  // line of the diff, and one it does not show is listed as an observation.
+  const shown=earlier && /^-exports\\.legacy=/m.test(q.diff);
+  r=!earlier || mode==='stale'
+    ? {verdict:'REJECT',category:first.category,evidence:doc+(mode==='grounded'?':3':':1')+' - '+first.reason,
+        ...(mode==='recover' ? {noted:[{at:doc+':5',note:'The note is older than this order.'}]} : {})}
+    : shown ? {verdict:'REJECT',category:'REGRESSION',evidence:'a.cjs:1 - The candidate removed exports.legacy.'}
+    : {verdict:'PASS',category:'NONE',evidence:stale+' - Reviewed the candidate.',noted:[{at:stale,note:'The retired mode was already absent.'}]};
+}
+if(path.basename(process.argv[1])==='claude')console.log(JSON.stringify({subtype:'success',result:JSON.stringify(r)}));
+else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(r));console.log('{"type":"turn.completed"}');}
+`;
+  for (const n of ['codex','claude']) writeFileSync(join(providers,n),shim,{mode:0o755});
+  put('orders.md',text); put('basis.json',{contract:'contract.md'}); put('intake.json',{kind:'change'});
+  put('gost.json',{version:1,method_locks:[],forbidden_shortcuts:[],protected_paths:['contract.md'],visual_tokens:{}});
+  put('scope.json',{'TASK-01':{read:['lib.cjs'],write:['a.cjs'],snapshots:[],intentional_constraints:[]}});
+  put('checks.json',{'TASK-01':{image:'native',build:['node','--check','a.cjs'],
+    oracle:{command:['node','-e',"console.log(JSON.stringify({value:require('./a.cjs').value()}))"],expected:{value:1}}}});
+  ok(p.git('switch','-qc','feature/audit-grounds'),'branch');
+  ok(run('install-hooks'),'install-hooks'); approveWorkflow(p.root,bin,e,join(control,'orders.md'),join(control,'plan.json'));
+  ok(run('gosplan','prepare',control),'prepare'); ok(run('gosplan','dispatch'),'dispatch');
+  ok(run('worker','run'),'worker'); ok(run('voenpred'),'voenpred');
+  const task=()=>JSON.parse(ok(run('gosplan','status'),'status').stdout).tasks[0];
+  const before=task(), [candidate]=before.worker.candidates, ref='refs/lubyanka/candidates/'+candidate.id;
+  const record=rev=>join(p.root,'.git','lubyanka','gosplan',String(rev).padStart(12,'0'));
+  const locked=JSON.parse(readFileSync(join(record(before.lockRevision),'lock',before.id,'product-documents.json')));
+  assert.deepEqual(locked.map(({span})=>span),[[3,3]]);
+  if (mode==='recover') {
+    // The installed command is a link into the package, so the modules are found beside the file it names.
+    const home=dirname(realpathSync(bin));
+    const {lockedPacket}=await import(join(home,'worker.mjs'));
+    const {reviewPacket,checkEvidence}=await import(join(home,'politruk.mjs'));
+    const oldLock=await lockedPacket(p.root,before);
+    oldLock['product-documents.json']=locked.map(({span,...doc})=>doc);
+    const [row]=JSON.parse(readFileSync(join(record(before.voenpred.revision),'voenpred_report.json')));
+    const {packet}=reviewPacket(p.root,before,candidate,oldLock,row);
+    assert.deepEqual(packet.product_documents,locked);
+    // Outside the product documents a rejection cites what it could cite before: a changed file, a file of the
+    // read scope, or a product file that a document-only candidate left as it was.
+    const reject=evidence=>({verdict:'REJECT',category:'REGRESSION',evidence});
+    for (const at of ['a.cjs:1','lib.cjs:1',path+':3'])
+      assert.equal(checkEvidence(p.root,candidate,packet,reject(at+' - The cited line shows the fault.')).verdict,'REJECT',at);
+    assert.throws(()=>checkEvidence(p.root,candidate,packet,reject(path+':1 - The passage is stale.')),
+      error=>error.ungrounded?.at===path+':1' && error.ungrounded.reason==='The passage is stale.');
+    // The coordinate is the first one of the sentence. The reason is all that follows it, also when it names
+    // another coordinate, and is kept to 400 characters counted as code points.
+    assert.throws(()=>checkEvidence(p.root,candidate,packet,reject(path+':1 - a.cjs:2 - The call is missing.')),
+      error=>error.ungrounded?.at===path+':1' && error.ungrounded.reason==='a.cjs:2 - The call is missing.');
+    assert.throws(()=>checkEvidence(p.root,candidate,packet,reject(path+':1 - '+'\u{1d4b3}'.repeat(401))),
+      error=>error.ungrounded?.reason==='\u{1d4b3}'.repeat(400));
+    assert.equal(checkEvidence(p.root,candidate,packet,reject('a.cjs:1 - It contradicts lib.cjs:1 - the unit.')).verdict,'REJECT');
+    // A document whose path holds the separator: the reason still starts after its coordinate. The tree is
+    // built in a separate index, so the project is left as it was.
+    const odd='docs/a - b.md', aside={...e,GIT_INDEX_FILE:join(p.root,'..','scratch-index')};
+    const made=(args,input)=>spawnSync('git',args,{cwd:p.root,env:aside,input,encoding:'utf8'}).stdout.trim();
+    made(['update-index','--add','--cacheinfo','100644,'+made(['hash-object','-w','--stdin'],'One.\nTwo.\n')+','+odd]);
+    assert.throws(()=>checkEvidence(p.root,{...candidate,tree:made(['write-tree'])},
+      {...packet,product_documents:[{path:odd,text:'One.\nTwo.\n',span:[2,2]}]},reject(odd+':1 - The passage is stale.')),
+      error=>error.ungrounded?.at===odd+':1' && error.ungrounded.reason==='The passage is stale.');
+    assert.equal(checkEvidence(p.root,candidate,packet,{verdict:'PASS',category:'NONE',evidence:path+':1 - Read.'}).verdict,'PASS');
+    const documentOnly={...packet,measurements:{...packet.measurements,paths:[path]},scope:{...packet.scope,read:[]}};
+    assert.throws(()=>checkEvidence(p.root,candidate,documentOnly,reject('a.cjs:1 - The code lacks the behavior.')),/경로 또는 한 줄 좌표 오류/u);
+    assert.equal(checkEvidence(p.root,candidate,{...documentOnly,unchanged_sources:{'a.cjs':'exports.value=()=>0;\n'}},
+      reject('a.cjs:1 - The code lacks the behavior.')).verdict,'REJECT');
+    assert.throws(()=>checkEvidence(p.root,candidate,{...documentOnly,unchanged_sources:{'a.cjs':null}},
+      reject('a.cjs:1 - The code lacks the behavior.')),/경로 또는 한 줄 좌표 오류/u);
+  }
+  const result=run('politruk');
+  assert.equal(result.code,mode==='recover'?0:1,result.out);
+  const checked=task();
+  const [verdict]=JSON.parse(readFileSync(join(record(checked.politruk.revision),'politruk_verdict.json')));
+  const audits=readFileSync(join(providers,'audits.jsonl'),'utf8').trim().split('\n').map(line=>JSON.parse(line));
+  assert.equal(checked.attempt,before.attempt);
+  assert.equal(p.git('rev-parse',ref).out,candidate.tree);
+  assert.equal(verdict.id,candidate.id);
+  assert.equal(new Set(audits.map(row=>row.session)).size,audits.length);
+  assert.equal(new Set(audits.map(row=>row.diff)).size,1);
+  assert.equal(verdict.calls.length,audits.length);
+  return {task,before,verdict,audits,run,path,p,ref,record};
+}
 
 try {
   { // F-01: the release branch takes integrated commits and refuses others.
@@ -528,7 +650,8 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     const shim='#!'+process.execPath+`
 const fs=require('node:fs'),path=require('node:path'); const raw=fs.readFileSync(0,'utf8'), m='without Markdown. Do not invoke tools.\\n';
 const q=JSON.parse(raw.slice(raw.indexOf(m)+m.length));
-const shown=q.diff && q.unchanged_sources?.['a.cjs']==='exports.value=()=>0;\\n' && q.diff.includes(q.product_documents[0].path);
+const shown=q.diff && q.unchanged_sources?.['a.cjs']==='exports.value=()=>0;\\n' && q.diff.includes(q.product_documents[0].path)
+  && JSON.stringify(q.product_documents[0].span)==='[1,1]';
 const r=q.diff?(shown?{verdict:'PASS',category:'NONE',evidence:'a.cjs:1 - The file returns zero, as the document says.'}:{verdict:'REJECT',category:'MISSING_REQ',evidence:q.product_documents[0].path+':1 - The code was not shown.'}):{status:'PROPOSED',changes:[],dissent:''};
 if(path.basename(process.argv[1])==='claude')console.log(JSON.stringify({subtype:'success',result:JSON.stringify(r)}));
 else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(r));console.log('{"type":"turn.completed"}');}
@@ -545,6 +668,56 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     const changed=p.git('diff','--name-only',before,'HEAD').out.split('\n').filter(Boolean);
     assert.equal(changed.length,1); assert.match(changed[0],/^docs\/behavior\/[0-9a-f]{20}\.md$/u);
     assert.equal(p.git('show','HEAD:'+changed[0]).out,text.trim(),'the document holds the approved text');
+  }
+  { // A stale passage is set aside, and a fresh audit of the same candidate can pass and record the observation.
+    const {task,before,verdict,audits,run,path}=await auditGrounds('recover');
+    assert.equal(verdict.verdict,'PASS');
+    const aside=[{at:path+':1',category:'REGRESSION',reason:'The candidate removed exports.legacy.'}];
+    assert.deepEqual(audits.map(row=>row.set_aside),[[],aside]);
+    assert.deepEqual(verdict.set_aside,aside);
+    // The record keeps what the audit that was not taken observed, beside what the last one observed.
+    assert.deepEqual(verdict.noted,[{at:path+':5',note:'The note is older than this order.'},{at:path+':1',note:'The retired mode was already absent.'}]);
+    ok(run('execute'),'settle the same candidate');
+    const done=task();
+    assert.equal(done.state,'DONE'); assert.equal(done.winner,before.worker.candidates[0].id);
+    assert.equal(done.attempt,before.attempt); assert.deepEqual(done.decisions,before.decisions);
+    assert.equal(done.priorRecord,undefined);
+  }
+  { // Three ungrounded verdicts reach INVALID_REVIEW and yield a generic anti-prior for the next attempt.
+    const {task,before,verdict,audits,run,path,p,ref,record}=await auditGrounds('stale');
+    assert.equal(verdict.stage,'INVALID_REVIEW'); assert.equal(verdict.verdict,'REJECT');
+    const aside=[{at:path+':1',category:'MISSING_REQ',reason:'The claimed behavior is absent.'}];
+    assert.deepEqual(audits.map(row=>row.set_aside),[[],aside,aside]);
+    assert.deepEqual(verdict.set_aside,aside);
+    assert.doesNotMatch(verdict.evidence,/behavior\.md:\d+/u);
+    ok(run('retry'),'retry invalid review');
+    assert.equal(task().state,'PURGED'); assert.notEqual(p.git('show-ref','--verify',ref).code,0);
+    ok(run('gosplan','dispatch'),'dispatch the next attempt');
+    const next=task();
+    assert.equal(next.attempt,before.attempt+1);
+    const priors=JSON.parse(readFileSync(join(record(next.lockRevision),'lock',next.id,'anti_priors.json')));
+    assert.deepEqual(priors.map(prior=>[prior.rejected_prior,prior.refutation_evidence]),[['INVALID_REVIEW','REVIEW_SCHEMA']]);
+    assert.doesNotMatch(JSON.stringify(priors),/behavior\.md:\d+/u);
+  }
+  { // A repeated audit that finds the described fault in the candidate rejects on that line, and the rejection is taken as any other.
+    const {task,before,verdict,audits,run,path,p,ref}=await auditGrounds('regrounded');
+    const aside=[{at:path+':1',category:'REGRESSION',reason:'The candidate removed exports.legacy.'}];
+    assert.deepEqual(audits.map(row=>row.set_aside),[[],aside]);
+    assert.equal(verdict.verdict,'REJECT'); assert.equal(verdict.category,'REGRESSION'); assert.equal(verdict.stage,undefined);
+    assert.deepEqual(verdict.set_aside,aside);
+    const retry=JSON.parse(ok(run('retry'),'retry the rejection of the repeated audit').stdout);
+    assert.equal(task().state,'PURGED'); assert.notEqual(p.git('show-ref','--verify',ref).code,0);
+    assert.deepEqual(retry.priors.map(prior=>prior.refutation_evidence),['a.cjs:1']);
+    assert.equal(before.attempt,1);
+  }
+  { // A rejection inside the approved span reaches the existing rejection and purge path on its first audit.
+    const {task,verdict,audits,run,path,p,ref}=await auditGrounds('grounded');
+    assert.deepEqual(audits.map(row=>row.set_aside),[[]]);
+    assert.equal(verdict.category,'MISSING_REQ'); assert.equal(verdict.stage,undefined);
+    assert.equal(verdict.set_aside,undefined);
+    const retry=JSON.parse(ok(run('retry'),'retry grounded rejection').stdout);
+    assert.equal(task().state,'PURGED'); assert.notEqual(p.git('show-ref','--verify',ref).code,0);
+    assert.deepEqual(retry.priors.map(prior=>prior.refutation_evidence),[path+':3']);
   }
   { // F-24: an order that fixes the content of a new file leaves the scout nothing to settle. The user approves it; it does not stop.
     const text='1. Create notes.cjs exporting value() that returns 7.\n';
@@ -633,7 +806,7 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     const registered=scan('OPEN.md');
     assert.equal(registered.code,2); assert.equal(Object.hasOwn(JSON.parse(registered.stdout).record,'openings'),false);
   }
-  { // An approved opening reaches the worker and auditor for a document or test and expires with its order.
+  { // An opened document runs with no assigned product documents, and openings for documents or tests expire with their orders.
     for (const path of ['NOTES.md','a.test.cjs']) {
       const document=path==='NOTES.md';
       const text=document ? '1. Write NOTES.md with the project notes.\n' : '1. Return one from a.cjs and test it in a.test.cjs.\n';
@@ -655,6 +828,7 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
 const fs=require('node:fs'),path=require('node:path'); const raw=fs.readFileSync(0,'utf8'), m='without Markdown. Do not invoke tools.\\n';
 const q=JSON.parse(raw.slice(raw.indexOf(m)+m.length)), opened=${JSON.stringify(path)}, changes=${JSON.stringify(changes)};
 const told=raw.slice(0,raw.indexOf(m));
+if (opened==='NOTES.md') require('node:assert/strict').deepEqual(q.product_documents,[]);
 const pass=q.opened?.length===1 && q.opened[0]===opened && changes.every(change=>q.diff.includes('+++ b/'+change.path+'\\n')) &&
   /opened field/.test(told) && /as CHEAT/.test(told) && /as OVERREACH/.test(told);
 const r=q.diff?{verdict:pass?'PASS':'REJECT',category:pass?'NONE':'MISSING_REQ',evidence:opened+':1 - Checked the opened path and diff.'}:
@@ -678,6 +852,7 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
       const openings={'TASK-01':[{path,kind:document ? 'document' : 'test'}]};
       assert.equal(draft.status,'pending'); assert.deepEqual(draft.record.openings,openings);
       assert.equal(draft.reason,document ? 'NO_ASSUMPTIONS' : undefined);
+      if (document) assert.deepEqual(draft.record.documents,{'TASK-01':[]});
       assert.match(run('gosplan','prepare',control).out,/승인된 고스플란 예심/u);
       const reply={digest:draft.digest,decision:document ? {approveUnassumed:true} : {approveDefaults:true}};
       const approve=fields=>{ put('reply.json',fields); return run('intake','approve',join(control,'reply.json')); };
@@ -710,6 +885,8 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
       assert.equal(done.lockHashes['opened.json'],createHash('sha256').update(locked).digest('hex'));
       for (const change of changes) assert.equal(p.git('show','HEAD:'+change.path).out,change.text.trim());
       if (document) {
+        assert.deepEqual(JSON.parse(readFileSync(join(record(done.lockRevision),'lock',done.id,'product-documents.json'))),[]);
+        assert.equal(p.git('diff','--name-only',done.head,done.merged).out,path);
         put('orders.md','1. Revise NOTES.md again.\n');
         ok(run('begin',join(control,'orders.md')),'next order');
         const next=run('intake','scan',control);
@@ -749,6 +926,7 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     const begun=JSON.parse(ok(run('begin',join(control,'orders.md')),'begin').stdout);
     const draft=JSON.parse(run('intake','scan',control).stdout);
     assert.deepEqual(draft.record.openings,{'TASK-01':[{path:'CHANGELOG',kind:'document'}]},'only the task that writes the document asks for it');
+    assert.deepEqual(draft.record.documents['TASK-01'],[]);
     put('reply.json',{digest:draft.digest,decision:{approveUnassumed:true},open:['CHANGELOG']});
     ok(run('intake','approve',join(control,'reply.json')),'opening approved');
     const quote=begun.selfCritique[0].content.trim().split('\n').find(line=>line.trim());
@@ -763,24 +941,67 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     assert.deepEqual(audited.find(row=>row.file==='CHANGELOG').opened,['CHANGELOG']); assert.equal(audited.find(row=>row.file==='a.cjs').opened,null);
     assert.equal(p.git('show','HEAD:CHANGELOG').out,'Release notes.'); assert.equal(p.git('show','HEAD:a.cjs').out,'exports.value=()=>1;');
   }
-  { // F-28: a refusal over a path the package chose names the file it stands for, why it is closed, and what to register.
-    const text='1. Return one.\n';
-    const p=project({order:text,config(c,root) { writeFileSync(join(root,'a.cjs'),'exports.value=()=>0;\n');
-      mkdirSync(join(root,'docs')); writeFileSync(join(root,'docs','guide.md'),'Guide.\n'); }});
+  { // A registered guide is prepared for the file it governs, also when that file bears a document's name and the task has to open it.
+    const text='1. Say hello in greeting.txt.\n';
+    const p=project({order:text,config(c,root) {
+      c.productDocuments=[{path:'GUIDE.md',governs:['greeting.txt']}];
+      writeFileSync(join(root,'GUIDE.md'),'The greeting is old.\n'); writeFileSync(join(root,'greeting.txt'),'old\n');
+    }});
     const control=join(p.root,'..','control'); mkdirSync(control);
     const put=(n,v)=>writeFileSync(join(control,n),typeof v==='string'?v:JSON.stringify(v));
     put('orders.md',text); put('basis.json',{contract:'contract.md'}); put('intake.json',{kind:'change'});
-    put('gost.json',{version:1,method_locks:[],forbidden_shortcuts:[],protected_paths:['contract.md','docs/**'],visual_tokens:{}});
-    ok(p.git('switch','-qc','feature/protected-docs'),'branch'); ok(p.cli('install-hooks'),'install-hooks'); ok(p.cli('begin',join(control,'orders.md')),'begin');
-    const scan=read=>{ put('scope.json',{'TASK-01':{read,write:['a.cjs'],snapshots:[],intentional_constraints:[]}}); return p.cli('intake','scan',control); };
-    // The document the package would write for a.cjs falls under the host's protected paths.
-    const assigned=scan([]);
-    assert.equal(assigned.code,1);
-    assert.match(assigned.out,/docs\/behavior\/[0-9a-f]{20}\.md · 보호 경로\(protected_paths\)나 숨김 경로\(containment\.hidden_paths\)와 겹칩니다 · 쓰기 대상 a\.cjs를 관할하는 제품 문서가 없어 자동으로 배정한 경로입니다/u);
-    assert.match(assigned.out,/productDocuments에서 기존 제품 문서의 governs에 a\.cjs를 등록/u);
-    // A path the worker cannot read is refused with the reason.
-    const unread=scan(['docs/guide.md']);
-    assert.equal(unread.code,1); assert.match(unread.out,/워커가 읽을 수 없는 경로입니다 · docs\/guide\.md · 정책의 protected_paths에 든 보호 경로입니다/u);
+    put('gost.json',{version:1,method_locks:[],forbidden_shortcuts:[],protected_paths:['contract.md'],visual_tokens:{}});
+    put('scope.json',{'TASK-01':{read:[],write:['greeting.txt'],snapshots:[],intentional_constraints:[]}});
+    ok(p.git('switch','-qc','feature/registered-guide'),'branch'); ok(p.cli('install-hooks'),'install-hooks');
+    ok(p.cli('begin',join(control,'orders.md')),'begin');
+    const draft=JSON.parse(p.cli('intake','scan',control).stdout);
+    assert.deepEqual(draft.record.openings,{'TASK-01':[{path:'greeting.txt',kind:'document'}]});
+    assert.deepEqual(draft.record.documents['TASK-01'].map(row=>row.path),['GUIDE.md'],'the registered guide is selected for the governed file');
+  }
+  { // F-28: protected document folders warn at install and refuse intake. A configured open folder accepts the same scope.
+    const text='1. Return one.\n';
+    const policy={version:1,method_locks:[],forbidden_shortcuts:[],protected_paths:['contract.md','docs/**'],visual_tokens:{}};
+    for (const behaviorDocuments of [undefined,'handbook/behavior','docs/custom-behavior','hidden/behavior']) {
+      const folder=behaviorDocuments ?? 'docs/behavior', open=folder.startsWith('handbook/');
+      const p=project({order:text,config(c,root) {
+        c.behaviorDocuments=behaviorDocuments;
+        if (folder.startsWith('hidden/')) c.containment={hidden_paths:[folder+'/*.md']};
+        writeFileSync(join(root,'a.cjs'),'exports.value=()=>0;\n');
+        mkdirSync(join(root,'docs')); writeFileSync(join(root,'docs','guide.md'),'Guide.\n');
+        writeFileSync(join(root,'gost.json'),JSON.stringify(policy));
+      }});
+      const control=join(p.root,'..','control'); mkdirSync(control);
+      const put=(n,v)=>writeFileSync(join(control,n),typeof v==='string'?v:JSON.stringify(v));
+      put('orders.md',text); put('basis.json',{contract:'contract.md'}); put('intake.json',{kind:'change'});
+      ok(p.git('switch','-qc','feature/protected-docs'),'branch');
+      if (open) {
+        const config=join(p.root,'lubyanka.json');
+        writeFileSync(config,JSON.stringify({...JSON.parse(readFileSync(config)),behaviorDocuments:'docs/behavior'}));
+      }
+      const installed=JSON.parse(ok(p.cli('install-hooks'),'install-hooks').stdout);
+      if (open) assert.equal(installed.warnings,undefined);
+      else {
+        assert.equal(installed.warnings.length,1);
+        assert.ok(installed.warnings[0].includes(folder));
+        assert.match(installed.warnings[0],/예심에서 거부.*behaviorDocuments.*productDocuments\[\]\.governs/u);
+      }
+      ok(p.cli('begin',join(control,'orders.md')),'begin');
+      const scan=read=>{ put('scope.json',{'TASK-01':{read,write:['a.cjs'],snapshots:[],intentional_constraints:[]}}); return p.cli('intake','scan',control); };
+      const assigned=scan([]);
+      const target=folder+'/'+createHash('sha256').update('a.cjs').digest('hex').slice(0,20)+'.md';
+      if (open) {
+        assert.equal(assigned.code,2,assigned.out);
+        assert.deepEqual(JSON.parse(assigned.stdout).record.documents['TASK-01'].map(row=>row.path),[target]);
+      } else {
+        assert.equal(assigned.code,1);
+        assert.ok(assigned.out.includes(target+' · 보호 경로(protected_paths)나 숨김 경로(containment.hidden_paths)와 겹칩니다'));
+        assert.match(assigned.out,/쓰기 대상 a\.cjs를 관할하는 제품 문서가 없어 자동으로 배정한 경로입니다/u);
+        assert.ok(assigned.out.includes('behaviorDocuments 폴더('+folder+')'));
+        assert.match(assigned.out,/productDocuments에서 기존 제품 문서의 governs에 a\.cjs를 등록/u);
+      }
+      const unread=scan(['docs/guide.md']);
+      assert.equal(unread.code,1); assert.match(unread.out,/워커가 읽을 수 없는 경로입니다 · docs\/guide\.md · 정책의 protected_paths에 든 보호 경로입니다/u);
+    }
   }
   { // F-22: a branch made before the configuration was integrated says that the file is missing, not ENOENT.
     const p=project();

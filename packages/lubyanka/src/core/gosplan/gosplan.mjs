@@ -1,6 +1,6 @@
 import {controllerDir,recordDir,revision,taskLock} from '../shared/ledger-paths.mjs';
 export {controllerDir,recordDir,taskLock} from '../shared/ledger-paths.mjs';
-import {applyDocumentEdit,readProductDocument} from './product-documents.mjs';
+import {applyDocumentEdit,editedDocument,readProductDocument} from './product-documents.mjs';
 import {verifyGoalReferences} from '../shared/ports.mjs';
 import {admission,limits,retryBudget,validateHalts,cancelled} from '../control/halt.mjs';
 import {policyFiles,portProtocol,protectedPath,requiresApproval} from '../shared/ports.mjs';
@@ -520,8 +520,8 @@ export async function dispatch(root) {
     const docs=edits.map(edit=>{
       verifyTarget(root,ledger.head,edit.path);
       const current=readProductDocument(root,ledger.head,edit.path);
-      const text=applyDocumentEdit(current,edit);
-      return {path:edit.path,governs:edit.governs,text,digest:hash(text),changed:current!==text};
+      const approved=editedDocument(current,edit);
+      return {path:edit.path,governs:edit.governs,...approved,digest:hash(approved.text),changed:current!==approved.text};
     });
     files['product-documents.json']=JSON.stringify(docs);
     task.documentPaths=docs.map(doc=>doc.path);
