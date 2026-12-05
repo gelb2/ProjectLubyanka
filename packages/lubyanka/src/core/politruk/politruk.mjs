@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { baseFile, latest, publish, recordDir } from '../gosplan/gosplan.mjs';
 import { git, gitText } from '../shared/lab.mjs';
 import { hash, json } from '../shared/project.mjs';
-import {workerSpace} from '../sharashka/worker-space.mjs';
+import {namedPath,workerSpace} from '../sharashka/worker-space.mjs';
 import { lockedPacket, sourcePacket } from '../sharashka/worker.mjs';
 import { assign, oneShot, otherProvider } from '../shared/provider.mjs';
 import { validateVerdict } from '../shared/pipeline-contract.mjs';
@@ -49,6 +49,11 @@ export function reviewPacket(root, task, candidate, locked, row, origin = task.h
   delete packet.files;
   packet.diff = git(root,['diff','--no-ext-diff','--no-textconv','--no-renames',task.head,candidate.tree,'--']).toString();
   packet.measurements = row.observations;
+  // The auditor is told of every document and test this task may change, however the path came to be open:
+  // by the user's approval for this task, by the host's source paths, or by a policy that lets a task
+  // write a test it names.
+  const opened = [...new Set([...(locked['opened.json'] ?? []), ...packet.scope.write.filter(namedPath)])].sort();
+  if (opened.length) packet.opened = opened;
   let images;
   try {
     images = collectVisualEvidence(root,candidate,locked);
@@ -83,7 +88,8 @@ export function checkEvidence(root,candidate,packet,value) {
 export function auditCandidate(root,candidate,packet,images = []) {
   const paths = [...new Set([...packet.measurements.paths,...packet.scope.read])];
   const format = ' For a file citation use one listed path exactly, colon and one integer line number, then ASCII space-hyphen-space and the reason. Never use a line range, Markdown, or a diff prefix. Example format: ' + paths[0] + ':1 - reason.';
-  const {response,...provider} = assign(otherProvider(candidate.provider), name => oneShot(name,instruction + format + (images.length ? ' For a screenshot finding use "capture:x,y - reason". The first image is the reference and the second is actual.' : ''),packet,images.map(i=>i.data)));
+  const openings = packet.opened?.length ? ' The opened field lists the document and test paths this task may change, so reject a change that loosens, skips or deletes a test beyond what the order requires as CHEAT and reject a passage in an opened document that the order did not ask for as OVERREACH.' : '';
+  const {response,...provider} = assign(otherProvider(candidate.provider), name => oneShot(name,instruction + openings + format + (images.length ? ' For a screenshot finding use "capture:x,y - reason". The first image is the reference and the second is actual.' : ''),packet,images.map(i=>i.data)));
   try {
     return {...provider,...checkEvidence(root,candidate,packet,response)};
   } catch (error) {

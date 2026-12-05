@@ -89,3 +89,55 @@ export function offersDocumentsOnly(changes, sealedDocuments, correcting) {
   return Array.isArray(changes) && changes.length === 0 && !correcting &&
     Array.isArray(sealedDocuments) && sealedDocuments.some(document => document?.changed === true);
 }
+
+// The user's reply to an intake draft that opens paths. It ends with the approval word followed by every path
+// to be opened, each once and nothing else, so that what the user approves is what the user wrote and not
+// what the agent chose to relay. A path is read as written, in one piece, so one that holds a space or a
+// comma can be named; white space separates the paths, and commas or white space may follow the last.
+// Without questions (asked false) the approval is the whole reply; with questions what comes before it is
+// the answers, which are returned. Undefined when the reply does not approve.
+export function openingApproval(response,asked,open) {
+  // Every kind of line break is a line break.
+  response=response.replace(/\r\n?|[\u2028\u2029]/gu,'\n').trimEnd();
+  const blank=/[^\S\n]/u, tail=/^[,\s]*$/u;
+  // Reads the paths left to right. Where more than one path could begin, each reading is followed, and a
+  // place already reached with the same paths read is not followed twice.
+  const names=text=>{
+    // The paths stand on one line, and only commas and white space may follow that line.
+    const line=text.indexOf('\n');
+    if (line>=0 && !tail.test(text.slice(line))) return false;
+    const reached=new Set(), pending=[[0,[]]];
+    while (pending.length) {
+      // Names made of one another can be read in more ways than is worth following: such a reply is not taken.
+      if (reached.size>100000) return false;
+      let [offset,read]=pending.pop();
+      while (offset<text.length && blank.test(text[offset])) offset++;
+      if (read.length===open.length) { if (tail.test(text.slice(offset))) return true; continue; }
+      const key=offset+'|'+[...read].sort((a,b)=>a-b).join(',');
+      if (reached.has(key)) continue;
+      reached.add(key);
+      const taken=new Set(read), last=read.length+1===open.length;
+      open.forEach((path,index)=>{
+        if (taken.has(index) || !text.startsWith(path,offset)) return;
+        const end=offset+path.length;
+        // Another path follows only after white space; after the last one only commas and white space may come.
+        if (last ? tail.test(text.slice(end)) : blank.test(text[end] ?? '')) pending.push([end,[...read,index]]);
+      });
+    }
+    return false;
+  };
+  // The approval stands on the last line that holds anything but commas and white space, so a place before
+  // that line is not looked at.
+  let content=response.length;
+  while (content>0 && /[,\s]/u.test(response[content-1])) content--;
+  const lastLine=response.lastIndexOf('\n',content-1);
+  // The word may also occur in an answer, so the approval is looked for from the last place it begins a part.
+  const starts=[...response.matchAll(/(?:^|[,\n])[^\S\n]*(?:승인|approve)(?=[^\S\n])/giu)].reverse();
+  for (const start of starts) {
+    if (start.index<lastLine) break;
+    if (!names(response.slice(start.index+start[0].length))) continue;
+    const answers=response.slice(0,start.index).split(/[,\n]/u).map(part=>part.trim()).filter(Boolean).join(', ');
+    if (!asked) return answers ? undefined : '';
+    return answers || undefined;
+  }
+}
