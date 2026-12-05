@@ -148,6 +148,6 @@ bash verification/main-release.sh --publish --supersede "<고친 문제 요지>.
 지우면 안 되는 것:
 
 - `.claude/`: Git이 무시하지만 세션의 작업 사본(`.claude/worktrees/`)이 들어 있다. 커밋하지 않은 작업이 있을 수 있다.
-- `.git/lubyanka/`와 `.git/hooks`: 훅이 받아들인 브랜치 기록이다.
+- `.git/lubyanka-release-hooks/`, `.git/lubyanka-release/`, `.git/lubyanka-packages/`, `.git/npm-release/`: 이 저장소에 연결한 훅과 훅이 쓰는 기록이다. 호스트 저장소의 `.git/lubyanka/`와는 다른 폴더다.
 - `notes-research/manuscripts/originals/`: 원고 원본이다.
 
