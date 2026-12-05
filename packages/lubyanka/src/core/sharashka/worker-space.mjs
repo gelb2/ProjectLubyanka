@@ -10,6 +10,8 @@ const previous = JSON.parse(readFileSync(new URL('../../../migrations/containmen
 const previousDocuments = new RegExp(previous.documents,'iu');
 const previousSuites = new RegExp(previous.suites,'iu');
 export const previousPacketDocuments = new RegExp(previous.packetDocuments,'iu');
+// A path that the name classification takes for a test.
+export const suitePath = path => previousSuites.test(path);
 const denied=(message='작업 공간 접근 거부')=>Object.assign(Error(message),{code:'EACCES'});
 const missing=()=>Object.assign(Error('해당 파일이 작업 공간에 없습니다.'),{code:'ENOENT'});
 const localPath=path=>typeof path==='string' ? posix.normalize(path) : path;
@@ -94,7 +96,8 @@ function spaceRules(root,tree,scope,locked,policy) {
     const reason=policyBlock(path);
     if (reason) return reason;
     if (!bound.has(path) && !opened.has(path) && !isSource(path))
-      return previousDocuments.test(path) ? '문서 경로이고 제품 소스로 열려 있지 않습니다' : '제품 소스로 열려 있지 않은 경로입니다';
+      return previousDocuments.test(path) ? '문서 경로이고 제품 소스로 열려 있지 않습니다'
+        : previousSuites.test(path) ? '시험 경로이고 제품 소스로 열려 있지 않습니다' : '제품 소스로 열려 있지 않은 경로입니다';
     if (portable && !explicit.has(path) && !matches(boundary.readable_paths,path)) return '과업 범위와 containment.readable_paths에 없는 경로입니다';
   }
   return {objects,host,registered,bound,writable,writeBlock,validateWrites,readBlock};

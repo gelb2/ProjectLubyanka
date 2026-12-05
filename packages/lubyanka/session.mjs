@@ -121,27 +121,26 @@ async function cancelSession(root,session,task,submission,reason) {
 }
 
 const noAssumptions='정찰이 지시에서 정할 것을 찾지 못했습니다. 지시 원문대로 진행하려면 승인이라고 답하세요.';
-const rescanned='사용자 응답을 기다리던 예심을 다시 정찰해 질문이 없어졌습니다. 바뀐 예심대로 진행하려면 승인이라고 답하세요.';
+const rescanned='사용자 응답을 기다리던 예심을 다시 정찰해 물을 것이 없어졌습니다. 바뀐 예심대로 진행하려면 승인이라고 답하세요.';
 function awaited(record,owner) {
   const open=openingPaths(record), draft=record?.draft;
   if (open.length) {
     const prefix=draft?.unassumed ? '정찰이 지시에서 정할 것을 찾지 못했습니다. ' : '';
     // With questions the one message carries both: the answers, then the approval.
     return prefix+'이 지시는 닫혀 있는 문서·시험 경로를 엽니다 · '+open.join(', ')+' · 열고 지시대로 진행하려면 '+
-      (draft?.questions?.length ? '질문의 답 뒤에 승인을 덧붙여 답하세요(예: Q1 A, 승인 · 기본값이면 기본값 승인, 승인)' : '승인이라고 답하세요');
+      (draft?.questions?.length ? '질문의 답 뒤에 승인을 덧붙여 답하세요(예: Q1 A, 승인 · 기본값이면 승인, 승인)' : '승인이라고 답하세요');
   }
   return draft?.unassumed ? noAssumptions : owner?.owed && !draft?.questions?.length ? rescanned : undefined;
 }
 const approval=/^(?:승인|approve)\.?$/iu;
 
+// The user's reply to a draft that opens paths. Without questions it is the approval alone. With questions
+// it is the answers and, as its last part, the approval; what is left of it is the answer to the questions.
 function openingResponse(response,questions) {
   if (!questions.length) return approval.test(response) ? '' : undefined;
-  const parts=response.split(/([,\n])/u);
-  const approvals=parts.flatMap((part,index)=>index%2===0 && approval.test(part.trim()) ? [index] : []);
-  if (approvals.length!==1) return;
-  const [index]=approvals;
-  parts.splice(index ? index-1 : index,2);
-  return parts.join('').trim() || undefined;
+  const parts=response.split(/[,\n]/u).map(part=>part.trim()).filter(Boolean);
+  if (parts.length<2 || !approval.test(parts.at(-1))) return;
+  return parts.slice(0,-1).join(', ');
 }
 // Only package-owned state may cross a reporting boundary. Model prose is never a receipt.
 export async function sessionOutcome(root,session) {
@@ -179,7 +178,7 @@ export async function sessionOutcome(root,session) {
     const waiting=draft.status==='pending' && owner.scan.digest===draft.digest && awaited(draft.record,owner);
     if (waiting) {
       const response=prompt.prompt.trim();
-      const approved=draft.record.openings ? openingResponse(response,questions)!==undefined : approval.test(response);
+      const approved=openingPaths(draft.record).length ? openingResponse(response,questions)!==undefined : approval.test(response);
       if (scanned || !approved) return {status:'input_required',task:state.task,questions,reason:waiting};
     }
     if (scanned && draft.status==='pending' && questions.length) return {status:'input_required',task:state.task,questions};
@@ -612,7 +611,7 @@ async function workflow(root, args) {
     // A draft that an earlier version left waiting for the user counts as one that waited.
     const earlier = state.intake?.record;
     if (state.intake?.status === 'fail' || state.intake?.status === 'pending' &&
-        (earlier?.openings || earlier?.draft?.questions?.length || earlier?.draft?.unassumed || earlier?.draft?.lazy)) current.owed = true;
+        (openingPaths(earlier).length || earlier?.draft?.questions?.length || earlier?.draft?.unassumed || earlier?.draft?.lazy)) current.owed = true;
     delete current.scan;
     await atomic(owner, JSON.stringify(current));
     if (!Object.hasOwn(data, 'intake')) await rm(join(control, 'intake.json'), { force: true });
@@ -624,12 +623,14 @@ async function workflow(root, args) {
       submission: (await jsonFile(join(dir, 'prompt.json'))).submission,
     };
     // Once a draft of this task has waited for the user, a later draft is not sealed without a word from them.
-    if (draft.record?.openings || draft.record?.draft?.unassumed || draft.record?.draft?.questions?.length) current.owed = true;
+    if (openingPaths(draft.record).length || draft.record?.draft?.unassumed || draft.record?.draft?.questions?.length) current.owed = true;
     await atomic(owner, JSON.stringify(current));
     return draft;
   }
   if (action === 'approve') {
-    if (Object.keys(data).length || Object.keys(args).some(key=>!['session','action','data'].includes(key)))
+    // The approval is what the user wrote, never something the caller hands in.
+    if (args.data!==undefined && (args.data===null || typeof args.data!=='object' || Array.isArray(args.data) || Object.keys(args.data).length) ||
+        Object.keys(args).some(key=>!['session','action','data'].includes(key)))
       throw Error('예심 승인은 사용자 메시지로만 받습니다.');
     const draft = managed(root, 'intake', 'status');
     if (draft.status === 'approved') return draft;

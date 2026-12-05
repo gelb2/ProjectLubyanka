@@ -346,7 +346,9 @@ try {
       assert.deepEqual(await sessionOutcome(root,session),waiting);
       assert.throws(()=>workflow('approve'),/열고 지시대로 진행하려면/u);
     }
-    event('UserPromptSubmit',{prompt:'Q1 B, 승인'});
+    // A caller that hands anything in with the approval is refused, whatever its shape.
+    for (const data of [[],'',0,{open:['NOTES.md']}]) assert.throws(()=>workflow('approve',data),/사용자 메시지로만|data/u);
+    event('UserPromptSubmit',{prompt:'Q1 B, 승인,'});
     const approved=workflow('approve');
     assert.equal(approved.status,'approved'); assert.deepEqual(approved.open,['NOTES.md']);
     assert.equal(approved.decisions[0].selection,'B');
@@ -376,12 +378,12 @@ try {
       // the turn may end on it, and a message that is not the approval does not seal it.
       const again = workflow('scan', { scope: {'TASK-01': {...scope['TASK-01'], read: ['contract.md']}}, basis: { contract: 'contract.md' }, intake: { kind: 'change' } });
       assert.equal(again.status, 'pending'); assert.equal(again.reason, undefined); assert.deepEqual(again.record.draft.questions, []);
-      assert.throws(() => workflow('approve'), /다시 정찰해 질문이 없어졌습니다/u);
+      assert.throws(() => workflow('approve'), /다시 정찰해 물을 것이 없어졌습니다/u);
       assert.deepEqual(event('Stop', {}), {});
       const held = await sessionOutcome(root, session);
-      assert.equal(held.status, 'input_required'); assert.match(held.reason, /다시 정찰해 질문이 없어졌습니다/u);
+      assert.equal(held.status, 'input_required'); assert.match(held.reason, /다시 정찰해 물을 것이 없어졌습니다/u);
       event('UserPromptSubmit', { prompt: '아니, 승인 안 해' });
-      assert.throws(() => workflow('approve'), /다시 정찰해 질문이 없어졌습니다/u);
+      assert.throws(() => workflow('approve'), /다시 정찰해 물을 것이 없어졌습니다/u);
     }
   }
   const scanned = settled ?? workflow('scan', { scope, basis: { contract: 'contract.md' }, ...(live ? {intake:{kind:'change'}} : {}) });

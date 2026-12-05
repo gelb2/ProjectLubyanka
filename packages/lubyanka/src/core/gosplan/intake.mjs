@@ -279,7 +279,7 @@ export function approvedIntake(state) {
   const row=state.intake;
   if (row?.status!=='approved' || row.record.task!==state.task || row.record.head!==state.head ||
       row.record.rawHash!==hash(state.instruction) || row.digest!==hash(JSON.stringify(row.record)) ||
-      !isDeepStrictEqual(row.open,row.record.openings ? openingPaths(row.record) : undefined) ||
+      !isDeepStrictEqual(row.open,openingPaths(row.record).length ? openingPaths(row.record) : undefined) ||
       row.seal!==sealFor(row)) throw Error('현재 원문·범위에 승인된 고스플란 예심이 필요합니다.');
   return row;
 }

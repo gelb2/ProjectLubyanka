@@ -588,7 +588,7 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     assert.equal(Object.hasOwn(draft.record,'openings'),false);
     const reply={digest:draft.digest,decision:{approveUnassumed:true}};
     put('reply.json',{...reply,open:[]});
-    assert.match(run('intake','approve',join(control,'reply.json')).out,/열 경로가 없는 예심입니다\./u);
+    { const stray=run('intake','approve',join(control,'reply.json')); assert.equal(stray.code,1); assert.match(stray.out,/열 경로가 없는 예심입니다\./u); }
     put('reply.json',reply);
     const approved=JSON.parse(ok(run('intake','approve',join(control,'reply.json')),'approved by the user').stdout);
     assert.equal(Object.hasOwn(approved,'open'),false);
@@ -654,7 +654,9 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
       const shim='#!'+process.execPath+`
 const fs=require('node:fs'),path=require('node:path'); const raw=fs.readFileSync(0,'utf8'), m='without Markdown. Do not invoke tools.\\n';
 const q=JSON.parse(raw.slice(raw.indexOf(m)+m.length)), opened=${JSON.stringify(path)}, changes=${JSON.stringify(changes)};
-const pass=q.opened?.length===1 && q.opened[0]===opened && changes.every(change=>q.diff.includes('+++ b/'+change.path+'\\n'));
+const told=raw.slice(0,raw.indexOf(m));
+const pass=q.opened?.length===1 && q.opened[0]===opened && changes.every(change=>q.diff.includes('+++ b/'+change.path+'\\n')) &&
+  /opened field/.test(told) && /as CHEAT/.test(told) && /as OVERREACH/.test(told);
 const r=q.diff?{verdict:pass?'PASS':'REJECT',category:pass?'NONE':'MISSING_REQ',evidence:opened+':1 - Checked the opened path and diff.'}:
   {status:'PROPOSED',changes,dissent:''};
 if(path.basename(process.argv[1])==='claude')console.log(JSON.stringify({subtype:'success',result:JSON.stringify(r)}));
@@ -683,10 +685,13 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
         const refused=approve(fields);
         assert.equal(refused.code,1); assert.ok(refused.out.includes('닫힌 경로를 여는 사용자 승인이 필요합니다 · '+JSON.stringify({open:[path]})));
       }
-      if (document) assert.match(approve({...reply,decision:{approveDefaults:true},open:[path]}).out,/사용자가 지시 원문대로 진행을 승인/u);
+      if (document) { const defaults=approve({...reply,decision:{approveDefaults:true},open:[path]});
+        assert.equal(defaults.code,1); assert.match(defaults.out,/사용자가 지시 원문대로 진행을 승인/u); }
       const fullReply={...reply,open:[path]};
       const approved=JSON.parse(ok(approve(fullReply),'opening approved').stdout);
       assert.deepEqual(approved.open,[path]);
+      // The seal covers the opened paths: it is the earlier formula with the list as one more element.
+      assert.equal(approved.seal,createHash('sha256').update(JSON.stringify([draft.digest,approved.decisions,approved.documents,[path]])).digest('hex'));
       assert.deepEqual(JSON.parse(ok(approve(fullReply),'same reply approved again').stdout),approved);
       const quote=begun.selfCritique[0].content.trim().split('\n').find(line=>line.trim());
       put('plan.json',{instruction:begun.instruction,decisions:[{id:'CONTRACT',path:begun.selfCritique[0].path,quote,decision:'Read contract.md',
@@ -711,7 +716,8 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
         assert.equal(next.code,2,next.out);
         const draft=JSON.parse(next.stdout);
         assert.deepEqual(draft.record.openings,openings);
-        assert.match(approve({digest:draft.digest,decision:{approveDefaults:true}}).out,/닫힌 경로를 여는 사용자 승인이 필요합니다/u);
+        const unopened=approve({digest:draft.digest,decision:{approveUnassumed:true}});
+        assert.equal(unopened.code,1); assert.match(unopened.out,/닫힌 경로를 여는 사용자 승인이 필요합니다/u);
         assert.match(run('gosplan','prepare',control).out,/승인된 고스플란 예심/u);
         assert.equal(p.git('show','HEAD:'+path).out,changes[0].text.trim());
       }
@@ -730,7 +736,7 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     // The document the package would write for a.cjs falls under the host's protected paths.
     const assigned=scan([]);
     assert.equal(assigned.code,1);
-    assert.match(assigned.out,/docs\/behavior\/[0-9a-f]{20}\.md · 쓰기 대상 a\.cjs를 관할하는 제품 문서가 없어 자동으로 배정한 경로입니다/u);
+    assert.match(assigned.out,/docs\/behavior\/[0-9a-f]{20}\.md · 보호 경로\(protected_paths\)나 숨김 경로\(containment\.hidden_paths\)와 겹칩니다 · 쓰기 대상 a\.cjs를 관할하는 제품 문서가 없어 자동으로 배정한 경로입니다/u);
     assert.match(assigned.out,/productDocuments에서 기존 제품 문서의 governs에 a\.cjs를 등록/u);
     // A path the worker cannot read is refused with the reason.
     const unread=scan(['docs/guide.md']);

@@ -90,4 +90,18 @@ test('예심 봉인은 과업별 열린 경로와 사용자가 승인한 정렬 
   const oldDigest=hash(JSON.stringify(oldRecord));
   const old={status:'approved',record:oldRecord,digest:oldDigest,decisions,seal:hash(JSON.stringify([oldDigest,decisions]))};
   assert.equal(approvedIntake({...state,intake:old}),old);
+  // An intake approved by 0.14.1, with its documents and no list, still verifies by the formula it was sealed with.
+  const earlier={...old,documents,seal:hash(JSON.stringify([oldDigest,decisions,documents]))};
+  assert.equal(approvedIntake({...state,intake:earlier}),earlier);
+  assert.deepEqual(openingPaths(oldRecord),[]);
+  // A record that opens nothing carries no list, whatever seal comes with it.
+  for (const list of [[],['z.md']]) {
+    const intake={...earlier,open:list,seal:hash(JSON.stringify([oldDigest,decisions,documents,list]))};
+    assert.throws(()=>approvedIntake({...state,intake}),/승인된 고스플란 예심/u);
+  }
+  // A list that repeats, omits or adds a path is not the approved list, even when the seal covers it.
+  for (const list of [['a.test.cjs','z.md','z.md'],['a.test.cjs'],['a.test.cjs','b.md','z.md']]) {
+    const intake={...state.intake,open:list,seal:hash(JSON.stringify([...legacy,list]))};
+    assert.throws(()=>approvedIntake({...state,intake}),/승인된 고스플란 예심/u);
+  }
 });
