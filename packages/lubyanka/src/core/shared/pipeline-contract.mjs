@@ -97,13 +97,19 @@ export function offersDocumentsOnly(changes, sealedDocuments, correcting) {
 // Without questions (asked false) the approval is the whole reply; with questions what comes before it is
 // the answers, which are returned. Undefined when the reply does not approve.
 export function openingApproval(response,asked,open) {
-  response=response.trimEnd();
+  // Every kind of line break is a line break.
+  response=response.replace(/\r\n?|[\u2028\u2029]/gu,'\n').trimEnd();
   const blank=/[^\S\n]/u, tail=/^[,\s]*$/u;
   // Reads the paths left to right. Where more than one path could begin, each reading is followed, and a
   // place already reached with the same paths read is not followed twice.
   const names=text=>{
+    // The paths stand on one line, and only commas and white space may follow that line.
+    const line=text.indexOf('\n');
+    if (line>=0 && !tail.test(text.slice(line))) return false;
     const reached=new Set(), pending=[[0,[]]];
     while (pending.length) {
+      // Names made of one another can be read in more ways than is worth following: such a reply is not taken.
+      if (reached.size>100000) return false;
       let [offset,read]=pending.pop();
       while (offset<text.length && blank.test(text[offset])) offset++;
       if (read.length===open.length) { if (tail.test(text.slice(offset))) return true; continue; }

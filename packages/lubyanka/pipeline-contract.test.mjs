@@ -80,4 +80,13 @@ test('경로를 여는 승인은 승인 낱말 뒤에 여는 경로를 빠짐없
   const many=Array.from({length:2500},(_,i)=>'docs/guide-'+String(i).padStart(4,'0')+'.md');
   assert.equal(openingApproval('승인 '+many.join(' '),false,many),'');
   assert.equal(openingApproval('승인 '+many.slice(1).join(' '),false,many),undefined);
+  // A carriage return is a line break: it does not separate paths, and it does end an answer.
+  assert.equal(openingApproval('approve A.md\rB.md',false,['A.md','B.md']),undefined);
+  assert.equal(openingApproval('Q1 B\r\napprove NOTES.md',true,one),'Q1 B');
+  // Names made of one another, followed by more text, are refused without a long search.
+  const nested=Array.from({length:22},(_,i)=>Array(i+1).fill('a.md').join(' '));
+  const began=Date.now();
+  assert.equal(openingApproval('approve '+nested.join(' ')+'\nadditional text',false,nested),undefined);
+  assert.equal(openingApproval('approve '+nested.join(' ')+' x',false,nested),undefined);
+  assert.ok(Date.now()-began<3000,'the search is bounded');
 });
