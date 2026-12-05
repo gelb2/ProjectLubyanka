@@ -109,6 +109,18 @@ bash verification/main-release.sh --publish
 
 npm 패키지의 GitHub 신뢰 게시자는 `gelb2/ProjectLubyanka`, `npm-publish.yml`, `npm-public` 환경으로 등록한다. GitHub 환경에서 허용할 브랜치는 `main` 하나다. 최초 권한 등록은 npm 계정의 패스키로 승인한다. 이후 게시에는 GitHub 호스팅 러너가 받은 단기 OIDC 자격증명을 쓴다. 실행 전제는 유지관리자의 GitHub CLI 로그인과 로컬 실모델·`native` 런타임 시험 환경이다. [npm 신뢰 게시자](https://docs.npmjs.com/trusted-publishers/) · [GitHub 커밋 상태](https://docs.github.com/en/rest/commits/statuses)
 
+### 받아야 하는 판과 구판의 사용 중단 표시
+
+새 판이 다음 가운데 하나에 해당하면 사용 프로젝트가 받아야 하는 판이다. 구판에서 재현된 결함을 고쳤다. 훅이나 보호 규칙의 구멍을 막았다. 훅·설정·잠금 파일의 형식을 바꿨다. 이때 유지관리자는 공개를 확인한 뒤 구판에 사용 중단 표시를 건다. `npm install`과 `npm ci`가 그 판을 설치할 때 문구를 보여 준다.
+
+```sh
+npm login --registry=https://registry.npmjs.org/
+npm deprecate --registry=https://registry.npmjs.org/ lubyanka-oracle-scaffold@"<범위>" "<범위>: <고친 문제 요지>. lubyanka-oracle-scaffold@<새 판>으로 올리세요. 절차는 managed.md \"설치된 판을 새 판으로 올리기\"."
+npm view lubyanka-oracle-scaffold@<구판> deprecated --registry=https://registry.npmjs.org/
+```
+
+게시에 쓰는 GitHub의 OIDC 자격증명은 게시에만 통한다. 사용 중단 표시는 유지관리자가 npm 계정으로 로그인해 직접 실행한다. 문구에는 사용 프로젝트의 이름, 로컬 경로, 세션 이름을 넣지 않는다. 범위와 문구는 피드백 수신 창구가 재시험 결과로 정해 보낸다. [npm deprecate](https://docs.npmjs.com/cli/v10/commands/npm-deprecate) · [피드백의 접수와 판정](../governance/PROJECT-CHARTER.md#사용-앱-피드백의-접수와-판정)
+
 ## 로컬과 origin의 커밋 일치
 
 `bash verification/install-branch-guard.sh`가 연결하는 훅은 다음 경우를 막거나 처리한다. 기존 훅은 먼저 실행한다.
