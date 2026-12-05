@@ -49,6 +49,16 @@ After undergoing the sham treatment called the Ludovico Technique, Alex retched 
 I once heard that LLM design drew ideas from the way people think.
 Then couldn’t the methods that history’s stupidest bureaucrats used to take aim at human thought and break people also be turned against the way an LLM thinks?
 
+## A Simple Motive: Others Tried It, So Can I
+
+They say Niels Bohr, one of the greats of quantum mechanics, got a hint for his physics from looking at the East Asian yin-yang symbol.
+
+Van Gogh saw the porcelain packing paper and Japanese ukiyo-e prints that had made their way to Europe, and got the idea that you could strip out Western shading and handling of light, slam down flat planes of pure color, and it would still be art. With that he broke five hundred years of Western rules of perspective and carved out a world of his own. (That’s why his work is still unusually popular in Japan. There was even a crooked businessman who asked to be buried with a Van Gogh in his coffin, got hammered by public opinion, and changed his will.)
+
+Artemisia Gentileschi, whom I’ve been reading about lately, looked at Caravaggio’s chiaroscuro and said, *“Caravaggio did it, so what can’t I do? I’ll prove the world has its first woman painter with the heart of Julius Caesar.”* And she turned out a *Judith Slaying Holofernes* more brutal than Caravaggio’s Judith.
+
+So why on earth shouldn’t a person who scored zero on harnesses flail around, looking to Soviet bureaucracy and *A Clockwork Orange* for hints on how to beat AI into line?
+
 That hypothesis is where all this flailing began.
 
 [한국어 원문](DEVELOPER-STATEMENT.md)
