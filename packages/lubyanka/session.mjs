@@ -147,8 +147,13 @@ export async function sessionOutcome(root,session) {
     if (!report) return null;
     return {status:'done',task:state.task,verification:report.verification};
   }
-  if (state.intake?.status==='pending' && owner.scan) {
-    const draft=managed(root,'intake','status');
+  // A cancelled task waits for nothing. A draft that can no longer be read, because the branch moved or a
+  // required document changed, gives no outcome here; the steps that follow report it.
+  let draft;
+  if (!cancellation && state.intake?.status==='pending' && owner.scan) {
+    try { draft=managed(root,'intake','status'); } catch {}
+  }
+  if (draft) {
     const scanned=owner.scan.submission===prompt.submission;
     // A draft that waits for the user's approval keeps waiting through any message that is not the approval,
     // whether or not the agent tried to approve in that turn.
