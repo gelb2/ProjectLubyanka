@@ -22,7 +22,7 @@ import { hasWorktreeChanges, hash, readProject, stateDir } from './src/core/shar
 const entry = fileURLToPath(import.meta.url);
 const cli = join(dirname(entry), 'managed.mjs');
 const help =
-  'For development call workflow begin first. Read tracked files with inspect. On scan the package drafts the applicable product documentation before dispatch; check its proposed changes with the requirements. Submit scope and basis with scan, then the reviewed plan with plan, then execute. Only Sharashka edits product files. Quote pending questions to the user. When a scan reports NO_ASSUMPTIONS, tell the user that the scout found nothing to settle and that replying 승인 proceeds with the order as written; do not approve it yourself. Quote the paths to be opened to the user and never approve openings on their behalf. Report the verified task, commit and measurements.';
+  'For development call workflow begin first. Read tracked files with inspect. On scan the package drafts the applicable product documentation before dispatch; check its proposed changes with the requirements. Submit scope and basis with scan, then the reviewed plan with plan, then execute. Only Sharashka edits product files. Quote pending questions to the user. When a scan reports NO_ASSUMPTIONS, tell the user that the scout found nothing to settle and that replying 승인 proceeds with the order as written; do not approve it yourself. Quote every path to be opened to the user, who approves by writing the approval word followed by those paths; never approve openings on their behalf. Report the verified task, commit and measurements.';
 const tools = [
   {
     name: 'workflow',
@@ -126,21 +126,25 @@ function awaited(record,owner) {
   const open=openingPaths(record), draft=record?.draft;
   if (open.length) {
     const prefix=draft?.unassumed ? '정찰이 지시에서 정할 것을 찾지 못했습니다. ' : '';
-    // With questions the one message carries both: the answers, then the approval.
+    // The user names what is opened: the approval word, then every path. With questions the one message
+    // carries the answers first.
+    const naming='승인 '+open.join(' ');
     return prefix+'이 지시는 닫혀 있는 문서·시험 경로를 엽니다 · '+open.join(', ')+' · 열고 지시대로 진행하려면 '+
-      (draft?.questions?.length ? '질문의 답 뒤에 승인을 덧붙여 답하세요(예: Q1 A, 승인 · 기본값이면 승인, 승인)' : '승인이라고 답하세요');
+      (draft?.questions?.length ? '질문의 답 뒤에 승인과 그 경로를 덧붙여 답하세요(예: Q1 A, '+naming+' · 기본값이면 승인, '+naming+')' : '승인 뒤에 그 경로를 적어 답하세요('+naming+')');
   }
   return draft?.unassumed ? noAssumptions : owner?.owed && !draft?.questions?.length ? rescanned : undefined;
 }
 const approval=/^(?:승인|approve)\.?$/iu;
 
-// The user's reply to a draft that opens paths. Without questions it is the approval alone. With questions
-// it is the answers and, as its last part, the approval; what is left of it is the answer to the questions.
-function openingResponse(response,questions) {
-  if (!questions.length) return approval.test(response) ? '' : undefined;
+// The user's reply to a draft that opens paths. Its last part is the approval word followed by every path
+// to be opened, so that what the user approves is what the user wrote and not what the agent chose to
+// relay. Without questions that part is the whole reply; with questions the parts before it are the answers.
+function openingResponse(response,questions,open) {
   const parts=response.split(/[,\n]/u).map(part=>part.trim()).filter(Boolean);
-  if (parts.length<2 || !approval.test(parts.at(-1))) return;
-  return parts.slice(0,-1).join(', ');
+  const [word,...named]=(parts.at(-1) ?? '').split(/\s+/u);
+  if (!/^(?:승인|approve)$/iu.test(word) || [...new Set(named)].sort().join('\n')!==open.join('\n')) return;
+  if (!questions.length) return parts.length===1 ? '' : undefined;
+  return parts.length>1 ? parts.slice(0,-1).join(', ') : undefined;
 }
 // Only package-owned state may cross a reporting boundary. Model prose is never a receipt.
 export async function sessionOutcome(root,session) {
@@ -178,7 +182,8 @@ export async function sessionOutcome(root,session) {
     const waiting=draft.status==='pending' && owner.scan.digest===draft.digest && awaited(draft.record,owner);
     if (waiting) {
       const response=prompt.prompt.trim();
-      const approved=openingPaths(draft.record).length ? openingResponse(response,questions)!==undefined : approval.test(response);
+      const open=openingPaths(draft.record);
+      const approved=open.length ? openingResponse(response,questions,open)!==undefined : approval.test(response);
       if (scanned || !approved) return {status:'input_required',task:state.task,questions,reason:waiting};
     }
     if (scanned && draft.status==='pending' && questions.length) return {status:'input_required',task:state.task,questions};
@@ -643,7 +648,7 @@ async function workflow(root, args) {
     const open = openingPaths(draft.record);
     if (waiting) {
       // The agent cannot approve this for the user: the approval is a message the user sends after the scan.
-      const approvedResponse=open.length ? openingResponse(response,questions) : approval.test(response) ? '' : undefined;
+      const approvedResponse=open.length ? openingResponse(response,questions,open) : approval.test(response) ? '' : undefined;
       if (current.scan.submission === prompt.submission || approvedResponse===undefined) throw Error(waiting);
       response=approvedResponse;
       if (draft.record.draft.unassumed) decision = { approveUnassumed: true };

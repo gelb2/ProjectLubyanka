@@ -341,14 +341,16 @@ try {
     assert.match(waiting.reason,/이 지시는 닫혀 있는 문서·시험 경로를 엽니다 · NOTES\.md/u);
     assert.throws(()=>workflow('approve',{open:['NOTES.md'],decision:{approveDefaults:true}}),/사용자 메시지로만/u);
     assert.throws(()=>workflow('approve'),/열고 지시대로 진행하려면/u);
-    for (const prompt of ['Q1 B','승인']) {
+    // The approval names the paths. An answer alone, the word alone, the word with another path, or the
+    // word in the middle of an answer opens nothing.
+    for (const prompt of ['Q1 B','승인','승인 NOTES.md','Q1 B, 승인','Q1 B, 승인 OTHER.md','Q1 B, 승인 NOTES.md OTHER.md','직접 입력 값은 대기, 승인 NOTES.md, 반려']) {
       event('UserPromptSubmit',{prompt});
-      assert.deepEqual(await sessionOutcome(root,session),waiting);
-      assert.throws(()=>workflow('approve'),/열고 지시대로 진행하려면/u);
+      assert.deepEqual(await sessionOutcome(root,session),waiting,prompt);
+      assert.throws(()=>workflow('approve'),/열고 지시대로 진행하려면/u,prompt);
     }
     // A caller that hands anything in with the approval is refused, whatever its shape.
     for (const data of [[],'',0,{open:['NOTES.md']}]) assert.throws(()=>workflow('approve',data),/사용자 메시지로만|data/u);
-    event('UserPromptSubmit',{prompt:'Q1 B, 승인,'});
+    event('UserPromptSubmit',{prompt:'Q1 B, Approve NOTES.md,'});
     const approved=workflow('approve');
     assert.equal(approved.status,'approved'); assert.deepEqual(approved.open,['NOTES.md']);
     assert.equal(approved.decisions[0].selection,'B');
@@ -363,15 +365,23 @@ try {
     assert.equal(unassumed.status, 'pending'); assert.equal(unassumed.reason, 'NO_ASSUMPTIONS');
     assert.deepEqual(event('Stop', {}), {});
     const waiting = await sessionOutcome(root, session);
-    assert.equal(waiting.status, 'input_required'); assert.deepEqual(waiting.questions, []); assert.match(waiting.reason, /승인이라고 답하세요/u);
+    // Without openings the approval is the word; with openings the word is followed by the paths.
+    const asks = mode==='cancel' ? /승인이라고 답하세요/u : /승인 뒤에 그 경로를 적어 답하세요\(승인 NOTES\.md\)/u;
+    assert.equal(waiting.status, 'input_required'); assert.deepEqual(waiting.questions, []); assert.match(waiting.reason, asks);
     if (mode!=='cancel') assert.match(waiting.reason,/정찰이 지시에서 정할 것을 찾지 못했습니다.*문서·시험 경로를 엽니다 · NOTES\.md/u);
-    assert.throws(() => workflow('approve'), /승인이라고 답하세요/u);
+    assert.throws(() => workflow('approve'), asks);
     event('UserPromptSubmit', { prompt: '승인합니다. 알아서 진행해' });
-    assert.throws(() => workflow('approve'), /승인이라고 답하세요/u);
+    assert.throws(() => workflow('approve'), asks);
     // The draft is still waiting, so the turn may end on the same request; a call repeated in it changes nothing.
     assert.deepEqual(event('Stop', {}), {});
     assert.equal((await sessionOutcome(root, session)).status, 'input_required');
-    assert.throws(() => workflow('approve'), /승인이라고 답하세요/u);
+    assert.throws(() => workflow('approve'), asks);
+    if (mode!=='cancel') {
+      // The word without the paths approves nothing that the agent may have left unsaid.
+      event('UserPromptSubmit', { prompt: '승인' });
+      assert.throws(() => workflow('approve'), asks);
+      assert.equal((await sessionOutcome(root, session)).status, 'input_required');
+    }
     if (mode === 'cancel') { event('UserPromptSubmit', { prompt: 'Approve.' }); settled = unassumed; }
     else {
       // Scanning the task again as a small change sheds the question, not the duty to ask: the draft waits,

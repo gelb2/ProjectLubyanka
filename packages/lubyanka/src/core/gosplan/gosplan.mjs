@@ -529,6 +529,8 @@ export async function dispatch(root) {
   if (inputs['openings.json']) {
     const opened=json(inputs['openings.json'],'열린 경로')[task.id];
     if (opened?.length) files['opened.json']=JSON.stringify(opened.map(row=>row.path));
+    // An opened document is not code: the interface handoff of this task leaves it out, as it does the product documents.
+    task.openedDocuments=(opened ?? []).filter(row=>row.kind==='document').map(row=>row.path);
   }
   if (!basis.contract) files['characterize.json'] = JSON.stringify({ ...basis, image:imageId(root, basis.image) });
   files['retry-budget.json']=JSON.stringify(retryBudget(ledger.retryVersion));

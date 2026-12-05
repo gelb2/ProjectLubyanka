@@ -366,8 +366,10 @@ test('워커는 이름으로 닫힌 현재 과업의 쓰기 경로만 연다', t
   const git=(...args)=>execFileSync('git',args,{cwd:root,stdio:'pipe',encoding:'utf8'}).trim();
   git('init','-q');
   writeFileSync(join(root,'lubyanka.json'),JSON.stringify({contract:'HOST.md',checkSources:['./CHECK.md','FUTURE-CHECK.md'],
+    reportReview:['node','check.mjs','report','docs/review-rules.md'],
     containment:{source_paths:['a.cjs'],hidden_paths:['HIDDEN.md']}}));
   for (const path of ['CHECK.md','check.test.cjs','a.cjs','a.test.cjs']) writeFileSync(join(root,path),path+'\n');
+  mkdirSync(join(root,'report')); writeFileSync(join(root,'report','y.mjs'),'export const y=1;\n');
   git('add','.'); git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid','-c','commit.gpgsign=false','commit','-qm','Fixture');
   const head=git('rev-parse','HEAD'), host={origin:head};
   const locked={'gost.json':{...gost,protected_paths:['PROTECTED.md']},'ssot.json':[{path:'BOUND.md',text:'Bound.'}],
@@ -385,8 +387,19 @@ test('워커는 이름으로 닫힌 현재 과업의 쓰기 경로만 연다', t
   assert.throws(()=>workerSpace(root,head,next,opened,host),{message:'열 수 없는 경로입니다 · NOTES.md'});
   assert.throws(()=>workerSpace(root,head,next,locked,host).write({path:'NOTES.md',text:'Other notes.'}),{code:'EACCES'});
   const portable={...locked,'gost.json':{...locked['gost.json'],version:3,verify_commands:[]}};
-  for (const path of ['a.cjs','outside.cjs','lubyanka.json','.env.md','CHECK.md','check.test.cjs','FUTURE-CHECK.md','HIDDEN.md','PROTECTED.md','bound.md','AGENTS.md','HOST.md']) {
+  // An argument of a check command that names a document is a check file before it exists. Instruction
+  // files for agents stay closed at any depth.
+  for (const path of ['a.cjs','outside.cjs','lubyanka.json','.env.md','CHECK.md','check.test.cjs','FUTURE-CHECK.md','docs/review-rules.md','HIDDEN.md','PROTECTED.md','bound.md','AGENTS.md','HOST.md','src/AGENTS.md','AGENTS.override.md','docs/CLAUDE.md']) {
     const target={...scope,write:[path]};
     assert.throws(()=>workerSpace(root,head,target,{...portable,'opened.json':[path]},host),{message:'열 수 없는 경로입니다 · '+path});
+    // The one source path of this host is written without an opening; every other path here is refused outright.
+    if (path==='a.cjs') assert.deepEqual(askedOpenings(root,head,target,portable,host),[]);
+    else assert.throws(()=>askedOpenings(root,head,target,portable,host),/워커가 쓸 수 없는 경로입니다/u,path);
   }
+  // A command word is not a path: the tracked file under a folder of that name stays an ordinary source.
+  assert.deepEqual(askedOpenings(root,head,{...scope,write:['report/y.mjs']},locked,host),[]);
+  assert.doesNotThrow(()=>workerSpace(root,head,{...scope,write:['report/y.mjs']},locked,host));
+  // A refusal says what closes the path.
+  assert.throws(()=>askedOpenings(root,head,{...scope,write:['HIDDEN.md']},locked,host),/HIDDEN\.md · lubyanka\.json의 containment\.hidden_paths에 든 경로입니다/u);
+  assert.throws(()=>askedOpenings(root,head,{...scope,write:['src/AGENTS.md']},locked,host),/src\/AGENTS\.md · 에이전트 지침 파일은 과업으로 바꾸지 않습니다/u);
 });

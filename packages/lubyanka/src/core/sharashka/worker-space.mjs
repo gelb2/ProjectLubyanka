@@ -47,11 +47,17 @@ function spaceRules(root,tree,scope,locked,policy) {
   const config=locked['checks.json'] ?? {};
   const checkFiles=[...(host.checkSources ?? []),host.oracle,host.selfCritique,host.methodAudit,host.scenarioInventory,
     ...(host.pathCritiques ?? []),...scope.snapshots,config.gate_rules].map(localPath).filter(repoPath);
-  const checkArgs=new Set([
+  const checkArgs=[
     ...(host.reviewPlan ?? []),...(host.reportReview ?? []),...(host.scenarioReview ?? []),
     ...(config.oracle?.command ?? []),...(config.metrics?.command ?? []),...Object.values(config.bindings ?? {}).flat()
-  ].map(localPath).filter(repoPath).map(pathKey));
-  for (const path of objects.keys()) if (checkArgs.has(pathKey(path))) checkFiles.push(path);
+  ].map(localPath).filter(repoPath);
+  // A command word such as "test" or "report" is a check file only when a tracked file bears exactly that
+  // name. An argument written as a path is one whatever the case of the tracked file, and when it names a
+  // document or test file it is one before that file exists.
+  const written=checkArgs.filter(arg=>/[./]/u.test(arg));
+  const exactArgs=new Set(checkArgs), foldedArgs=new Set(written.map(pathKey));
+  for (const path of objects.keys()) if (exactArgs.has(path) || foldedArgs.has(pathKey(path))) checkFiles.push(path);
+  for (const arg of written) if (posix.basename(arg).includes('.') && (previousDocuments.test(arg) || previousSuites.test(arg))) checkFiles.push(arg);
   const writable=new Set(scope.write);
   const explicit=new Set([...scope.read,...scope.write,...bound]);
   const portable=locked['gost.json'].verify_commands!==undefined;
@@ -75,21 +81,28 @@ function spaceRules(root,tree,scope,locked,policy) {
   const required=['AGENTS.md',localPath(host.contract)].filter(Boolean);
   const requiredPath=path=>required.some(name=>pathsOverlap(name,path));
   const boundPaths=[...bound];
+  // What a write path is to this task: within reach ({}), closed by its name alone ({kind}), or closed for a
+  // reason that no approval lifts ({reason}).
   function writeBlock(path) {
-    if (!repoPath(path) || requiredPath(path) || boundPaths.some(name=>pathsOverlap(name,path)) || policyBlock(path)) return 'blocked';
-    if (isSource(path)) return;
-    if (previousDocuments.test(path)) return 'document';
-    if (previousSuites.test(path)) return 'test';
-    return 'blocked';
+    if (!repoPath(path)) return {reason:'저장소 안의 경로가 아닙니다'};
+    if (requiredPath(path)) return {reason:'과업이 착수 때 지문을 기록하는 필수 문서는 과업으로 바꾸지 않습니다. 설명서의 관리자 절차를 따르세요'};
+    // Instruction files for agents are read by the next agent that works here, at any depth of the tree.
+    if (/^(?:AGENTS(?:\.override)?|CLAUDE)\.md$/iu.test(posix.basename(path))) return {reason:'에이전트 지침 파일은 과업으로 바꾸지 않습니다. 설명서의 관리자 절차를 따르세요'};
+    if (boundPaths.some(name=>pathsOverlap(name,path))) return {reason:'바인딩한 문서입니다'};
+    const reason=policyBlock(path);
+    if (reason) return {reason};
+    if (isSource(path)) return {};
+    if (previousDocuments.test(path)) return {kind:'document'};
+    if (previousSuites.test(path)) return {kind:'test'};
+    return {reason:'제품 소스로 열려 있지 않은 경로입니다'};
   }
   function validateWrites(onOpening) {
     // Required documents are refused before other write paths are considered.
-    for (const path of writable) if (requiredPath(path))
-      throw denied('워커가 쓸 수 없는 경로입니다 · '+path+' · 과업이 착수 때 지문을 기록하는 필수 문서는 과업으로 바꾸지 않습니다. 설명서의 관리자 절차를 따르세요');
+    for (const path of writable) if (requiredPath(path)) throw denied('워커가 쓸 수 없는 경로입니다 · '+path+' · '+writeBlock(path).reason);
     for (const path of writable) {
-      const block=writeBlock(path);
-      if (block==='blocked') throw denied('워커가 쓸 수 없는 경로입니다 · '+path);
-      if (block) onOpening(path,block);
+      const {kind,reason}=writeBlock(path);
+      if (reason) throw denied('워커가 쓸 수 없는 경로입니다 · '+path+' · '+reason);
+      if (kind) onOpening(path,kind);
     }
   }
   function readBlock(path,opened) {
@@ -114,7 +127,7 @@ export function workerSpace(root,tree,scope,locked,policy) {
   const paths=Object.hasOwn(locked,'opened.json') ? locked['opened.json'] : [];
   if (!Array.isArray(paths)) throw denied('열 수 없는 경로입니다 · '+JSON.stringify(paths));
   const opened=new Set(paths);
-  for (const path of opened) if (!writable.has(path) || !['document','test'].includes(writeBlock(path)))
+  for (const path of opened) if (!writable.has(path) || !writeBlock(path).kind)
     throw denied('열 수 없는 경로입니다 · '+(typeof path==='string' ? path : JSON.stringify(path)));
   validateWrites(path=>{
     if (!opened.has(path)) throw denied('워커가 쓸 수 없는 경로입니다 · '+path+' · 문서·시험 경로는 예심에서 사용자가 여는 것을 승인해야 워커가 씁니다');
@@ -178,7 +191,8 @@ export function workerSpace(root,tree,scope,locked,policy) {
     if (!repoPath(path)) return '저장소 안의 경로가 아닙니다';
     const reason=readBlock(path,opened);
     if (reason) return reason;
-    if (!objects.has(path) && !writable.has(path)) return '기준 커밋에 없는 파일입니다';
+    if (!objects.has(path) && !writable.has(path))
+      return gitText(root,['--literal-pathspecs','ls-tree',tree,'--',path]) ? '일반 파일이 아닙니다' : '기준 커밋에 없는 파일입니다';
   }
   return {read,write,visible,closedBy,materialize,tools,expandable:path=>objects.has(path) && !hidden(path) && !bound.has(path),changes:()=>[...overlay.values()]};
 }

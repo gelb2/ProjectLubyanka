@@ -723,6 +723,46 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
       }
     }
   }
+  { // An opening belongs to its task: the task after it has none, and an opened document does not stop the handoff of interfaces to that task.
+    const text='1. Write CHANGELOG with the release notes.\n2. Return one from a.cjs.\n';
+    const p=project({order:text,config(c,root) { c.intakeScout.push('no-questions'); writeFileSync(join(root,'a.cjs'),'exports.value=()=>0;\n'); }});
+    const control=join(p.root,'..','control'), providers=join(p.root,'..','providers'); mkdirSync(control); mkdirSync(providers);
+    const e={...env,PATH:providers+':'+env.PATH};
+    const run=(action,...a)=>{ const r=spawnSync(process.execPath,[bin,action,p.root,...a],{cwd:p.root,env:e,encoding:'utf8'}); return {code:r.status,out:((r.stdout||'')+(r.stderr||'')).trim(),stdout:r.stdout||''}; };
+    const shim='#!'+process.execPath+`
+const fs=require('node:fs'),path=require('node:path'); const raw=fs.readFileSync(0,'utf8'), m='without Markdown. Do not invoke tools.\\n';
+const q=JSON.parse(raw.slice(raw.indexOf(m)+m.length)), file=q.scope.write[0], log=path.join(__dirname,'audited.jsonl');
+if (q.diff) fs.appendFileSync(log,JSON.stringify({file,opened:q.opened ?? null})+'\\n');
+const r=q.diff?{verdict:'PASS',category:'NONE',evidence:file+':1 - Fixture.'}:
+  {status:'PROPOSED',changes:[{path:file,text:file==='CHANGELOG'?'Release notes.\\n':'exports.value=()=>1;\\n'}],dissent:''};
+if(path.basename(process.argv[1])==='claude')console.log(JSON.stringify({subtype:'success',result:JSON.stringify(r)}));
+else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(r));console.log('{"type":"turn.completed"}');}
+`;
+    for (const n of ['codex','claude']) writeFileSync(join(providers,n),shim,{mode:0o755});
+    const put=(n,v)=>writeFileSync(join(control,n),typeof v==='string'?v:JSON.stringify(v));
+    put('orders.md',text); put('basis.json',{contract:'contract.md'}); put('intake.json',{kind:'change'});
+    put('gost.json',{version:1,method_locks:[],forbidden_shortcuts:[],protected_paths:['contract.md'],visual_tokens:{}});
+    put('scope.json',{'TASK-01':{read:[],write:['CHANGELOG'],snapshots:[],intentional_constraints:[]},'TASK-02':{read:[],write:['a.cjs'],snapshots:[],intentional_constraints:[]}});
+    put('checks.json',{'TASK-01':{image:'native',build:['node','--version'],oracle:{command:['node','-e',"console.log(JSON.stringify({notes:require('node:fs').readFileSync('CHANGELOG','utf8')}))"],expected:{notes:'Release notes.\n'}}},
+      'TASK-02':{image:'native',build:['node','--check','a.cjs'],oracle:{command:['node','-e',"console.log(JSON.stringify({value:require('./a.cjs').value()}))"],expected:{value:1}}}});
+    ok(p.git('switch','-qc','feature/two-tasks'),'branch'); ok(run('install-hooks'),'install-hooks');
+    const begun=JSON.parse(ok(run('begin',join(control,'orders.md')),'begin').stdout);
+    const draft=JSON.parse(run('intake','scan',control).stdout);
+    assert.deepEqual(draft.record.openings,{'TASK-01':[{path:'CHANGELOG',kind:'document'}]},'only the task that writes the document asks for it');
+    put('reply.json',{digest:draft.digest,decision:{approveUnassumed:true},open:['CHANGELOG']});
+    ok(run('intake','approve',join(control,'reply.json')),'opening approved');
+    const quote=begun.selfCritique[0].content.trim().split('\n').find(line=>line.trim());
+    put('plan.json',{instruction:begun.instruction,decisions:[{id:'CONTRACT',path:begun.selfCritique[0].path,quote,decision:'Read contract.md',
+      reason:'The public contract must survive the task.',falsifier:'The contract file is empty.'}]});
+    ok(run('plan',join(control,'plan.json')),'plan'); ok(run('verify','plan'),'verify plan'); ok(run('gosplan','prepare',control),'prepare');
+    let tasks, last;
+    for (let turn=0; turn<4; turn++) { last=run('execute'); tasks=JSON.parse(ok(run('gosplan','status'),'status').stdout).tasks; if (tasks.every(task=>task.state==='DONE')) break; }
+    assert.deepEqual(tasks.map(task=>task.state),['DONE','DONE'],last.out.slice(-1200));
+    assert.ok(Object.hasOwn(tasks[0].lockHashes,'opened.json')); assert.equal(Object.hasOwn(tasks[1].lockHashes,'opened.json'),false,'the next task is sealed without the opening');
+    const audited=readFileSync(join(providers,'audited.jsonl'),'utf8').trim().split('\n').map(line=>JSON.parse(line));
+    assert.deepEqual(audited.find(row=>row.file==='CHANGELOG').opened,['CHANGELOG']); assert.equal(audited.find(row=>row.file==='a.cjs').opened,null);
+    assert.equal(p.git('show','HEAD:CHANGELOG').out,'Release notes.'); assert.equal(p.git('show','HEAD:a.cjs').out,'exports.value=()=>1;');
+  }
   { // F-28: a refusal over a path the package chose names the file it stands for, why it is closed, and what to register.
     const text='1. Return one.\n';
     const p=project({order:text,config(c,root) { writeFileSync(join(root,'a.cjs'),'exports.value=()=>0;\n');
