@@ -73,7 +73,8 @@ export function checkEvidence(root,candidate,packet,value) {
     const size = packet.images?.[1]?.size;
     if (!size || +visual[1] >= size[0] || +visual[2] >= size[1]) throw new Error('실제 캡처 밖의 근거입니다.');
   } else {
-    const match = /^(.+):([1-9]\d*) - \S/u.exec(verdict.evidence);
+    // The coordinate is the first "path:line - " of the sentence; what follows is the reason, whatever it holds.
+    const match = /^(.+?):([1-9]\d*) - \S/u.exec(verdict.evidence);
     const doc = match && packet.product_documents?.find(d=>d.path===match[1]);
     // Outside the product documents a verdict cites what it could cite before: a changed file, a file of the
     // read scope, or a product file a document-only candidate left as it was.
@@ -112,7 +113,8 @@ export function auditCandidate(root,candidate,packet,images = []) {
 export function reviewCandidate(root,task,candidate,locked,row,origin) {
   const {packet,images}=reviewPacket(root,task,candidate,locked,row,origin);
   const calls=[], noted=new Map();
-  // What every audit of this candidate observed is kept, whichever audit gives the verdict.
+  // What the audits of this candidate observed is kept, whichever gives the verdict: the one that is taken and
+  // those set aside for citing a line outside the approved passage. A void verdict is discarded whole.
   const observed=rows=>{ for (const row of rows ?? []) if (!noted.has(row.at)) noted.set(row.at,row); return noted.size ? {noted:[...noted.values()].slice(0,20)} : {}; };
   // An ungrounded review consumes another audit session on the same candidate. The next session is told
   // which lines may not ground a rejection and what the earlier one said of them, so that a real fault

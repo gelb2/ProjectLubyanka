@@ -106,7 +106,8 @@ if (q.diff) {
   assert.match(told,/reject on the line of the diff/);
   assert.match(told,/Other grounds are what they were: the candidate diff, the measurements and the files you are given/);
   // The first audit describes what it saw and cites a line of the document outside the approved passage.
-  const first=mode==='regrounded' ? {category:'REGRESSION',reason:'The candidate removed exports.legacy.'}
+  // Two modes make the same claim about the candidate, and it is true of one of them only.
+  const first=['recover','regrounded'].includes(mode) ? {category:'REGRESSION',reason:'The candidate removed exports.legacy.'}
     : {category:'MISSING_REQ',reason:'The claimed behavior is absent.'};
   // A repeated audit is told which line was set aside and what the earlier audit said of it.
   const earlier=q.set_aside?.find(row=>row.at===stale);
@@ -117,7 +118,7 @@ if (q.diff) {
   fs.appendFileSync(path.join(__dirname,'audits.jsonl'),JSON.stringify({diff:q.diff,session:process.cwd(),set_aside:q.set_aside ?? []})+'\\n');
   // It follows that instruction by the candidate, not by the mode: a reason the diff shows is rejected on the
   // line of the diff, and one it does not show is listed as an observation.
-  const shown=earlier && /removed exports\.legacy/.test(earlier.reason) && /^-exports\.legacy/m.test(q.diff);
+  const shown=earlier && /^-exports\\.legacy/m.test(q.diff);
   r=!earlier || mode==='stale'
     ? {verdict:'REJECT',category:first.category,evidence:doc+(mode==='grounded'?':3':':1')+' - '+first.reason,
         ...(mode==='recover' ? {noted:[{at:doc+':5',note:'The note is older than this order.'}]} : {})}
@@ -159,9 +160,21 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
       assert.equal(checkEvidence(p.root,candidate,packet,reject(at+' - The cited line shows the fault.')).verdict,'REJECT',at);
     assert.throws(()=>checkEvidence(p.root,candidate,packet,reject(path+':1 - The passage is stale.')),
       error=>error.ungrounded?.at===path+':1' && error.ungrounded.reason==='The passage is stale.');
-    // The reason is what follows the coordinate, also when the wording holds the separator again.
-    assert.throws(()=>checkEvidence(p.root,candidate,packet,reject(path+':1 - The passage is stale - see the note.')),
-      error=>error.ungrounded?.reason==='The passage is stale - see the note.');
+    // The coordinate is the first one of the sentence. The reason is all that follows it, also when it names
+    // another coordinate, and is kept to 400 characters counted as code points.
+    assert.throws(()=>checkEvidence(p.root,candidate,packet,reject(path+':1 - a.cjs:2 - The call is missing.')),
+      error=>error.ungrounded?.at===path+':1' && error.ungrounded.reason==='a.cjs:2 - The call is missing.');
+    assert.throws(()=>checkEvidence(p.root,candidate,packet,reject(path+':1 - '+'\u{1d4b3}'.repeat(401))),
+      error=>error.ungrounded?.reason==='\u{1d4b3}'.repeat(400));
+    assert.equal(checkEvidence(p.root,candidate,packet,reject('a.cjs:1 - It contradicts lib.cjs:1 - the unit.')).verdict,'REJECT');
+    // A document whose path holds the separator: the reason still starts after its coordinate. The tree is
+    // built in a separate index, so the project is left as it was.
+    const odd='docs/a - b.md', aside={...e,GIT_INDEX_FILE:join(p.root,'..','scratch-index')};
+    const made=(args,input)=>spawnSync('git',args,{cwd:p.root,env:aside,input,encoding:'utf8'}).stdout.trim();
+    made(['update-index','--add','--cacheinfo','100644,'+made(['hash-object','-w','--stdin'],'One.\nTwo.\n')+','+odd]);
+    assert.throws(()=>checkEvidence(p.root,{...candidate,tree:made(['write-tree'])},
+      {...packet,product_documents:[{path:odd,text:'One.\nTwo.\n',span:[2,2]}]},reject(odd+':1 - The passage is stale.')),
+      error=>error.ungrounded?.at===odd+':1' && error.ungrounded.reason==='The passage is stale.');
     assert.equal(checkEvidence(p.root,candidate,packet,{verdict:'PASS',category:'NONE',evidence:path+':1 - Read.'}).verdict,'PASS');
     const documentOnly={...packet,measurements:{...packet.measurements,paths:[path]},scope:{...packet.scope,read:[]}};
     assert.throws(()=>checkEvidence(p.root,candidate,documentOnly,reject('a.cjs:1 - The code lacks the behavior.')),/경로 또는 한 줄 좌표 오류/u);
@@ -659,7 +672,7 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
   { // A stale passage is set aside, and a fresh audit of the same candidate can pass and record the observation.
     const {task,before,verdict,audits,run,path}=await auditGrounds('recover');
     assert.equal(verdict.verdict,'PASS');
-    const aside=[{at:path+':1',category:'MISSING_REQ',reason:'The claimed behavior is absent.'}];
+    const aside=[{at:path+':1',category:'REGRESSION',reason:'The candidate removed exports.legacy.'}];
     assert.deepEqual(audits.map(row=>row.set_aside),[[],aside]);
     assert.deepEqual(verdict.set_aside,aside);
     // The record keeps what the audit that was not taken observed, beside what the last one observed.

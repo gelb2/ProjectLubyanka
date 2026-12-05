@@ -69,7 +69,10 @@ test('bound the approved passage in the sealed text and derive the span of a leg
   assert.deepEqual(changedDocumentSpan(current,single.text),[2,2]);
   assert.deepEqual(changedDocumentSpan(current,'Stale.\nNew.\nAlso new.\nKept.\n'),[2,3]);
   assert.deepEqual(changedDocumentSpan('',single.text),[1,3]);
-  assert.deepEqual(changedDocumentSpan('Same.','Same.\n'),[1,1]);
+  // A text that differs only in its final newline has no line that differs.
+  assert.equal(changedDocumentSpan('Same.','Same.\n'),undefined);
+  assert.deepEqual(editedDocument('a\nb\n',{...edit,old_text:'b\n',new_text:'b'}),{text:'a\nb'});
+  assert.deepEqual(editedDocument('old\nkeep\n',{...edit,old_text:'old\nkeep\n',new_text:'new\nkeep'}),{text:'new\nkeep',span:[1,1]});
   assert.equal(changedDocumentSpan(current,current),undefined);
   // A line the edit quoted and left as it was is not part of the approved passage.
   assert.deepEqual(editedDocument('Legacy.\nValue 0.\n',{...edit,old_text:'Legacy.\nValue 0.',new_text:'Legacy.\nValue 1.'}),

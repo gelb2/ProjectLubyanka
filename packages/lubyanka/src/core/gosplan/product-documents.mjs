@@ -93,7 +93,8 @@ export function changedDocumentSpan(current,text) {
   while (first<oldEnd && first<newEnd && before[first]===after[first]) first++;
   while (oldEnd>first && newEnd>first && before[oldEnd-1]===after[newEnd-1]) { oldEnd--; newEnd--; }
   if (first<newEnd) return [first+1,newEnd];
-  if (!after.length) return;
+  // No line differs when only the final newline changed, and an emptied text has no line to name.
+  if (first===oldEnd || !after.length) return;
   const at=Math.min(first+1,after.length);
   return [at,at];
 }
