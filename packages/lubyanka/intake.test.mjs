@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { auditAssumptions, deriveOrders, decide } from './intake.mjs';
+import { approvedIntake, auditAssumptions, deriveOrders, decide, openingPaths } from './intake.mjs';
+import { hash } from './src/core/shared/project.mjs';
 
 const axes = () => Object.fromEntries(['boundary','compatibility','ownership','method','acceptance'].map(key=>[key,[]]));
 test('다섯 축의 검토와 변경 규모를 각각 판정한다', () => {
@@ -66,4 +67,27 @@ test('정할 것이 없는 예심은 사용자 승인으로만 확정한다', ()
   assert.equal(draft.unassumed, false);
   assert.throws(() => decide(draft, { approveUnassumed: true }), /질문마다 답을 확정/u);
   assert.equal(decide(draft, { answers: { Q1: 'B' } })[0].value, '나');
+});
+
+test('예심 봉인은 과업별 열린 경로와 사용자가 승인한 정렬 목록을 함께 확인한다', () => {
+  const state={task:'task',head:'head',instruction:'원문'};
+  const record={task:state.task,head:state.head,rawHash:hash(state.instruction),openings:{
+    'TASK-01':[{path:'z.md',kind:'document'}],
+    'TASK-02':[{path:'a.test.cjs',kind:'test'},{path:'z.md',kind:'document'}],
+  }};
+  const open=['a.test.cjs','z.md'];
+  assert.deepEqual(openingPaths(record),open);
+  const digest=hash(JSON.stringify(record)), decisions=[], documents={};
+  const legacy=[digest,decisions,documents];
+  state.intake={status:'approved',record,digest,decisions,documents,open,seal:hash(JSON.stringify([...legacy,open]))};
+  assert.equal(approvedIntake(state),state.intake);
+  const wrong=[...open].reverse();
+  for (const [list,parts] of [[open,legacy],[undefined,legacy],[wrong,[...legacy,wrong]]]) {
+    const intake={...state.intake,open:list,seal:hash(JSON.stringify(parts))};
+    assert.throws(()=>approvedIntake({...state,intake}),/승인된 고스플란 예심/u);
+  }
+  const {openings:_,...oldRecord}=record;
+  const oldDigest=hash(JSON.stringify(oldRecord));
+  const old={status:'approved',record:oldRecord,digest:oldDigest,decisions,seal:hash(JSON.stringify([oldDigest,decisions]))};
+  assert.equal(approvedIntake({...state,intake:old}),old);
 });

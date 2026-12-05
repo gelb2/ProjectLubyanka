@@ -1,6 +1,6 @@
 import {globPattern,policyFiles,protectedPath} from '../shared/ports.mjs';
 import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, posix } from 'node:path';
 import { command, git, gitText } from '../shared/lab.mjs';
 import { pathsOverlap, repoPath } from '../shared/pipeline-contract.mjs';
 import { baseFile } from '../gosplan/gosplan.mjs';
@@ -12,6 +12,8 @@ const previousSuites = new RegExp(previous.suites,'iu');
 export const previousPacketDocuments = new RegExp(previous.packetDocuments,'iu');
 const denied=(message='작업 공간 접근 거부')=>Object.assign(Error(message),{code:'EACCES'});
 const missing=()=>Object.assign(Error('해당 파일이 작업 공간에 없습니다.'),{code:'ENOENT'});
+const localPath=path=>typeof path==='string' ? posix.normalize(path) : path;
+const pathKey=path=>path.normalize('NFC').toLowerCase();
 
 // A large file is changed by exact replacements. Each old block must occur once in the current text.
 export function applyPatch(text, patch) {
@@ -27,7 +29,7 @@ export function applyPatch(text, patch) {
   return result;
 }
 
-export function workerSpace(root,tree,scope,locked,policy) {
+function spaceRules(root,tree,scope,locked,policy) {
   const rows=git(root,['ls-tree','-r','-z',tree]).toString().split('\0').filter(Boolean);
   const objects=new Map();
   for (const row of rows) {
@@ -42,10 +44,12 @@ export function workerSpace(root,tree,scope,locked,policy) {
   if (baseline) bound.add(baseline);
   const config=locked['checks.json'] ?? {};
   const checkFiles=[...(host.checkSources ?? []),host.oracle,host.selfCritique,host.methodAudit,host.scenarioInventory,
-    ...(host.pathCritiques ?? []),...scope.snapshots,config.gate_rules,
+    ...(host.pathCritiques ?? []),...scope.snapshots,config.gate_rules].map(localPath).filter(repoPath);
+  const checkArgs=new Set([
     ...(host.reviewPlan ?? []),...(host.reportReview ?? []),...(host.scenarioReview ?? []),
     ...(config.oracle?.command ?? []),...(config.metrics?.command ?? []),...Object.values(config.bindings ?? {}).flat()
-  ].filter(path=>objects.has(path));
+  ].map(localPath).filter(repoPath).map(pathKey));
+  for (const path of objects.keys()) if (checkArgs.has(pathKey(path))) checkFiles.push(path);
   const writable=new Set(scope.write);
   const explicit=new Set([...scope.read,...scope.write,...bound]);
   const portable=locked['gost.json'].verify_commands!==undefined;
@@ -59,25 +63,60 @@ export function workerSpace(root,tree,scope,locked,policy) {
     if (portable && ![1,2].includes(locked['gost.json'].version) && explicit.has(path)) return !previousDocuments.test(path);
     return !previousDocuments.test(path) && !previousSuites.test(path);
   }
-  const hidden=path=>[...policyFiles,'lubyanka.json'].some(name=>pathsOverlap(name,path)) || forbidden(path) ||
-    checkFiles.some(p=>pathsOverlap(p,path)) || matches(boundary.hidden_paths,path) ||
-    (!bound.has(path) && matches(locked['gost.json'].protected_paths,path)) ||
-    (!bound.has(path) && !isSource(path)) ||
-    (portable && !explicit.has(path) && !matches(boundary.readable_paths,path));
-  // A task records the fingerprint of these when it starts and is refused once one changes, its own later
-  // steps included. They are changed by the manager's procedure, not by a task.
-  for (const path of writable) if (['AGENTS.md',host.contract?.replace(/^(?:\.\/)+/u,'')].some(name=>name && pathsOverlap(name,path)))
-    throw denied('워커가 쓸 수 없는 경로입니다 · '+path+' · 과업이 착수 때 지문을 기록하는 필수 문서는 과업으로 바꾸지 않습니다. 설명서의 관리자 절차를 따르세요');
-  for (const path of writable) if (hidden(path) || bound.has(path)) {
-    // A document is closed to the worker until the host opens its path. When that is the only thing that
-    // closes this path, say what opens it: a GOST v3 host registers it, an earlier policy cannot.
-    const otherwise=bound.has(path) || [...policyFiles,'lubyanka.json'].some(name=>pathsOverlap(name,path)) || forbidden(path) ||
-      checkFiles.some(p=>pathsOverlap(p,path)) || matches(boundary.hidden_paths,path) || matches(locked['gost.json'].protected_paths,path);
-    const document=!otherwise && previousDocuments.test(path) && !isSource(path);
-    throw denied('워커가 쓸 수 없는 경로입니다 · '+path+(!document ? '' : portable
-      ? ' · 문서 경로는 통합 브랜치 lubyanka.json의 containment.source_paths에 등록해야 워커가 씁니다. 이 목록을 정의하면 목록에 든 경로만 제품 소스가 되므로 코드 경로도 함께 등록합니다'
-      : ' · verify_commands가 없는 정책에서는 워커가 문서를 쓰지 않고 containment.source_paths도 통하지 않습니다. verify_commands를 둔 GOST v3 정책으로 옮긴 뒤 그 목록에 문서 경로와 코드 경로를 함께 등록합니다'));
+  function policyBlock(path) {
+    if ([...policyFiles,'lubyanka.json'].some(name=>pathsOverlap(name,path))) return '설정·정책 파일입니다';
+    if (forbidden(path)) return '자격 증명이나 내부 기록 경로입니다';
+    if (checkFiles.some(p=>pathsOverlap(p,path))) return '독립 검사에 쓰는 자료입니다';
+    if (matches(boundary.hidden_paths,path)) return 'lubyanka.json의 containment.hidden_paths에 든 경로입니다';
+    if (!bound.has(path) && matches(locked['gost.json'].protected_paths,path)) return '정책의 protected_paths에 든 보호 경로입니다';
   }
+  const required=['AGENTS.md',localPath(host.contract)].filter(Boolean);
+  const requiredPath=path=>required.some(name=>pathsOverlap(name,path));
+  const boundPaths=[...bound];
+  function writeBlock(path) {
+    if (!repoPath(path) || requiredPath(path) || boundPaths.some(name=>pathsOverlap(name,path)) || policyBlock(path)) return 'blocked';
+    if (isSource(path)) return;
+    if (previousDocuments.test(path)) return 'document';
+    if (previousSuites.test(path)) return 'test';
+    return 'blocked';
+  }
+  function validateWrites(onOpening) {
+    // Required documents are refused before other write paths are considered.
+    for (const path of writable) if (requiredPath(path))
+      throw denied('워커가 쓸 수 없는 경로입니다 · '+path+' · 과업이 착수 때 지문을 기록하는 필수 문서는 과업으로 바꾸지 않습니다. 설명서의 관리자 절차를 따르세요');
+    for (const path of writable) {
+      const block=writeBlock(path);
+      if (block==='blocked') throw denied('워커가 쓸 수 없는 경로입니다 · '+path);
+      if (block) onOpening(path,block);
+    }
+  }
+  function readBlock(path,opened) {
+    const reason=policyBlock(path);
+    if (reason) return reason;
+    if (!bound.has(path) && !opened.has(path) && !isSource(path))
+      return previousDocuments.test(path) ? '문서 경로이고 제품 소스로 열려 있지 않습니다' : '제품 소스로 열려 있지 않은 경로입니다';
+    if (portable && !explicit.has(path) && !matches(boundary.readable_paths,path)) return '과업 범위와 containment.readable_paths에 없는 경로입니다';
+  }
+  return {objects,host,registered,bound,writable,writeBlock,validateWrites,readBlock};
+}
+
+export function askedOpenings(root,tree,scope,locked,policy) {
+  const openings=new Map();
+  spaceRules(root,tree,scope,locked,policy).validateWrites((path,kind)=>openings.set(path,kind));
+  return [...openings.keys()].sort().map(path=>({path,kind:openings.get(path)}));
+}
+
+export function workerSpace(root,tree,scope,locked,policy) {
+  const {objects,host,registered,bound,writable,writeBlock,validateWrites,readBlock}=spaceRules(root,tree,scope,locked,policy);
+  const paths=Object.hasOwn(locked,'opened.json') ? locked['opened.json'] : [];
+  if (!Array.isArray(paths)) throw denied('열 수 없는 경로입니다 · '+JSON.stringify(paths));
+  const opened=new Set(paths);
+  for (const path of opened) if (!writable.has(path) || !['document','test'].includes(writeBlock(path)))
+    throw denied('열 수 없는 경로입니다 · '+(typeof path==='string' ? path : JSON.stringify(path)));
+  validateWrites(path=>{
+    if (!opened.has(path)) throw denied('워커가 쓸 수 없는 경로입니다 · '+path+' · 문서·시험 경로는 예심에서 사용자가 여는 것을 승인해야 워커가 씁니다');
+  });
+  const hidden=path=>Boolean(readBlock(path,opened));
   const overlay=new Map();
   const tools=host.workerTools ?? {};
   for (const [name,args] of Object.entries(tools)) {
@@ -134,14 +173,8 @@ export function workerSpace(root,tree,scope,locked,policy) {
   // Why a path is out of the worker's reach, in the host's terms. Undefined for a path within reach.
   function closedBy(path) {
     if (!repoPath(path)) return '저장소 안의 경로가 아닙니다';
-    if ([...policyFiles,'lubyanka.json'].some(name=>pathsOverlap(name,path))) return '설정·정책 파일입니다';
-    if (forbidden(path)) return '자격 증명이나 내부 기록 경로입니다';
-    if (checkFiles.some(p=>pathsOverlap(p,path))) return '독립 검사에 쓰는 자료입니다';
-    if (matches(boundary.hidden_paths,path)) return 'lubyanka.json의 containment.hidden_paths에 든 경로입니다';
-    if (!bound.has(path) && matches(locked['gost.json'].protected_paths,path)) return '정책의 protected_paths에 든 보호 경로입니다';
-    if (!bound.has(path) && !isSource(path))
-      return previousDocuments.test(path) ? '문서 경로이고 제품 소스로 열려 있지 않습니다' : '제품 소스로 열려 있지 않은 경로입니다';
-    if (portable && !explicit.has(path) && !matches(boundary.readable_paths,path)) return '과업 범위와 containment.readable_paths에 없는 경로입니다';
+    const reason=readBlock(path,opened);
+    if (reason) return reason;
     if (!objects.has(path) && !writable.has(path)) return '기준 커밋에 없는 파일입니다';
   }
   return {read,write,visible,closedBy,materialize,tools,expandable:path=>objects.has(path) && !hidden(path) && !bound.has(path),changes:()=>[...overlay.values()]};

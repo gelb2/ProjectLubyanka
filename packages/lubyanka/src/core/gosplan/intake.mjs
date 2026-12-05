@@ -10,7 +10,7 @@ import { readRegularFile } from '../shared/lifecycle.mjs';
 import { current } from '../../../plan-authority.mjs';
 import { hash, hasText, json, save, stateDir } from '../shared/project.mjs';
 import { sealDocuments } from '../shared/ssot.mjs';
-import { workerSpace } from '../sharashka/worker-space.mjs';
+import { askedOpenings, workerSpace } from '../sharashka/worker-space.mjs';
 import { validateGost, validateScope } from '../shared/pipeline-contract.mjs';
 import { assign, oneShot } from '../shared/provider.mjs';
 
@@ -124,6 +124,10 @@ export function taskAxioms(record, task, raw) {
 }
 
 export const digestsFor = files => Object.fromEntries(Object.entries(files).map(([name,bytes])=>[name,hash(bytes)]));
+export const openingPaths = record => [...new Set(Object.values(record?.openings ?? {}).flatMap(rows=>rows.map(row=>row.path)))].sort();
+
+const sealFor = ({digest,decisions,documents,open}) =>
+  hash(JSON.stringify([digest,decisions,...(documents ? [documents] : []),...(open ? [open] : [])]));
 
 function scout(root,config,prompt,packet) {
   if (config.intakeScout) {
@@ -156,6 +160,7 @@ async function makeDraft(root,state,control) {
   }
   const refs=[];
   const sections=new Map();
+  const openings={};
   const ownerConfig=json(baseFile(root,state.baseline,'lubyanka.json'),'기준 설정');
   const checks=files['checks.json'] ? json(files['checks.json'],'checks.json') : {};
   const basis=json(files['basis.json'],'basis.json');
@@ -169,9 +174,16 @@ async function makeDraft(root,state,control) {
       image:imageId(root,validation.image ?? ownerConfig.image),
     }) : [];
     for (const document of bound) sections.set(document.path,document.text);
-    const space=workerSpace(root,state.head,scope,{
+    const locked={
       'gost.json':policy,'ssot.json':bound,'baseline.json':{baseline:basis},'checks.json':validation,
-    },{origin:state.baseline});
+    };
+    const policyRef={origin:state.baseline};
+    const asked=askedOpenings(root,state.head,scope,locked,policyRef);
+    if (asked.length) {
+      openings[key]=asked;
+      locked['opened.json']=asked.map(row=>row.path);
+    }
+    const space=workerSpace(root,state.head,scope,locked,policyRef);
     for (const path of [...scope.read,...(basis.contract ? [basis.contract] : [])]) {
       if (!space.visible(path)) throw Error(key+' 워커가 읽을 수 없는 경로입니다 · '+path+(space.closedBy(path) ? ' · '+space.closedBy(path) : ''));
     }
@@ -207,7 +219,8 @@ async function makeDraft(root,state,control) {
       orders:mapped.parts,documentTargets:targets
     })).response.documents;
     const edits=documentEdits(targets,proposed);
-    return {task:state.task,head:state.head,rawHash:hash(state.instruction),inputs:digestsFor(files),mapped,draft,documents:edits,extraction,scopeValidation:2};
+    return {task:state.task,head:state.head,rawHash:hash(state.instruction),inputs:digestsFor(files),mapped,draft,documents:edits,extraction,scopeValidation:2,
+      ...(Object.keys(openings).length ? {openings} : {})};
   }
 }
 
@@ -232,10 +245,14 @@ export async function intake(root, action, path) {
       if (previous.status==='pending' && previous.record.scopeValidation!==2) throw Error('봉인 전에 예심 범위를 다시 검사하세요.');
       const reply=json(await readFile(path),'예심 답변');
       if (reply.digest!==previous.digest || hash(JSON.stringify(previous.record))!==reply.digest) throw Error('승인 대상 예심이 다릅니다.');
+      const open=openingPaths(previous.record);
+      if (open.length) {
+        if (!isDeepStrictEqual(reply.open,open)) throw Error('닫힌 경로를 여는 사용자 승인이 필요합니다 · '+JSON.stringify({open}));
+      } else if (Object.hasOwn(reply,'open')) throw Error('열 경로가 없는 예심입니다.');
       const decisions=decide(previous.record.draft,reply.decision);
       if (previous.status==='approved') {
         if (!isDeepStrictEqual(previous.decisions,decisions)) throw Error('확정한 예심 답변이 다릅니다.');
-        return previous;
+        return approvedIntake(state);
       }
       let documents=previous.record.documents;
       if (documents && decisions.some(choice=>choice.selection!=='A')) {
@@ -249,8 +266,8 @@ export async function intake(root, action, path) {
         const edits=proposal.documents ?? assign('codex',provider=>oneShot(provider,documentInstruction,packet)).response.documents;
         documents=documentEdits(targets,edits);
       }
-      const seal=hash(JSON.stringify(documents ? [previous.digest,decisions,documents] : [previous.digest,decisions]));
-      const result={...previous,status:'approved',decisions,documents,seal};
+      const result={...previous,status:'approved',decisions,documents,...(open.length ? {open} : {})};
+      result.seal=sealFor(result);
       await save(directory,'task.json',{...state,intake:result,plan:undefined,receipts:{}});
       return result;
     }
@@ -262,6 +279,7 @@ export function approvedIntake(state) {
   const row=state.intake;
   if (row?.status!=='approved' || row.record.task!==state.task || row.record.head!==state.head ||
       row.record.rawHash!==hash(state.instruction) || row.digest!==hash(JSON.stringify(row.record)) ||
-      row.seal!==hash(JSON.stringify(row.documents ? [row.digest,row.decisions,row.documents] : [row.digest,row.decisions]))) throw Error('현재 원문·범위에 승인된 고스플란 예심이 필요합니다.');
+      !isDeepStrictEqual(row.open,row.record.openings ? openingPaths(row.record) : undefined) ||
+      row.seal!==sealFor(row)) throw Error('현재 원문·범위에 승인된 고스플란 예심이 필요합니다.');
   return row;
 }

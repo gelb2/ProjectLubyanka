@@ -71,13 +71,14 @@ try {
   configureWorkflow(root, bin, env, image, 'develop', [order]);
   const config = JSON.parse(readFileSync(join(root, 'lubyanka.json')));
   config.intakeScout=[...config.intakeScout.slice(0,-1),config.intakeScout.at(-1).replace(
-    "old_text:t.current,new_text:p.orders[i].trim()", "old_text:'The greeting is old.',new_text:'The greeting is hello.'"
+    "old_text:t.current,new_text:p.orders[i].trim()",
+    `old_text:t.path===${JSON.stringify(productDoc)}?'The greeting is old.':t.current,new_text:t.path===${JSON.stringify(productDoc)}?'The greeting is hello.':p.orders[i].trim()`
   )];
   if (calibration) config.intakeScout[config.intakeScout.length-1]=config.intakeScout.at(-1).replace(
     'The greeting is hello.','The greeting is one line starting with hello, followed by exclamation marks and a newline. Its measured width is 18 units.');
   // In the modes that ask a question, the same scout names nothing when the task reads the contract.
   if (!live && !calibration) config.intakeScout[config.intakeScout.length-1]=config.intakeScout.at(-1).replace(
-    "const ask = process.argv[1] !== 'no-questions';","const ask = !Object.values(p.scopes).some(s=>s.read.includes('contract.md'));");
+    "const ask = process.argv[1] !== 'no-questions';","const ask = !Object.values(p.scopes ?? {}).some(s=>s.read.includes('contract.md'));");
   if (mode === 'live-scout') delete config.intakeScout;
   if ((live && mode !== 'live-scout' || calibration)) config.intakeScout.push('no-questions');
   if (mode==='live') {
@@ -330,15 +331,38 @@ try {
   assert.equal(workflow('begin').task, begun.task);
   scope['TASK-01'].intentional_constraints = ['Preserve contract.md.'];
   const {sessionOutcome}=await import(moduleFor(candidateBin));
+  const openingScope={'TASK-01':{...scope['TASK-01'],write:['greeting.txt','NOTES.md']}};
+  if (mode==='openings') {
+    // The workflow takes the opening and the answer only from a later user submission.
+    const draft=workflow('scan',{scope:openingScope,basis:{contract:'contract.md'}});
+    assert.deepEqual(draft.record.openings,{'TASK-01':[{path:'NOTES.md',kind:'document'}]});
+    const waiting=await sessionOutcome(root,session);
+    assert.equal(waiting.status,'input_required'); assert.deepEqual(waiting.questions,draft.record.draft.questions);
+    assert.match(waiting.reason,/이 지시는 닫혀 있는 문서·시험 경로를 엽니다 · NOTES\.md/u);
+    assert.throws(()=>workflow('approve',{open:['NOTES.md'],decision:{approveDefaults:true}}),/사용자 메시지로만/u);
+    assert.throws(()=>workflow('approve'),/열고 지시대로 진행하려면/u);
+    for (const prompt of ['Q1 B','승인']) {
+      event('UserPromptSubmit',{prompt});
+      assert.deepEqual(await sessionOutcome(root,session),waiting);
+      assert.throws(()=>workflow('approve'),/열고 지시대로 진행하려면/u);
+    }
+    event('UserPromptSubmit',{prompt:'Q1 B, 승인'});
+    const approved=workflow('approve');
+    assert.equal(approved.status,'approved'); assert.deepEqual(approved.open,['NOTES.md']);
+    assert.equal(approved.decisions[0].selection,'B');
+    console.log('Installed local session: opened a path only after the user answered and approved.');
+    return;
+  }
   let settled;
   if (!live) {
     // The scout found nothing to settle on a large task. The session waits for the user, and neither the
     // agent nor a message that is not the approval takes the user's place.
-    const unassumed = workflow('scan', { scope: {'TASK-01': {...scope['TASK-01'], read: ['contract.md']}}, basis: { contract: 'contract.md' } });
+    const unassumed = workflow('scan', { scope: {'TASK-01': {...(mode==='cancel' ? scope : openingScope)['TASK-01'], read: ['contract.md']}}, basis: { contract: 'contract.md' } });
     assert.equal(unassumed.status, 'pending'); assert.equal(unassumed.reason, 'NO_ASSUMPTIONS');
     assert.deepEqual(event('Stop', {}), {});
     const waiting = await sessionOutcome(root, session);
     assert.equal(waiting.status, 'input_required'); assert.deepEqual(waiting.questions, []); assert.match(waiting.reason, /승인이라고 답하세요/u);
+    if (mode!=='cancel') assert.match(waiting.reason,/정찰이 지시에서 정할 것을 찾지 못했습니다.*문서·시험 경로를 엽니다 · NOTES\.md/u);
     assert.throws(() => workflow('approve'), /승인이라고 답하세요/u);
     event('UserPromptSubmit', { prompt: '승인합니다. 알아서 진행해' });
     assert.throws(() => workflow('approve'), /승인이라고 답하세요/u);

@@ -48,7 +48,7 @@ try {
   const suites = [
     // The longest suite starts first, so the run ends when it does.
     ['feedback-retest.mjs'],
-    ['session-installed.mjs',image], ['session-installed.mjs',image,'cancel'],
+    ['session-installed.mjs',image], ['session-installed.mjs',image,'cancel'], ['session-installed.mjs',image,'openings'],
     ...['normal','turn','timeout','abort'].map(mode=>['amendment-v11-installed.mjs',image,mode]),
     ['interface-installed.mjs'], ['partial-installed.mjs',image], ['partial-installed.mjs',image,'portable'],
     ['portability-installed.mjs',image], ['producer-boundary.mjs',image], ['pipeline.mjs',image],

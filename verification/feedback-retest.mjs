@@ -566,10 +566,6 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     put('checks.json',{'TASK-01':{image:'native',build:['node','--check','notes.cjs'],oracle:{command:['node','-e',"console.log(JSON.stringify({value:require('./notes.cjs').value()}))"],expected:{value:7}}}});
     p.git('switch','-qc','feature/new-file'); ok(run('install-hooks'),'install-hooks');
     const begun=JSON.parse(ok(run('begin',join(control,'orders.md')),'begin').stdout);
-    // F-23: a document path that the host has not opened is refused with the setting that opens it.
-    put('scope.json',{'TASK-01':{read:[],write:['NOTES.md'],snapshots:[],intentional_constraints:[]}});
-    const closed=run('intake','scan',control);
-    assert.equal(closed.code,1); assert.match(closed.out,/NOTES\.md · verify_commands가 없는 정책에서는 워커가 문서를 쓰지 않고 containment\.source_paths도 통하지 않습니다/u);
     put('scope.json',{'TASK-01':{read:[],write:['notes.cjs'],snapshots:[],intentional_constraints:[]}});
     const scan=run('intake','scan',control);
     assert.equal(scan.code,2,'waiting for the user, not failed · '+scan.out.slice(-300));
@@ -589,8 +585,14 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     put('reply.json',{digest:draft.digest,decision:{approveDefaults:true}});
     const refused=run('intake','approve',join(control,'reply.json'));
     assert.notEqual(refused.code,0); assert.match(refused.out,/사용자가 지시 원문대로 진행을 승인/u);
-    put('reply.json',{digest:draft.digest,decision:{approveUnassumed:true}});
-    ok(run('intake','approve',join(control,'reply.json')),'approved by the user');
+    assert.equal(Object.hasOwn(draft.record,'openings'),false);
+    const reply={digest:draft.digest,decision:{approveUnassumed:true}};
+    put('reply.json',{...reply,open:[]});
+    assert.match(run('intake','approve',join(control,'reply.json')).out,/열 경로가 없는 예심입니다\./u);
+    put('reply.json',reply);
+    const approved=JSON.parse(ok(run('intake','approve',join(control,'reply.json')),'approved by the user').stdout);
+    assert.equal(Object.hasOwn(approved,'open'),false);
+    assert.equal(approved.seal,createHash('sha256').update(JSON.stringify([approved.digest,approved.decisions,approved.documents])).digest('hex'));
     const quote=begun.selfCritique[0].content.trim().split('\n').find(line=>line.trim());
     put('plan.json',{instruction:begun.instruction,decisions:[{id:'CONTRACT',path:begun.selfCritique[0].path,quote,decision:'Read contract.md',
       reason:'The public contract must survive the task.',falsifier:'The contract file is empty.'}]});
@@ -599,11 +601,13 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     assert.equal(JSON.parse(ok(run('gosplan','status'),'status').stdout).tasks[0].state,'DONE');
     assert.equal(p.git('show','HEAD:notes.cjs').out,'exports.value=()=>7;');
   }
-  { // F-23: on a GOST v3 host a document path is closed until the host registers it, and the refusal names that setting.
+  { // F-23: v3 permits an opening for a document outside source_paths and preserves hard refusals.
     const text='1. Write the notes.\n';
-    const policy={version:3,method_locks:[],protected_paths:['contract.md'],ssot_docs:[],forbidden_patterns:[],
+    const policy={version:3,method_locks:[],protected_paths:['contract.md','PROTECTED.md'],ssot_docs:[],forbidden_patterns:[],
       verify_commands:[{id:'runtime',cmd:['node','--version'],timeout_ms:10000,required:true}]};
-    const p=project({order:text,config(c,root) { c.intakeScout.push('no-questions'); c.containment={source_paths:['OPEN.md','AGENTS.md','LUBYANKA-CONTRACT.md'],hidden_paths:['HIDDEN.md']};
+    const p=project({order:text,config(c,root) { c.intakeScout.push('no-questions');
+      c.containment={source_paths:['OPEN.md','AGENTS.md','LUBYANKA-CONTRACT.md','HIDDEN.md'],hidden_paths:['HIDDEN.md']};
+      c.checkSources.push('CHECK.md'); writeFileSync(join(root,'CHECK.md'),'Independent check material.\n');
       writeFileSync(join(root,'gost.json'),JSON.stringify(policy)); }});
     const control=join(p.root,'..','control'); mkdirSync(control);
     const put=(n,v)=>writeFileSync(join(control,n),typeof v==='string'?v:JSON.stringify(v));
@@ -611,18 +615,107 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     ok(p.git('switch','-qc','feature/notes'),'branch'); ok(p.cli('install-hooks'),'install-hooks'); ok(p.cli('begin',join(control,'orders.md')),'begin');
     const scan=file=>{ put('scope.json',{'TASK-01':{read:[],write:[file],snapshots:[],intentional_constraints:[]}}); return p.cli('intake','scan',control); };
     const closed=scan('CLOSED.md');
-    assert.equal(closed.code,1); assert.match(closed.out,/CLOSED\.md · 문서 경로는 통합 브랜치 lubyanka\.json의 containment\.source_paths에 등록/u);
-    assert.match(closed.out,/목록에 든 경로만 제품 소스/u,'the refusal says what else the setting does');
-    // Registering a path that the host hides would not open it, so the setting is not offered for it.
-    const hidden=scan('HIDDEN.md');
-    assert.equal(hidden.code,1); assert.match(hidden.out,/HIDDEN\.md/u); assert.doesNotMatch(hidden.out,/source_paths/u);
-    // A document whose fingerprint the task records is registered here, and is refused all the same.
+    assert.equal(closed.code,2);
+    assert.deepEqual(JSON.parse(closed.stdout).record.openings,{'TASK-01':[{path:'CLOSED.md',kind:'document'}]});
+    for (const name of ['HIDDEN.md','CHECK.md','outside.cjs','.env.md','lubyanka.json']) {
+      const refused=scan(name);
+      assert.equal(refused.code,1); assert.ok(refused.out.includes('워커가 쓸 수 없는 경로입니다 · '+name));
+      assert.doesNotMatch(refused.out,/source_paths|사용자가 여는/u);
+    }
+    const protectedPath=scan('PROTECTED.md');
+    assert.equal(protectedPath.code,1); assert.match(protectedPath.out,/쓰기 경로가 보호 경로 또는 다른 쓰기 경로와 겹칩니다 · PROTECTED\.md/u);
+    // A task cannot write a document whose fingerprint it records at start.
     for (const name of ['AGENTS.md','LUBYANKA-CONTRACT.md']) {
       const required=scan(name);
       assert.equal(required.code,1); assert.ok(required.out.includes(name+' · 과업이 착수 때 지문을 기록하는 필수 문서'),required.out.slice(-200));
       assert.doesNotMatch(required.out,/source_paths/u);
     }
-    assert.equal(scan('OPEN.md').code,2,'a registered document path is in the worker\'s reach');
+    const registered=scan('OPEN.md');
+    assert.equal(registered.code,2); assert.equal(Object.hasOwn(JSON.parse(registered.stdout).record,'openings'),false);
+  }
+  { // An approved opening reaches the worker and auditor for a document or test and expires with its order.
+    for (const path of ['NOTES.md','a.test.cjs']) {
+      const document=path==='NOTES.md';
+      const text=document ? '1. Write NOTES.md with the project notes.\n' : '1. Return one from a.cjs and test it in a.test.cjs.\n';
+      const changes=document ? [{path,text:'# Project notes\n'}] : [
+        {path:'a.cjs',text:'exports.value=()=>1;\n'},
+        {path,text:"require('node:assert/strict').equal(require('./a.cjs').value(),1);\n"},
+      ];
+      const p=project({order:text,config(c,root) {
+        if (document) c.intakeScout.push('no-questions');
+        else {
+          writeFileSync(join(root,'a.cjs'),'exports.value=()=>0;\n');
+          writeFileSync(join(root,path),changes[1].text.replace(',1)',',0)'));
+        }
+      }});
+      const control=join(p.root,'..','control'), providers=join(p.root,'..','providers'); mkdirSync(control); mkdirSync(providers);
+      const e={...env,PATH:providers+':'+env.PATH};
+      const run=(action,...a)=>{ const r=spawnSync(process.execPath,[bin,action,p.root,...a],{cwd:p.root,env:e,encoding:'utf8'}); return {code:r.status,out:((r.stdout||'')+(r.stderr||'')).trim(),stdout:r.stdout||''}; };
+      const shim='#!'+process.execPath+`
+const fs=require('node:fs'),path=require('node:path'); const raw=fs.readFileSync(0,'utf8'), m='without Markdown. Do not invoke tools.\\n';
+const q=JSON.parse(raw.slice(raw.indexOf(m)+m.length)), opened=${JSON.stringify(path)}, changes=${JSON.stringify(changes)};
+const pass=q.opened?.length===1 && q.opened[0]===opened && changes.every(change=>q.diff.includes('+++ b/'+change.path+'\\n'));
+const r=q.diff?{verdict:pass?'PASS':'REJECT',category:pass?'NONE':'MISSING_REQ',evidence:opened+':1 - Checked the opened path and diff.'}:
+  {status:'PROPOSED',changes,dissent:''};
+if(path.basename(process.argv[1])==='claude')console.log(JSON.stringify({subtype:'success',result:JSON.stringify(r)}));
+else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(r));console.log('{"type":"turn.completed"}');}
+`;
+      for (const n of ['codex','claude']) writeFileSync(join(providers,n),shim,{mode:0o755});
+      const put=(n,v)=>writeFileSync(join(control,n),typeof v==='string'?v:JSON.stringify(v));
+      put('orders.md',text); put('basis.json',{contract:'contract.md'}); put('intake.json',{kind:'change'});
+      put('gost.json',{version:1,method_locks:[],forbidden_shortcuts:[],protected_paths:['contract.md'],visual_tokens:{}});
+      put('scope.json',{'TASK-01':{read:[],write:changes.map(change=>change.path),snapshots:[],intentional_constraints:[]}});
+      const measure=document ? "require('node:fs').readFileSync('NOTES.md','utf8')==='# Project notes\\n'" : "require('./a.cjs').value()===1";
+      put('checks.json',{'TASK-01':{image:'native',build:document ? ['node','--version'] : ['node','--test',path],
+        oracle:{command:['node','-e','console.log(JSON.stringify({correct:'+measure+'}))'],expected:{correct:true}}}});
+      ok(p.git('switch','-qc','feature/opening'),'branch'); ok(run('install-hooks'),'install-hooks');
+      const begun=JSON.parse(ok(run('begin',join(control,'orders.md')),'begin').stdout);
+      const scan=run('intake','scan',control);
+      assert.equal(scan.code,2,scan.out);
+      const draft=JSON.parse(scan.stdout);
+      const openings={'TASK-01':[{path,kind:document ? 'document' : 'test'}]};
+      assert.equal(draft.status,'pending'); assert.deepEqual(draft.record.openings,openings);
+      assert.equal(draft.reason,document ? 'NO_ASSUMPTIONS' : undefined);
+      assert.match(run('gosplan','prepare',control).out,/승인된 고스플란 예심/u);
+      const reply={digest:draft.digest,decision:document ? {approveUnassumed:true} : {approveDefaults:true}};
+      const approve=fields=>{ put('reply.json',fields); return run('intake','approve',join(control,'reply.json')); };
+      for (const fields of [reply,{...reply,open:['other.md']},{...reply,open:[path,'other.md']},{...reply,open:[path,path]}]) {
+        const refused=approve(fields);
+        assert.equal(refused.code,1); assert.ok(refused.out.includes('닫힌 경로를 여는 사용자 승인이 필요합니다 · '+JSON.stringify({open:[path]})));
+      }
+      if (document) assert.match(approve({...reply,decision:{approveDefaults:true},open:[path]}).out,/사용자가 지시 원문대로 진행을 승인/u);
+      const fullReply={...reply,open:[path]};
+      const approved=JSON.parse(ok(approve(fullReply),'opening approved').stdout);
+      assert.deepEqual(approved.open,[path]);
+      assert.deepEqual(JSON.parse(ok(approve(fullReply),'same reply approved again').stdout),approved);
+      const quote=begun.selfCritique[0].content.trim().split('\n').find(line=>line.trim());
+      put('plan.json',{instruction:begun.instruction,decisions:[{id:'CONTRACT',path:begun.selfCritique[0].path,quote,decision:'Read contract.md',
+        reason:'The public contract must survive the task.',falsifier:'The contract file is empty.'}]});
+      ok(run('plan',join(control,'plan.json')),'plan'); ok(run('verify','plan'),'verify plan');
+      const ledger=JSON.parse(ok(run('gosplan','prepare',control),'prepare').stdout);
+      const record=rev=>join(p.root,'.git','lubyanka','gosplan',String(rev).padStart(12,'0'));
+      const input=readFileSync(join(record(ledger.inputRevision),'openings.json'));
+      assert.deepEqual(JSON.parse(input),openings);
+      assert.equal(ledger.digests['openings.json'],createHash('sha256').update(input).digest('hex'));
+      const execution=run('execute');
+      const [done]=JSON.parse(ok(run('gosplan','status'),'status').stdout).tasks;
+      assert.equal(done.state,'DONE',execution.out.slice(-1200));
+      const locked=readFileSync(join(record(done.lockRevision),'lock',done.id,'opened.json'));
+      assert.deepEqual(JSON.parse(locked),[path]);
+      assert.equal(done.lockHashes['opened.json'],createHash('sha256').update(locked).digest('hex'));
+      for (const change of changes) assert.equal(p.git('show','HEAD:'+change.path).out,change.text.trim());
+      if (document) {
+        put('orders.md','1. Revise NOTES.md again.\n');
+        ok(run('begin',join(control,'orders.md')),'next order');
+        const next=run('intake','scan',control);
+        assert.equal(next.code,2,next.out);
+        const draft=JSON.parse(next.stdout);
+        assert.deepEqual(draft.record.openings,openings);
+        assert.match(approve({digest:draft.digest,decision:{approveDefaults:true}}).out,/닫힌 경로를 여는 사용자 승인이 필요합니다/u);
+        assert.match(run('gosplan','prepare',control).out,/승인된 고스플란 예심/u);
+        assert.equal(p.git('show','HEAD:'+path).out,changes[0].text.trim());
+      }
+    }
   }
   { // F-28: a refusal over a path the package chose names the file it stands for, why it is closed, and what to register.
     const text='1. Return one.\n';

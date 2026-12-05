@@ -179,6 +179,7 @@ async function followsQuarantinedOrder(root, previous, owner, ref, integrationRe
   const priorBytes=await controlFile(oldInput,'scope.json');
   if (hash(priorBytes)!==previous.digests['scope.json']) throw Error('격리된 작업 범위의 지문이 다릅니다.');
   const priorScopes=json(priorBytes,'격리된 범위');
+  // An opening always belongs to the write scope of its order.
   const productPaths=new Set([...Object.values(priorScopes),...Object.values(scopes)].flatMap(scope=>scope.write));
   for (const task of previous.tasks) if (task.expandedScope) productPaths.add(task.expandedScope.path);
   return gitText(root,['--literal-pathspecs','diff','--name-only',previous.head,owner.head,'--',...productPaths]) === '';
@@ -290,8 +291,10 @@ export async function prepare(root, control, replace = false) {
   files['original.txt']=Buffer.from(owner.instruction);
   files['clarified_axioms.json']=Buffer.from(JSON.stringify({seal:intake.seal, axes:intake.record.draft.axes, decisions:intake.decisions}));
   const documents=intake.documents ?? intake.record.documents;
+  const openings=intake.record.openings;
   if (!documents || intake.record.scopeValidation!==2) throw Error('제품 문서가 포함된 새 예심과 계획이 필요합니다.');
   files['product-documents.json']=Buffer.from(JSON.stringify(documents));
+  if (openings) files['openings.json']=Buffer.from(JSON.stringify(openings));
   const orders = files['orders.md'];
   const tasks = splitOrders(orders);
   const policy = validateGost(json(files['gost.json'], 'gost.json'));
@@ -354,6 +357,10 @@ export async function prepare(root, control, replace = false) {
     const changed=new Set();
     const priorInput=recordDir(root,previous.inputRevision);
     const oldScopes=json(await controlFile(priorInput,'scope.json'),'이전 범위');
+    const oldOpeningDigest=previous.digests['openings.json'];
+    const oldOpeningBytes=oldOpeningDigest && await controlFile(priorInput,'openings.json');
+    if (oldOpeningBytes && hash(oldOpeningBytes)!==oldOpeningDigest) throw Error('봉인한 입력이 변경되었습니다 · openings.json');
+    const oldOpenings=oldOpeningBytes ? json(oldOpeningBytes,'이전 열린 경로') : {};
     const oldDocs=previous.digests['product-documents.json'] ? json(await controlFile(priorInput,'product-documents.json'),'이전 제품 문서') : {};
     const newDocs=files['product-documents.json'] ? json(files['product-documents.json'],'제품 문서') : {};
     const oldChecks=previous.digests['checks.json'] ? json(await controlFile(priorInput,'checks.json'),'이전 검사') : {};
@@ -375,6 +382,7 @@ export async function prepare(root, control, replace = false) {
       if (prior.state!=='DONE' || !oldAxioms ||
           !isDeepStrictEqual(semantics(oldAxioms,prior,oldRaw),semantics(newAxioms,task,files['original.txt'])) ||
           !isDeepStrictEqual(oldScopes[task.id],scopes[task.id]) ||
+          !isDeepStrictEqual(oldOpenings[task.id],openings?.[task.id]) ||
           !isDeepStrictEqual(oldChecks[task.id],checks[task.id]) ||
           !isDeepStrictEqual(docIntent(oldDocs[task.id],previous.originHead),docIntent(newDocs[task.id],originHead)) ||
           ['basis.json','gost.json'].some(k=>previous.digests[k]!==digests[k])) changed.add(task.id);
@@ -517,6 +525,10 @@ export async function dispatch(root) {
     });
     files['product-documents.json']=JSON.stringify(docs);
     task.documentPaths=docs.map(doc=>doc.path);
+  }
+  if (inputs['openings.json']) {
+    const opened=json(inputs['openings.json'],'열린 경로')[task.id];
+    if (opened?.length) files['opened.json']=JSON.stringify(opened.map(row=>row.path));
   }
   if (!basis.contract) files['characterize.json'] = JSON.stringify({ ...basis, image:imageId(root, basis.image) });
   files['retry-budget.json']=JSON.stringify(retryBudget(ledger.retryVersion));
