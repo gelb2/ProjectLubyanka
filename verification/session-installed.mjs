@@ -71,13 +71,14 @@ try {
   configureWorkflow(root, bin, env, image, 'develop', [order]);
   const config = JSON.parse(readFileSync(join(root, 'lubyanka.json')));
   config.intakeScout=[...config.intakeScout.slice(0,-1),config.intakeScout.at(-1).replace(
-    "old_text:t.current,new_text:p.orders[i].trim()", "old_text:'The greeting is old.',new_text:'The greeting is hello.'"
+    "old_text:t.current,new_text:p.orders[i].trim()",
+    `old_text:t.path===${JSON.stringify(productDoc)}?'The greeting is old.':t.current,new_text:t.path===${JSON.stringify(productDoc)}?'The greeting is hello.':p.orders[i].trim()`
   )];
   if (calibration) config.intakeScout[config.intakeScout.length-1]=config.intakeScout.at(-1).replace(
     'The greeting is hello.','The greeting is one line starting with hello, followed by exclamation marks and a newline. Its measured width is 18 units.');
   // In the modes that ask a question, the same scout names nothing when the task reads the contract.
   if (!live && !calibration) config.intakeScout[config.intakeScout.length-1]=config.intakeScout.at(-1).replace(
-    "const ask = process.argv[1] !== 'no-questions';","const ask = !Object.values(p.scopes).some(s=>s.read.includes('contract.md'));");
+    "const ask = process.argv[1] !== 'no-questions';","const ask = !Object.values(p.scopes ?? {}).some(s=>s.read.includes('contract.md'));");
   if (mode === 'live-scout') delete config.intakeScout;
   if ((live && mode !== 'live-scout' || calibration)) config.intakeScout.push('no-questions');
   if (mode==='live') {
@@ -330,34 +331,69 @@ try {
   assert.equal(workflow('begin').task, begun.task);
   scope['TASK-01'].intentional_constraints = ['Preserve contract.md.'];
   const {sessionOutcome}=await import(moduleFor(candidateBin));
+  const openingScope={'TASK-01':{...scope['TASK-01'],write:['greeting.txt','NOTES.md']}};
+  if (mode==='openings') {
+    // The workflow takes the opening and the answer only from a later user submission.
+    const draft=workflow('scan',{scope:openingScope,basis:{contract:'contract.md'}});
+    assert.deepEqual(draft.record.openings,{'TASK-01':[{path:'NOTES.md',kind:'document'}]});
+    const waiting=await sessionOutcome(root,session);
+    assert.equal(waiting.status,'input_required'); assert.deepEqual(waiting.questions,draft.record.draft.questions);
+    assert.match(waiting.reason,/이 지시는 닫혀 있는 문서·시험 경로를 엽니다 · NOTES\.md/u);
+    assert.throws(()=>workflow('approve',{open:['NOTES.md'],decision:{approveDefaults:true}}),/사용자 메시지로만/u);
+    assert.throws(()=>workflow('approve'),/열고 지시대로 진행하려면/u);
+    // The approval names the paths. An answer alone, the word alone, the word with another path, or the
+    // word in the middle of an answer opens nothing.
+    for (const prompt of ['Q1 B','승인','승인 NOTES.md','Q1 B, 승인','Q1 B, 승인 OTHER.md','Q1 B, 승인 NOTES.md OTHER.md','직접 입력 값은 대기, 승인 NOTES.md, 반려']) {
+      event('UserPromptSubmit',{prompt});
+      assert.deepEqual(await sessionOutcome(root,session),waiting,prompt);
+      assert.throws(()=>workflow('approve'),/열고 지시대로 진행하려면/u,prompt);
+    }
+    // A caller that hands anything in with the approval is refused, whatever its shape.
+    for (const data of [[],'',0,{open:['NOTES.md']}]) assert.throws(()=>workflow('approve',data),/사용자 메시지로만|data/u);
+    event('UserPromptSubmit',{prompt:'Q1 B, Approve NOTES.md,'});
+    const approved=workflow('approve');
+    assert.equal(approved.status,'approved'); assert.deepEqual(approved.open,['NOTES.md']);
+    assert.equal(approved.decisions[0].selection,'B');
+    console.log('Installed local session: opened a path only after the user answered and approved.');
+    return;
+  }
   let settled;
   if (!live) {
     // The scout found nothing to settle on a large task. The session waits for the user, and neither the
     // agent nor a message that is not the approval takes the user's place.
-    const unassumed = workflow('scan', { scope: {'TASK-01': {...scope['TASK-01'], read: ['contract.md']}}, basis: { contract: 'contract.md' } });
+    const unassumed = workflow('scan', { scope: {'TASK-01': {...(mode==='cancel' ? scope : openingScope)['TASK-01'], read: ['contract.md']}}, basis: { contract: 'contract.md' } });
     assert.equal(unassumed.status, 'pending'); assert.equal(unassumed.reason, 'NO_ASSUMPTIONS');
     assert.deepEqual(event('Stop', {}), {});
     const waiting = await sessionOutcome(root, session);
-    assert.equal(waiting.status, 'input_required'); assert.deepEqual(waiting.questions, []); assert.match(waiting.reason, /승인이라고 답하세요/u);
-    assert.throws(() => workflow('approve'), /승인이라고 답하세요/u);
+    // Without openings the approval is the word; with openings the word is followed by the paths.
+    const asks = mode==='cancel' ? /승인이라고 답하세요/u : /승인 뒤에 그 경로를 적어 답하세요\(승인 NOTES\.md\)/u;
+    assert.equal(waiting.status, 'input_required'); assert.deepEqual(waiting.questions, []); assert.match(waiting.reason, asks);
+    if (mode!=='cancel') assert.match(waiting.reason,/정찰이 지시에서 정할 것을 찾지 못했습니다.*문서·시험 경로를 엽니다 · NOTES\.md/u);
+    assert.throws(() => workflow('approve'), asks);
     event('UserPromptSubmit', { prompt: '승인합니다. 알아서 진행해' });
-    assert.throws(() => workflow('approve'), /승인이라고 답하세요/u);
+    assert.throws(() => workflow('approve'), asks);
     // The draft is still waiting, so the turn may end on the same request; a call repeated in it changes nothing.
     assert.deepEqual(event('Stop', {}), {});
     assert.equal((await sessionOutcome(root, session)).status, 'input_required');
-    assert.throws(() => workflow('approve'), /승인이라고 답하세요/u);
+    assert.throws(() => workflow('approve'), asks);
+    if (mode!=='cancel') {
+      // The word without the paths approves nothing that the agent may have left unsaid.
+      event('UserPromptSubmit', { prompt: '승인' });
+      assert.throws(() => workflow('approve'), asks);
+      assert.equal((await sessionOutcome(root, session)).status, 'input_required');
+    }
     if (mode === 'cancel') { event('UserPromptSubmit', { prompt: 'Approve.' }); settled = unassumed; }
     else {
       // Scanning the task again as a small change sheds the question, not the duty to ask: the draft waits,
       // the turn may end on it, and a message that is not the approval does not seal it.
       const again = workflow('scan', { scope: {'TASK-01': {...scope['TASK-01'], read: ['contract.md']}}, basis: { contract: 'contract.md' }, intake: { kind: 'change' } });
       assert.equal(again.status, 'pending'); assert.equal(again.reason, undefined); assert.deepEqual(again.record.draft.questions, []);
-      assert.throws(() => workflow('approve'), /다시 정찰해 질문이 없어졌습니다/u);
+      assert.throws(() => workflow('approve'), /다시 정찰해 물을 것이 없어졌습니다/u);
       assert.deepEqual(event('Stop', {}), {});
       const held = await sessionOutcome(root, session);
-      assert.equal(held.status, 'input_required'); assert.match(held.reason, /다시 정찰해 질문이 없어졌습니다/u);
+      assert.equal(held.status, 'input_required'); assert.match(held.reason, /다시 정찰해 물을 것이 없어졌습니다/u);
       event('UserPromptSubmit', { prompt: '아니, 승인 안 해' });
-      assert.throws(() => workflow('approve'), /다시 정찰해 질문이 없어졌습니다/u);
+      assert.throws(() => workflow('approve'), /다시 정찰해 물을 것이 없어졌습니다/u);
     }
   }
   const scanned = settled ?? workflow('scan', { scope, basis: { contract: 'contract.md' }, ...(live ? {intake:{kind:'change'}} : {}) });

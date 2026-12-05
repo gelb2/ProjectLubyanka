@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { validateGost, validateScope, validateVerdict, offersDocumentsOnly } from './pipeline-contract.mjs';
+import { validateGost, validateScope, validateVerdict, offersDocumentsOnly, openingApproval } from './pipeline-contract.mjs';
 
 const gost = { version: 1, method_locks: ['기준 보존'], forbidden_shortcuts: [],
   protected_paths: ['tests/reference.json'], visual_tokens: {} };
@@ -35,4 +35,63 @@ test('빈 변경은 승인 문서가 바뀐 초회 후보에서만 후보가 된
   assert.equal(offersDocumentsOnly([{ path: 'src/a.js', text: 'x' }], changed, false), false);
   assert.equal(offersDocumentsOnly(undefined, changed, false), false);
   assert.equal(offersDocumentsOnly({}, changed, false), false);
+});
+
+test('경로를 여는 승인은 승인 낱말 뒤에 여는 경로를 빠짐없이 한 번씩 적은 것이다', () => {
+  const one=['NOTES.md'], two=['NOTES.md','a.test.cjs'];
+  // Without questions the approval is the whole reply.
+  assert.equal(openingApproval('승인 NOTES.md',false,one),'');
+  assert.equal(openingApproval('Approve a.test.cjs NOTES.md,',false,two),'');
+  for (const reply of ['승인','승인 NOTES.md OTHER.md','승인 NOTES.md NOTES.md','승인 a.test.cjs','미승인 NOTES.md','승인NOTES.md','Q1 B, 승인 NOTES.md','승인 NOTES.md 그리고 더'])
+    assert.equal(openingApproval(reply,false,reply.includes('a.test') ? two : one),undefined,reply);
+  // With questions the answers come first and are returned; the word alone answers nothing.
+  assert.equal(openingApproval('Q1 B, 승인 NOTES.md',true,one),'Q1 B');
+  assert.equal(openingApproval('Q1 B,\n승인 NOTES.md',true,one),'Q1 B');
+  assert.equal(openingApproval('승인, 승인 NOTES.md',true,one),'승인');
+  for (const reply of ['승인 NOTES.md','Q1 B, 승인','Q1 B','직접 입력 값은 대기, 승인 NOTES.md, 반려'])
+    assert.equal(openingApproval(reply,true,one),undefined,reply);
+  // A path is matched as written, whatever it holds.
+  assert.equal(openingApproval('승인 docs/API Guide.md',false,['docs/API Guide.md']),'');
+  assert.equal(openingApproval('승인 x.md docs/a,b.md',false,['docs/a,b.md','x.md']),'');
+  assert.equal(openingApproval('승인 a b.md b.md',false,['a b.md','b.md']),'');
+  assert.equal(openingApproval('승인 A.md\tB.md',false,['A.md','B.md']),'');
+  // Two pieces on either side of another path are not one path.
+  assert.equal(openingApproval('승인 a long.test.cjs b.md',false,['a  b.md','long.test.cjs']),undefined);
+  assert.equal(openingApproval('승인 a long.test.cjs b.md',false,['a b.md','long.test.cjs']),undefined);
+  assert.equal(openingApproval('승인 xNOTES.md',false,one),undefined);
+  // The word in an answer is not the approval; the approval is the last one.
+  assert.equal(openingApproval('승인 보류, 승인 NOTES.md',true,one),'승인 보류');
+  assert.equal(openingApproval('승인 보류, 승인 NOTES.md',false,one),undefined);
+  assert.equal(openingApproval('Q1 승인 NOTES.md',true,one),undefined);
+  // Paths that hold spaces may be read in more than one way; the reading that names them all is found.
+  assert.equal(openingApproval('승인 0 b.md a.md b.md a.md',false,['0 b.md','a.md','b.md a.md']),'');
+  assert.equal(openingApproval('승인 0 b.md a.md b.md',false,['0 b.md','a.md','b.md a.md']),undefined);
+  // A comma belongs to the path when the path holds it, and is ignored after the last path otherwise.
+  assert.equal(openingApproval('승인 unit.test.cjs,',false,['unit.test.cjs,']),'');
+  assert.equal(openingApproval('Q1 B, 승인 NOTES.md, ',true,one),'Q1 B');
+  assert.equal(openingApproval('승인 NOTES.md,x',false,one),undefined);
+  assert.equal(openingApproval('Q1 B, 승인 NOTES.md\n,',true,one),'Q1 B');
+  // A comma after a path is not a second path named ",": paths are separated by white space.
+  assert.equal(openingApproval('승인 NOTES.md,',false,[',','NOTES.md']),undefined);
+  assert.equal(openingApproval('승인 NOTES.md ,',false,[',','NOTES.md']),'');
+  // What follows the paths on a later line is not part of the approval.
+  assert.equal(openingApproval('승인 NOTES.md\n그리고 하나 더',false,one),undefined);
+  // Many paths are read without running out of stack.
+  const many=Array.from({length:2500},(_,i)=>'docs/guide-'+String(i).padStart(4,'0')+'.md');
+  assert.equal(openingApproval('승인 '+many.join(' '),false,many),'');
+  assert.equal(openingApproval('승인 '+many.slice(1).join(' '),false,many),undefined);
+  // A carriage return is a line break: it does not separate paths, and it does end an answer.
+  assert.equal(openingApproval('approve A.md\rB.md',false,['A.md','B.md']),undefined);
+  assert.equal(openingApproval('Q1 B\r\napprove NOTES.md',true,one),'Q1 B');
+  // Names made of one another, followed by more text, are refused without a long search.
+  const nested=Array.from({length:22},(_,i)=>Array(i+1).fill('a.md').join(' '));
+  const began=Date.now();
+  assert.equal(openingApproval('approve '+nested.join(' ')+'\nadditional text',false,nested),undefined);
+  assert.equal(openingApproval('approve '+nested.join(' ')+' x',false,nested),undefined);
+  assert.ok(Date.now()-began<3000,'the search is bounded');
+  // A long reply whose approval line is not the last one is refused at once.
+  const long=Date.now();
+  assert.equal(openingApproval(',approve x'.repeat(20000)+'\n'+' '.repeat(200000)+'z',false,one),undefined);
+  assert.ok(Date.now()-long<1000,'earlier lines are not searched');
+  assert.equal(openingApproval('Q1 B\n승인 NOTES.md\n\n',true,one),'Q1 B');
 });

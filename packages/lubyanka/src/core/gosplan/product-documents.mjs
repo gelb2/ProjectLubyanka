@@ -34,9 +34,20 @@ export function documentTargets(root,tree,config,policy,basis,scopes) {
       for (const p of uncovered) selected.push('docs/behavior/'+hash(p).slice(0,20)+'.md');
     }
     result[id]=selected.map(path=>{
-      if (!path.toLowerCase().endsWith('.md') || path.split('/').some(p=>p.startsWith('.')) ||
-          reserved.some(p=>pathsOverlap(p,path)) || [...policy.protected_paths,...(config.containment?.hidden_paths ?? [])].some(p=>protectedPath(p,path)))
-        throw Error('제품 문서와 보호·작업 경로 충돌 · '+path);
+      const shape=!path.toLowerCase().endsWith('.md') || path.split('/').some(p=>p.startsWith('.'));
+      const scoped=reserved.some(p=>pathsOverlap(p,path));
+      const guarded=[...policy.protected_paths,...(config.containment?.hidden_paths ?? [])].some(p=>protectedPath(p,path));
+      if (shape || scoped || guarded) {
+        // A path assigned here says nothing of the file it stands for. Name that file, what closes the
+        // path, and what to register.
+        const cause=uncovered.find(p=>'docs/behavior/'+hash(p).slice(0,20)+'.md'===path);
+        const why=shape ? '제품 문서 경로는 숨김 폴더 밖의 .md 파일이어야 합니다'
+          : guarded ? '보호 경로(protected_paths)나 숨김 경로(containment.hidden_paths)와 겹칩니다'
+          : '과업의 읽기·쓰기 범위나 정본·검사 자료 경로와 겹칩니다';
+        throw Error('제품 문서와 보호·작업 경로 충돌 · '+path+' · '+why+(cause
+          ? ' · 쓰기 대상 '+cause+'를 관할하는 제품 문서가 없어 자동으로 배정한 경로입니다. 통합 브랜치 lubyanka.json의 productDocuments에서 기존 제품 문서의 governs에 '+cause+'를 등록하세요'
+          : ''));
+      }
       for (let parent=path;parent.includes('/');) {
         parent=parent.slice(0,parent.lastIndexOf('/'));
         const entry=gitText(root,['--literal-pathspecs','ls-tree',tree,'--',parent]);
