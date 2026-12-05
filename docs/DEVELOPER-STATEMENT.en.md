@@ -49,6 +49,24 @@ After undergoing the sham treatment called the Ludovico Technique, Alex retched 
 I once heard that LLM design drew ideas from the way people think.
 Then couldn’t the methods that history’s stupidest bureaucrats used to take aim at human thought and break people also be turned against the way an LLM thinks?
 
+## A Simple Motive: Others Tried It, So Can I
+
+They say Niels Bohr, one of the greats of quantum mechanics, got a hint from looking at the East Asian yin-yang symbol.
+
+Bohr presented complementarity at the Volta conference in Como, Italy, on September 16, 1927, and the same account appeared in volume 121 of *Nature* the following year. When he received Denmark’s Order of the Elephant in 1947, he had no coat of arms to hang in the chapel at Frederiksborg Castle. He designed one himself with the yin-yang in the middle and the motto *Contraria sunt complementa* (“Opposites are complementary”). What the record shows is that he recognized the shape of his own twenty-year-old theory in a symbol from somebody else’s corner of the world. [Bohr’s paper](https://www.nature.com/articles/121580a0) · [Niels Bohr Archive](https://nbarchive.ku.dk/outreach/bohr-quotations/) · [Coat of arms record](https://arkiv.dk/en/vis/5956924) · [Coat of arms and motto](https://www.numericana.com/arms/bohr.htm)
+
+There are other people in the history of science who stole a hint from somebody else’s field. Darwin wrote in his autobiography that he read Malthus’s *Essay on Population* “for amusement” in 1838. It struck him then that in the struggle to survive, favorable variations would tend to stick around and unfavorable ones would tend to disappear. [Darwin’s autobiography](https://mun.ca/biology/scarr/Darwin_reads_Malthus_1838.html)
+
+I brought up how people think earlier, and AI has already borrowed a hint from human nerve cells. In 1943, McCulloch and Pitts argued that because neural activity is either on or off, propositional logic could describe neural events and their relationships. Their paper is regarded as the first mathematical model of an artificial neural network. [McCulloch and Pitts’s paper](https://link.springer.com/article/10.1007/BF02478259)
+
+In a 1983 *Science* paper, Kirkpatrick, Gelatt, and Vecchi saw a deep and useful connection between statistical mechanics and combinatorial optimization. They borrowed from annealing, the slow cooling of a solid, to build a way to optimize very large, complex systems. That’s simulated annealing. [Kirkpatrick, Gelatt, and Vecchi’s paper](https://www.dcs.gla.ac.uk/~pat/ads2/java/TxSxP/papers/sa.pdf)
+
+In 1983, Gentner explained that what an analogy carries over is not how things look but the relationships between them. Which relationships carry over depends on how they fit together in a larger structure. What I take from Soviet bureaucracy isn't the terror or the torture either. It's a setup that puts sealed rules, inspectors with no stake in the outcome, and cross-checks between a dumb official and a smart prisoner. What I take from *A Clockwork Orange* is the link between trying to do something and having your body refuse the moment you try. [Gentner’s paper](https://groups.psych.northwestern.edu/gentner/papers/Gentner83.2b.pdf)
+
+An analogy gets you as far as a hint you can test. Bohr didn’t get complementarity by staring at the yin-yang; it came out of making sense of the quantum theory of his day. Darwin’s natural selection went through a long stretch of observation after he read Malthus. My hypothesis only survives if it passes an isolated test in the sharashka and an independent inspection by the voenpred. [Bohr’s paper](https://www.nature.com/articles/121580a0) · [Darwin’s autobiography](https://mun.ca/biology/scarr/Darwin_reads_Malthus_1838.html)
+
+So why on earth shouldn't a person who scored zero on harnesses flail around, looking to Soviet bureaucracy and *A Clockwork Orange* for hints on how to beat AI into line?
+
 That hypothesis is where all this flailing began.
 
 [한국어 원문](DEVELOPER-STATEMENT.md)
