@@ -1,19 +1,23 @@
-name: Publish verified npm candidate
-on: workflow_dispatch
+name: Publish verified release
+on:
+  workflow_dispatch:
+    inputs:
+      supersede:
+        description: Why every earlier release must be replaced by this one. Leave empty when it need not be.
+        required: false
+        default: ''
 permissions: {}
 concurrency:
-  group: npm-public
+  group: release-public
   cancel-in-progress: false
 jobs:
   publish:
     if: github.repository == 'gelb2/ProjectLubyanka' && github.ref == 'refs/heads/main'
     runs-on: macos-latest
-    environment: npm-public
     timeout-minutes: 15
     permissions:
-      contents: read
+      contents: write
       statuses: read
-      id-token: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -32,10 +36,8 @@ jobs:
           cd "$RUNNER_TEMP/source/packages/lubyanka"
           file=$(npm pack --offline --ignore-scripts --pack-destination "$RUNNER_TEMP" --silent)
           echo "ARCHIVE=$RUNNER_TEMP/$file" >> "$GITHUB_ENV"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24.15.0
-      - name: Compare the maintainer test result, publish with OIDC and reinstall
+      - name: Compare the maintainer test result, publish the release and reinstall from it
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash verification/npm-publish.sh "$ARCHIVE"
+          SUPERSEDE: ${{ inputs.supersede }}
+        run: bash verification/release-publish.sh "$ARCHIVE"

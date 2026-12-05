@@ -48,8 +48,9 @@ try {
   assert.match(installedTests,/# pass [1-9]\d*/u);
   assert.match(installedTests,/# fail 0/u);
   assert.deepEqual(manifest.bin, {lubyanka:'./managed.mjs','lubyanka-oracle':'./oracle.mjs'});
-  assert.equal(manifest.private, undefined);
-  assert.deepEqual(manifest.publishConfig, { access: 'public', registry: 'https://registry.npmjs.org/' });
+  // The package is published as a release of its repository. A registry refuses a private package.
+  assert.equal(manifest.private, true);
+  assert.equal(manifest.publishConfig, undefined);
   const policyPath = join(workspace, 'gost.json');
   const scopePath = join(workspace, 'scope.json');
   await writeFile(policyPath, JSON.stringify({ version: 1, method_locks: [], forbidden_shortcuts: [],
@@ -127,7 +128,7 @@ try {
     "import { evaluateOracle } from 'lubyanka-oracle-scaffold'; if (typeof evaluateOracle !== 'function') process.exit(1);",
   ], installation, 0);
   console.log('공개 evaluateOracle API import 성공. 기존 명령의 호환 범위를 확인했습니다.');
-  console.log('npm 공개 레지스트리 설정 확인');
+  console.log('레지스트리 게시 차단 설정 확인');
 } finally {
   await rm(workspace, { recursive: true, force: true });
 }

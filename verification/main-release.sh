@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
-case "${1:-}" in ''|--publish) ;; *) echo 'usage: bash verification/main-release.sh [--publish]' >&2; exit 2 ;; esac
+usage='usage: bash verification/main-release.sh [--publish [--supersede "<왜 이전 판을 모두 바꿔야 하는가>"]]'
+supersede=''
+case "$#:${1:-}:${2:-}" in
+  0::|1:--publish:) ;;
+  3:--publish:--supersede) supersede=$3; test -n "$supersede"; [[ "$supersede" != *$'\n'* ]] ;;
+  *) echo "$usage" >&2; exit 2 ;;
+esac
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 check_main() {
@@ -42,7 +48,7 @@ if [[ ${1:-} == --publish ]]; then
   # A run whose job no runner took has published nothing. The workflow is dispatched again: three dispatches at most.
   for attempt in 1 2 3; do
     run=$(gh api -H 'X-GitHub-Api-Version: 2026-03-10' \
-      "repos/$repo/actions/workflows/npm-publish.yml/dispatches" -f ref=main --jq .workflow_run_id)
+      "repos/$repo/actions/workflows/release-publish.yml/dispatches" -f ref=main -f "inputs[supersede]=$supersede" --jq .workflow_run_id)
     [[ "$run" =~ ^[0-9]+$ ]]
     echo "https://github.com/$repo/actions/runs/$run"
     outcome=0
@@ -50,5 +56,5 @@ if [[ ${1:-} == --publish ]]; then
     ((outcome == 75)) || break
   done
   ((outcome == 0))
-  echo "RELEASED $name@$version sha512-$digest"
+  echo "RELEASED $name@$version sha512-$digest https://github.com/$repo/releases/download/v$version/$name-$version.tgz"
 fi

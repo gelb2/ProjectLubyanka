@@ -10,13 +10,13 @@
 
 ## 설치
 
-공식 npm에서 릴리스 버전을 고정해 설치한다. `package-lock.json`의 tarball 주소와 무결성 값을 공식 레지스트리와 대조한다. 재설치에는 `npm ci`를 쓴다.
+저장소 릴리스의 tarball 주소를 의존성으로 지정해 설치한다. `package-lock.json`의 tarball 주소와 무결성 값을 릴리스와 대조한다. 재설치에는 `npm ci`를 쓴다. 저장소가 공개라 받는 데 인증이 필요 없다.
 
 macOS 검증에는 Node.js 20 이상과 Git, macOS 내장 `sandbox-exec`을 사용한다. Linux에서는 기존 Codex CLI의 호스트 샌드박스를 호출하며, 실행기가 없으면 검증을 중단한다. Linux 경로는 CI와 릴리스 시험에서 실행하지 않는다. 해당 단위 시험은 Linux 호스트에서만 돈다. Windows 검측은 지원하지 않는다. 호스트 정책에 등록한 개발 도구는 해당 검증에만 필요하다. 모델에 작업이나 감찰을 맡길 때는 해당 모델의 CLI와 인증을 준비한다.
 
 ```sh
-lubyanka_version=$(npm view lubyanka-oracle-scaffold dist-tags.latest --registry=https://registry.npmjs.org/) &&
-  npm install --save-dev --save-exact --registry=https://registry.npmjs.org/ "lubyanka-oracle-scaffold@$lubyanka_version"
+lubyanka_version=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/gelb2/ProjectLubyanka/releases/latest | sed 's#.*/v##') &&
+  npm install --save-dev "https://github.com/gelb2/ProjectLubyanka/releases/download/v$lubyanka_version/lubyanka-oracle-scaffold-$lubyanka_version.tgz"
 npm exec -- lubyanka adopt /path/to/git-root
 ```
 

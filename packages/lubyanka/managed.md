@@ -13,34 +13,38 @@
 
 ### 판만 올리는 커밋
 
-0.13.5부터 훅은 이 패키지의 판만 올리는 커밋을 과업 없이 받는다. 훅을 끄지 않는다.
+이 패키지는 저장소의 릴리스로 공개한다. 각 판의 tarball 주소는 `https://github.com/gelb2/ProjectLubyanka/releases/download/v<새 버전>/lubyanka-oracle-scaffold-<새 버전>.tgz`이고, 저장소가 공개라 받는 데 인증이 필요 없다. 최신 판은 [릴리스 목록](https://github.com/gelb2/ProjectLubyanka/releases/latest)에서 본다. 0.13.10까지는 공식 npm 레지스트리로 공개했다.
+
+훅은 이 패키지의 판만 올리는 커밋을 과업 없이 받는다. 훅을 끄지 않는다.
 
 ```sh
 git switch -c chore/lubyanka-<새 버전> <통합 브랜치>
-npm install --save-dev --save-exact --registry=https://registry.npmjs.org/ lubyanka-oracle-scaffold@<새 버전>
+npm install --save-dev https://github.com/gelb2/ProjectLubyanka/releases/download/v<새 버전>/lubyanka-oracle-scaffold-<새 버전>.tgz
 npm exec -- lubyanka install-hooks "$(git rev-parse --show-toplevel)"
 git add package.json package-lock.json
 git commit -m "lubyanka-oracle-scaffold <새 버전>"
 ```
+
+npm 레지스트리의 판(0.13.10 이하)을 쓰던 호스트도 같은 명령으로 옮긴다. `package.json`의 값이 버전 문자열에서 릴리스 주소로 바뀌고, 잠금 파일의 `resolved`가 그 주소로, `integrity`가 그 tarball의 값으로 바뀐다. 이 첫 커밋도 판 올림 커밋이다. 옮긴 뒤에는 레지스트리의 판으로 되돌리는 커밋을 받지 않는다.
 
 잠금 파일이 `package.json`과 어긋나 있던 호스트에서는 `npm install`이 빠져 있던 다른 항목도 함께 고친다. 그 변경은 판 올림 커밋에 넣을 수 없다. 잠금 파일을 먼저 따로 바로잡거나, 통합 브랜치의 잠금 파일에서 이 패키지 항목과 루트의 판 선언만 npm이 만든 새 값으로 바꾼 뒤 `npm ci`로 설치를 확인한다.
 
 `install-hooks`는 `npm install` 바로 다음에 실행한다. 통합 브랜치의 설정에 새 판이 받지 않는 형식이 있으면 `install-hooks`의 출력 `warnings`에 나온다. 새 판으로 훅을 다시 연결하고 원격 주소와 통합 브랜치의 끝을 기록한다. 0.13.3 이하로 연결한 훅에는 이 기록이 없어, 건너뛰면 병합 뒤의 `git pull --ff-only`가 거부된다. 연결된 작업 트리(`git worktree`)에서 올릴 때는 두 명령을 그 작업 트리에서 실행한다. 훅은 커밋이 다음을 모두 충족하는지 본다. 하나라도 어긋나면 일반 커밋으로 취급해 거부한다.
 
 - 바뀐 파일이 같은 폴더의 `package.json`과 `package-lock.json` 둘뿐이다. 훅은 이전 트리에서 두 파일만 바꿔 다시 만든 트리가 커밋의 트리와 같은지 본다. 파일 모드, 서브모듈 포인터, 빈 폴더가 바뀌어도 다른 변경이다.
-- `package.json`에서 이 패키지의 판 하나만 정확한 버전으로 올라갔다. 낮추는 변경은 받지 않는다. 키의 순서가 바뀌어도 다른 변경으로 본다. npm이 저장할 때 정렬하는 의존성 구획 안의 순서는 예외다. 새 `package.json`과 `package-lock.json`은 공백을 빼면 그 내용을 직렬화한 글과 같아야 한다. 같은 키를 두 번 적은 파일은 받지 않는다. 잠금 파일에 설치돼 있던 판이 `package.json`의 이전 판과 다르면 받지 않는다.
-- `package-lock.json`에서 이 패키지 항목만 바뀌었다. 항목의 주소는 공식 레지스트리의 해당 tarball이고, `integrity`·`bin`·`engines`·`license`는 공식 레지스트리가 그 판에 공개한 값과 같다. `scripts`, `link`처럼 레지스트리가 공개하지 않는 필드가 있거나 `dev` 같은 표시가 이전 항목과 다르면 거부한다. 훅이 `npm view`로 조회한다. 조회하지 못하면 거부한다.
+- `package.json`에서 이 패키지의 값 하나만 더 높은 판의 공식 릴리스 주소로 바뀌었다. 다른 저장소의 주소, 다른 파일 이름, 주소 뒤에 무언가를 붙인 값은 공식 주소가 아니다. 낮추는 변경과 레지스트리 버전으로 가는 변경은 받지 않는다. 키의 순서가 바뀌어도 다른 변경으로 본다. npm이 저장할 때 정렬하는 의존성 구획 안의 순서는 예외다. 새 `package.json`과 `package-lock.json`은 공백을 빼면 그 내용을 직렬화한 글과 같아야 한다. 같은 키를 두 번 적은 파일은 받지 않는다. 잠금 파일에 설치돼 있던 판이 `package.json`의 이전 판과 다르면 받지 않는다.
+- `package-lock.json`에서 이 패키지 항목만 바뀌었다. 항목의 주소는 그 판의 공식 릴리스 tarball이고, `integrity`는 그 tarball의 값과 같고, `bin`·`engines`·`license`는 그 tarball 안의 `package.json`과 같다. `scripts`, `link`처럼 거기에 없는 필드가 있거나 `dev` 같은 표시가 이전 항목과 다르면 거부한다. 훅이 공식 주소에서 tarball을 받아 대조한다. 받지 못하면 거부한다.
 
-통합 브랜치와 따로 둔 배포 브랜치에서는 받지 않는다. 그 밖의 브랜치에서 쓸 수 있다. 훅은 `git replace`로 바꿔 보이게 한 객체를 따르지 않고 커밋이 실제로 가진 트리를 읽는다. 원격이 있는 호스트는 이 브랜치를 풀 리퀘스트로 병합하고 로컬 통합 브랜치에서 `git pull --ff-only`, `npm ci`, `npm exec -- lubyanka install-hooks <Git 루트>`를 차례로 실행한다. 다른 작업 트리에서 올렸다면 주 작업 사본의 `node_modules`는 아직 옛 판이다. 받기 전에 주 작업 사본에서 `npm install --no-save --registry=https://registry.npmjs.org/ lubyanka-oracle-scaffold@<새 버전>`과 `install-hooks`를 먼저 실행한다. 잠금 파일이 npm 형식(lockfileVersion 2 또는 3)이 아니거나 설정 변경이 함께 필요한 갱신은 아래 절차를 쓴다.
+통합 브랜치와 따로 둔 배포 브랜치에서는 받지 않는다. 그 밖의 브랜치에서 쓸 수 있다. 훅은 `git replace`로 바꿔 보이게 한 객체를 따르지 않고 커밋이 실제로 가진 트리를 읽는다. 원격이 있는 호스트는 이 브랜치를 풀 리퀘스트로 병합하고 로컬 통합 브랜치에서 `git pull --ff-only`, `npm ci`, `npm exec -- lubyanka install-hooks <Git 루트>`를 차례로 실행한다. 다른 작업 트리에서 올렸다면 주 작업 사본의 `node_modules`는 아직 옛 판이다. 받기 전에 주 작업 사본에서 `npm install --no-save <새 판의 릴리스 주소>`와 `install-hooks`를 먼저 실행한다. 잠금 파일이 npm 형식(lockfileVersion 2 또는 3)이 아니거나 설정 변경이 함께 필요한 갱신은 아래 절차를 쓴다.
 
 ### 설정을 함께 바꾸는 판 올림
 
-훅은 파이프라인이 만든 후보 커밋만 받는다. 설정을 함께 바꾸는 판 올림 커밋은 파이프라인 밖에서 관리자가 만든다. 연결된 훅의 판과 무관하게 같은 순서를 쓴다. 사용자가 갱신을 지시한 경우에 한다. 0.13.4 이하의 판에서 0.13.5 이상으로 올릴 때는 `npm install` 뒤 새 판의 훅이 적용되므로 위의 커밋으로 올릴 수 있다.
+훅은 파이프라인이 만든 후보 커밋만 받는다. 설정을 함께 바꾸는 판 올림 커밋은 파이프라인 밖에서 관리자가 만든다. 연결된 훅의 판과 무관하게 같은 순서를 쓴다. 사용자가 갱신을 지시한 경우에 한다. 훅 래퍼는 `node_modules`의 패키지를 실행하므로, 옛 판에서 올릴 때도 `npm install` 뒤에는 새 판의 훅이 적용되어 위의 커밋으로 올릴 수 있다.
 
 1. 통합 브랜치에서 갱신 브랜치를 만든다. 작업 트리가 깨끗한지 `git status --short`로 확인한다.
-2. `npm install --save-dev --save-exact --registry=https://registry.npmjs.org/ lubyanka-oracle-scaffold@<새 버전>`을 실행한다. `lubyanka.json`의 `image`를 `native`로 두고 시험 명령 경로를 새 판에 맞춘다. 훅 래퍼는 `node_modules`의 패키지를 실행하므로 이 시점부터 새 판의 검사가 적용된다.
+2. `npm install --save-dev <새 판의 릴리스 주소>`를 실행한다. `lubyanka.json`의 `image`를 `native`로 두고 시험 명령 경로를 새 판에 맞춘다. 훅 래퍼는 `node_modules`의 패키지를 실행하므로 이 시점부터 새 판의 검사가 적용된다.
 3. `npm exec -- lubyanka install-hooks <Git 루트>`를 실행한다. 새 판의 훅이 연결되고 현재 통합 커밋과 원격 주소가 기록된다.
-4. 바뀐 파일이 `package.json`, `package-lock.json`, `lubyanka.json`과 그에 딸린 설정뿐인지 `git diff --stat`으로 확인한다. 잠금 파일의 integrity를 공식 레지스트리 값과 대조한다.
+4. 바뀐 파일이 `package.json`, `package-lock.json`, `lubyanka.json`과 그에 딸린 설정뿐인지 `git diff --stat`으로 확인한다. 잠금 파일의 `resolved`가 공식 릴리스 주소인지, `integrity`가 릴리스에 적힌 값과 같은지 대조한다.
 5. 이 커밋 한 번만 훅을 끈다: `git -c core.hooksPath=/dev/null commit`.
 6. 원격이 있는 호스트는 갱신 브랜치를 올려 풀 리퀘스트로 통합 브랜치에 병합하고, 로컬 통합 브랜치에서 `git pull --ff-only`를 실행한다. 훅이 원격의 커밋임을 확인하고 받는다. 원격이 없는 호스트는 관리자가 `git -c core.hooksPath=/dev/null merge --ff-only <갱신 브랜치>`로 통합 브랜치에 반영한 뒤 `install-hooks`를 다시 실행해 기준을 등록한다.
 7. `npm ci`를 실행한다. `methodAudit`을 등록한 호스트는 `lubyanka audit <Git 루트>`로 문서·정답지 검산을 다시 확인한다.
