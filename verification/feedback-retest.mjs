@@ -12,6 +12,39 @@ const bin=resolve(process.argv[2]);
 const base=realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-feedback-')));
 const env={PATH:process.env.PATH,HOME:process.env.HOME,TMPDIR:base,GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1',
   GIT_AUTHOR_NAME:'fixture',GIT_AUTHOR_EMAIL:'fixture@example.invalid',GIT_COMMITTER_NAME:'fixture',GIT_COMMITTER_EMAIL:'fixture@example.invalid'};
+// A stand-in for the package manager answers `pack <official release address>` from local files, so the
+// version-raise cases run without a published release. Every other command goes to the real one.
+const own='lubyanka-oracle-scaffold';
+const releaseUrl=v=>'https://github.com/gelb2/ProjectLubyanka/releases/download/v'+v+'/'+own+'-'+v+'.tgz';
+const registryUrl=v=>'https://registry.npmjs.org/'+own+'/-/'+own+'-'+v+'.tgz';
+const stand=join(base,'stand-in'), released={};
+mkdirSync(stand);
+for (const version of ['0.14.0','0.14.1']) {
+  const folder=join(stand,'source-'+version,'package'), file=join(stand,own+'-'+version+'.tgz');
+  mkdirSync(folder,{recursive:true});
+  writeFileSync(join(folder,'package.json'),JSON.stringify({name:own,version,license:'UNLICENSED',
+    bin:{'lubyanka-oracle':'./oracle.mjs',lubyanka:'./managed.mjs'},engines:{node:'>=20'}}));
+  assert.equal(spawnSync('tar',['-czf',file,'-C',join(stand,'source-'+version),'package']).status,0);
+  released[version]='sha512-'+createHash('sha512').update(readFileSync(file)).digest('base64');
+}
+writeFileSync(join(stand,'releases.json'),JSON.stringify(Object.fromEntries(Object.keys(released).map(v=>[releaseUrl(v),join(stand,own+'-'+v+'.tgz')]))));
+writeFileSync(join(stand,'npm'),'#!'+process.execPath+`
+const fs=require('node:fs'),path=require('node:path'),{spawnSync}=require('node:child_process');
+const args=process.argv.slice(2), table=JSON.parse(fs.readFileSync(path.join(__dirname,'releases.json'),'utf8'));
+if (args[0]==='pack' && /^https:/.test(args[1] ?? '')) {
+  if (!table[args[1]]) process.exit(1);
+  const file=path.basename(table[args[1]]);
+  fs.copyFileSync(table[args[1]],path.join(args[args.indexOf('--pack-destination')+1],file));
+  console.log(JSON.stringify([{filename:file}])); process.exit(0);
+}
+const rest=process.env.PATH.split(path.delimiter).filter(dir=>dir!==__dirname).join(path.delimiter);
+process.exit(spawnSync('npm',args,{stdio:'inherit',env:{...process.env,PATH:rest}}).status ?? 1);
+`,{mode:0o755});
+env.PATH=stand+':'+env.PATH;
+// A version with a release is declared by its address. An older one is a registry version, as hosts had it.
+const declared=v=>released[v] ? releaseUrl(v) : v;
+const resolvedAt=v=>released[v] ? releaseUrl(v) : registryUrl(v);
+const integrityOf=v=>released[v] ?? 'sha512-'+'B'.repeat(86)+'==';
 const sh=(cmd,args,cwd)=>{ const r=spawnSync(cmd,args,{cwd,env,encoding:'utf8'}); return {code:r.status,out:((r.stdout||'')+(r.stderr||'')).trim(),stdout:r.stdout||''}; };
 const ok=(r,what)=>{ assert.equal(r.code,0,what+' · '+r.out.slice(-400)); return r; };
 
@@ -200,42 +233,39 @@ try {
     const after=p.cli('verify','plan'); assert.equal(after.code,1); assert.match(after.out,/plan 시험을 통과하지 못했습니다/u);
   }
   { // F-03: a commit that only raises this package's version to an official release passes the hooks.
-    const own='lubyanka-oracle-scaffold', url=v=>'https://registry.npmjs.org/'+own+'/-/'+own+'-'+v+'.tgz';
-    const known={'0.13.3':'sha512-H20bnEL+c6D3B5Ry0R8nuRvYfFp5wEAXgXp6m+SZRAc5oWThrtUctAyyZ+OWSWDUfB5Mng4RZyB4OyuCUp/4hw==',
-      '0.13.4':'sha512-kr9Iv9J+tr/jC8oOvDwNVZNZhCPBpnTaOk3UEujEH3hJJb/CN6GHwh3tupqBViZBbEKpjEG9Y/+F48amnqzJLw=='};
-    const manifest=(v,extra={})=>JSON.stringify({private:true,devDependencies:{[own]:v,...extra}},null,2)+'\n';
-    const lock=(v,integrity=known[v],extra={})=>JSON.stringify({name:'fixture',lockfileVersion:3,requires:true,packages:{
-      '':{devDependencies:{[own]:v}},['node_modules/'+own]:{version:v,resolved:url(v),integrity,dev:true,license:'UNLICENSED',
+    const manifest=(v,extra={})=>JSON.stringify({private:true,devDependencies:{[own]:declared(v),...extra}},null,2)+'\n';
+    const lock=(v,integrity=integrityOf(v),extra={})=>JSON.stringify({name:'fixture',lockfileVersion:3,requires:true,packages:{
+      '':{devDependencies:{[own]:declared(v)}},['node_modules/'+own]:{version:v,resolved:resolvedAt(v),integrity,dev:true,license:'UNLICENSED',
         bin:{lubyanka:'managed.mjs','lubyanka-oracle':'oracle.mjs'},engines:{node:'>=20'},...extra}}},null,2)+'\n';
     const p=project();
     const set=(m,l)=>{ writeFileSync(join(p.root,'package.json'),m); writeFileSync(join(p.root,'package-lock.json'),l); };
     set(manifest('0.13.3'),lock('0.13.3')); p.git('add','.'); ok(p.git('commit','-qm','pinned package'),'pinned package');
     ok(p.cli('install-hooks'),'install-hooks'); ok(p.git('checkout','-q','-b','chore/upgrade'),'upgrade branch');
     const attempt=(m,l,also)=>{ set(m,l); if (also) appendFileSync(join(p.root,'README.md'),'x\n'); p.git('add','-A'); const r=p.git('commit','-qm','upgrade'); if (r.code!==0) { p.git('reset','-q','--hard','HEAD'); } return r; };
-    const forged=attempt(manifest('0.13.4'),lock('0.13.4','sha512-'+'A'.repeat(86)+'=='));
+    const forged=attempt(manifest('0.14.0'),lock('0.14.0','sha512-'+'A'.repeat(86)+'=='));
     assert.notEqual(forged.code,0,'an integrity the registry does not serve'); assert.match(forged.out,/integrity/u);
-    assert.notEqual(attempt(manifest('0.13.4'),lock('0.13.4'),true).code,0,'another file in the same commit');
-    assert.notEqual(attempt(manifest('0.13.4',{left:'1.0.0'}),lock('0.13.4')).code,0,'another dependency in the same commit');
+    assert.notEqual(attempt(manifest('0.14.0'),lock('0.14.0'),true).code,0,'another file in the same commit');
+    assert.notEqual(attempt(manifest('0.14.0',{left:'1.0.0'}),lock('0.14.0')).code,0,'another dependency in the same commit');
     // The lock entry carries only what the registry publishes for that version.
     for (const [extra,what] of [[{scripts:{postinstall:'node -e 0'}},'an install script in the lock entry'],[{bin:{git:'managed.mjs'}},'another command name in the lock entry'],
       [{link:true},'a link entry'],[{hasInstallScript:true},'an install script flag'],[{dev:false},'another dependency flag']]) {
-      const r=attempt(manifest('0.13.4'),lock('0.13.4',known['0.13.4'],extra));
-      assert.notEqual(r.code,0,what); assert.match(r.out,/레지스트리/u,what);
+      const r=attempt(manifest('0.14.0'),lock('0.14.0',integrityOf('0.14.0'),extra));
+      assert.notEqual(r.code,0,what); assert.match(r.out,/릴리스/u,what);
     }
-    assert.notEqual(attempt(JSON.stringify({devDependencies:{[own]:'0.13.4'},private:true},null,2)+'\n',lock('0.13.4')).code,0,'manifest keys in another order');
-    assert.notEqual(attempt(manifest('0.13.4').replace('"private": true','"private": false,\n  "private": true'),lock('0.13.4')).code,0,'a key written twice in the manifest');
+    assert.notEqual(attempt(JSON.stringify({devDependencies:{[own]:declared('0.14.0')},private:true},null,2)+'\n',lock('0.14.0')).code,0,'manifest keys in another order');
+    assert.notEqual(attempt(manifest('0.14.0').replace('"private": true','"private": false,\n  "private": true'),lock('0.14.0')).code,0,'a key written twice in the manifest');
     // A file mode is a change too.
-    set(manifest('0.13.4'),lock('0.13.4')); p.git('add','-A'); ok(p.git('update-index','--chmod=+x','package.json'),'mode');
+    set(manifest('0.14.0'),lock('0.14.0')); p.git('add','-A'); ok(p.git('update-index','--chmod=+x','package.json'),'mode');
     assert.notEqual(p.git('commit','-qm','upgrade').code,0,'a changed file mode'); p.git('reset','-q','--hard','HEAD');
     // A replacement ref shows the hook another tree than the commit really has.
-    set(manifest('0.13.4'),lock('0.13.4')); appendFileSync(join(p.root,'README.md'),'hidden\n'); p.git('add','-A');
+    set(manifest('0.14.0'),lock('0.14.0')); appendFileSync(join(p.root,'README.md'),'hidden\n'); p.git('add','-A');
     const real=p.git('write-tree').out; p.git('reset','-q','HEAD','README.md'); const shown=p.git('write-tree').out;
     const tip=p.git('rev-parse','HEAD').out, hidden=p.git('commit-tree',real,'-p',tip,'-m','upgrade').out, decoy=p.git('commit-tree',shown,'-p',tip,'-m','upgrade').out;
     ok(p.git('replace',hidden,decoy),'replacement ref');
     assert.notEqual(p.git('update-ref','refs/heads/chore/upgrade',hidden).code,0,'a commit hidden behind a replacement ref');
     assert.equal(p.git('rev-parse','HEAD').out,tip); ok(p.git('replace','-d',hidden),'drop replacement'); p.git('reset','-q','--hard','HEAD');
     // Hand-made objects: an empty folder added to the tree, and a parent line git does not read as one.
-    set(manifest('0.13.4'),lock('0.13.4')); p.git('add','-A'); const raised=p.git('write-tree').out; p.git('reset','-q','--hard','HEAD');
+    set(manifest('0.14.0'),lock('0.14.0')); p.git('add','-A'); const raised=p.git('write-tree').out; p.git('reset','-q','--hard','HEAD');
     const make=(args,input)=>spawnSync('git',args,{cwd:p.root,env,encoding:'utf8',input}).stdout.trim();
     const padded=make(['mktree'],p.git('ls-tree',raised).out+'\n040000 tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\tzz-empty\n');
     assert.match(padded,/^[a-f0-9]{40}$/u); assert.notEqual(padded,raised);
@@ -245,17 +275,38 @@ try {
     assert.match(orphan,/^[a-f0-9]{40}$/u);
     assert.notEqual(p.git('update-ref','refs/heads/chore/upgrade',orphan).code,0,'a parent line git does not read as one');
     assert.equal(p.git('rev-parse','HEAD').out,tip); assert.equal(p.git('status','--short').out,'');
-    ok(attempt(manifest('0.13.4'),lock('0.13.4')),'version raise');
-    assert.notEqual(attempt(manifest('0.13.3'),lock('0.13.3')).code,0,'a lower version');
+    // The address is the official one, byte for byte: another repository or another file name is not a release.
+    for (const [address,what] of [[releaseUrl('0.14.0').replace('gelb2/','elsewhere/'),'a release of another repository'],
+      [releaseUrl('0.14.0').replace(own+'-0.14.0.tgz','other-0.14.0.tgz'),'another file of the release'],[releaseUrl('0.14.0')+'?x=1','an address with something appended']]) {
+      const swap=text=>text.split(releaseUrl('0.14.0')).join(address);
+      assert.notEqual(attempt(swap(manifest('0.14.0')),swap(lock('0.14.0'))).code,0,what);
+    }
+    ok(attempt(manifest('0.14.0'),lock('0.14.0')),'a host moves from a registry version to a release');
+    assert.notEqual(attempt(manifest('0.13.3'),lock('0.13.3')).code,0,'back to a registry version');
+    assert.notEqual(attempt(manifest('0.14.2'),lock('0.14.2')).code,0,'a newer version declared as a registry version');
+    ok(attempt(manifest('0.14.1'),lock('0.14.1')),'from one release to the next');
+    assert.notEqual(attempt(manifest('0.14.0'),lock('0.14.0')).code,0,'a lower release');
     assert.equal(p.git('status','--short').out,'');
   }
+  { // F-03: a version 2 lock file mirrors the package in an older form. A tarball dependency is named there by its address.
+    const mirror=v=>({version:released[v] ? releaseUrl(v) : v,...(released[v] ? {} : {resolved:registryUrl(v)}),integrity:integrityOf(v),dev:true});
+    const write=(root,v,legacy=mirror(v))=>{ writeFileSync(join(root,'package.json'),JSON.stringify({private:true,devDependencies:{[own]:declared(v)}},null,2)+'\n');
+      writeFileSync(join(root,'package-lock.json'),JSON.stringify({name:'fixture',lockfileVersion:2,requires:true,packages:{'':{devDependencies:{[own]:declared(v)}},
+        ['node_modules/'+own]:{version:v,resolved:resolvedAt(v),integrity:integrityOf(v),dev:true,license:'UNLICENSED',bin:{lubyanka:'managed.mjs','lubyanka-oracle':'oracle.mjs'},engines:{node:'>=20'}}},
+        dependencies:{[own]:legacy}},null,2)+'\n'); };
+    const p=project();
+    write(p.root,'0.13.3'); p.git('add','-A'); ok(p.git('commit','-qm','pinned package, lock version 2'),'baseline');
+    ok(p.cli('install-hooks'),'install-hooks'); ok(p.git('checkout','-q','-b','chore/upgrade'),'upgrade branch');
+    const attempt=(v,legacy)=>{ write(p.root,v,legacy); p.git('add','-A'); const r=p.git('commit','-qm','upgrade'); if (r.code!==0) p.git('reset','-q','--hard','HEAD'); return r; };
+    assert.notEqual(attempt('0.14.0',{version:'0.14.0',resolved:releaseUrl('0.14.0'),integrity:integrityOf('0.14.0'),dev:true}).code,0,'a mirror written the way a registry dependency is');
+    assert.notEqual(attempt('0.14.0',{...mirror('0.14.0'),bundled:true}).code,0,'another field in the mirror');
+    ok(attempt('0.14.0'),'from a registry version to a release, lock version 2');
+    ok(attempt('0.14.1'),'from one release to the next, lock version 2');
+  }
   { // F-03: a submodule pointer moved in the same commit is seen even when the repository hides it from diffs.
-    const own='lubyanka-oracle-scaffold', url=v=>'https://registry.npmjs.org/'+own+'/-/'+own+'-'+v+'.tgz';
-    const known={'0.13.3':'sha512-H20bnEL+c6D3B5Ry0R8nuRvYfFp5wEAXgXp6m+SZRAc5oWThrtUctAyyZ+OWSWDUfB5Mng4RZyB4OyuCUp/4hw==',
-      '0.13.4':'sha512-kr9Iv9J+tr/jC8oOvDwNVZNZhCPBpnTaOk3UEujEH3hJJb/CN6GHwh3tupqBViZBbEKpjEG9Y/+F48amnqzJLw=='};
-    const write=(root,v)=>{ writeFileSync(join(root,'package.json'),JSON.stringify({private:true,devDependencies:{[own]:v}},null,2)+'\n');
-      writeFileSync(join(root,'package-lock.json'),JSON.stringify({name:'fixture',lockfileVersion:3,requires:true,packages:{'':{devDependencies:{[own]:v}},
-        ['node_modules/'+own]:{version:v,resolved:url(v),integrity:known[v],dev:true,license:'UNLICENSED',bin:{lubyanka:'managed.mjs','lubyanka-oracle':'oracle.mjs'},engines:{node:'>=20'}}}},null,2)+'\n'); };
+    const write=(root,v)=>{ writeFileSync(join(root,'package.json'),JSON.stringify({private:true,devDependencies:{[own]:declared(v)}},null,2)+'\n');
+      writeFileSync(join(root,'package-lock.json'),JSON.stringify({name:'fixture',lockfileVersion:3,requires:true,packages:{'':{devDependencies:{[own]:declared(v)}},
+        ['node_modules/'+own]:{version:v,resolved:resolvedAt(v),integrity:integrityOf(v),dev:true,license:'UNLICENSED',bin:{lubyanka:'managed.mjs','lubyanka-oracle':'oracle.mjs'},engines:{node:'>=20'}}}},null,2)+'\n'); };
     const p=project(), nested=join(p.root,'vendor'), inner=(...a)=>sh('git',a,nested);
     mkdirSync(nested); inner('init','-q'); writeFileSync(join(nested,'a'),'1\n'); inner('add','.'); ok(inner('commit','-qm','one'),'nested commit');
     write(p.root,'0.13.3'); p.git('add','-A'); ok(p.git('commit','-qm','pinned package with a nested repository'),'baseline');
@@ -263,23 +314,20 @@ try {
     ok(p.cli('install-hooks'),'install-hooks'); ok(p.git('checkout','-q','-b','chore/upgrade'),'upgrade branch');
     ok(p.git('config','diff.ignoreSubmodules','all'),'hide submodules from diffs');
     writeFileSync(join(nested,'a'),'2\n'); ok(inner('commit','-qam','two'),'nested change');
-    write(p.root,'0.13.4'); p.git('add','-A');
+    write(p.root,'0.14.0'); p.git('add','-A');
     assert.equal(p.git('diff','--cached','--name-only').out.split('\n').length,2,'the diff listing hides the pointer');
     assert.notEqual(p.git('commit','-qm','upgrade').code,0,'a moved submodule pointer');
   }
   { // F-03: the package manager sorts a dependency section when it saves. That reordering is part of a raise.
-    const own='lubyanka-oracle-scaffold', url=v=>'https://registry.npmjs.org/'+own+'/-/'+own+'-'+v+'.tgz';
-    const known={'0.13.3':'sha512-H20bnEL+c6D3B5Ry0R8nuRvYfFp5wEAXgXp6m+SZRAc5oWThrtUctAyyZ+OWSWDUfB5Mng4RZyB4OyuCUp/4hw==',
-      '0.13.4':'sha512-kr9Iv9J+tr/jC8oOvDwNVZNZhCPBpnTaOk3UEujEH3hJJb/CN6GHwh3tupqBViZBbEKpjEG9Y/+F48amnqzJLw=='};
     const write=(root,v,deps,top=x=>x)=>{ writeFileSync(join(root,'package.json'),JSON.stringify(top({private:true,exports:{'.':{import:'./a.mjs',default:'./b.cjs'}},devDependencies:deps}),null,2)+'\n');
       writeFileSync(join(root,'package-lock.json'),JSON.stringify({name:'fixture',lockfileVersion:3,requires:true,packages:{'':{devDependencies:deps},
-        ['node_modules/'+own]:{version:v,resolved:url(v),integrity:known[v],dev:true,license:'UNLICENSED',bin:{lubyanka:'managed.mjs','lubyanka-oracle':'oracle.mjs'},engines:{node:'>=20'}}}},null,2)+'\n'); };
+        ['node_modules/'+own]:{version:v,resolved:resolvedAt(v),integrity:integrityOf(v),dev:true,license:'UNLICENSED',bin:{lubyanka:'managed.mjs','lubyanka-oracle':'oracle.mjs'},engines:{node:'>=20'}}}},null,2)+'\n'); };
     const p=project();
     write(p.root,'0.13.3',{zeta:'1.0.0',[own]:'0.13.3'}); p.git('add','-A'); ok(p.git('commit','-qm','unsorted dependencies'),'baseline');
     ok(p.cli('install-hooks'),'install-hooks'); ok(p.git('checkout','-q','-b','chore/upgrade'),'upgrade branch');
-    write(p.root,'0.13.4',{[own]:'0.13.4',zeta:'1.0.0'},m=>({...m,exports:{'.':{default:'./b.cjs',import:'./a.mjs'}}})); p.git('add','-A');
+    write(p.root,'0.14.0',{[own]:declared('0.14.0'),zeta:'1.0.0'},m=>({...m,exports:{'.':{default:'./b.cjs',import:'./a.mjs'}}})); p.git('add','-A');
     assert.notEqual(p.git('commit','-qm','upgrade').code,0,'export conditions in another order'); p.git('reset','-q','--hard','HEAD');
-    write(p.root,'0.13.4',{[own]:'0.13.4',zeta:'1.0.0'}); p.git('add','-A');
+    write(p.root,'0.14.0',{[own]:declared('0.14.0'),zeta:'1.0.0'}); p.git('add','-A');
     ok(p.git('commit','-qm','upgrade'),'a raise that sorts the dependency section');
   }
   { // F-14: a session that started no task may end its turn; a refusal that changes nothing is not repeated forever.
@@ -336,9 +384,11 @@ try {
   }
   { // F-25: an order quarantined when its retries ran out holds another order back until the integrated history
     // has changed what it was to write. An order merely given up stays owed.
-    const first='1. Return the first value.\n', other='1. Return the other value.\n';
+    // The order has two tasks. The second reads what the first writes, so it waits behind it and never starts.
+    const first='1. Return the first value.\n2. Read the first value.\n', other='1. Return the other value.\n';
     const p=project({order:first,config(c,root) {
       for (const f of ['a.cjs','b.cjs']) writeFileSync(join(root,f),'exports.value=()=>0;\n');
+      writeFileSync(join(root,'c.cjs'),"const dep=require('./a.cjs'); exports.value=()=>dep.value()-1;\n");
       writeFileSync(join(root,'accepted-orders.json'),JSON.stringify([first,other])); }});
     const remote=join(p.root,'..','remote.git'), elsewhere=join(p.root,'..','elsewhere');
     ok(sh('git',['clone','-q','--bare',p.root,remote],base),'remote'); p.git('remote','add','origin',remote); p.git('fetch','-q');
@@ -356,26 +406,34 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
 `;
     for (const n of ['codex','claude']) writeFileSync(join(providers,n),shim,{mode:0o755});
     const put=(n,v)=>writeFileSync(join(control,n),typeof v==='string'?v:JSON.stringify(v));
-    const order=(text,file,build)=>{ put('orders.md',text); put('gost.json',{version:1,method_locks:[],forbidden_shortcuts:[],protected_paths:['contract.md'],visual_tokens:{}}); put('basis.json',{contract:'contract.md'});
-      put('scope.json',{'TASK-01':{read:[],write:[file],snapshots:[],intentional_constraints:[]}});
-      put('checks.json',{'TASK-01':{image:'native',build,oracle:{command:['node','-e',`console.log(JSON.stringify({value:require('./${file}').value()}))`],expected:{value:1}}}}); };
-    p.git('switch','-qc','feature/first'); order(first,'a.cjs',['node','-e','process.exit(1)']);
+    const order=(text,files,build)=>{ put('orders.md',text); put('gost.json',{version:1,method_locks:[],forbidden_shortcuts:[],protected_paths:['contract.md'],visual_tokens:{}}); put('basis.json',{contract:'contract.md'});
+      const ids=files.map((f,k)=>['TASK-0'+(k+1),f]);
+      put('scope.json',Object.fromEntries(ids.map(([id,f])=>[id,{read:[],write:[f],snapshots:[],intentional_constraints:[]}])));
+      put('checks.json',Object.fromEntries(ids.map(([id,f])=>[id,{image:'native',build,oracle:{command:['node','-e',`console.log(JSON.stringify({value:require('./${f}').value()}))`],expected:{value:1}}}]))); };
+    p.git('switch','-qc','feature/first'); order(first,['a.cjs','c.cjs'],['node','-e','process.exit(1)']);
     ok(run('install-hooks'),'install-hooks'); approveWorkflow(p.root,bin,e,join(control,'orders.md'),join(control,'plan.json'));
     ok(run('gosplan','prepare',control),'prepare'); run('execute');
     const stuck=JSON.parse(ok(run('gosplan','status'),'status').stdout);
     assert.equal(stuck.tasks[0].state,'QUARANTINED'); assert.equal(stuck.tasks[0].halt_proof?.reason,'PURGES_EXHAUSTED');
-    p.git('switch','-q','develop'); p.git('switch','-qc','feature/next'); order(other,'b.cjs',['node','--check','b.cjs']);
+    assert.equal(stuck.tasks[1].state,'PENDING','the second task waits behind the first');
+    p.git('switch','-q','develop'); p.git('switch','-qc','feature/next'); order(other,['b.cjs'],['node','--check','b.cjs']);
     approveWorkflow(p.root,bin,e,join(control,'orders.md'),join(control,'plan2.json'));
     const owed=run('gosplan','prepare',control);
     assert.notEqual(owed.code,0,'an order given up without a change stays owed'); assert.match(owed.out,/미완료 원장/u);
-    // Someone settles the first order by hand: a merge on the remote, pulled into the integration branch.
+    // Someone settles the first task by hand: a merge on the remote, pulled into the integration branch.
     ok(sh('git',['clone','-q','-b','develop',remote,elsewhere],base),'clone'); const o=(...a)=>sh('git',a,elsewhere);
-    o('checkout','-q','-b','fix/by-hand'); writeFileSync(join(elsewhere,'a.cjs'),'exports.value=()=>1;\n'); ok(o('commit','-qam','settled by hand'),'hand commit');
-    o('checkout','-q','develop'); ok(o('merge','-q','--no-ff','-m','Merge PR','fix/by-hand'),'remote merge'); ok(o('push','-q','origin','develop'),'push');
-    ok(p.git('switch','-q','develop'),'develop'); ok(p.git('pull','-q','--ff-only'),'pull the settled change');
+    const byHand=(file,text,name)=>{ o('checkout','-q','-b',name,'develop'); writeFileSync(join(elsewhere,file),text); ok(o('commit','-qam',name),'hand commit');
+      o('checkout','-q','develop'); ok(o('merge','-q','--no-ff','-m','Merge PR',name),'remote merge'); ok(o('push','-q','origin','develop'),'push');
+      ok(p.git('switch','-q','develop'),'develop'); ok(p.git('pull','-q','--ff-only'),'pull the settled change'); };
+    byHand('a.cjs','exports.value=()=>1;\n','fix/first-task');
+    // The waiting task's target is still what it was: half an order is not a settled order.
+    ok(p.git('switch','-qc','feature/half'),'a branch from the half-settled state'); order(other,['b.cjs'],['node','--check','b.cjs']);
+    approveWorkflow(p.root,bin,e,join(control,'orders.md'),join(control,'plan-half.json'));
+    assert.notEqual(run('gosplan','prepare',control).code,0,'the task that waited is still owed');
+    byHand('c.cjs',"const dep=require('./a.cjs'); exports.value=()=>dep.value();\n",'fix/second-task');
     // The first order's branch is gone, as it is after a merge. That is no obstacle.
-    ok(p.git('branch','-D','feature/first'),'delete the first order\'s branch'); p.git('branch','-D','feature/next');
-    ok(p.git('switch','-qc','feature/after'),'a branch from the settled state'); order(other,'b.cjs',['node','--check','b.cjs']);
+    ok(p.git('branch','-D','feature/first'),'delete the first order\'s branch'); p.git('branch','-D','feature/next'); p.git('branch','-D','feature/half');
+    ok(p.git('switch','-qc','feature/after'),'a branch from the settled state'); order(other,['b.cjs'],['node','--check','b.cjs']);
     approveWorkflow(p.root,bin,e,join(control,'orders.md'),join(control,'plan3.json'));
     const opened=JSON.parse(ok(run('gosplan','prepare',control),'prepare after the order was settled elsewhere').stdout);
     assert.equal(opened.supersedes,stuck.campaign); assert.equal(opened.tasks[0].state,'PENDING'); assert.notEqual(opened.plan.task,stuck.plan.task);

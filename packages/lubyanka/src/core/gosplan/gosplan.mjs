@@ -204,14 +204,19 @@ function branchHead(root, ref) {
   return shown.status === 0 ? shown.stdout.toString().trim() : undefined;
 }
 
-// The integrated history has changed what each quarantined task was to write, after the order was
+// The integrated history has changed what each remaining task was to write, after the order was
 // opened: the order was settled by another route the hooks accepted, a merge on the remote for one.
 // Its ledger then no longer holds a different order back. An order that was only given up leaves its
 // targets as they were, and stays owed: it continues by an amended order or a replacement.
 async function settledElsewhere(root, previous, owner, tip) {
   if (!previous.plan?.task || previous.plan.task === owner.task) return false;
+  // What is left is quarantined, or waits behind a quarantined task and cannot start: nothing can run.
   const open = previous.tasks.filter(task => task.state !== 'DONE');
-  if (!open.length || open.some(task => task.state !== 'QUARANTINED')) return false;
+  if (!open.some(task => task.state === 'QUARANTINED')) return false;
+  try {
+    const runnable = selectTask(previous);
+    if (runnable && runnable.state !== 'QUARANTINED') return false;
+  } catch { return false; }
   if (!tip || tip !== owner.head || !await integrationTipRecorded(root, tip)) return false;
   // The change must come after every point the order itself reached: the integration tip when its ledger
   // was opened, and the head its own work had. A ledger opened by an earlier version has no record of the

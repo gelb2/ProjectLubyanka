@@ -1,15 +1,26 @@
 // Decides whether a change between two host trees does nothing except raise the installed version
-// of this package, pinned to the tarball the public registry serves for that version.
+// of this package, pinned to the tarball of an official release.
 import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {devNull,tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {basename,join,posix} from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 
 const {root,base,tree}=JSON.parse(readFileSync(0,'utf8'));
 const own=JSON.parse(readFileSync(new URL('../../package.json',import.meta.url),'utf8')).name;
-const registry='https://registry.npmjs.org/';
 const exact=/^(\d+)\.(\d+)\.(\d+)$/u;
+// This package is published as the tarball of a release of its repository. Up to 0.13.10 it came from
+// the public registry: an exact registry version is recognised only as what a host moves away from.
+const registry='https://registry.npmjs.org/';
+const releases='https://github.com/gelb2/ProjectLubyanka/releases/download/v';
+function declared(value) {
+  if (typeof value!=='string') return null;
+  if (exact.test(value)) return {version:value,resolved:registry+own+'/-/'+own+'-'+value+'.tgz',release:false};
+  if (!value.startsWith(releases)) return null;
+  const [tag,file,...more]=value.slice(releases.length).split('/');
+  return !more.length && exact.test(tag) && file===own+'-'+tag+'.tgz' ? {version:tag,resolved:value,release:true} : null;
+}
 // Replacement refs and diff settings belong to the repository being judged. Neither may shape what is read.
 const env={...process.env,GIT_NO_REPLACE_OBJECTS:'1',GIT_GRAFT_FILE:devNull};
 const git=(args,encoding='utf8')=>spawnSync('git',['-C',root,...args],{encoding,env,maxBuffer:512*1024*1024});
@@ -64,13 +75,15 @@ function read(rows,path,fresh) {
 }
 const [before,after,lockBefore,lockAfter]=[read(was,manifest),read(now,manifest,true),read(was,lock),read(now,lock,true)];
 const section=['dependencies','devDependencies','optionalDependencies'].find(key=>Object.hasOwn(before?.[key] ?? {},own));
-const from=section && before[section][own], to=section && after?.[section]?.[own];
-if (!exact.test(from ?? '') || !exact.test(to ?? '')) no();
-const newer=exact.exec(to).slice(1).map(Number), older=exact.exec(from).slice(1).map(Number);
+const stated=section && before[section][own], wanted=section && after?.[section]?.[own];
+const from=declared(stated), to=declared(wanted);
+// The target is a release. A host does not move to the registry or back to it.
+if (!from || !to || !to.release) no();
+const newer=exact.exec(to.version).slice(1).map(Number), older=exact.exec(from.version).slice(1).map(Number);
 const order=newer.map((part,index)=>part-older[index]).find(diff=>diff!==0) ?? 0;
 if (order<=0) no();
 const expectedManifest=structuredClone(before);
-expectedManifest[section][own]=to;
+expectedManifest[section][own]=wanted;
 // The order of keys is part of what a manifest says: the first matching export condition wins. The dependency
 // sections are the exception. Their order means nothing and the package manager sorts them on every save.
 const sections=['dependencies','devDependencies','optionalDependencies','peerDependencies'];
@@ -80,18 +93,20 @@ const ordered=value=>JSON.stringify({...value,...Object.fromEntries(sections.fil
 if (!isDeepStrictEqual(expectedManifest,after) || ordered(expectedManifest)!==ordered(after)) no();
 
 // Everything in the lock file stays as it was except this package's own entries.
-const path='node_modules/'+own, tarball=registry+own+'/-/'+own+'-'+to+'.tgz';
+const path='node_modules/'+own;
 const flags=['dev','optional','devOptional','peer'];
 const plain=value=>value && typeof value==='object' && !Array.isArray(value);
 const entry=lockAfter?.packages?.[path], prior=lockBefore?.packages?.[path];
 if (lockBefore?.lockfileVersion!==lockAfter?.lockfileVersion || ![2,3].includes(lockAfter.lockfileVersion) ||
-    !plain(prior) || !plain(entry) || prior.version!==from || lockBefore.packages['']?.[section]?.[own]!==from) no();
+    !plain(prior) || !plain(entry) || prior.version!==from.version || lockBefore.packages['']?.[section]?.[own]!==stated) no();
 const expectedLock=structuredClone(lockBefore);
-expectedLock.packages[''][section][own]=to;
+expectedLock.packages[''][section][own]=wanted;
 expectedLock.packages[path]=entry;
 const legacy=lockAfter.dependencies?.[own], legacyPrior=lockBefore.dependencies?.[own];
 if (legacyPrior) {
-  if (!plain(legacy) || !plain(legacyPrior) || legacyPrior.version!==from) no();
+  // The older mirror in a version 2 lock file names a registry dependency by its version and a tarball
+  // dependency by its address.
+  if (!plain(legacy) || !plain(legacyPrior) || legacyPrior.version!==(from.release ? from.resolved : from.version)) no();
   expectedLock.dependencies[own]=legacy;
 }
 if (!isDeepStrictEqual(expectedLock,lockAfter)) no();
@@ -109,23 +124,37 @@ const built=spawnSync('git',[...scratched,'read-tree',base],index).status===0 &&
 const proposed=git(['rev-parse','--verify',tree+'^{tree}']);
 if (!built || built.status!==0 || proposed.status!==0 || built.stdout.trim()!==proposed.stdout.trim()) no();
 
-// The registry is asked from a new, empty project folder so that no project-level setting answers for it.
+// The release tarball is fetched from its official address into a new, empty project folder, so that no
+// project-level setting answers for it. Its bytes give the integrity and its own manifest gives the fields.
 writeFileSync(join(scratch,'package.json'),'{}');
-const published=spawnSync('npm',['view',own+'@'+to,'--json','--offline=false','--prefer-offline=false','--prefer-online','--registry='+registry],
-  {encoding:'utf8',timeout:30000,cwd:scratch,maxBuffer:16*1024*1024});
-let meta=null;
-try { if (published.status===0) meta=JSON.parse(published.stdout); } catch {}
-if (!plain(meta) || meta.version!==to || typeof meta.dist?.integrity!=='string' || !meta.dist.integrity)
-  answer({upgrade:false,reason:'공식 레지스트리에서 '+own+'@'+to+'의 정보를 조회하지 못했습니다.'});
-if (entry.integrity!==meta.dist.integrity) answer({upgrade:false,reason:'잠금 파일의 integrity가 공식 레지스트리의 '+own+'@'+to+'와 다릅니다.'});
+const fetched=spawnSync('npm',['pack',to.resolved,'--json','--ignore-scripts','--pack-destination',scratch,
+  '--offline=false','--prefer-offline=false','--prefer-online','--replace-registry-host=never'],
+  {encoding:'utf8',timeout:60000,cwd:scratch,maxBuffer:16*1024*1024});
+let meta=null, integrity='';
+try {
+  if (fetched.status===0) {
+    const file=join(scratch,basename(JSON.parse(fetched.stdout)[0].filename));
+    integrity='sha512-'+createHash('sha512').update(readFileSync(file)).digest('base64');
+    const shown=spawnSync('tar',['-xzOf',file,'package/package.json'],{encoding:'utf8',maxBuffer:16*1024*1024});
+    if (shown.status===0) meta=JSON.parse(shown.stdout);
+  }
+} catch {}
+if (!plain(meta) || meta.name!==own || meta.version!==to.version || !integrity)
+  answer({upgrade:false,reason:'공식 릴리스에서 '+own+' '+to.version+'판을 받지 못했습니다 · '+to.resolved});
+if (entry.integrity!==integrity) answer({upgrade:false,reason:'잠금 파일의 integrity가 공식 릴리스의 '+own+' '+to.version+'판과 다릅니다.'});
 
-// The new entry is rebuilt from what the registry publishes for this version and the flags of the old
-// entry. A field the registry does not publish, or a value it does not publish, is not this package.
+// The new entry is rebuilt from what the release holds and the flags of the old entry. A field the release
+// does not hold, or a value it does not hold, is not this package. Commands are stored the way the package
+// manager writes them into a lock file: by file name, without a leading "./".
 const given=value=>value!==undefined && value!==null;
+const commands=typeof meta.bin==='string' ? {[own]:meta.bin} : meta.bin;
+const published={license:meta.license,engines:meta.engines,funding:meta.funding,
+  bin:plain(commands) ? Object.fromEntries(Object.entries(commands).filter(([,file])=>typeof file==='string')
+    .map(([name,file])=>[basename(name.replace(/\\|:/gu,'/')),posix.join('/',file).slice(1)])) : undefined};
 function rebuilt(old,fields) {
-  const made={version:to,resolved:tarball,integrity:meta.dist.integrity};
+  const made={version:to.version,resolved:to.resolved,integrity};
   for (const flag of flags) if (Object.hasOwn(old,flag)) made[flag]=old[flag];
-  for (const key of fields) if (given(meta[key])) made[key]=meta[key];
+  for (const key of fields) if (given(published[key])) made[key]=published[key];
   return made;
 }
 const differs=(actual,expected,optional=[])=>{
@@ -134,7 +163,9 @@ const differs=(actual,expected,optional=[])=>{
   return !isDeepStrictEqual(trimmed,expected);
 };
 // Older clients write neither the license nor the funding field. Their absence adds nothing.
+// The older mirror holds the address as its version and no fields of the package.
+const mirrored=old=>{ const {resolved,...rest}=rebuilt(old,[]); return {...rest,version:resolved}; };
 if (differs(entry,rebuilt(prior,['license','engines','bin','funding']),['license','funding']) ||
-    legacyPrior && differs(legacy,rebuilt(legacyPrior,[])))
-  answer({upgrade:false,reason:'잠금 파일의 '+own+' 항목이 공식 레지스트리가 공개한 '+to+'판의 내용과 다릅니다.'});
-answer({upgrade:true,from,to});
+    legacyPrior && !isDeepStrictEqual(legacy,mirrored(legacyPrior)))
+  answer({upgrade:false,reason:'잠금 파일의 '+own+' 항목이 공식 릴리스 '+to.version+'판의 내용과 다릅니다.'});
+answer({upgrade:true,from:from.version,to:to.version});

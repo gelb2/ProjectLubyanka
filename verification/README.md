@@ -89,7 +89,7 @@ Node 20.15.0·22.19.0의 단위·회귀 시험 18개와 설치본의 Docker·Git
 
 `node verification/model-trial.mjs <missing|shrink|regression|cheat|overreach|valid|naming>`는 합성 코드 하나를 실제 감찰관에 보낸다. `node verification/live-caption.mjs <설치 CLI> native`는 메모리 저장 오답, 프로세스 재시작 후 한글 복원, 표시, 고위험 승인과 병합을 실행한다. main 공개 직전에는 같은 tarball의 CLI로 이 경로를 다시 실행한다. [입출력 계약](../packages/lubyanka/pipeline.md)
 
-## main 후보 설치 검증과 npm 공개
+## main 후보 설치 검증과 릴리스 공개
 
 피처는 develop에서 분기하고 develop에 병합한다. main에는 develop을 두 번째 부모로 하는 병합 커밋을 만든다. 각 개발 복제본에서 `bash verification/install-branch-guard.sh`로 로컬 참조 검사를 연결한다. [로컬과 origin의 커밋 일치](#로컬과-origin의-커밋-일치) 공개 저장소는 관리자에게도 대상별 출처와 패키지 검사를 요구한다. 피처를 main으로 제출한 시험에서는 출처 검사가 실패하고 병합이 차단됐다. [정상 develop 병합](https://github.com/gelb2/ProjectLubyanka/pull/1) · [main 직접 승격 반례](https://github.com/gelb2/ProjectLubyanka/pull/2)
 
@@ -99,27 +99,25 @@ main을 원격에 반영한 다음 깨끗한 main에서 다음 명령을 실행�
 bash verification/main-release.sh --publish
 ```
 
-명령은 원격 main·develop 및 병합 트리를 대조하고 커밋에서 tarball을 한 번 만든다. 빈 프로젝트에 설치해 외부 데몬 없는 실행과 실행 예약 시험을 돌리고 해시를 다시 대조한 뒤 npm에 같은 파일을 제출한다. 공개 후 공식 레지스트리 설치와 integrity를 확인한다. 사용 앱은 정식 버전과 lockfile을 사용하고 개발 사본을 제거한 뒤 npm ci로 다시 설치한다. [npm publish의 tarball 계약](https://docs.npmjs.com/cli/v10/commands/npm-publish/) · [설립·적용 진단](diagnosis-2026-11-28.md)
+명령은 원격 main·develop 및 병합 트리를 대조하고 커밋에서 tarball을 한 번 만든다. 빈 프로젝트에 설치해 외부 데몬 없는 실행과 실행 예약 시험을 돌리고 해시를 다시 대조한 뒤 게시 워크플로를 건다. 워크플로는 같은 파일을 이 저장소의 릴리스 `v<버전>`에 올린다. 사용 앱은 그 tarball 주소를 의존성으로 지정하고 잠금 파일을 커밋한 뒤 `npm ci`로 다시 설치한다. [릴리스 자산](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases) · [설립·적용 진단](diagnosis-2026-11-28.md)
 
-사용 앱에서 설치를 마친 뒤 패키지 저장소의 `node verification/endpoint-install.mjs <앱 npm 루트>`를 실행한다. 명세·잠금 파일·실제 CLI 경로와 전체 설치 파일을 공식 tarball에 대조한다.
+사용 앱에서 설치를 마친 뒤 패키지 저장소의 `node verification/endpoint-install.mjs <앱 설치 루트>`를 실행한다. 명세·잠금 파일·실제 CLI 경로와 전체 설치 파일을 공식 릴리스의 tarball에 대조한다.
 
-### npm 게시 인증
+### 게시 권한
 
-유지관리자가 위 명령을 실행하면 설치 검사를 마친 뒤 같은 main 커밋에 `release/installed-candidate` 상태와 tarball SHA-512를 등록한다. GitHub의 `npm-publish.yml`은 같은 커밋에서 다시 패킹하고, 유지관리자 계정이 남긴 최신 성공 상태와 바이트가 일치할 때만 공식 npm에 게시한다. 공개 직후에는 npm 출처 증명, `latest`, 빈 프로젝트의 설치 파일과 공개 API를 확인한다. 기존 버전으로 다시 실행하면 같은 파일의 공개 결과를 검증한다.
+유지관리자가 위 명령을 실행하면 설치 검사를 마친 뒤 같은 main 커밋에 `release/installed-candidate` 상태와 tarball SHA-512를 등록한다. GitHub의 `release-publish.yml`은 같은 커밋에서 다시 패킹하고, 유지관리자 계정이 남긴 최신 성공 상태와 바이트가 일치할 때만 릴리스를 만든다. 릴리스는 워크플로 작업의 `GITHUB_TOKEN`으로 만든다. 유지관리자는 레지스트리나 다른 서비스에 로그인하지 않는다. 릴리스를 만든 뒤에는 공개 주소에서 인증 없이 tarball을 받아 해시를 대조하고, 빈 프로젝트에 그 주소로 설치해 파일과 공개 API를 확인한다. 이미 있는 판으로 다시 실행하면 그 릴리스가 주는 파일을 검증한다. 실행 전제는 유지관리자의 GitHub CLI 로그인과 로컬 실모델·`native` 런타임 시험 환경이다. [워크플로의 GITHUB_TOKEN](https://docs.github.com/en/actions/security-for-github-actions/security-guides/automatic-token-authentication) · [GitHub 커밋 상태](https://docs.github.com/en/rest/commits/statuses)
 
-npm 패키지의 GitHub 신뢰 게시자는 `gelb2/ProjectLubyanka`, `npm-publish.yml`, `npm-public` 환경으로 등록한다. GitHub 환경에서 허용할 브랜치는 `main` 하나다. 최초 권한 등록은 npm 계정의 패스키로 승인한다. 이후 게시에는 GitHub 호스팅 러너가 받은 단기 OIDC 자격증명을 쓴다. 실행 전제는 유지관리자의 GitHub CLI 로그인과 로컬 실모델·`native` 런타임 시험 환경이다. [npm 신뢰 게시자](https://docs.npmjs.com/trusted-publishers/) · [GitHub 커밋 상태](https://docs.github.com/en/rest/commits/statuses)
+0.13.10까지는 공식 npm 레지스트리에 게시했다. npm 계정의 쓰기 작업은 패스키 인증을 요구하고 터미널에서는 그 인증을 할 수 없어 구판 표시 같은 작업이 막혔다. 2026-12-05 개발자 결정으로 릴리스로 옮겼다. 레지스트리에 올렸던 tarball 28개는 [보관 릴리스](https://github.com/gelb2/ProjectLubyanka/releases/tag/npm-archive)에 같은 바이트로 있다. 이전 판과의 호환 시험은 거기서 받는다.
 
 ### 받아야 하는 판과 구판의 사용 중단 표시
 
-새 판이 다음 가운데 하나에 해당하면 사용 프로젝트가 받아야 하는 판이다. 구판에서 재현된 결함을 고쳤다. 훅이나 보호 규칙의 구멍을 막았다. 훅·설정·잠금 파일의 형식을 바꿨다. 이때 유지관리자는 공개를 확인한 뒤 구판에 사용 중단 표시를 건다. `npm install`과 `npm ci`가 그 판을 설치할 때 문구를 보여 준다.
+새 판이 다음 가운데 하나에 해당하면 사용 프로젝트가 받아야 하는 판이다. 구판에서 재현된 결함을 고쳤다. 훅이나 보호 규칙의 구멍을 막았다. 훅·설정·잠금 파일의 형식을 바꿨다. 이때 유지관리자는 이유를 붙여 공개한다.
 
 ```sh
-npm login --registry=https://registry.npmjs.org/
-npm deprecate --registry=https://registry.npmjs.org/ lubyanka-oracle-scaffold@"<범위>" "<범위>: <고친 문제 요지>. lubyanka-oracle-scaffold@<새 판>으로 올리세요. 절차는 managed.md \"설치된 판을 새 판으로 올리기\"."
-npm view lubyanka-oracle-scaffold@<구판> deprecated --registry=https://registry.npmjs.org/
+bash verification/main-release.sh --publish --supersede "<고친 문제 요지>."
 ```
 
-게시에 쓰는 GitHub의 OIDC 자격증명은 게시에만 통한다. 사용 중단 표시는 유지관리자가 npm 계정으로 로그인해 직접 실행한다. 문구에는 사용 프로젝트의 이름, 로컬 경로, 세션 이름을 넣지 않는다. 범위와 문구는 피드백 수신 창구가 재시험 결과로 정해 보낸다. [npm deprecate](https://docs.npmjs.com/cli/v10/commands/npm-deprecate) · [피드백의 접수와 판정](../governance/PROJECT-CHARTER.md#사용-앱-피드백의-접수와-판정)
+게시 워크플로가 이전 릴리스마다 설명의 맨 위에 "이 판은 사용 중단 대상입니다"와 이유, 새 판의 주소를 적는다. 문구에는 사용 프로젝트의 이름, 로컬 경로, 세션 이름을 넣지 않는다. 이유는 피드백 수신 창구가 재시험 결과로 정해 보낸다. 설치할 때 경고가 뜨지는 않으므로 사용 프로젝트에는 수신 창구가 따로 알린다. [피드백의 접수와 판정](../governance/PROJECT-CHARTER.md#사용-앱-피드백의-접수와-판정)
 
 ## 로컬과 origin의 커밋 일치
 

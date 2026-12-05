@@ -595,7 +595,7 @@ try {
       const restore=files=>files.forEach(([p,bytes])=>writeFileSync(p,bytes));
       const inProgress=checkpoint();
       const previous=join(temp,'prior-session');
-      run('npm',['install','--prefix',previous,'--ignore-scripts','--no-audit','--no-fund','--registry=https://registry.npmjs.org','lubyanka-oracle-scaffold@0.13.0']);
+      run('npm',['install','--prefix',previous,'--ignore-scripts','--no-audit','--no-fund','https://github.com/gelb2/ProjectLubyanka/releases/download/npm-archive/lubyanka-oracle-scaffold-0.13.0.tgz']);
       const previousRoot=realpathSync(join(previous,'node_modules','lubyanka-oracle-scaffold'));
       assert.equal(JSON.parse(readFileSync(join(previousRoot,'package.json'))).version,'0.13.0');
       const previousLab=pathToFileURL(join(previousRoot,'src/core/shared/lab.mjs')).href;
