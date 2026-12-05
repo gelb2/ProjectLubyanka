@@ -8,7 +8,7 @@ for ((poll=0; poll<720; poll++)); do
     IFS=$'\t' read -r sha status conclusion attempt <<< "$record"
     if [[ "$sha" != "$expected" ]]; then echo '게시 실행의 커밋이 후보와 다릅니다.' >&2; exit 1; fi
     if [[ "$status" == completed ]]; then
-      echo "npm 게시 실행 $run · $conclusion"
+      echo "게시 실행 $run · $conclusion"
       [[ "$conclusion" == success ]] && exit 0
       # A hosted job that no runner took is cancelled after a long wait, with no runner and no step. Nothing was
       # published, so the caller may dispatch again. A skipped, rejected or briefly queued job is a failure.

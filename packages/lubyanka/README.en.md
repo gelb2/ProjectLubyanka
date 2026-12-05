@@ -9,12 +9,12 @@ Provides the lubyanka CLI, the lubyanka-oracle scaffold tool, and the evaluateOr
 Verification on macOS uses Node.js 20 or later, Git, and the built-in macOS `sandbox-exec`. On Linux, the verifier calls the host sandbox from an installed Codex CLI and stops if it is unavailable. CI and the release checks do not run the Linux path; its unit test runs only on a Linux host. Windows verification is unsupported. Development tools registered in the host policy are required only for the corresponding checks. Delegating work or review to a model requires its CLI and authentication. Install the current official npm release at its exact version.
 
 ```sh
-lubyanka_version=$(npm view lubyanka-oracle-scaffold dist-tags.latest --registry=https://registry.npmjs.org/) &&
-  npm install --save-dev --save-exact --registry=https://registry.npmjs.org/ "lubyanka-oracle-scaffold@$lubyanka_version"
+lubyanka_version=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/gelb2/ProjectLubyanka/releases/latest | sed 's#.*/v##') &&
+  npm install --save-dev "https://github.com/gelb2/ProjectLubyanka/releases/download/v$lubyanka_version/lubyanka-oracle-scaffold-$lubyanka_version.tgz"
 npm exec -- lubyanka adopt /path/to/git-root
 ```
 
-Use `npm ci` to reinstall from the lockfile. Compare the resolved tarball URL and integrity against the official registry. [Configuration and Git hooks (Korean)](managed.md#방법론이-없는-프로젝트에-도입) · [Local Codex sessions (Korean)](managed.md#codex-세션에서-개발-지시-받기)
+Use `npm ci` to reinstall from the lockfile. Compare the resolved tarball URL and integrity against the release of this repository. The repository is public, so no sign-in is needed. [Configuration and Git hooks (Korean)](managed.md#방법론이-없는-프로젝트에-도입) · [Local Codex sessions (Korean)](managed.md#codex-세션에서-개발-지시-받기)
 
 ## CLI and oracle API
 

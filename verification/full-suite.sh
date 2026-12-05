@@ -26,7 +26,8 @@ node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubya
 node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" native numeric native
 node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" native visual native
 mkdir "$candidate/previous"
-npm install --prefix "$candidate/previous" --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org lubyanka-oracle-scaffold@0.12.2
+# An earlier version for the upgrade checks, from the archive of what was published on the registry.
+npm install --prefix "$candidate/previous" --ignore-scripts --no-audit --no-fund https://github.com/gelb2/ProjectLubyanka/releases/download/npm-archive/lubyanka-oracle-scaffold-0.12.2.tgz
 node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" native numeric disconnect
 node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" native numeric disconnect-unbound
 node verification/session-installed.mjs "$candidate/live/node_modules/.bin/lubyanka" native numeric orphan-recover
