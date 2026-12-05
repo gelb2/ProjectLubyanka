@@ -133,3 +133,21 @@ bash verification/main-release.sh --publish --supersede "<고친 문제 요지>.
 `bash verification/sync-local.sh`는 origin을 조회해 로컬 main·develop을 빨리 감고, 병합이 끝난 브랜치의 워크트리와 브랜치를 삭제한다. 병합 완료는 브랜치 끝 커밋이 origin/develop에 포함되고 develop·main의 첫 부모 이력에는 없을 때, 또는 모든 패치가 이미 origin/develop에 있을 때로 판정한다. 변경이나 미추적 파일이 남은 워크트리, 잠긴 워크트리, 주 작업 폴더는 보존한다.
 
 `git -c core.hooksPath=...`로 훅을 끄고 만든 로컬 커밋은 origin에 닿지 못한다. GitHub의 main·develop 보호가 풀 리퀘스트와 `Route to …`·`Package for …` 검사를 관리자에게도 요구하고 강제 푸시와 삭제를 막는다(2026-12-04 `gh api repos/gelb2/ProjectLubyanka/branches/<이름>/protection` 조회). 그렇게 생긴 로컬 차이는 다음 커밋의 pre-commit과 `sync-local.sh`가 보고한다. [합성 저장소 시험](branch-route-test.sh)
+
+## 로컬에 생기는 산출물과 지워도 되는 것
+
+이 저장소에는 빌드 산출물 폴더가 없다. 패키지는 의존성이 없고, 설치본 시험은 OS 임시 폴더에 묶음을 만들어 설치한다.
+
+지워도 되는 것은 Git이 무시하는 다음 경로다. 모두 다시 만들 필요가 없거나 시험이 다시 만든다.
+
+- `node_modules/`, `*.tgz`: 저장소 안에서 `npm install`이나 `npm pack`을 직접 실행했을 때 남는다.
+- `__pycache__/`: Gemini 호출기를 실행하면 `.agents/skills/gemini-writing/scripts/` 아래에 생긴다.
+- `.DS_Store`
+- OS 임시 폴더의 `lubyanka-*` 폴더: 시험이 만드는 임시 저장소다. 시험이 정상 종료하면 스스로 지우고, 중단된 실행만 잔여물을 남긴다. 실행 중인 시험이 없을 때 지운다.
+
+지우면 안 되는 것:
+
+- `.claude/`: Git이 무시하지만 세션의 작업 사본(`.claude/worktrees/`)이 들어 있다. 커밋하지 않은 작업이 있을 수 있다.
+- `.git/lubyanka/`와 `.git/hooks`: 훅이 받아들인 브랜치 기록이다.
+- `notes-research/manuscripts/originals/`: 원고 원본이다.
+
