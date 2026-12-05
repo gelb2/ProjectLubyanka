@@ -173,7 +173,7 @@ async function makeDraft(root,state,control) {
       'gost.json':policy,'ssot.json':bound,'baseline.json':{baseline:basis},'checks.json':validation,
     },{origin:state.baseline});
     for (const path of [...scope.read,...(basis.contract ? [basis.contract] : [])]) {
-      if (!space.visible(path)) throw Error(key+' 워커가 읽을 수 없는 경로입니다 · '+path);
+      if (!space.visible(path)) throw Error(key+' 워커가 읽을 수 없는 경로입니다 · '+path+(space.closedBy(path) ? ' · '+space.closedBy(path) : ''));
     }
   }
   if (basis.contract) refs.push(basis.contract);

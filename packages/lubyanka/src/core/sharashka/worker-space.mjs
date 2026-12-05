@@ -131,7 +131,20 @@ export function workerSpace(root,tree,scope,locked,policy) {
       }
     }
   }
-  return {read,write,visible,materialize,tools,expandable:path=>objects.has(path) && !hidden(path) && !bound.has(path),changes:()=>[...overlay.values()]};
+  // Why a path is out of the worker's reach, in the host's terms. Undefined for a path within reach.
+  function closedBy(path) {
+    if (!repoPath(path)) return '저장소 안의 경로가 아닙니다';
+    if ([...policyFiles,'lubyanka.json'].some(name=>pathsOverlap(name,path))) return '설정·정책 파일입니다';
+    if (forbidden(path)) return '자격 증명이나 내부 기록 경로입니다';
+    if (checkFiles.some(p=>pathsOverlap(p,path))) return '독립 검사에 쓰는 자료입니다';
+    if (matches(boundary.hidden_paths,path)) return 'lubyanka.json의 containment.hidden_paths에 든 경로입니다';
+    if (!bound.has(path) && matches(locked['gost.json'].protected_paths,path)) return '정책의 protected_paths에 든 보호 경로입니다';
+    if (!bound.has(path) && !isSource(path))
+      return previousDocuments.test(path) ? '문서 경로이고 제품 소스로 열려 있지 않습니다' : '제품 소스로 열려 있지 않은 경로입니다';
+    if (portable && !explicit.has(path) && !matches(boundary.readable_paths,path)) return '과업 범위와 containment.readable_paths에 없는 경로입니다';
+    if (!objects.has(path) && !writable.has(path)) return '기준 커밋에 없는 파일입니다';
+  }
+  return {read,write,visible,closedBy,materialize,tools,expandable:path=>objects.has(path) && !hidden(path) && !bound.has(path),changes:()=>[...overlay.values()]};
 }
 
 export function runWorkerTool(space, call, execute) {

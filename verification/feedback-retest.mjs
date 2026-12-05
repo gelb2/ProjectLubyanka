@@ -624,6 +624,25 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     }
     assert.equal(scan('OPEN.md').code,2,'a registered document path is in the worker\'s reach');
   }
+  { // F-28: a refusal over a path the package chose names the file it stands for, why it is closed, and what to register.
+    const text='1. Return one.\n';
+    const p=project({order:text,config(c,root) { writeFileSync(join(root,'a.cjs'),'exports.value=()=>0;\n');
+      mkdirSync(join(root,'docs')); writeFileSync(join(root,'docs','guide.md'),'Guide.\n'); }});
+    const control=join(p.root,'..','control'); mkdirSync(control);
+    const put=(n,v)=>writeFileSync(join(control,n),typeof v==='string'?v:JSON.stringify(v));
+    put('orders.md',text); put('basis.json',{contract:'contract.md'}); put('intake.json',{kind:'change'});
+    put('gost.json',{version:1,method_locks:[],forbidden_shortcuts:[],protected_paths:['contract.md','docs/**'],visual_tokens:{}});
+    ok(p.git('switch','-qc','feature/protected-docs'),'branch'); ok(p.cli('install-hooks'),'install-hooks'); ok(p.cli('begin',join(control,'orders.md')),'begin');
+    const scan=read=>{ put('scope.json',{'TASK-01':{read,write:['a.cjs'],snapshots:[],intentional_constraints:[]}}); return p.cli('intake','scan',control); };
+    // The document the package would write for a.cjs falls under the host's protected paths.
+    const assigned=scan([]);
+    assert.equal(assigned.code,1);
+    assert.match(assigned.out,/docs\/behavior\/[0-9a-f]{20}\.md · 쓰기 대상 a\.cjs를 관할하는 제품 문서가 없어 자동으로 배정한 경로입니다/u);
+    assert.match(assigned.out,/productDocuments에서 기존 제품 문서의 governs에 a\.cjs를 등록/u);
+    // A path the worker cannot read is refused with the reason.
+    const unread=scan(['docs/guide.md']);
+    assert.equal(unread.code,1); assert.match(unread.out,/워커가 읽을 수 없는 경로입니다 · docs\/guide\.md · 정책의 protected_paths에 든 보호 경로입니다/u);
+  }
   { // F-22: a branch made before the configuration was integrated says that the file is missing, not ENOENT.
     const p=project();
     ok(p.git('checkout','-q','--orphan','before'),'a branch without the configuration'); p.git('rm','-rqf','.'); writeFileSync(join(p.root,'note.md'),'x\n');
