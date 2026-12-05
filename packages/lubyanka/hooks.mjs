@@ -4,7 +4,7 @@ import { access, chmod, mkdir, readFile, readdir, writeFile } from 'node:fs/prom
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { command, gitText } from './src/core/shared/lab.mjs';
-import { hash, json, readProject, recordIntegrationTips, recordReleaseTips, recordRemotes, releaseBranchOf, save, stateDir } from './src/core/shared/project.mjs';
+import { configName, hash, json, readProject, recordIntegrationTips, recordReleaseTips, recordRemotes, releaseBranchOf, save, stateDir, toolFolderProblems } from './src/core/shared/project.mjs';
 import { readRegularFile } from './src/core/shared/lifecycle.mjs';
 
 const required = ['pre-commit', 'reference-transaction'];
@@ -90,8 +90,8 @@ export async function installHooks(root) {
       });
       if (!origin) {
         await requireHooks(root, directory);
-        await recordBaseline(root, config);
-        return { status: 'installed', hooks: target, preserved: true };
+        const warnings = await recordBaseline(root, config);
+        return { status: 'installed', hooks: target, preserved: true, ...(warnings.length ? { warnings } : {}) };
       }
       ({ previous } = json(origin, originName));
       if (typeof previous !== 'string' || !isAbsolute(previous) || previous === target) {
@@ -127,19 +127,25 @@ export async function installHooks(root) {
     gitText(root, ['config', scope, 'core.hooksPath', target]);
     await save(directory, 'hook-receipt.json', receipt);
     await requireHooks(root, directory);
-    await recordBaseline(root, config);
-    return { status: 'installed', hooks: target, preserved: true };
+    const warnings = await recordBaseline(root, config);
+    return { status: 'installed', hooks: target, preserved: true, ...(warnings.length ? { warnings } : {}) };
   });
 }
 
 // What the guards compare against from now on: the tips of both protected branches and the remote addresses.
 // The release branch is the one the guards use, named by the configuration committed on the integration branch.
 async function recordBaseline(root, config) {
-  await recordIntegrationTips(root, [gitText(root, ['rev-parse', '--verify', `refs/heads/${config.integrationBranch}^{commit}`])]);
-  const release = releaseBranchOf(root, config.integrationBranch);
+  const tip = gitText(root, ['rev-parse', '--verify', `refs/heads/${config.integrationBranch}^{commit}`]);
+  await recordIntegrationTips(root, [tip]);
+  const release = releaseBranchOf(root, tip);
   if (release !== config.integrationBranch) {
     const tip = command('git', ['show-ref', '--verify', '--hash', `refs/heads/${release}`], root);
     await recordReleaseTips(root, release, tip.status === 0 ? [tip.stdout.toString().trim()] : []);
   }
   await recordRemotes(root);
+  // What the installed version will not accept in the committed configuration is said now, before a check fails on it.
+  const committed = command('git', ['show', `${tip}:${configName}`], root, { env: { ...process.env, GIT_NO_REPLACE_OBJECTS: '1' } });
+  let baseline = {};
+  if (committed.status === 0) { try { baseline = JSON.parse(committed.stdout.toString()); } catch { baseline = {}; } }
+  return toolFolderProblems(baseline);
 }

@@ -1,7 +1,7 @@
 // The gate's check commands read the host's registered tool directory and obey its time limit.
 import assert from 'node:assert/strict';
 import { spawnSync, execFileSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -68,5 +68,34 @@ try {
   const invalid=trial(config=>{config.checkTimeoutMs=10;});
   assert.equal(invalid.status,1,JSON.stringify(invalid.result));
   assert.match(invalid.result.reason,/checkTimeoutMs/u);
-  console.log('Host limits: a one-second check limit stopped the check, an unregistered directory was unreadable, the registered directory and a longer limit passed.');
+  // The limits a task was issued with reach every isolated command of that task, not only the gate's checks:
+  // a document binding reads the registered directory and stops at the registered limit, and the check
+  // environment offers the package runner.
+  const space=mkdtempSync(join(tmpdir(),'lubyanka-host-issued-')),root=join(space,'repo');
+  try {
+    mkdirSync(root);
+    const git=(...args)=>execFileSync('git',args,{cwd:root,env,encoding:'utf8'}).trim();
+    git('init','--template=','-q','-b','develop');git('config','user.name','Fixture');git('config','user.email','fixture@example.invalid');
+    writeFileSync(join(root,'contract.md'),'fixed\n');git('add','.');git('commit','-qm','issued limits');
+    const pkg=dirname(realpathSync(bin));
+    const probe=`import {runBinding} from ${JSON.stringify(join(pkg,'src','core','shared','ssot.mjs'))};
+      import {runLab} from ${JSON.stringify(join(pkg,'src','core','shared','lab.mjs'))};
+      const [root,head,marker,tools]=process.argv.slice(1);
+      const doc={path:'contract.md',section:'s',start:1,governs:[],verified_by:['reads']};
+      const reads=['node','-e','require("node:fs").readFileSync(process.argv[1]);console.log(JSON.stringify({id:"reads",pass:true}))',marker];
+      const sealed={image:'native',bindings:{reads},verifyTools:[{directory:tools}],checkTimeoutMs:1000};
+      let read='ok'; try { runBinding(root,head,doc,sealed); } catch (error) { read=error.code ?? error.message; }
+      let hidden='ok'; try { runBinding(root,head,doc,{...sealed,verifyTools:undefined}); } catch (error) { hidden='refused'; }
+      let limit='none'; try { runBinding(root,head,doc,{...sealed,bindings:{reads:['/bin/sleep','5']}}); } catch (error) { limit=error.code ?? error.message; }
+      const runner=runLab(root,head,'native',['npx','--version'],undefined,{timeout:60000});
+      console.log(JSON.stringify({read,hidden,limit,runner:runner.exitCode,version:String(runner.stdout).trim()}));`;
+    const ran=spawnSync(process.execPath,['--input-type=module','-e',probe,root,git('rev-parse','HEAD'),join(tools,'marker'),tools],{env,encoding:'utf8',timeout:120000});
+    assert.equal(ran.status,0,ran.stderr);
+    const seen=JSON.parse(ran.stdout);
+    assert.equal(seen.read,'ok','a binding reads the directory its task was issued with');
+    assert.equal(seen.hidden,'refused','a binding issued without the directory cannot read it');
+    assert.equal(seen.limit,'TIMEOUT','a binding stops at the limit its task was issued with');
+    assert.equal(seen.runner,0,'the package runner is on the check path'); assert.match(seen.version,/^\d+\./u);
+  } finally { rmSync(space,{recursive:true,force:true}); }
+  console.log('Host limits: a one-second check limit stopped the check, an unregistered directory was unreadable, the registered directory and a longer limit passed, a document binding ran under the limits its task was issued with, the package runner answered.');
 } finally { rmSync(tools,{recursive:true,force:true}); }

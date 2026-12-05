@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { devNull } from 'node:os';
 import { readFileSync } from 'node:fs';
 import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
@@ -770,6 +771,9 @@ async function serve(root) {
 }
 
 if (process.argv[1] && (await realpath(process.argv[1])) === entry) {
+  // Replacement refs and grafts are local and unverified. No command of this package reads through them.
+  process.env.GIT_NO_REPLACE_OBJECTS = '1';
+  process.env.GIT_GRAFT_FILE = devNull;
   try {
     const mode = process.argv[2];
     if (mode === 'hook') {
