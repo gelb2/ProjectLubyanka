@@ -89,3 +89,23 @@ export function offersDocumentsOnly(changes, sealedDocuments, correcting) {
   return Array.isArray(changes) && changes.length === 0 && !correcting &&
     Array.isArray(sealedDocuments) && sealedDocuments.some(document => document?.changed === true);
 }
+
+// The user's reply to an intake draft that opens paths. It ends with the approval word followed by every path to
+// be opened, each once and nothing else, so that what the user approves is what the user wrote and not
+// what the agent chose to relay. Without questions (asked false) that is the whole reply; with questions what
+// comes before it is the answers, which are returned. Undefined when the reply does not approve. A path is matched as written, so one that holds a space or a comma can be named.
+export function openingApproval(response,asked,open) {
+  response=response.replace(/[,\s]+$/u,'');
+  const said=/(?:^|[,\n])[^\S\n]*(?:승인|approve)[^\S\n]+([^\n]*)$/iu.exec(response);
+  if (!said) return;
+  let rest=' '+said[1]+' ';
+  for (const path of [...open].sort((a,b)=>b.length-a.length)) {
+    const at=rest.indexOf(' '+path+' ');
+    if (at<0) return;
+    rest=rest.slice(0,at)+' '+rest.slice(at+path.length+1);
+  }
+  if (rest.trim()) return;
+  const answers=response.slice(0,said.index).split(/[,\n]/u).map(part=>part.trim()).filter(Boolean).join(', ');
+  if (!asked) return answers ? undefined : '';
+  return answers || undefined;
+}

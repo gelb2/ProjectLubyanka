@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { validateGost, validateScope, validateVerdict, offersDocumentsOnly } from './pipeline-contract.mjs';
+import { validateGost, validateScope, validateVerdict, offersDocumentsOnly, openingApproval } from './pipeline-contract.mjs';
 
 const gost = { version: 1, method_locks: ['기준 보존'], forbidden_shortcuts: [],
   protected_paths: ['tests/reference.json'], visual_tokens: {} };
@@ -35,4 +35,23 @@ test('빈 변경은 승인 문서가 바뀐 초회 후보에서만 후보가 된
   assert.equal(offersDocumentsOnly([{ path: 'src/a.js', text: 'x' }], changed, false), false);
   assert.equal(offersDocumentsOnly(undefined, changed, false), false);
   assert.equal(offersDocumentsOnly({}, changed, false), false);
+});
+
+test('경로를 여는 승인은 승인 낱말 뒤에 여는 경로를 빠짐없이 한 번씩 적은 것이다', () => {
+  const one=['NOTES.md'], two=['NOTES.md','a.test.cjs'];
+  // Without questions the approval is the whole reply.
+  assert.equal(openingApproval('승인 NOTES.md',false,one),'');
+  assert.equal(openingApproval('Approve a.test.cjs NOTES.md,',false,two),'');
+  for (const reply of ['승인','승인 NOTES.md OTHER.md','승인 NOTES.md NOTES.md','승인 a.test.cjs','미승인 NOTES.md','승인NOTES.md','Q1 B, 승인 NOTES.md','승인 NOTES.md 그리고 더'])
+    assert.equal(openingApproval(reply,false,reply.includes('a.test') ? two : one),undefined,reply);
+  // With questions the answers come first and are returned; the word alone answers nothing.
+  assert.equal(openingApproval('Q1 B, 승인 NOTES.md',true,one),'Q1 B');
+  assert.equal(openingApproval('Q1 B,\n승인 NOTES.md',true,one),'Q1 B');
+  assert.equal(openingApproval('승인, 승인 NOTES.md',true,one),'승인');
+  for (const reply of ['승인 NOTES.md','Q1 B, 승인','Q1 B','직접 입력 값은 대기, 승인 NOTES.md, 반려'])
+    assert.equal(openingApproval(reply,true,one),undefined,reply);
+  // A path is matched as written, whatever it holds.
+  assert.equal(openingApproval('승인 docs/API Guide.md',false,['docs/API Guide.md']),'');
+  assert.equal(openingApproval('승인 x.md docs/a,b.md',false,['docs/a,b.md','x.md']),'');
+  assert.equal(openingApproval('승인 a b.md b.md',false,['a b.md','b.md']),'');
 });

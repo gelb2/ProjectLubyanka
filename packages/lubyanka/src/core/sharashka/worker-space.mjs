@@ -10,8 +10,8 @@ const previous = JSON.parse(readFileSync(new URL('../../../migrations/containmen
 const previousDocuments = new RegExp(previous.documents,'iu');
 const previousSuites = new RegExp(previous.suites,'iu');
 export const previousPacketDocuments = new RegExp(previous.packetDocuments,'iu');
-// A path that the name classification takes for a test.
-export const suitePath = path => previousSuites.test(path);
+// A path that the name classification takes for a document or for a test.
+export const namedPath = path => previousDocuments.test(path) || previousSuites.test(path);
 const denied=(message='작업 공간 접근 거부')=>Object.assign(Error(message),{code:'EACCES'});
 const missing=()=>Object.assign(Error('해당 파일이 작업 공간에 없습니다.'),{code:'ENOENT'});
 const localPath=path=>typeof path==='string' ? posix.normalize(path) : path;
@@ -50,14 +50,19 @@ function spaceRules(root,tree,scope,locked,policy) {
   const checkArgs=[
     ...(host.reviewPlan ?? []),...(host.reportReview ?? []),...(host.scenarioReview ?? []),
     ...(config.oracle?.command ?? []),...(config.metrics?.command ?? []),...Object.values(config.bindings ?? {}).flat()
-  ].map(localPath).filter(repoPath);
+  ].filter(arg=>typeof arg==='string').map(arg=>({path:localPath(arg),written:/[./]/u.test(arg)})).filter(arg=>repoPath(arg.path));
   // A command word such as "test" or "report" is a check file only when a tracked file bears exactly that
-  // name. An argument written as a path is one whatever the case of the tracked file, and when it names a
-  // document or test file it is one before that file exists.
-  const written=checkArgs.filter(arg=>/[./]/u.test(arg));
-  const exactArgs=new Set(checkArgs), foldedArgs=new Set(written.map(pathKey));
-  for (const path of objects.keys()) if (exactArgs.has(path) || foldedArgs.has(pathKey(path))) checkFiles.push(path);
-  for (const arg of written) if (posix.basename(arg).includes('.') && (previousDocuments.test(arg) || previousSuites.test(arg))) checkFiles.push(arg);
+  // name. An argument written as a path ("./check", "tools/check.mjs") is one whatever the case of the
+  // tracked file. When such an argument names a document or test file that is not there yet, and is not a
+  // folder of tracked files, it is a check file before the file exists.
+  const exactArgs=new Set(checkArgs.map(arg=>arg.path)), foldedArgs=new Set(checkArgs.filter(arg=>arg.written).map(arg=>pathKey(arg.path)));
+  const folders=new Set();
+  for (const path of objects.keys()) {
+    if (exactArgs.has(path) || foldedArgs.has(pathKey(path))) checkFiles.push(path);
+    for (let parent=path; parent.includes('/');) folders.add(pathKey(parent=parent.slice(0,parent.lastIndexOf('/'))));
+  }
+  for (const {path,written} of checkArgs)
+    if (written && !folders.has(pathKey(path)) && posix.basename(path).includes('.') && (previousDocuments.test(path) || previousSuites.test(path))) checkFiles.push(path);
   const writable=new Set(scope.write);
   const explicit=new Set([...scope.read,...scope.write,...bound]);
   const portable=locked['gost.json'].verify_commands!==undefined;

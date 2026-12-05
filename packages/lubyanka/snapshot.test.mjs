@@ -370,10 +370,11 @@ test('워커는 이름으로 닫힌 현재 과업의 쓰기 경로만 연다', t
     containment:{source_paths:['a.cjs'],hidden_paths:['HIDDEN.md']}}));
   for (const path of ['CHECK.md','check.test.cjs','a.cjs','a.test.cjs']) writeFileSync(join(root,path),path+'\n');
   mkdirSync(join(root,'report')); writeFileSync(join(root,'report','y.mjs'),'export const y=1;\n');
+  mkdirSync(join(root,'tests','v1.0'),{recursive:true}); writeFileSync(join(root,'tests','v1.0','a.mjs'),'export const a=1;\n');
   git('add','.'); git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid','-c','commit.gpgsign=false','commit','-qm','Fixture');
   const head=git('rev-parse','HEAD'), host={origin:head};
   const locked={'gost.json':{...gost,protected_paths:['PROTECTED.md']},'ssot.json':[{path:'BOUND.md',text:'Bound.'}],
-    'checks.json':{oracle:{command:['node','./CHECK.TEST.CJS']}}};
+    'checks.json':{oracle:{command:['node','./CHECK.TEST.CJS']},metrics:{command:['node','--test','tests/v1.0']}}};
   const inputs={...scope,write:['a.test.cjs','NOTES.md','a.cjs']};
   assert.deepEqual(askedOpenings(root,head,inputs,locked,host),[{path:'NOTES.md',kind:'document'},{path:'a.test.cjs',kind:'test'}]);
   assert.throws(()=>workerSpace(root,head,inputs,locked,host),/a\.test\.cjs · 문서·시험 경로는 예심에서 사용자가 여는/u);
@@ -396,6 +397,9 @@ test('워커는 이름으로 닫힌 현재 과업의 쓰기 경로만 연다', t
     if (path==='a.cjs') assert.deepEqual(askedOpenings(root,head,target,portable,host),[]);
     else assert.throws(()=>askedOpenings(root,head,target,portable,host),/워커가 쓸 수 없는 경로입니다/u,path);
   }
+  // A folder named by a check command is not a check file, even when its name holds a dot: a test under it
+  // is closed by its name only.
+  assert.deepEqual(askedOpenings(root,head,{...scope,write:['tests/v1.0/b.test.cjs']},locked,host),[{path:'tests/v1.0/b.test.cjs',kind:'test'}]);
   // A command word is not a path: the tracked file under a folder of that name stays an ordinary source.
   assert.deepEqual(askedOpenings(root,head,{...scope,write:['report/y.mjs']},locked,host),[]);
   assert.doesNotThrow(()=>workerSpace(root,head,{...scope,write:['report/y.mjs']},locked,host));

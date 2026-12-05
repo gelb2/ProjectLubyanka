@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { baseFile, latest, publish, recordDir } from '../gosplan/gosplan.mjs';
 import { git, gitText } from '../shared/lab.mjs';
 import { hash, json } from '../shared/project.mjs';
-import {suitePath,workerSpace} from '../sharashka/worker-space.mjs';
+import {namedPath,workerSpace} from '../sharashka/worker-space.mjs';
 import { lockedPacket, sourcePacket } from '../sharashka/worker.mjs';
 import { assign, oneShot, otherProvider } from '../shared/provider.mjs';
 import { validateVerdict } from '../shared/pipeline-contract.mjs';
@@ -49,9 +49,10 @@ export function reviewPacket(root, task, candidate, locked, row, origin = task.h
   delete packet.files;
   packet.diff = git(root,['diff','--no-ext-diff','--no-textconv','--no-renames',task.head,candidate.tree,'--']).toString();
   packet.measurements = row.observations;
-  // The auditor is told of every path the user opened for this task, and of every test in the write scope:
-  // under a policy that lets a task write a test it names, such a test is changed without an opening.
-  const opened = [...new Set([...(locked['opened.json'] ?? []), ...packet.scope.write.filter(suitePath)])].sort();
+  // The auditor is told of every document and test this task may change, however the path came to be open:
+  // by the user's approval for this task, by the host's source paths, or by a policy that lets a task
+  // write a test it names.
+  const opened = [...new Set([...(locked['opened.json'] ?? []), ...packet.scope.write.filter(namedPath)])].sort();
   if (opened.length) packet.opened = opened;
   let images;
   try {

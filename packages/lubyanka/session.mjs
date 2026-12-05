@@ -10,6 +10,7 @@ import { command, git, gitText,runLab } from './src/core/shared/lab.mjs';
 import {taskExecution,controlLease,admission,cancelled,drainedCancellation,recordCancellation} from './src/core/control/halt.mjs';
 import { baseFile,latest } from './gosplan.mjs';
 import { openingPaths } from './src/core/gosplan/intake.mjs';
+import { openingApproval } from './src/core/shared/pipeline-contract.mjs';
 import {completedReport,mayCorrectFinish,rejectOverlappingRequest,finish as finishRecovered, verify as verifyCandidate} from './gate.mjs';
 import {scenarioContract} from './src/core/sharashka/sharashka.mjs';
 import {current,receiptFor} from './plan-authority.mjs';
@@ -136,16 +137,6 @@ function awaited(record,owner) {
 }
 const approval=/^(?:승인|approve)\.?$/iu;
 
-// The user's reply to a draft that opens paths. Its last part is the approval word followed by every path
-// to be opened, so that what the user approves is what the user wrote and not what the agent chose to
-// relay. Without questions that part is the whole reply; with questions the parts before it are the answers.
-function openingResponse(response,questions,open) {
-  const parts=response.split(/[,\n]/u).map(part=>part.trim()).filter(Boolean);
-  const [word,...named]=(parts.at(-1) ?? '').split(/\s+/u);
-  if (!/^(?:승인|approve)$/iu.test(word) || [...new Set(named)].sort().join('\n')!==open.join('\n')) return;
-  if (!questions.length) return parts.length===1 ? '' : undefined;
-  return parts.length>1 ? parts.slice(0,-1).join(', ') : undefined;
-}
 // Only package-owned state may cross a reporting boundary. Model prose is never a receipt.
 export async function sessionOutcome(root,session) {
   const dir=sessionDir(root,session);
@@ -183,7 +174,7 @@ export async function sessionOutcome(root,session) {
     if (waiting) {
       const response=prompt.prompt.trim();
       const open=openingPaths(draft.record);
-      const approved=open.length ? openingResponse(response,questions,open)!==undefined : approval.test(response);
+      const approved=open.length ? openingApproval(response,questions.length>0,open)!==undefined : approval.test(response);
       if (scanned || !approved) return {status:'input_required',task:state.task,questions,reason:waiting};
     }
     if (scanned && draft.status==='pending' && questions.length) return {status:'input_required',task:state.task,questions};
@@ -648,7 +639,7 @@ async function workflow(root, args) {
     const open = openingPaths(draft.record);
     if (waiting) {
       // The agent cannot approve this for the user: the approval is a message the user sends after the scan.
-      const approvedResponse=open.length ? openingResponse(response,questions,open) : approval.test(response) ? '' : undefined;
+      const approvedResponse=open.length ? openingApproval(response,questions.length>0,open) : approval.test(response) ? '' : undefined;
       if (current.scan.submission === prompt.submission || approvedResponse===undefined) throw Error(waiting);
       response=approvedResponse;
       if (draft.record.draft.unassumed) decision = { approveUnassumed: true };
