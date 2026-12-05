@@ -1,5 +1,6 @@
 import {baseFile} from '../../../gosplan.mjs';
 import {hash,json} from '../shared/project.mjs';
+import {hostLimitsOf} from '../shared/lab.mjs';
 import {runVerification} from '../../../verify-adapter.mjs';
 
 function png(data) {
@@ -35,7 +36,7 @@ export function collectVisualEvidence(root,candidate,locked) {
   if (!scope.snapshots.includes(config.visual?.reference)) throw new Error('UI 기준 화면을 배차 전에 고정하세요.');
   const reference = baseFile(root,candidate.head,config.visual.reference);
   if (hash(reference) !== locked['baseline.json'].fixtures[config.visual.reference]) throw new Error('기준 화면 지문 불일치');
-  const timeout=config.visual.timeout_ms ?? 120000;
+  const timeout=config.visual.timeout_ms ?? hostLimitsOf(config).timeout ?? 120000;
   if (!Number.isSafeInteger(timeout) || timeout<1 || timeout>2147483647) throw Error('캡처 시간 제한 오류');
   const run = runVerification(root,candidate.tree,config,config.visual.command,timeout);
   if (run.exitCode !== 0) throw new Error('후보 렌더러 실패');

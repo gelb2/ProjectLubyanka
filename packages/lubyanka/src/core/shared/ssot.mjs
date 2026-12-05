@@ -2,7 +2,7 @@ import {runVerification} from '../../../verify-adapter.mjs';
 import {isDeepStrictEqual} from 'node:util';
 import {commandArgs,verifyCommands,globPattern,protectedPath} from './ports.mjs';
 import { baseFile } from '../gosplan/gosplan.mjs';
-import { git, gitText, runLab } from './lab.mjs';
+import { git, gitText, hostLimitsOf, runLab } from './lab.mjs';
 import { hash } from './project.mjs';
 import { repoPath, pathsOverlap } from './pipeline-contract.mjs';
 
@@ -46,7 +46,7 @@ export function runBinding(root, tree, doc, checks, completedCommands) {
     }
     const cmd = checks.bindings?.[id];
     if (!Array.isArray(cmd) || !cmd.length) throw Error('SSOT 검증기 누락 · ' + id);
-    const run = runLab(root,tree,checks.image,cmd);
+    const run = runLab(root,tree,checks.image,cmd,undefined,hostLimitsOf(checks));
     if (run.exitCode !== 0) throw Error(doc.path + '#' + doc.section + ':' + doc.start + ' · ' + id);
     const receipt = JSON.parse(run.stdout);
     if (receipt.id !== id || receipt.pass !== true) throw Error('SSOT 검측 실패 · ' + id);

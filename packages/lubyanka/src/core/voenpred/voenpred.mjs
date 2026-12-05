@@ -7,7 +7,7 @@ import { matchesRule } from '../razbor/ecn.mjs';
 import { governs, runBinding } from '../shared/ssot.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { baseFile, latest, observe, publish } from '../gosplan/gosplan.mjs';
-import { git, gitText, runLab } from '../shared/lab.mjs';
+import { git, gitText, hostLimitsOf, runLab } from '../shared/lab.mjs';
 import { hash, hasText, json } from '../shared/project.mjs';
 import { lockedPacket } from '../sharashka/worker.mjs';
 
@@ -70,7 +70,7 @@ function checkPatterns(root, head, tree, rows, policy, gates) {
 
 function measure(root, tree, config, rule) {
   if (!rule || !Array.isArray(rule.command) || !rule.expected || Array.isArray(rule.expected) || !Object.keys(rule.expected).length) throw new Error('등록한 관측 기준이 비었습니다.');
-  const run = runLab(root,tree,config.image,rule.command);
+  const run = runLab(root,tree,config.image,rule.command,undefined,hostLimitsOf(config));
   if (run.exitCode !== 0) throw Object.assign(Error('관측기 실행 실패 · '+run.exitCode),{runtimeCode:'MEASURE_EXIT_'+run.exitCode});
   let actual;
   try { actual=json(run.stdout,'독립 관측'); } catch (error) { throw Object.assign(error,{runtimeCode:'MEASURE_PROTOCOL'}); }
@@ -98,7 +98,7 @@ function regression(root, candidate, locked, checks) {
         !locked['raw_order.txt'].includes(change.quote) || !Object.hasOwn(change,'output')) throw new Error('원문 근거가 없는 특성화 기준 변경');
     baseline.cases[change.index].output = change.output;
   }
-  const observed = observe(root,candidate.tree,locked['characterize.json'],locked['scope.json']);
+  const observed = observe(root,candidate.tree,locked['characterize.json'],locked['scope.json'],hostLimitsOf(locked['checks.json']));
   if (!isDeepStrictEqual(observed,baseline)) throw new Error('특성화 사례 또는 시그니처 회귀');
 }
 
@@ -148,7 +148,7 @@ export function inspect(root, task, candidate, locked) {
     }
     stage = 'BUILD';
     if (!checks?.image || !Array.isArray(checks.build) || !checks.build.length) throw new Error('등록한 독립 빌드 명령이 없습니다.');
-    const build = runLab(root,candidate.tree,checks.image,checks.build);
+    const build = runLab(root,candidate.tree,checks.image,checks.build,undefined,hostLimitsOf(checks));
     if (build.exitCode !== 0) {
       const code=checks.local_build_pattern;
       localBuild=typeof code==='string' && build.exitCode===1 && patternMatches(code,build.stderr);

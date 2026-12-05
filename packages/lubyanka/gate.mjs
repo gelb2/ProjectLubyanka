@@ -59,8 +59,8 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
   const directory = stateDir(root);
   return withProjectLock(root, directory, async () => {
     const docs = await readProject(root);
-    await checkIntegrationTip(root, integration(root, docs, true));
-    const branches = hostBranches(root, docs.config.integrationBranch);
+    const baseline = await anchored(root, docs.config.integrationBranch) ?? null;
+    const branches = hostBranches(root, docs.config.integrationBranch, baseline ?? undefined);
     if (branches.releaseRef !== branches.integrationRef) await checkReleaseTip(root, branches.release, branchTip(root, branches.releaseRef));
     const instruction = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(await readFile(requestFile));
     if (!hasText(instruction)) throw new Error('사용자 지시 원문이 필요합니다.');
@@ -103,7 +103,7 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
       await start(root, paths, reviewPath, new Set(), (name,content)=>oracleIssues(name,content,docs.config.oracleProfile), { quiet: true });
     }
     await save(directory, 'task.json', {
-      root, task, kind, intakeVersion:kind === 'development' ? 1 : undefined, resumed: resume, instruction, branch: gitText(root,['rev-parse','--abbrev-ref','HEAD']), head: head(root), baseline: integration(root, docs, true),
+      root, task, kind, intakeVersion:kind === 'development' ? 1 : undefined, resumed: resume, instruction, branch: gitText(root,['rev-parse','--abbrev-ref','HEAD']), head: head(root), baseline,
       hashes: docs.hashes, reconsiderPhrases:docs.config.reconsiderPhrases ?? [], reviewPath, receipts: {}, previousFailure, recoveryRequired,
     });
     return { task, instruction, selfCritique: docs.critique, contract: docs.contract, oracle: docs.oracle, unresolved, reviewPath };
@@ -234,7 +234,12 @@ async function candidate(root, directory, phase, state, docs, source) {
 
 export async function audit(root) {
   const docs = await readProject(root);
-  const baseline = integration(root, docs);
+  const baseline = branchTip(root, `refs/heads/${docs.config.integrationBranch}`);
+  if (!baseline) throw new Error('이 복제본에 통합 브랜치 ' + docs.config.integrationBranch + '가 없습니다. 브랜치를 만든 뒤 다시 실행하세요.');
+  // A host that has just added its configuration has not integrated it yet. That is said in words, not as a Git error.
+  if (command('git', ['cat-file', '-e', `${baseline}:${configName}`], root).status !== 0) {
+    throw new Error('통합 브랜치 ' + docs.config.integrationBranch + '에 ' + configName + '이 아직 없습니다. 설정을 통합 브랜치에 병합한 뒤 다시 실행하세요.');
+  }
   // The method audit is optional. A host without it has nothing to fail here.
   if (!methodAuditRegistered(root, docs, baseline)) return { status: 'unconfigured', reason: '자아비판·정답지 검산(methodAudit)을 등록하지 않은 호스트입니다. 이 검사는 선택 기능이며 통합 기준 lubyanka.json의 methodAudit과 methodReview로 등록합니다.' };
   return auditMethod(root, docs, baseline, gitText(root, ['write-tree']), imageId(root, docs.config.image));
@@ -474,19 +479,20 @@ function branchTip(root, name) {
   return shown.status === 0 ? shown.stdout.toString().trim() : undefined;
 }
 
-function hostBranches(root, protectedBranch) {
-  const release = releaseBranchOf(root, protectedBranch);
-  return { integrationRef: `refs/heads/${protectedBranch}`, releaseRef: `refs/heads/${release}`, release };
+// The integration tip is read once by the caller and passed along: the record check, the configuration
+// that names the release branch and the ancestry the release branch is held to all speak about the same
+// commit. Without a tip there is no integration branch here: the default release name applies.
+function hostBranches(root, protectedBranch, tip) {
+  const release = releaseBranchOf(root, tip);
+  return { integrationRef: `refs/heads/${protectedBranch}`, releaseRef: `refs/heads/${release}`, release, tip };
 }
 
 const ancestor = (root, older, newer) => command('git', ['merge-base', '--is-ancestor', older, newer], root).status === 0;
 
 // A release commit carries only what the integration branch already holds: a fast-forward to an
 // integrated commit, or a merge of one whose tree is that commit's tree.
-function integratedRelease(root, integrationRef, old, next) {
-  const tip = command('git', ['rev-parse', '--verify', integrationRef + '^{commit}'], root);
-  if (tip.status !== 0 || !/^[a-f0-9]{40,64}$/u.test(old)) return false;
-  const integrated = tip.stdout.toString().trim();
+function integratedRelease(root, integrated, old, next) {
+  if (!integrated || !/^[a-f0-9]{40,64}$/u.test(old)) return false;
   if (ancestor(root, old, next) && ancestor(root, next, integrated)) return true;
   const parents = parentsOf(root, next);
   return parents.length === 2 && parents[0] === old && ancestor(root, parents[1], integrated) &&
@@ -531,7 +537,7 @@ async function unrecordedRemote(root) {
 
 // Only the local branch of the same name is pushed to the remote integration or release branch.
 export async function guardPush(root, protectedBranch, text) {
-  const host = hostBranches(root, protectedBranch);
+  const host = hostBranches(root, protectedBranch, text.trim() ? await anchored(root, protectedBranch) : undefined);
   for (const line of text.split('\n')) {
     const [, localSha, remoteRef] = line.split(' ');
     if (![host.integrationRef, host.releaseRef].includes(remoteRef)) continue;
@@ -559,32 +565,48 @@ function rawCommit(root, id) {
 }
 
 // A commit that only raises this package's own version to an official release needs no task.
+// A change that has the shape of a raise but could not be confirmed is not accepted here. It goes on to
+// the ordinary rule, and its reason is added if that rule refuses it too.
 function versionRaise(root, base, tree) {
   const result = selfUpgrade(root, base, tree);
-  if (result.reason) throw new Error('패키지 판 올림 커밋을 확인할 수 없습니다 · ' + result.reason);
-  return result.upgrade === true;
+  return { accepted: result.upgrade === true, reason: result.reason ? ' 패키지 판 올림 커밋으로도 확인하지 못했습니다 · ' + result.reason : '' };
+}
+
+// Everything the guards decide rests on the integration branch: its committed configuration names the
+// release branch, and its history is what the release branch may take. A tip the hooks never accepted
+// is no ground for either, so nothing is judged from it.
+async function anchored(root, protectedBranch) {
+  const tip = branchTip(root, `refs/heads/${protectedBranch}`);
+  await checkIntegrationTip(root, tip);
+  return tip;
 }
 
 export async function guardCommit(root, protectedBranch) {
   const directory = stateDir(root);
-  const checkedOut = command('git', ['symbolic-ref', '--short', '-q', 'HEAD'], root);
-  const host = hostBranches(root, protectedBranch);
-  const on = 'refs/heads/' + checkedOut.stdout.toString().trim();
-  if (checkedOut.status === 0 && (on !== host.releaseRef || on === host.integrationRef) &&
-      versionRaise(root, head(root), gitText(root, ['write-tree']))) {
+  // The full name of the branch. A short name turns ambiguous when a tag of the same name exists.
+  const checkedOut = command('git', ['symbolic-ref', '-q', 'HEAD'], root);
+  const host = hostBranches(root, protectedBranch, await anchored(root, protectedBranch));
+  const on = checkedOut.stdout.toString().trim();
+  const raise = checkedOut.status === 0 && (on !== host.releaseRef || on === host.integrationRef)
+    ? versionRaise(root, head(root), gitText(root, ['write-tree'])) : { accepted: false, reason: '' };
+  if (raise.accepted) {
     await requireHooks(root, directory);
     return;
   }
-  const { docs, state } = await current(root, directory);
-  await requireHooks(root, directory);
-  const branch = gitText(root, ['symbolic-ref', '--short', 'HEAD']);
-  if (protectedBranch !== docs.config.integrationBranch) throw new Error('설치된 훅과 통합 브랜치 설정이 다릅니다.');
-  if (branch === protectedBranch) throw new Error('통합 브랜치는 검증한 후보를 병합해 갱신하세요.');
-  const receipt = await receiptFor(directory, state, 'feature');
-  if (receipt.parent !== head(root) || receipt.tree !== gitText(root, ['write-tree'])) {
-    throw new Error('현재 스테이징 내용의 샤라시카 기능 시험 통과 기록이 필요합니다.');
+  try {
+    const { docs, state } = await current(root, directory);
+    await requireHooks(root, directory);
+    if (protectedBranch !== docs.config.integrationBranch) throw new Error('설치된 훅과 통합 브랜치 설정이 다릅니다.');
+    if (on === host.integrationRef) throw new Error('통합 브랜치는 검증한 후보를 병합해 갱신하세요.');
+    const receipt = await receiptFor(directory, state, 'feature');
+    if (receipt.parent !== head(root) || receipt.tree !== gitText(root, ['write-tree'])) {
+      throw new Error('현재 스테이징 내용의 샤라시카 기능 시험 통과 기록이 필요합니다.');
+    }
+    throw new Error('네 단계의 서명 후보를 settle integrate로 반영하세요.');
+  } catch (error) {
+    error.message += raise.reason;
+    throw error;
   }
-  throw new Error('네 단계의 서명 후보를 settle integrate로 반영하세요.');
 }
 
 async function prunesPackedCopy(root, name, old) {
@@ -603,7 +625,8 @@ async function prunesPackedCopy(root, name, old) {
 
 export async function guardReferences(root, protectedBranch, text) {
   const ref = `refs/heads/${protectedBranch}`;
-  const host = hostBranches(root, protectedBranch);
+  const touched = text.split('\n').some(line => line.split(' ')[2]?.startsWith('refs/heads/'));
+  const host = hostBranches(root, protectedBranch, touched ? await anchored(root, protectedBranch) : undefined);
   // Accepted tips are written once every line of the transaction has passed: a transaction that a later
   // line refuses moves nothing and must record nothing.
   const accepted = [];
@@ -623,8 +646,7 @@ export async function guardReferences(root, protectedBranch, text) {
     const existing = /^0+$/.test(previous) ? command('git', ['show-ref', '--verify', '--hash', name], root) : null;
     if (existing && existing.status !== 0 && release) {
       // A release branch that is deleted and created again starts where the rule allows, not anywhere.
-      const tip = command('git', ['rev-parse', '--verify', ref + '^{commit}'], root);
-      if (tip.status === 0 && ancestor(root, next, tip.stdout.toString().trim()) || await mirrorsRemote(root, name, '', next)) {
+      if (host.tip && ancestor(root, next, host.tip) || await mirrorsRemote(root, name, '', next)) {
         accepted.push(() => recordReleaseTips(root, host.release, [next]));
         continue;
       }
@@ -643,7 +665,7 @@ export async function guardReferences(root, protectedBranch, text) {
       else if (release) await checkReleaseTip(root, host.release, old);
     }
     if (release) {
-      if (integratedRelease(root, ref, old, next) || await mirrorsRemote(root, name, old, next)) {
+      if (integratedRelease(root, host.tip, old, next) || await mirrorsRemote(root, name, old, next)) {
         accepted.push(() => recordReleaseTips(root, host.release, [old, next]));
         continue;
       }
@@ -660,7 +682,8 @@ export async function guardReferences(root, protectedBranch, text) {
       continue;
     }
     const proposed = /^[a-f0-9]{40,64}$/u.test(old) ? rawCommit(root, next) : null;
-    if (proposed && isDeepStrictEqual(proposed.parents, [old]) && versionRaise(root, old, proposed.tree)) {
+    const raise = proposed && isDeepStrictEqual(proposed.parents, [old]) ? versionRaise(root, old, proposed.tree) : { accepted: false, reason: '' };
+    if (raise.accepted) {
       await requireHooks(root,stateDir(root));
       if (target) accepted.push(() => recordIntegrationTips(root,[old,next]));
       continue;
@@ -685,6 +708,7 @@ export async function guardReferences(root, protectedBranch, text) {
       await completedCampaign(root,state,receipt.tree,receipt.source);
       accepted.push(() => recordIntegrationTips(root,[old,next]));
     } catch (error) {
+      error.message += raise.reason;
       if (target) error.message += await unrecordedRemote(root);
       throw error;
     }

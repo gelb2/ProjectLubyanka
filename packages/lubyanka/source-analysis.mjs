@@ -1,7 +1,7 @@
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {baseFile} from './gosplan.mjs';
-import {git,imageId,runLab} from './src/core/shared/lab.mjs';
+import {git,hostLimitsOf,imageId,runLab} from './src/core/shared/lab.mjs';
 import {repoPath} from './pipeline-contract.mjs';
 export function trackedPaths(root,tree) {
   return git(root,['ls-tree','-r','--name-only','-z',tree]).toString().split('\0').filter(Boolean);
@@ -18,7 +18,7 @@ export function hostAnalysis(root,origin,kind,payload) {
     if (child.error || child.status!==0) throw Error('등록한 분석 어댑터 실행 실패 · '+kind);
     return JSON.parse(child.stdout);
   }
-  const result=runLab(root,origin,imageId(root,policy.image),command,undefined,{reportInput:payload});
+  const result=runLab(root,origin,imageId(root,policy.image),command,undefined,{reportInput:payload,...hostLimitsOf(policy)});
   if (result.exitCode!==0) throw Error('프로젝트 분석기 실행 실패 · '+kind);
   return JSON.parse(result.stdout);
 }

@@ -104,6 +104,21 @@ try {
     const sent=p.git('push','-q','origin','develop');
     assert.notEqual(sent.code,0,'an integration tip the hooks never saw must not be pushed'); assert.match(sent.out,/통합 브랜치가 검증 훅을 거치지 않고/u);
     assert.notEqual(sh('git',['rev-parse','develop'],remote).out,rogue);
+    // Nothing is judged from an integration tip the hooks never accepted: not the release branch, not a new branch.
+    const promoted=p.git('branch','-f','main','develop');
+    assert.notEqual(promoted.code,0,'a release branch moved to the copied integration tip'); assert.match(promoted.out,/통합 브랜치가 검증 훅을 거치지 않고/u);
+    assert.notEqual(p.git('checkout','-q','-b','later').code,0,'a branch created while the integration tip is unaccounted for');
+  }
+  { // The integration branch names the release branch. A copied tip that renames it does not switch the protection off.
+    const p=project();
+    ok(p.git('checkout','-q','-b','side','main'),'side');
+    const settings=join(p.root,'lubyanka.json'); writeFileSync(settings,JSON.stringify({...JSON.parse(readFileSync(settings,'utf8')),releaseBranch:'other'}));
+    p.git('add','-A'); ok(p.git('commit','-qm','rename the release branch outside the pipeline'),'outside commit'); const rogue=p.git('rev-parse','HEAD').out;
+    ok(p.git('checkout','-q','develop'),'develop'); ok(p.cli('install-hooks'),'install-hooks'); ok(p.git('checkout','-q','side'),'leave the integration branch');
+    ok(p.git('branch','-C','side','develop'),'copy over the integration branch');
+    const dropped=p.git('branch','-D','main');
+    assert.notEqual(dropped.code,0,'the release branch stays protected'); assert.match(dropped.out,/install-hooks/u);
+    assert.notEqual(p.git('update-ref','refs/heads/main',rogue).code,0,'the release branch moved under a renamed configuration');
   }
   { // F-02: a rewrite rule that would send the hook's question to another repository is refused.
     const p=project(), remote=join(p.root,'..','remote.git'), other=join(p.root,'..','other');
@@ -208,6 +223,7 @@ try {
       assert.notEqual(r.code,0,what); assert.match(r.out,/레지스트리/u,what);
     }
     assert.notEqual(attempt(JSON.stringify({devDependencies:{[own]:'0.13.4'},private:true},null,2)+'\n',lock('0.13.4')).code,0,'manifest keys in another order');
+    assert.notEqual(attempt(manifest('0.13.4').replace('"private": true','"private": false,\n  "private": true'),lock('0.13.4')).code,0,'a key written twice in the manifest');
     // A file mode is a change too.
     set(manifest('0.13.4'),lock('0.13.4')); p.git('add','-A'); ok(p.git('update-index','--chmod=+x','package.json'),'mode');
     assert.notEqual(p.git('commit','-qm','upgrade').code,0,'a changed file mode'); p.git('reset','-q','--hard','HEAD');
@@ -302,6 +318,21 @@ try {
     ok(p.cli('install-hooks'),'install-hooks again'); ok(p.git('pull','-q','--ff-only'),'pull after install-hooks');
     assert.equal(p.git('rev-parse','develop').out,o('rev-parse','develop').out);
   }
+  { // F-22: a branch made before the configuration was integrated says that the file is missing, not ENOENT.
+    const p=project();
+    ok(p.git('checkout','-q','--orphan','before'),'a branch without the configuration'); p.git('rm','-rqf','.'); writeFileSync(join(p.root,'note.md'),'x\n');
+    p.git('add','note.md'); ok(p.git('commit','-qm','before the configuration'),'earlier commit');
+    ok(p.git('checkout','-q','develop'),'develop'); ok(p.cli('install-hooks'),'install-hooks'); ok(p.git('checkout','-q','before'),'back to the earlier branch');
+    appendFileSync(join(p.root,'note.md'),'y\n'); p.git('add','note.md');
+    const refused=p.git('commit','-qm','no configuration here');
+    assert.notEqual(refused.code,0); assert.match(refused.out,/lubyanka\.json이 없습니다/u); assert.doesNotMatch(refused.out,/ENOENT/u);
+  }
+  { // A tool folder list in the older form is named when the hooks are installed, before a check fails on it.
+    const p=project({config(c) { c.verifyTools=['/opt/tools/example']; }}), r=ok(p.cli('install-hooks'),'install-hooks with an older tool list');
+    assert.match(JSON.stringify(JSON.parse(r.stdout).warnings),/verifyTools/u);
+    const q=project({config(c) { c.verifyTools=[{directory:'/opt/tools/example'}]; }});
+    assert.equal(JSON.parse(ok(q.cli('install-hooks'),'install-hooks').stdout).warnings,undefined);
+  }
   { // F-15: the optional method audit says that it is not registered instead of failing.
     const p=project(), r=ok(p.cli('audit'),'audit without a registered method audit');
     assert.equal(JSON.parse(r.stdout).status,'unconfigured'); assert.match(r.stdout,/methodAudit/u);
@@ -339,5 +370,5 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     assert.equal(next.tasks.length,2); assert.equal(next.supersedes,opened.campaign); assert.notEqual(next.plan.task,opened.plan.task);
     assert.ok(next.tasks.every(task=>task.state==='PENDING'));
   }
-  console.log('Host feedback: release and integration branches follow integrated or remote commits only, unlinked requirements shown, worktree evidence archived, composed and decomposed phrases matched, hooks installed over a file path, argument and failure messages named, an official version raise committed without a task, a session without a task allowed to stop, the optional audit named, a new order opened after a confirmed abort, the missing remote record named, lock fields, file modes, submodule pointers and replacement refs refused in a version raise, a cancelled task released, a recreated or grafted release branch and a rewritten remote address refused, a tip left by a branch copy refused at push, update and task start.');
+  console.log('Host feedback: release and integration branches follow integrated or remote commits only, unlinked requirements shown, worktree evidence archived, composed and decomposed phrases matched, hooks installed over a file path, argument and failure messages named, an official version raise committed without a task, a session without a task allowed to stop, the optional audit named, a new order opened after a confirmed abort, the missing remote record named, lock fields, file modes, submodule pointers and replacement refs refused in a version raise, a cancelled task released, a recreated or grafted release branch and a rewritten remote address refused, a tip left by a branch copy refused at push, update and task start, nothing judged from an unaccounted integration tip, an older tool folder list named at install, a missing configuration named in words.');
 } finally { rmSync(base,{recursive:true,force:true}); }

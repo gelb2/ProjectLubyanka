@@ -16,7 +16,7 @@ import { approvedPlan } from '../../../plan-authority.mjs';
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { git, gitText, imageId, runLab } from '../shared/lab.mjs';
+import { git, gitText, hostLimitsOf, imageId, runLab } from '../shared/lab.mjs';
 import { readRegularFile } from '../shared/lifecycle.mjs';
 import { hasWorktreeChanges, hash, hasText, json, loadState, stateDir } from '../shared/project.mjs';
 import { pathsOverlap, repoPath, validateGost, validateScope } from '../shared/pipeline-contract.mjs';
@@ -315,14 +315,16 @@ export async function prepare(root, control, replace = false) {
     invariants:previous?.invariants ?? [], supersedes:replace || amended || halted ? previous.campaign : undefined }, files);
 }
 
-export function observe(root, head, basis, scope) {
+// The limits are the ones the task was issued with. The tree being observed may be a candidate, and a
+// candidate does not set its own.
+export function observe(root, head, basis, scope, limits = {}) {
   if (basis.contract) {
     const bytes = baseFile(root, head, basis.contract);
     if (!bytes.toString('utf8').trim()) throw new Error('기준 정본이 비었습니다.');
     return { contract: basis.contract, sha256: hash(bytes) };
   }
   const result = runLab(root, head, imageId(root, basis.image), basis.command, undefined,
-{ reportInput: { head, scope } });
+    { reportInput: { head, scope }, ...limits });
   if (result.exitCode !== 0) throw new Error('특성화 관측기가 기준 커밋에서 실패했습니다.');
   const snapshot = json(result.stdout, '특성화 관측');
   if (!Array.isArray(snapshot?.cases) || !snapshot.cases.length ||
@@ -380,7 +382,8 @@ export async function dispatch(root) {
   for (const path of scope.write) verifyTarget(root, ledger.head, path);
   for (const path of scope.read) baseFile(root, ledger.head, path);
   const fixtures = Object.fromEntries(scope.snapshots.map(path => [path, hash(baseFile(root, ledger.head, path))]));
-  const baseline = observe(root, ledger.head, basis, scope);
+  const baseline = observe(root, ledger.head, basis, scope,
+    hostLimitsOf(json(baseFile(root, ledger.originHead ?? ledger.head, 'lubyanka.json'), '기준 설정')));
   const files = { 'raw_order.txt': raw, 'scope.json': JSON.stringify(scope), 'gost.json': JSON.stringify(policy),
     'protected_hashes.json': JSON.stringify(protectedHashes), 'baseline.json': JSON.stringify({ baseline, fixtures }) };
   if (ledger.intakeSeal) {
@@ -407,12 +410,12 @@ export async function dispatch(root) {
       files['gate-rules.json'] = JSON.stringify(ruleSet(JSON.parse(baseFile(root,ledger.head,checks.gate_rules))));
     }
     const owner=json(baseFile(root,ledger.originHead ?? ledger.head,'lubyanka.json'),'기준 설정');
-    files['checks.json'] = JSON.stringify({...checks,image:checks.image && imageId(root,checks.image),verifyTools:owner.verifyTools});
+    files['checks.json'] = JSON.stringify({...checks,image:checks.image && imageId(root,checks.image),verifyTools:owner.verifyTools,checkTimeoutMs:owner.checkTimeoutMs});
   }
   if (policy.verify_commands?.length) {
     const config=json(baseFile(root,ledger.originHead,'lubyanka.json'),'기준 설정');
     const checks=JSON.parse(files['checks.json'] ?? '{}');
-    files['checks.json']=JSON.stringify({...checks,image:checks.image ?? imageId(root,config.image),verifyAdapter:config.verifyAdapter,verifyTools:config.verifyTools});
+    files['checks.json']=JSON.stringify({...checks,image:checks.image ?? imageId(root,config.image),verifyAdapter:config.verifyAdapter,verifyTools:config.verifyTools,checkTimeoutMs:config.checkTimeoutMs});
   }
   if (policy.ssot_docs) {
     const checks = {...JSON.parse(files['checks.json'] ?? '{}'),verify_commands:policy.verify_commands};

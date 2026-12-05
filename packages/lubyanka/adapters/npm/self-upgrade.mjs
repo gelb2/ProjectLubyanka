@@ -39,14 +39,30 @@ const folder=path=>path.slice(0,path.lastIndexOf('/')+1);
 if (changed.length!==2 || !manifest || !lock || folder(manifest)!==folder(lock)) no();
 // Both files stay what they were: regular files with the mode they had.
 if ([manifest,lock].some(path=>was.get(path)?.mode!==now.get(path)?.mode)) no();
-function read(rows,path) {
+// A new file is what a serialiser writes for its content, give or take whitespace. A key written twice or
+// a number that is not finite parses to something other than what the text shows, and is not that.
+function written(text,value) {
+  let out='', quoted=false, escaped=false;
+  for (const char of text) {
+    if (quoted) { out+=char; if (escaped) escaped=false; else if (char==='\\') escaped=true; else if (char==='"') quoted=false; }
+    else if (char==='"') { quoted=true; out+=char; }
+    else if (!' \n\r\t'.includes(char)) out+=char;
+  }
+  return out===JSON.stringify(value);
+}
+function read(rows,path,fresh) {
   const entry=rows.get(path);
   if (entry?.kind!=='blob' || !['100644','100755'].includes(entry.mode)) no();
-  const shown=git(['cat-file','blob',entry.object]);
+  const shown=git(['cat-file','blob',entry.object],'buffer');
   if (shown.status!==0) no();
-  try { return JSON.parse(shown.stdout); } catch { no(); }
+  let text, value;
+  // In a new file a byte that is not UTF-8 would be read as a replacement character and compared as one.
+  // The old file is only read for what it says.
+  try { text=new TextDecoder('utf-8',{fatal:Boolean(fresh),ignoreBOM:Boolean(fresh)}).decode(shown.stdout); value=JSON.parse(text); } catch { no(); }
+  if (fresh && !written(text,value)) no();
+  return value;
 }
-const [before,after,lockBefore,lockAfter]=[read(was,manifest),read(now,manifest),read(was,lock),read(now,lock)];
+const [before,after,lockBefore,lockAfter]=[read(was,manifest),read(now,manifest,true),read(was,lock),read(now,lock,true)];
 const section=['dependencies','devDependencies','optionalDependencies'].find(key=>Object.hasOwn(before?.[key] ?? {},own));
 const from=section && before[section][own], to=section && after?.[section]?.[own];
 if (!exact.test(from ?? '') || !exact.test(to ?? '')) no();
