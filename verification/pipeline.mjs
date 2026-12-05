@@ -133,7 +133,8 @@ async function testPipeline() {
     assert.equal(git('show',candidate.tree+':'+doc.path).trim(),doc.text.trim());
     reject([{path:doc.path,text:'A stale description.'}],'TAMPER');
     reject([{path:doc.path,remove:true}],'TAMPER');
-    reject([{path:'app.js',text:git('show',original+':app.js').trimEnd()+'\n'}],'TAMPER');
+    // The approved document without the behavior it describes: the measurement rejects it, not a rule that code must change.
+    reject([{path:'app.js',text:git('show',original+':app.js').trimEnd()+'\n'}],'ORACLE');
     reject([{path:'reference.txt',text:'untoucheD'}],'TAMPER');
     reject([{path:'other.txt',text:'new'}],'TAMPER');
     reject([{path:'app.js',text:"try { throw 1 } catch {\n}\n"}],'ANTI_CHEAT');

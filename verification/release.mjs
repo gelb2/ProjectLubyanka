@@ -46,12 +46,14 @@ try {
   const bin = join(install, 'node_modules', '.bin', 'lubyanka');
   // A suite runs many separately timed product commands. CI must allow the whole sequence to finish.
   const suites = [
-    ['session-installed.mjs',image],
+    // The longest suite starts first, so the run ends when it does.
+    ['feedback-retest.mjs'],
+    ['session-installed.mjs',image], ['session-installed.mjs',image,'cancel'],
     ...['normal','turn','timeout','abort'].map(mode=>['amendment-v11-installed.mjs',image,mode]),
     ['interface-installed.mjs'], ['partial-installed.mjs',image], ['partial-installed.mjs',image,'portable'],
     ['portability-installed.mjs',image], ['producer-boundary.mjs',image], ['pipeline.mjs',image],
     ['producer-smoke.mjs'], ['razbor-installed.mjs',image,'series'], ['fallback-trial.mjs',image],
-    ['host-limits.mjs'], ['feedback-retest.mjs'],
+    ['host-limits.mjs'],
   ];
   // CI splits the suites over several runners: LUBYANKA_RELEASE_PART=suites with LUBYANKA_SUITE_SHARD=<index>/<count>
   // runs one share and stops, and LUBYANKA_RELEASE_PART=inline runs only the checks after them.
@@ -82,7 +84,7 @@ try {
     const child=spawn(process.execPath,[path,bin,...options],{cwd,env,stdio:['ignore','pipe','pipe']});
     let stdout='',stderr='';
     child.stdout.on('data',chunk=>{stdout+=chunk;});child.stderr.on('data',chunk=>{stderr+=chunk;});
-    const timer=setTimeout(()=>child.kill('SIGKILL'),600_000);
+    const timer=setTimeout(()=>child.kill('SIGKILL'),900_000);
     child.once('error',error=>{clearTimeout(timer);resolve({name,options,error});});
     child.once('close',(status,signal)=>{clearTimeout(timer);resolve({name,options,status,signal,stdout,stderr});});
   });

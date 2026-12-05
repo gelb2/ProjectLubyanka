@@ -81,3 +81,11 @@ export function validateVerdict(value) {
   }
   return value;
 }
+
+// The controller writes the approved documents before the worker runs. A worker that adds nothing to them
+// offers that tree as its candidate. It offers nothing when no approved document changed, or when it was
+// told to correct a candidate and corrected nothing.
+export function offersDocumentsOnly(changes, sealedDocuments, correcting) {
+  return Array.isArray(changes) && changes.length === 0 && !correcting &&
+    Array.isArray(sealedDocuments) && sealedDocuments.some(document => document?.changed === true);
+}
