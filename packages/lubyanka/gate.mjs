@@ -501,7 +501,7 @@ function integratedRelease(root, integrated, old, next) {
 
 // A shared branch may fast-forward to the commit its remote branch has now. The hook asks the remote
 // that install-hooks recorded: a local remote-tracking ref or a repointed remote is not evidence.
-async function mirrorsRemote(root, name, old, next) {
+async function mirrorsRemote(root, name, old, next, anyRecorded = false) {
   // An empty old value is a branch being created: there is nothing to fast-forward from.
   if (old !== '' && (!/^[a-f0-9]{40,64}$/u.test(old) || !ancestor(root, old, next))) return false;
   const recorded = await recordedRemotes(root);
@@ -510,7 +510,9 @@ async function mirrorsRemote(root, name, old, next) {
   const configured = command('git', ['config', '--get', `branch.${short}.remote`], root);
   // A branch being created has no remote of its own yet: any recorded remote may be the one that holds it.
   const own = configured.status === 0 ? [configured.stdout.toString().trim()] : [];
-  const remotes = old === '' ? [...new Set([...own, ...Object.keys(recorded)])] : own.length ? own : ['origin'];
+  // A protected branch follows its own remote, or origin. An ordinary branch without a remote of its own may
+  // follow any remote that install-hooks recorded.
+  const remotes = old === '' || (anyRecorded && !own.length) ? [...new Set([...own, ...Object.keys(recorded)])] : own.length ? own : ['origin'];
   return remotes.some(remote => heldByRemote(root, recorded, remote, name, next));
 }
 
@@ -686,6 +688,13 @@ export async function guardReferences(root, protectedBranch, text) {
     if (raise.accepted) {
       await requireHooks(root,stateDir(root));
       if (target) accepted.push(() => recordIntegrationTips(root,[old,next]));
+      continue;
+    }
+    // Any other branch may follow its remote the same way: a fast-forward to the commit the recorded
+    // remote has for that branch now, or a new branch at that commit. The release branch never gets
+    // here: its own rule above has already accepted or refused the update.
+    if (!target && !release && await mirrorsRemote(root, name, old, next, true)) {
+      await requireHooks(root,stateDir(root));
       continue;
     }
     const directory = stateDir(root);
