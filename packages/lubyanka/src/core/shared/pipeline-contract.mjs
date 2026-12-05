@@ -90,22 +90,33 @@ export function offersDocumentsOnly(changes, sealedDocuments, correcting) {
     Array.isArray(sealedDocuments) && sealedDocuments.some(document => document?.changed === true);
 }
 
-// The user's reply to an intake draft that opens paths. It ends with the approval word followed by every path to
-// be opened, each once and nothing else, so that what the user approves is what the user wrote and not
-// what the agent chose to relay. Without questions (asked false) that is the whole reply; with questions what
-// comes before it is the answers, which are returned. Undefined when the reply does not approve. A path is matched as written, so one that holds a space or a comma can be named.
+// The user's reply to an intake draft that opens paths. It ends with the approval word followed by every path
+// to be opened, each once and nothing else, so that what the user approves is what the user wrote and not
+// what the agent chose to relay. A path is read as written, in one piece, so one that holds a space or a
+// comma can be named; white space separates the paths. Without questions (asked false) the approval is the
+// whole reply; with questions what comes before it is the answers, which are returned. Undefined when the
+// reply does not approve.
 export function openingApproval(response,asked,open) {
   response=response.replace(/[,\s]+$/u,'');
-  const said=/(?:^|[,\n])[^\S\n]*(?:승인|approve)[^\S\n]+([^\n]*)$/iu.exec(response);
-  if (!said) return;
-  let rest=' '+said[1]+' ';
-  for (const path of [...open].sort((a,b)=>b.length-a.length)) {
-    const at=rest.indexOf(' '+path+' ');
-    if (at<0) return;
-    rest=rest.slice(0,at)+' '+rest.slice(at+path.length+1);
+  const gap=char=>char===undefined || char==='\0' || /\s/u.test(char);
+  // The word may also occur in an answer, so the approval is looked for from the last place it begins a part.
+  const starts=[...response.matchAll(/(?:^|[,\n])[^\S\n]*(?:승인|approve)(?=[^\S\n])/giu)].reverse();
+  for (const start of starts) {
+    let rest=response.slice(start.index+start[0].length);
+    if (rest.includes('\n') || rest.includes('\0')) continue;
+    // A path that has been read is replaced by a mark, so that what stood on either side of it is not
+    // taken for one path.
+    const named=[...open].sort((a,b)=>b.length-a.length).every(path=>{
+      for (let at=rest.indexOf(path); at>=0; at=rest.indexOf(path,at+1)) {
+        if (!gap(rest[at-1]) || !gap(rest[at+path.length])) continue;
+        rest=rest.slice(0,at)+'\0'+rest.slice(at+path.length);
+        return true;
+      }
+      return false;
+    });
+    if (!named || /[^\s\0]/u.test(rest)) continue;
+    const answers=response.slice(0,start.index).split(/[,\n]/u).map(part=>part.trim()).filter(Boolean).join(', ');
+    if (!asked) return answers ? undefined : '';
+    return answers || undefined;
   }
-  if (rest.trim()) return;
-  const answers=response.slice(0,said.index).split(/[,\n]/u).map(part=>part.trim()).filter(Boolean).join(', ');
-  if (!asked) return answers ? undefined : '';
-  return answers || undefined;
 }

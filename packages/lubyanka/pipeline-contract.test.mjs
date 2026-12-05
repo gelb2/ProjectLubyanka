@@ -54,4 +54,13 @@ test('경로를 여는 승인은 승인 낱말 뒤에 여는 경로를 빠짐없
   assert.equal(openingApproval('승인 docs/API Guide.md',false,['docs/API Guide.md']),'');
   assert.equal(openingApproval('승인 x.md docs/a,b.md',false,['docs/a,b.md','x.md']),'');
   assert.equal(openingApproval('승인 a b.md b.md',false,['a b.md','b.md']),'');
+  assert.equal(openingApproval('승인 A.md\tB.md',false,['A.md','B.md']),'');
+  // Two pieces on either side of another path are not one path.
+  assert.equal(openingApproval('승인 a long.test.cjs b.md',false,['a  b.md','long.test.cjs']),undefined);
+  assert.equal(openingApproval('승인 a long.test.cjs b.md',false,['a b.md','long.test.cjs']),undefined);
+  assert.equal(openingApproval('승인 xNOTES.md',false,one),undefined);
+  // The word in an answer is not the approval; the approval is the last one.
+  assert.equal(openingApproval('승인 보류, 승인 NOTES.md',true,one),'승인 보류');
+  assert.equal(openingApproval('승인 보류, 승인 NOTES.md',false,one),undefined);
+  assert.equal(openingApproval('Q1 승인 NOTES.md',true,one),undefined);
 });
