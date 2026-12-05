@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { validateGost, validateScope, validateVerdict, offersDocumentsOnly, openingApproval } from './pipeline-contract.mjs';
+import { behaviorFolder, validateGost, validateScope, validateVerdict, offersDocumentsOnly, openingApproval } from './pipeline-contract.mjs';
 
 const gost = { version: 1, method_locks: ['기준 보존'], forbidden_shortcuts: [],
   protected_paths: ['tests/reference.json'], visual_tokens: {} };
@@ -19,6 +19,29 @@ test('공통 계약은 상위 보호 규칙을 완화하거나 판정 근거를 
   for (const change of [{ evidence: '' }, { category: 'CHEAT' }, { verdict: 'REJECT' }]) {
     assert.throws(() => validateVerdict({ ...pass, ...change }));
   }
+});
+
+test('a verdict may note up to twenty real sealed document coordinates', () => {
+  const pass={verdict:'PASS',category:'NONE',evidence:'app.cjs:1 - Checked.'};
+  const packet={product_documents:[{path:'docs/api guide.md',text:'First\nSecond\n',span:[2,2]}]};
+  const note={at:'docs/api guide.md:1',note:'x'.repeat(300)};
+  for (const noted of [[],[note],Array(20).fill(note)]) {
+    const value={...pass,noted};
+    assert.equal(validateVerdict(value,packet),value);
+  }
+  for (const noted of [null,{},Array(21).fill(note),[null],[{...note,extra:true}],
+    ...['docs/api guide.md:0','docs/api guide.md:3','app.cjs:1','docs/api guide.md:1-2',null].map(at=>[{...note,at}]),
+    ...[' ','a\rb','a\nb','a\u2028b','x'.repeat(301),5].map(text=>[{...note,note:text}])])
+    assert.throws(()=>validateVerdict({...pass,noted},packet));
+  assert.throws(()=>validateVerdict({...pass,noted:[note]}));
+});
+
+test('behaviorDocuments accepts only visible repository-relative folder paths', () => {
+  assert.equal(behaviorFolder({}),'docs/behavior');
+  assert.equal(behaviorFolder({behaviorDocuments:'handbook/product notes'}),'handbook/product notes');
+  for (const behaviorDocuments of [null,false,[],'.','..','./handbook','../handbook','/handbook',
+    'handbook/','handbook//pages','handbook/../pages','handbook/.hidden','.hidden/pages','handbook\\pages','handbook/a\u2028b',''])
+    assert.throws(()=>behaviorFolder({behaviorDocuments}),/behaviorDocuments/u);
 });
 
 test('빈 변경은 승인 문서가 바뀐 초회 후보에서만 후보가 된다', () => {
