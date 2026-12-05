@@ -204,19 +204,42 @@ function branchHead(root, ref) {
   return shown.status === 0 ? shown.stdout.toString().trim() : undefined;
 }
 
+// What is left of a ledger is quarantined, or waits behind a quarantined task and cannot start: nothing can
+// run. Returns the tasks that are left, or null when something can still run or nothing is quarantined.
+function stalled(ledger) {
+  const open = ledger.tasks.filter(task => task.state !== 'DONE');
+  if (!open.some(task => task.state === 'QUARANTINED')) return null;
+  try {
+    const runnable = selectTask(ledger);
+    if (runnable && runnable.state !== 'QUARANTINED') return null;
+  } catch { return null; }
+  return open;
+}
+
+// The order's branch is gone, and with it the place to continue or replace the order. The same order, as it
+// was or with something added, is issued again from the integration tip. It is not closed: it goes on.
+async function reissuedAfterLoss(root, previous, owner, ref, integrationRef, tip) {
+  if (!previous.intakeSeal || !previous.plan?.task || previous.plan.task === owner.task || !stalled(previous)) return false;
+  if (ref === integrationRef || previous.ref === ref || branchHead(root, previous.ref) !== undefined) return false;
+  if (!tip || tip !== owner.head || !await integrationTipRecorded(root, tip) || await hasWorktreeChanges(root)) return false;
+  const original = await controlFile(recordDir(root, previous.inputRevision), 'original.txt');
+  if (hash(original) !== previous.digests['original.txt']) throw Error('격리된 원문의 지문이 다릅니다.');
+  // The same order: as it was, whatever white space ends it, or with something added from the next line on.
+  const text = original.toString('utf8').trimEnd();
+  if (!text) return false;
+  if (owner.instruction.trimEnd() === text) return true;
+  const addition = owner.instruction.slice(text.length);
+  return owner.instruction.startsWith(text) && Boolean(addition.trim()) && /^[^\S\r\n]*[\r\n]/u.test(addition);
+}
+
 // The integrated history has changed what each remaining task was to write, after the order was
 // opened: the order was settled by another route the hooks accepted, a merge on the remote for one.
 // Its ledger then no longer holds a different order back. An order that was only given up leaves its
 // targets as they were, and stays owed: it continues by an amended order or a replacement.
 async function settledElsewhere(root, previous, owner, tip) {
   if (!previous.plan?.task || previous.plan.task === owner.task) return false;
-  // What is left is quarantined, or waits behind a quarantined task and cannot start: nothing can run.
-  const open = previous.tasks.filter(task => task.state !== 'DONE');
-  if (!open.some(task => task.state === 'QUARANTINED')) return false;
-  try {
-    const runnable = selectTask(previous);
-    if (runnable && runnable.state !== 'QUARANTINED') return false;
-  } catch { return false; }
+  const open = stalled(previous);
+  if (!open) return false;
   if (!tip || tip !== owner.head || !await integrationTipRecorded(root, tip)) return false;
   // The change must come after every point the order itself reached: the integration tip when its ledger
   // was opened, and the head its own work had. A ledger opened by an earlier version has no record of the
@@ -237,10 +260,22 @@ async function settledElsewhere(root, previous, owner, tip) {
   };
   // One and the same target differs from every mark: a change that was there when the order was opened,
   // or that the order's own work made, is not a change made since.
-  return open.every(task => {
-    const paths = [...(scopes[task.id]?.write ?? []), ...(task.expandedScope ? [task.expandedScope.path] : [])];
-    return paths.some(path => reached.every(mark => changed(mark, [path])));
-  });
+  // The new ledger keeps what stood in for the order: for each task, the targets that changed and, for each
+  // target, the commits that changed it and are part of neither the state the order was opened on nor the
+  // order's own work, newest first and twenty at most.
+  const commitsSince = path => {
+    const log = command('git', ['--literal-pathspecs', 'log', '--full-history', '--simplify-merges', '--format=%H', '--max-count=20', tip, '--not', ...reached, '--', path], root);
+    if (log.status !== 0) throw Error('다른 경로로 반영된 변경의 이력을 읽을 수 없습니다 · ' + path);
+    return log.stdout.toString().split('\n').filter(Boolean);
+  };
+  const tasks = {};
+  for (const task of open) {
+    const paths = [...new Set([...(scopes[task.id]?.write ?? []), ...(task.expandedScope ? [task.expandedScope.path] : [])])];
+    const settled = paths.filter(path => reached.every(mark => changed(mark, [path])));
+    if (!settled.length) return false;
+    tasks[task.id] = settled.map(path => ({ path, commits: commitsSince(path) }));
+  }
+  return { tip, since: opened, tasks };
 }
 
 export async function prepare(root, control, replace = false) {
@@ -294,7 +329,9 @@ export async function prepare(root, control, replace = false) {
   // The integration tip is read once: the settlement is judged against it and the ledger records it.
   const integrationHead = branchHead(root, approved.integrationRef);
   const settled = !replace && held && !amended && await settledElsewhere(root,previous,owner,integrationHead);
-  if (!replace && held && !amended && !settled) throw new Error('미완료 원장이 있어 새 지시 묶음을 열 수 없습니다.');
+  // An order issued again may also find its targets changed since: the ledger then records both.
+  const reissued = !replace && held && !amended && await reissuedAfterLoss(root,previous,owner,ref,approved.integrationRef,integrationHead);
+  if (!replace && held && !amended && !settled && !reissued) throw new Error('미완료 원장이 있어 새 지시 묶음을 열 수 없습니다.');
   const taskChecks=files['checks.json'] ? json(files['checks.json'],'checks.json') : {};
   let rawOffset=0;
   for (const [index,task] of tasks.entries()) {
@@ -360,7 +397,8 @@ export async function prepare(root, control, replace = false) {
   }
   const revision = previous?.revision ?? 0;
   return publish(root, { version: 1, portProtocol, retryVersion:replace ? retryBudget(previous.retryVersion).version : limits.version, revision, inputRevision: revision + 1, campaign, ref, head, originHead, integrationHead, dependencies,settlements:[],carry,plan:approved.binding, intakeSeal:intake.seal, digests, tasks,
-    invariants:previous?.invariants ?? [], supersedes:replace || amended || halted || settled ? previous.campaign : undefined }, files);
+    invariants:previous?.invariants ?? [], supersedes:replace || amended || halted || settled || reissued ? previous.campaign : undefined,
+    settledElsewhere:settled || undefined, reissued:reissued || undefined }, files);
 }
 
 // The limits are the ones the task was issued with. The tree being observed may be a candidate, and a

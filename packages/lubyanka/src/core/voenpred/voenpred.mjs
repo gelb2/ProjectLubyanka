@@ -33,7 +33,6 @@ function checkTamper(root, task, candidate, locked) {
   for (const doc of docs) {
     if (readProductDocument(root,candidate.tree,doc.path)!==doc.text) throw Error(doc.path+':1 · 봉인한 제품 문서와 후보가 다릅니다.');
   }
-  if (docs.length && !rows.some(row=>locked['scope.json'].write.includes(row.path))) throw Error('제품 코드 변경 누락');
   for (const row of rows) {
     if (docs.some(doc=>doc.path===row.path && doc.changed && row.after==='100644' && ['000000','100644'].includes(row.before))) continue;
     if (!locked['scope.json'].write.includes(row.path) || ![row.before,row.after].every(m => ['000000','100644','100755'].includes(m)) ||

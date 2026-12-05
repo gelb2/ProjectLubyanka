@@ -56,10 +56,17 @@ export function auditAssumptions(response, large, raw) {
     }
   }
   if (referenced.size !== questions.size) throw Error('가정과 연결되지 않은 질문입니다.');
-  return {...response,lazy:large && !assumptions.size};
+  // On a large task a scout that names nothing to settle is not believed on its own word: the user approves it.
+  return {...response,unassumed:large && !assumptions.size};
 }
 
 export function decide(draft, reply) {
+  // The scout found nothing to settle. The order goes on as written only when the user says so.
+  if (draft.unassumed) {
+    if (!shape(reply,['approveUnassumed']) || reply.approveUnassumed!==true)
+      throw Error('정찰이 정할 것을 찾지 못한 예심입니다. 사용자가 지시 원문대로 진행을 승인해야 합니다 · {"approveUnassumed":true}');
+    return [];
+  }
   const defaults = shape(reply,['approveDefaults']) && reply.approveDefaults===true;
   if (!defaults && (!shape(reply,['answers']) || !shape(reply.answers,draft.questions.map(q=>q.id)))) throw Error('제시된 질문마다 답을 확정하세요.');
   return draft.questions.map(q=>{
@@ -193,13 +200,14 @@ async function makeDraft(root,state,control) {
       packet.validationError=error.message;
       continue;
     }
+    // The scout looks once more before the draft says that nothing is left to settle.
+    if (draft.unassumed && extraction===1) continue;
     // Existing host scouts can keep their original five-axis protocol.
-    const proposed=documents ?? (!draft.lazy && assign('codex',provider=>oneShot(provider,documentInstruction,{
+    const proposed=documents ?? assign('codex',provider=>oneShot(provider,documentInstruction,{
       orders:mapped.parts,documentTargets:targets
-    })).response.documents);
-    const edits=draft.lazy ? undefined : documentEdits(targets,proposed);
-    const record={task:state.task,head:state.head,rawHash:hash(state.instruction),inputs:digestsFor(files),mapped,draft,documents:edits,extraction,scopeValidation:2};
-    if (!draft.lazy || extraction===2) return record;
+    })).response.documents;
+    const edits=documentEdits(targets,proposed);
+    return {task:state.task,head:state.head,rawHash:hash(state.instruction),inputs:digestsFor(files),mapped,draft,documents:edits,extraction,scopeValidation:2};
   }
 }
 
@@ -212,11 +220,11 @@ export async function intake(root, action, path) {
     if (action==='status' && !path) return previous ?? {status:'pending',task:state.task};
     if (action==='scan' && path) {
       const fingerprints=digestsFor(await inputFiles(root,state.head,path));
-      if (previous?.record.scopeValidation===2 && isDeepStrictEqual(fingerprints,previous.record.inputs)) return previous;
+      // A draft that an earlier version failed for naming no assumptions is scouted again.
+      if (previous?.status!=='fail' && previous?.record.scopeValidation===2 && isDeepStrictEqual(fingerprints,previous.record.inputs)) return previous;
       if (previous?.status==='approved' && previous.record.scopeValidation===2) throw Error('확정된 입력을 변경하려면 새 원문 지시로 착수하세요.');
       const record=await makeDraft(root,state,path);
-      const status=record.draft.lazy ? 'fail' : 'pending';
-      const result={status,record,digest:hash(JSON.stringify(record)),...(record.draft.lazy?{reason:'LAZY_INTAKE'}:{})};
+      const result={status:'pending',record,digest:hash(JSON.stringify(record)),...(record.draft.unassumed?{reason:'NO_ASSUMPTIONS'}:{})};
       await save(directory,'task.json',{...state,intake:result,plan:undefined,receipts:{}});
       return result;
     }
