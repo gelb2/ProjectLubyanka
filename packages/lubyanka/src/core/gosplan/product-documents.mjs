@@ -2,7 +2,7 @@
 import {git,gitText} from '../shared/lab.mjs';
 import {hash,hasText} from '../shared/project.mjs';
 import {behaviorFolder,repoPath,pathsOverlap} from '../shared/pipeline-contract.mjs';
-import {globPattern,protectedPath} from '../shared/ports.mjs';
+import {globPattern,pathMatches,protectedPath} from '../shared/ports.mjs';
 
 export function readProductDocument(root, tree, path) {
   const entry=gitText(root,['--literal-pathspecs','ls-tree',tree,'--',path]);
@@ -31,7 +31,7 @@ export function documentTargets(root,tree,config,policy,basis,scopes,opened={}) 
   }
   const result={};
   for (const [id,scope] of Object.entries(scopes)) {
-    const selected=configured.map(({path,governs})=>({path,governs:scope.write.filter(p=>governs.some(g=>globPattern(g).test(p)))}))
+    const selected=configured.map(({path,governs})=>({path,governs:scope.write.filter(p=>governs.some(g=>pathMatches(g,p)))}))
       .filter(row=>row.governs.length);
     for (const source of scope.write.filter(p=>!opened[id]?.includes(p) && !selected.some(row=>row.governs.includes(p))))
       selected.push({path:folder+'/'+hash(source).slice(0,20)+'.md',governs:[source],source});

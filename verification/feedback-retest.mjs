@@ -82,7 +82,7 @@ async function auditGrounds(mode) {
     c.intakeScout[2]=c.intakeScout[2].replace('old_text:t.current,new_text:p.orders[i].trim()',
       "old_text:'Value is zero.\\n',new_text:'Value is one.'");
     writeFileSync(join(root,path),'A retired mode is available.\n\nValue is zero.\n\nKeep this note.\n');
-    writeFileSync(join(root,'a.cjs'),'exports.value=()=>0;\n');
+    writeFileSync(join(root,'a.cjs'),'exports.value=()=>0;\nexports.legacy=()=>0;\n');
     writeFileSync(join(root,'lib.cjs'),'exports.unit=1;\n');
   }});
   const control=join(p.root,'..','control'), providers=join(p.root,'..','providers');
@@ -95,7 +95,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const raw=fs.readFileSync(0,'utf8'), marker='without Markdown. Do not invoke tools.\\n';
 const told=raw.slice(0,raw.indexOf(marker)), q=JSON.parse(raw.slice(raw.indexOf(marker)+marker.length));
 const mode=${JSON.stringify(mode)}, doc=${JSON.stringify(path)}, stale=doc+':1';
-let r={status:'PROPOSED',changes:[{path:'a.cjs',text:'exports.value=()=>1;\\n'}],dissent:''};
+// The order asks for the new value only. In one mode the candidate also drops an export the order did not name,
+// which the measurements do not see.
+let r={status:'PROPOSED',changes:[{path:'a.cjs',text:'exports.value=()=>1;\\n'+(mode==='regrounded'?'':'exports.legacy=()=>0;\\n')}],dissent:''};
 if (q.diff) {
   assert.equal(q.product_documents[0].path,doc);
   assert.deepEqual(q.product_documents[0].span,[3,3]);
@@ -103,19 +105,24 @@ if (q.diff) {
   assert.match(told,/List mismatches there in noted and do not reject on those lines/);
   assert.match(told,/reject on the line of the diff/);
   assert.match(told,/Other grounds are what they were: the candidate diff, the measurements and the files you are given/);
+  // The first audit describes what it saw and cites a line of the document outside the approved passage.
+  const first=mode==='regrounded' ? {category:'REGRESSION',reason:'The candidate removed exports.legacy.'}
+    : {category:'MISSING_REQ',reason:'The claimed behavior is absent.'};
   // A repeated audit is told which line was set aside and what the earlier audit said of it.
   const earlier=q.set_aside?.find(row=>row.at===stale);
   if (q.set_aside) {
-    assert.match(told,/set_aside lists product-document lines that an earlier audit of this candidate cited.*reject on that ground/);
-    assert.deepEqual(q.set_aside,[{at:stale,category:'MISSING_REQ',reason:'The claimed behavior is absent.'}]);
+    assert.match(told,/set_aside lists product-document lines that an earlier audit of this candidate cited.*Check whether the candidate diff or the measurements show that problem; if they do, reject on that ground, and if they do not, list it in noted/);
+    assert.deepEqual(q.set_aside,[{at:stale,...first}]);
   }
   fs.appendFileSync(path.join(__dirname,'audits.jsonl'),JSON.stringify({diff:q.diff,session:process.cwd(),set_aside:q.set_aside ?? []})+'\\n');
-  r=mode==='recover' && earlier
-    ? {verdict:'PASS',category:'NONE',evidence:stale+' - Reviewed the candidate.',noted:[{at:stale,note:'The retired mode was already absent.'}]}
-    : mode==='regrounded' && earlier
-    ? {verdict:'REJECT',category:'REGRESSION',evidence:'a.cjs:1 - The candidate shows the fault the earlier audit described.'}
-    : {verdict:'REJECT',category:'MISSING_REQ',evidence:doc+(mode==='grounded'?':3':':1')+' - The claimed behavior is absent.',
-        ...(mode==='recover' ? {noted:[{at:doc+':5',note:'The note is older than this order.'}]} : {})};
+  // It follows that instruction by the candidate, not by the mode: a reason the diff shows is rejected on the
+  // line of the diff, and one it does not show is listed as an observation.
+  const shown=earlier && /removed exports\.legacy/.test(earlier.reason) && /^-exports\.legacy/m.test(q.diff);
+  r=!earlier || mode==='stale'
+    ? {verdict:'REJECT',category:first.category,evidence:doc+(mode==='grounded'?':3':':1')+' - '+first.reason,
+        ...(mode==='recover' ? {noted:[{at:doc+':5',note:'The note is older than this order.'}]} : {})}
+    : shown ? {verdict:'REJECT',category:'REGRESSION',evidence:'a.cjs:1 - The candidate removed exports.legacy.'}
+    : {verdict:'PASS',category:'NONE',evidence:stale+' - Reviewed the candidate.',noted:[{at:stale,note:'The retired mode was already absent.'}]};
 }
 if(path.basename(process.argv[1])==='claude')console.log(JSON.stringify({subtype:'success',result:JSON.stringify(r)}));
 else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(r));console.log('{"type":"turn.completed"}');}
@@ -152,6 +159,9 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
       assert.equal(checkEvidence(p.root,candidate,packet,reject(at+' - The cited line shows the fault.')).verdict,'REJECT',at);
     assert.throws(()=>checkEvidence(p.root,candidate,packet,reject(path+':1 - The passage is stale.')),
       error=>error.ungrounded?.at===path+':1' && error.ungrounded.reason==='The passage is stale.');
+    // The reason is what follows the coordinate, also when the wording holds the separator again.
+    assert.throws(()=>checkEvidence(p.root,candidate,packet,reject(path+':1 - The passage is stale - see the note.')),
+      error=>error.ungrounded?.reason==='The passage is stale - see the note.');
     assert.equal(checkEvidence(p.root,candidate,packet,{verdict:'PASS',category:'NONE',evidence:path+':1 - Read.'}).verdict,'PASS');
     const documentOnly={...packet,measurements:{...packet.measurements,paths:[path]},scope:{...packet.scope,read:[]}};
     assert.throws(()=>checkEvidence(p.root,candidate,documentOnly,reject('a.cjs:1 - The code lacks the behavior.')),/경로 또는 한 줄 좌표 오류/u);
@@ -678,7 +688,7 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
   }
   { // A repeated audit that finds the described fault in the candidate rejects on that line, and the rejection is taken as any other.
     const {task,before,verdict,audits,run,path,p,ref}=await auditGrounds('regrounded');
-    const aside=[{at:path+':1',category:'MISSING_REQ',reason:'The claimed behavior is absent.'}];
+    const aside=[{at:path+':1',category:'REGRESSION',reason:'The candidate removed exports.legacy.'}];
     assert.deepEqual(audits.map(row=>row.set_aside),[[],aside]);
     assert.equal(verdict.verdict,'REJECT'); assert.equal(verdict.category,'REGRESSION'); assert.equal(verdict.stage,undefined);
     assert.deepEqual(verdict.set_aside,aside);

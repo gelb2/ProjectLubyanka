@@ -433,4 +433,6 @@ test('등록한 제품 문서는 관할하는 쓰기 파일마다 선택되고, 
   assert.deepEqual(chosen(config,['NOTES.md'],{'TASK-01':['NOTES.md']}),[]);
   assert.deepEqual(chosen(config,['NOTES.md'],{'TASK-02':['NOTES.md']}),[[assigned('docs/behavior','NOTES.md'),['NOTES.md']]]);
   assert.deepEqual(chosen({...config,behaviorDocuments:'handbook/behavior'},['a.cjs']),[[assigned('handbook/behavior','a.cjs'),['a.cjs']]]);
+  // A governed path written with a decomposed letter is matched as the same path.
+  assert.deepEqual(chosen({productDocuments:[{path:'GUIDE.md',governs:['src/cafe\u0301.cjs']}]},['src/cafe\u0301.cjs']),[['GUIDE.md',['src/cafe\u0301.cjs']]]);
 });

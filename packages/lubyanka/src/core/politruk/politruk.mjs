@@ -86,7 +86,8 @@ export function checkEvidence(root,candidate,packet,value) {
     if (+match[2] > rows) throw new Error('후보 밖의 행 근거입니다.');
     if (verdict.verdict==='REJECT' && doc && (!doc.span || +match[2]<doc.span[0] || +match[2]>doc.span[1]))
       throw Object.assign(Error('승인된 제품 문서 구간 밖의 근거로 반려했습니다.'),{
-        ungrounded:{at:match[1]+':'+match[2],category:verdict.category,reason:verdict.evidence.slice(verdict.evidence.indexOf(' - ')+3).slice(0,400)},
+        ungrounded:{at:match[1]+':'+match[2],category:verdict.category,
+          reason:[...verdict.evidence.slice(match[1].length+match[2].length+4)].slice(0,400).join('')},
         noted:verdict.noted
       });
   }
