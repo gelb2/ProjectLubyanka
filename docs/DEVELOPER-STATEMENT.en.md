@@ -51,25 +51,13 @@ Then couldn’t the methods that history’s stupidest bureaucrats used to take 
 
 ## A Simple Motive: Others Tried It, So Can I
 
-They say Niels Bohr, one of the greats of quantum mechanics, got a hint from looking at the East Asian yin-yang symbol.
+They say Niels Bohr, one of the greats of quantum mechanics, got a hint for his physics from looking at the East Asian yin-yang symbol.
 
-Bohr put forward complementarity in his 1927 lecture at Como. Twenty years later, in 1947, he received Denmark’s Order of the Elephant and had no coat of arms, so he designed one himself: a yin-yang dead in the middle and the motto *Contraria sunt complementa* (“Opposites are complementary”). He found the shape of his own theory in a picture from the other side of the world. [Bohr’s paper](https://www.nature.com/articles/121580a0) · [Niels Bohr Archive](https://nbarchive.ku.dk/outreach/bohr-quotations/) · [Coat of arms record](https://arkiv.dk/en/vis/5956924)
+Van Gogh saw the porcelain packing paper and Japanese ukiyo-e prints that had made their way to Europe, and got the idea that you could strip out Western shading and handling of light, slam down flat planes of pure color, and it would still be art. With that he broke five hundred years of Western rules of perspective and carved out a world of his own. (That’s why his work is still unusually popular in Japan. There was even a crooked businessman who asked to be buried with a Van Gogh in his coffin, got hammered by public opinion, and changed his will.)
 
-Van Gogh saw Japanese ukiyo-e in the porcelain packing paper and commercial prints that made their way to Europe, and took from them the idea that you could strip out Western shading and handling of light, slam down flat planes of pure color, and still have art. With that he broke the rules of Western perspective that had held for 500 years and carved out a world of his own. (That’s why his work is still unusually popular in Japan. There was even a crooked businessman who asked to be buried with a Van Gogh in his coffin, got hammered by public opinion, and changed his will.)
+Artemisia Gentileschi, whom I’ve been reading about lately, looked at Caravaggio’s chiaroscuro and said, *“Caravaggio did it, so what can’t I do? I’ll prove the world has its first woman painter with the heart of Julius Caesar.”* And she turned out a *Judith Slaying Holofernes* more brutal than Caravaggio’s Judith.
 
-In the winter of 1886–87 Van Gogh dug through the attic of the Paris dealer Siegfried Bing and bought 660 Japanese woodcuts. In 1990 his *Portrait of Dr. Gachet* went to a Japanese businessman for $82.5 million, and the buyer said he would have the painting burned with his body. [Van Gogh Museum](https://www.vangoghmuseum.nl/en/japanese-prints/about-the-collection) · [The Art Newspaper](https://www.theartnewspaper.com/2019/11/15/where-is-the-portrait-of-dr-gachet-the-mysterious-disappearance-of-van-goghs-most-expensive-painting)
-
-Artemisia Gentileschi, whom I’ve been reading about lately, looked at Caravaggio’s chiaroscuro and said: Caravaggio did it, so what can’t I do? I’ll prove the world has its first woman painter with the heart of Julius Caesar. And she turned out a *Judith Slaying Holofernes* more brutal than Caravaggio’s Judith.
-
-Her father Orazio was himself a fervent admirer of Caravaggio, and Artemisia inherited that contrast of light and shadow. In 1616 she became the first woman admitted to the Florentine academy of art, and in 1649 she wrote to her patron Ruffo, “you will find the spirit of Caesar in the soul of a woman.” [National Geographic](https://www.nationalgeographic.com/history/world-history-magazine/article/artist-artemisia-gentileschi-shocked-17th-century-italy) · [National Gallery](https://www.nationalgallery.org.uk/exhibitions/past/artemisia/artemisia-in-her-own-words)
-
-Science is no different. Darwin read Malthus’s *Essay on Population* “for amusement” and came away with natural selection. Kirkpatrick and his colleagues copied annealing, the slow cooling of a solid, to build an optimization algorithm. AI copied from somebody else from the start. In 1943 McCulloch and Pitts turned the on-or-off firing of nerve cells into propositional logic and set up the first mathematical model of an artificial neural network. [Darwin’s autobiography, quoted](https://mun.ca/biology/scarr/Darwin_reads_Malthus_1838.html) · [Kirkpatrick et al.](https://www.dcs.gla.ac.uk/~pat/ads2/java/TxSxP/papers/sa.pdf) · [McCulloch and Pitts](https://link.springer.com/article/10.1007/BF02478259)
-
-What crosses over in an analogy is not how things look but how they relate. Gentner laid this out in 1983 as structure-mapping theory. What I take from the Soviets isn’t the terror or the torture either. It’s the setup that puts sealed rules, inspectors with no stake in the outcome, and cross-checks between a dumb official and a smart prisoner. What I take from *A Clockwork Orange* is the link that makes the body refuse the moment you try. [Gentner’s paper](https://groups.psych.northwestern.edu/gentner/papers/Gentner83.2b.pdf)
-
-A hint is only a hint. Bohr built complementarity out of quantum theory, not out of the yin-yang. That’s why I run these hints through isolated tests in the sharashka and inspection by the voenpred.
-
-So why on earth shouldn't a person who scored zero on harnesses flail around, looking to Soviet bureaucracy and *A Clockwork Orange* for hints on how to beat AI into line?
+So why on earth shouldn’t a person who scored zero on harnesses flail around, looking to Soviet bureaucracy and *A Clockwork Orange* for hints on how to beat AI into line?
 
 That hypothesis is where all this flailing began.
 
