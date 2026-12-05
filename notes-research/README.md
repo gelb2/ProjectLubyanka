@@ -12,6 +12,8 @@
 - [HeavyMach 1·2와 MachDefense 시험 사례](SHARASHKA-GAME-VALIDATION-CASES.md)
 - [하네스 개발자 피드백과 루비얀카 원고 대조](HARNESS-FEEDBACK-RESEARCH-2026-12-03.md)
 - [일관성과 몰입 원리로 본 LLM 통제](CONSISTENCY-COMMITMENT-RESEARCH-2026-12-06.md)
+- [강철 껍질과 서식의 관문](IRON-CAGE-FORM-RESEARCH-2026-12-06.md)
+- [세 연구를 코드로 옮기는 구현 계획](module-plans/RESEARCH-FINDINGS-TO-CODE.md)
 
 ## 이관한 초기 원전
 
