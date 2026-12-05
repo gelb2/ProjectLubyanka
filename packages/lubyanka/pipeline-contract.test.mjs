@@ -63,4 +63,11 @@ test('경로를 여는 승인은 승인 낱말 뒤에 여는 경로를 빠짐없
   assert.equal(openingApproval('승인 보류, 승인 NOTES.md',true,one),'승인 보류');
   assert.equal(openingApproval('승인 보류, 승인 NOTES.md',false,one),undefined);
   assert.equal(openingApproval('Q1 승인 NOTES.md',true,one),undefined);
+  // Paths that hold spaces may be read in more than one way; the reading that names them all is found.
+  assert.equal(openingApproval('승인 0 b.md a.md b.md a.md',false,['0 b.md','a.md','b.md a.md']),'');
+  assert.equal(openingApproval('승인 0 b.md a.md b.md',false,['0 b.md','a.md','b.md a.md']),undefined);
+  // A comma belongs to the path when the path holds it, and is ignored after the last path otherwise.
+  assert.equal(openingApproval('승인 unit.test.cjs,',false,['unit.test.cjs,']),'');
+  assert.equal(openingApproval('Q1 B, 승인 NOTES.md, ',true,one),'Q1 B');
+  assert.equal(openingApproval('승인 NOTES.md,x',false,one),undefined);
 });
