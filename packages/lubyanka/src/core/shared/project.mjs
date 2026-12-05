@@ -270,6 +270,11 @@ function seen(kind, tips, tip) {
       '. 변경 내용을 확인한 뒤 install-hooks로 기준을 다시 등록하세요.');
   }
 }
+// True only when a record exists and holds this tip: the caller needs proof, not the absence of an objection.
+export async function integrationTipRecorded(root, tip) {
+  const tips = (await recordedTips(root, 'integration-tip.json', '통합 브랜치 기록'))?.tips;
+  return Boolean(tip) && Array.isArray(tips) && tips.includes(tip);
+}
 export async function checkIntegrationTip(root, tip) {
   seen('통합', (await recordedTips(root, 'integration-tip.json', '통합 브랜치 기록'))?.tips, tip);
 }
