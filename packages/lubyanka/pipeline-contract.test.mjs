@@ -89,4 +89,9 @@ test('경로를 여는 승인은 승인 낱말 뒤에 여는 경로를 빠짐없
   assert.equal(openingApproval('approve '+nested.join(' ')+'\nadditional text',false,nested),undefined);
   assert.equal(openingApproval('approve '+nested.join(' ')+' x',false,nested),undefined);
   assert.ok(Date.now()-began<3000,'the search is bounded');
+  // A long reply whose approval line is not the last one is refused at once.
+  const long=Date.now();
+  assert.equal(openingApproval(',approve x'.repeat(20000)+'\n'+' '.repeat(200000)+'z',false,one),undefined);
+  assert.ok(Date.now()-long<1000,'earlier lines are not searched');
+  assert.equal(openingApproval('Q1 B\n승인 NOTES.md\n\n',true,one),'Q1 B');
 });

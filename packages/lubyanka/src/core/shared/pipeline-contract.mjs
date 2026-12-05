@@ -126,9 +126,15 @@ export function openingApproval(response,asked,open) {
     }
     return false;
   };
+  // The approval stands on the last line that holds anything but commas and white space, so a place before
+  // that line is not looked at.
+  let content=response.length;
+  while (content>0 && /[,\s]/u.test(response[content-1])) content--;
+  const lastLine=response.lastIndexOf('\n',content-1);
   // The word may also occur in an answer, so the approval is looked for from the last place it begins a part.
   const starts=[...response.matchAll(/(?:^|[,\n])[^\S\n]*(?:승인|approve)(?=[^\S\n])/giu)].reverse();
   for (const start of starts) {
+    if (start.index<lastLine) break;
     if (!names(response.slice(start.index+start[0].length))) continue;
     const answers=response.slice(0,start.index).split(/[,\n]/u).map(part=>part.trim()).filter(Boolean).join(', ');
     if (!asked) return answers ? undefined : '';
