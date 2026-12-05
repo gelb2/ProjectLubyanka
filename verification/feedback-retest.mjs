@@ -318,6 +318,70 @@ try {
     ok(p.cli('install-hooks'),'install-hooks again'); ok(p.git('pull','-q','--ff-only'),'pull after install-hooks');
     assert.equal(p.git('rev-parse','develop').out,o('rev-parse','develop').out);
   }
+  { // F-26: a branch that is neither the integration nor the release branch follows its remote too, and nothing else.
+    const p=project(), remote=join(p.root,'..','remote.git'), other=join(p.root,'..','other');
+    ok(p.git('branch','shared','develop'),'a shared branch');
+    ok(sh('git',['clone','-q','--bare',p.root,remote],base),'remote'); p.git('remote','add','origin',remote); p.git('fetch','-q');
+    p.git('branch','--set-upstream-to=origin/shared','shared'); ok(p.cli('install-hooks'),'install-hooks');
+    ok(sh('git',['clone','-q','-b','shared',remote,other],base),'clone'); const o=(...a)=>sh('git',a,other);
+    appendFileSync(join(other,'README.md'),'shared\n'); ok(o('commit','-qam','pushed by another clone'),'other commit'); ok(o('push','-q','origin','shared'),'push');
+    const tip=o('rev-parse','HEAD').out;
+    ok(p.git('fetch','-q','origin','shared:shared'),'fetch into the local branch'); assert.equal(p.git('rev-parse','shared').out,tip);
+    appendFileSync(join(other,'README.md'),'again\n'); ok(o('commit','-qam','second'),'second commit'); ok(o('push','-q','origin','shared'),'push');
+    ok(p.git('checkout','-q','shared'),'shared'); ok(p.git('pull','-q','--ff-only'),'pull on the branch'); assert.equal(p.git('rev-parse','shared').out,o('rev-parse','HEAD').out);
+    // A commit the remote does not have for that branch is still refused.
+    appendFileSync(join(other,'README.md'),'unpushed\n'); ok(o('commit','-qam','not pushed'),'local only elsewhere');
+    ok(p.git('fetch','-q',other,'shared:refs/remotes/origin/shared'),'a remote-tracking ref written from another place');
+    assert.notEqual(p.git('merge','-q','--ff-only','origin/shared').code,0,'a commit the remote does not hold');
+  }
+  { // F-25: an order quarantined when its retries ran out holds another order back until the integrated history
+    // has changed what it was to write. An order merely given up stays owed.
+    const first='1. Return the first value.\n', other='1. Return the other value.\n';
+    const p=project({order:first,config(c,root) {
+      for (const f of ['a.cjs','b.cjs']) writeFileSync(join(root,f),'exports.value=()=>0;\n');
+      writeFileSync(join(root,'accepted-orders.json'),JSON.stringify([first,other])); }});
+    const remote=join(p.root,'..','remote.git'), elsewhere=join(p.root,'..','elsewhere');
+    ok(sh('git',['clone','-q','--bare',p.root,remote],base),'remote'); p.git('remote','add','origin',remote); p.git('fetch','-q');
+    p.git('branch','--set-upstream-to=origin/develop','develop');
+    const control=join(p.root,'..','control'), providers=join(p.root,'..','providers'); mkdirSync(control); mkdirSync(providers);
+    const e={...env,PATH:providers+':'+env.PATH};
+    const run=(action,...a)=>{ const r=spawnSync(process.execPath,[bin,action,p.root,...a],{cwd:p.root,env:e,encoding:'utf8'}); return {code:r.status,out:((r.stdout||'')+(r.stderr||'')).trim(),stdout:r.stdout||''}; };
+    // Stand-ins for the model CLIs: the worker proposes a change and the reviewer passes it. The build is what fails.
+    const shim='#!'+process.execPath+`
+const fs=require('node:fs'),path=require('node:path'); const raw=fs.readFileSync(0,'utf8'), m='without Markdown. Do not invoke tools.\\n';
+const q=JSON.parse(raw.slice(raw.indexOf(m)+m.length)); const f=q.scope?.write?.[0] ?? 'a.cjs';
+const r=q.claim?{verdict:'VALID_ABORT',coord:q.claim.blocking_coord,evidence:'Fixture.'}:q.diff?{verdict:'PASS',category:'NONE',evidence:f+':1 - Fixture.'}:{status:'PROPOSED',changes:[{path:f,text:'exports.value=()=>1;\\n'}],dissent:''};
+if(path.basename(process.argv[1])==='claude')console.log(JSON.stringify({subtype:'success',result:JSON.stringify(r)}));
+else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(r));console.log('{"type":"turn.completed"}');}
+`;
+    for (const n of ['codex','claude']) writeFileSync(join(providers,n),shim,{mode:0o755});
+    const put=(n,v)=>writeFileSync(join(control,n),typeof v==='string'?v:JSON.stringify(v));
+    const order=(text,file,build)=>{ put('orders.md',text); put('gost.json',{version:1,method_locks:[],forbidden_shortcuts:[],protected_paths:['contract.md'],visual_tokens:{}}); put('basis.json',{contract:'contract.md'});
+      put('scope.json',{'TASK-01':{read:[],write:[file],snapshots:[],intentional_constraints:[]}});
+      put('checks.json',{'TASK-01':{image:'native',build,oracle:{command:['node','-e',`console.log(JSON.stringify({value:require('./${file}').value()}))`],expected:{value:1}}}}); };
+    p.git('switch','-qc','feature/first'); order(first,'a.cjs',['node','-e','process.exit(1)']);
+    ok(run('install-hooks'),'install-hooks'); approveWorkflow(p.root,bin,e,join(control,'orders.md'),join(control,'plan.json'));
+    ok(run('gosplan','prepare',control),'prepare'); run('execute');
+    const stuck=JSON.parse(ok(run('gosplan','status'),'status').stdout);
+    assert.equal(stuck.tasks[0].state,'QUARANTINED'); assert.equal(stuck.tasks[0].halt_proof?.reason,'PURGES_EXHAUSTED');
+    p.git('switch','-q','develop'); p.git('switch','-qc','feature/next'); order(other,'b.cjs',['node','--check','b.cjs']);
+    approveWorkflow(p.root,bin,e,join(control,'orders.md'),join(control,'plan2.json'));
+    const owed=run('gosplan','prepare',control);
+    assert.notEqual(owed.code,0,'an order given up without a change stays owed'); assert.match(owed.out,/미완료 원장/u);
+    // Someone settles the first order by hand: a merge on the remote, pulled into the integration branch.
+    ok(sh('git',['clone','-q','-b','develop',remote,elsewhere],base),'clone'); const o=(...a)=>sh('git',a,elsewhere);
+    o('checkout','-q','-b','fix/by-hand'); writeFileSync(join(elsewhere,'a.cjs'),'exports.value=()=>1;\n'); ok(o('commit','-qam','settled by hand'),'hand commit');
+    o('checkout','-q','develop'); ok(o('merge','-q','--no-ff','-m','Merge PR','fix/by-hand'),'remote merge'); ok(o('push','-q','origin','develop'),'push');
+    ok(p.git('switch','-q','develop'),'develop'); ok(p.git('pull','-q','--ff-only'),'pull the settled change');
+    // The first order's branch is gone, as it is after a merge. That is no obstacle.
+    ok(p.git('branch','-D','feature/first'),'delete the first order\'s branch'); p.git('branch','-D','feature/next');
+    ok(p.git('switch','-qc','feature/after'),'a branch from the settled state'); order(other,'b.cjs',['node','--check','b.cjs']);
+    approveWorkflow(p.root,bin,e,join(control,'orders.md'),join(control,'plan3.json'));
+    const opened=JSON.parse(ok(run('gosplan','prepare',control),'prepare after the order was settled elsewhere').stdout);
+    assert.equal(opened.supersedes,stuck.campaign); assert.equal(opened.tasks[0].state,'PENDING'); assert.notEqual(opened.plan.task,stuck.plan.task);
+    assert.equal(opened.integrationHead,p.git('rev-parse','develop').out,'the ledger records where the integration branch stood when it was opened');
+    assert.equal(stuck.integrationHead,stuck.originHead);
+  }
   { // F-22: a branch made before the configuration was integrated says that the file is missing, not ENOENT.
     const p=project();
     ok(p.git('checkout','-q','--orphan','before'),'a branch without the configuration'); p.git('rm','-rqf','.'); writeFileSync(join(p.root,'note.md'),'x\n');
@@ -370,5 +434,5 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     assert.equal(next.tasks.length,2); assert.equal(next.supersedes,opened.campaign); assert.notEqual(next.plan.task,opened.plan.task);
     assert.ok(next.tasks.every(task=>task.state==='PENDING'));
   }
-  console.log('Host feedback: release and integration branches follow integrated or remote commits only, unlinked requirements shown, worktree evidence archived, composed and decomposed phrases matched, hooks installed over a file path, argument and failure messages named, an official version raise committed without a task, a session without a task allowed to stop, the optional audit named, a new order opened after a confirmed abort, the missing remote record named, lock fields, file modes, submodule pointers and replacement refs refused in a version raise, a cancelled task released, a recreated or grafted release branch and a rewritten remote address refused, a tip left by a branch copy refused at push, update and task start, nothing judged from an unaccounted integration tip, an older tool folder list named at install, a missing configuration named in words.');
+  console.log('Host feedback: release and integration branches follow integrated or remote commits only, unlinked requirements shown, worktree evidence archived, composed and decomposed phrases matched, hooks installed over a file path, argument and failure messages named, an official version raise committed without a task, a session without a task allowed to stop, the optional audit named, a new order opened after a confirmed abort, the missing remote record named, lock fields, file modes, submodule pointers and replacement refs refused in a version raise, a cancelled task released, a recreated or grafted release branch and a rewritten remote address refused, a tip left by a branch copy refused at push, update and task start, nothing judged from an unaccounted integration tip, an older tool folder list named at install, a missing configuration named in words, an order settled elsewhere no longer holding the next one back, an ordinary branch following its remote.');
 } finally { rmSync(base,{recursive:true,force:true}); }

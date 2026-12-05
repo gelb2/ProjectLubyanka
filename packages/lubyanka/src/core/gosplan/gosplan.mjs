@@ -16,9 +16,9 @@ import { approvedPlan } from '../../../plan-authority.mjs';
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { git, gitText, hostLimitsOf, imageId, runLab } from '../shared/lab.mjs';
+import { command, git, gitText, hostLimitsOf, imageId, runLab } from '../shared/lab.mjs';
 import { readRegularFile } from '../shared/lifecycle.mjs';
-import { hasWorktreeChanges, hash, hasText, json, loadState, stateDir } from '../shared/project.mjs';
+import { hasWorktreeChanges, hash, hasText, integrationTipRecorded, json, loadState, stateDir } from '../shared/project.mjs';
 import { pathsOverlap, repoPath, validateGost, validateScope } from '../shared/pipeline-contract.mjs';
 
 export function splitOrders(bytes) {
@@ -167,7 +167,7 @@ async function followsQuarantinedOrder(root, previous, owner, ref, integrationRe
   if (!previous.intakeSeal || !previous.tasks.every(task => task.state === 'QUARANTINED') ||
       previous.ref === ref || previous.head === owner.head || previous.plan?.task === owner.task ||
       ref === integrationRef || gitText(root,['rev-parse',integrationRef]) !== owner.head ||
-      gitText(root,['rev-parse',previous.ref]) !== previous.head || await hasWorktreeChanges(root)) return false;
+      branchHead(root,previous.ref) !== previous.head || await hasWorktreeChanges(root)) return false;
   const oldInput=recordDir(root,previous.inputRevision);
   const original=await controlFile(oldInput,'original.txt');
   if (hash(original)!==previous.digests['original.txt']) throw Error('격리된 원문의 지문이 다릅니다.');
@@ -196,6 +196,46 @@ async function haltedWithProof(root, previous) {
     await validateHalts(root, previous);
     return true;
   } catch { return false; }
+}
+
+// A branch that was merged and deleted has no head any more. That is an answer, not an error.
+function branchHead(root, ref) {
+  const shown = command('git', ['show-ref', '--verify', '--hash', ref], root);
+  return shown.status === 0 ? shown.stdout.toString().trim() : undefined;
+}
+
+// The integrated history has changed what each quarantined task was to write, after the order was
+// opened: the order was settled by another route the hooks accepted, a merge on the remote for one.
+// Its ledger then no longer holds a different order back. An order that was only given up leaves its
+// targets as they were, and stays owed: it continues by an amended order or a replacement.
+async function settledElsewhere(root, previous, owner, tip) {
+  if (!previous.plan?.task || previous.plan.task === owner.task) return false;
+  const open = previous.tasks.filter(task => task.state !== 'DONE');
+  if (!open.length || open.some(task => task.state !== 'QUARANTINED')) return false;
+  if (!tip || tip !== owner.head || !await integrationTipRecorded(root, tip)) return false;
+  // The change must come after every point the order itself reached: the integration tip when its ledger
+  // was opened, and the head its own work had. A ledger opened by an earlier version has no record of the
+  // first and falls back to the commit it started from.
+  const commit = mark => /^[a-f0-9]{40,64}$/u.test(mark ?? '');
+  const opened = commit(previous.integrationHead) ? previous.integrationHead : previous.originHead;
+  if (!commit(opened)) return false;
+  const reached = [...new Set([opened, previous.head].filter(commit))]
+    .filter(mark => command('git', ['merge-base', '--is-ancestor', mark, tip], root).status === 0);
+  if (!reached.includes(opened)) return false;
+  try { await validateHalts(root, previous); } catch { return false; }
+  const bytes = await controlFile(recordDir(root, previous.inputRevision), 'scope.json');
+  if (hash(bytes) !== previous.digests['scope.json']) throw Error('격리된 작업 범위의 지문이 다릅니다.');
+  const scopes = json(bytes, '격리된 범위');
+  const changed = (mark, paths) => {
+    const listed = command('git', ['--literal-pathspecs', 'diff-tree', '-r', '--no-commit-id', '--name-only', mark, tip, '--', ...paths], root);
+    return listed.status === 0 && listed.stdout.toString().trim() !== '';
+  };
+  // One and the same target differs from every mark: a change that was there when the order was opened,
+  // or that the order's own work made, is not a change made since.
+  return open.every(task => {
+    const paths = [...(scopes[task.id]?.write ?? []), ...(task.expandedScope ? [task.expandedScope.path] : [])];
+    return paths.some(path => reached.every(mark => changed(mark, [path])));
+  });
 }
 
 export async function prepare(root, control, replace = false) {
@@ -246,7 +286,10 @@ export async function prepare(root, control, replace = false) {
     if (await hasWorktreeChanges(root)) throw new Error('기존 변경을 보존하고 깨끗한 작업 트리에서 재발령하세요.');
   }
   const amended = !replace && held && await followsQuarantinedOrder(root,previous,owner,ref,approved.integrationRef,scopes);
-  if (!replace && held && !amended) throw new Error('미완료 원장이 있어 새 지시 묶음을 열 수 없습니다.');
+  // The integration tip is read once: the settlement is judged against it and the ledger records it.
+  const integrationHead = branchHead(root, approved.integrationRef);
+  const settled = !replace && held && !amended && await settledElsewhere(root,previous,owner,integrationHead);
+  if (!replace && held && !amended && !settled) throw new Error('미완료 원장이 있어 새 지시 묶음을 열 수 없습니다.');
   const taskChecks=files['checks.json'] ? json(files['checks.json'],'checks.json') : {};
   let rawOffset=0;
   for (const [index,task] of tasks.entries()) {
@@ -311,8 +354,8 @@ export async function prepare(root, control, replace = false) {
     }
   }
   const revision = previous?.revision ?? 0;
-  return publish(root, { version: 1, portProtocol, retryVersion:replace ? retryBudget(previous.retryVersion).version : limits.version, revision, inputRevision: revision + 1, campaign, ref, head, originHead, dependencies,settlements:[],carry,plan:approved.binding, intakeSeal:intake.seal, digests, tasks,
-    invariants:previous?.invariants ?? [], supersedes:replace || amended || halted ? previous.campaign : undefined }, files);
+  return publish(root, { version: 1, portProtocol, retryVersion:replace ? retryBudget(previous.retryVersion).version : limits.version, revision, inputRevision: revision + 1, campaign, ref, head, originHead, integrationHead, dependencies,settlements:[],carry,plan:approved.binding, intakeSeal:intake.seal, digests, tasks,
+    invariants:previous?.invariants ?? [], supersedes:replace || amended || halted || settled ? previous.campaign : undefined }, files);
 }
 
 // The limits are the ones the task was issued with. The tree being observed may be a candidate, and a
