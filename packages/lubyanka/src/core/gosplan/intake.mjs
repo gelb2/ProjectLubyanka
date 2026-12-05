@@ -198,7 +198,8 @@ async function makeDraft(root,state,control) {
     else throw Error('정찰 기준 파일 누락 · '+path);
   }
   const large = options.kind!=='change' || writes.size>=2 || creates;
-  const targets=documentTargets(root,state.head,ownerConfig,policy,basis,scopes);
+  const targets=documentTargets(root,state.head,ownerConfig,policy,basis,scopes,
+    Object.fromEntries(Object.entries(openings).map(([id,rows])=>[id,rows.filter(row=>row.kind==='document').map(row=>row.path)])));
   const packet={documentTargets:targets,instruction:state.instruction,orders:mapped.parts,gost:policy,scopes,sources};
   const config=json(baseFile(root,state.baseline,'lubyanka.json'),'기준 설정');
   for (let extraction=1; extraction<=2; extraction++) {

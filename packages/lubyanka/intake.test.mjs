@@ -62,7 +62,7 @@ test('bound the approved passage in the sealed text and derive the span of a leg
     {text:'Stale.\nLimit changed.\nUse whole numbers.\nKept.\n',span:[2,3]});
   for (const old of ['Stale.','Stale.\n']) {
     assert.deepEqual(editedDocument(old,{...edit,old_text:'',new_text:'\n New.\nSecond line. \n'}),
-      {text:'Stale.\n\nNew.\nSecond line.\n',span:[3,4]});
+      {text:'Stale.\n\nNew.\nSecond line.\n',span:[2,4]});
   }
   assert.deepEqual(editedDocument('',{...edit,old_text:''}),{text:'limit is 20\n',span:[1,1]});
   assert.deepEqual(editedDocument(current,{...edit,new_text:edit.old_text}),{text:current});
@@ -70,8 +70,19 @@ test('bound the approved passage in the sealed text and derive the span of a leg
   assert.deepEqual(changedDocumentSpan(current,'Stale.\nNew.\nAlso new.\nKept.\n'),[2,3]);
   assert.deepEqual(changedDocumentSpan('',single.text),[1,3]);
   assert.deepEqual(changedDocumentSpan('Same.','Same.\n'),[1,1]);
-  assert.equal(changedDocumentSpan(current,'Stale.\nKept.\n'),undefined);
   assert.equal(changedDocumentSpan(current,current),undefined);
+  // A line the edit quoted and left as it was is not part of the approved passage.
+  assert.deepEqual(editedDocument('Legacy.\nValue 0.\n',{...edit,old_text:'Legacy.\nValue 0.',new_text:'Legacy.\nValue 1.'}),
+    {text:'Legacy.\nValue 1.\n',span:[2,2]});
+  // A line break put inside a line makes both resulting lines part of it.
+  assert.deepEqual(editedDocument('Value 10 seconds.\n',{...edit,old_text:'10 ',new_text:'20\n'}),
+    {text:'Value 20\nseconds.\n',span:[1,2]});
+  // An edit that only removes lines is carried by the line that now stands where they were.
+  assert.deepEqual(editedDocument(current,{...edit,old_text:'Stale.\nThe limit is 10.\n',new_text:'Stale.\n'}),{text:'Stale.\nKept.\n',span:[2,2]});
+  assert.deepEqual(changedDocumentSpan(current,'Stale.\nKept.\n'),[2,2]);
+  assert.deepEqual(changedDocumentSpan(current,'Stale.\nThe limit is 10.\n'),[2,2]);
+  assert.deepEqual(changedDocumentSpan(current,'The limit is 10.\nKept.\n'),[1,1]);
+  assert.equal(changedDocumentSpan(current,''),undefined);
 });
 
 test('정할 것이 없는 예심은 사용자 승인으로만 확정한다', () => {

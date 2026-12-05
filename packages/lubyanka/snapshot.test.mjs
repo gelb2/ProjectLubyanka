@@ -407,3 +407,30 @@ test('워커는 이름으로 닫힌 현재 과업의 쓰기 경로만 연다', t
   assert.throws(()=>askedOpenings(root,head,{...scope,write:['HIDDEN.md']},locked,host),/HIDDEN\.md · lubyanka\.json의 containment\.hidden_paths에 든 경로입니다/u);
   assert.throws(()=>askedOpenings(root,head,{...scope,write:['src/AGENTS.md']},locked,host),/src\/AGENTS\.md · 에이전트 지침 파일은 과업으로 바꾸지 않습니다/u);
 });
+
+test('등록한 제품 문서는 관할하는 쓰기 파일마다 선택되고, 과업이 문서로 여는 경로에만 동작 문서를 배정하지 않는다', async t=>{
+  const {documentTargets}=await import('./src/core/gosplan/product-documents.mjs');
+  const {createHash}=await import('node:crypto');
+  const root=mkdtempSync(join(tmpdir(),'lubyanka-targets-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const git=(...args)=>execFileSync('git',args,{cwd:root,stdio:'pipe',encoding:'utf8'}).trim();
+  git('init','-q');
+  for (const path of ['GUIDE.md','greeting.txt','notes.txt','NOTES.md','a.cjs']) writeFileSync(join(root,path),path+'\n');
+  git('add','.'); git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid','-c','commit.gpgsign=false','commit','-qm','Fixture');
+  const head=git('rev-parse','HEAD'), policy={protected_paths:[]};
+  const config={productDocuments:[{path:'GUIDE.md',governs:['greeting.txt']}]};
+  const assigned=(folder,path)=>folder+'/'+createHash('sha256').update(path).digest('hex').slice(0,20)+'.md';
+  const chosen=(settings,write,opened)=>documentTargets(root,head,settings,policy,{},{'TASK-01':{read:[],write,snapshots:[]}},opened)['TASK-01']
+    .map(({path,governs})=>[path,governs]);
+  // A registered guide covers a governed file whatever its name, as it did before behavior folders were configurable.
+  assert.deepEqual(chosen(config,['greeting.txt']),[['GUIDE.md',['greeting.txt']]]);
+  assert.deepEqual(chosen(config,['greeting.txt'],{'TASK-01':['greeting.txt']}),[['GUIDE.md',['greeting.txt']]]);
+  // A product file no guide covers gets a behavior document, also when its name is a document's name.
+  assert.deepEqual(chosen(config,['greeting.txt','notes.txt','a.cjs']),
+    [['GUIDE.md',['greeting.txt']],[assigned('docs/behavior','notes.txt'),['notes.txt']],[assigned('docs/behavior','a.cjs'),['a.cjs']]]);
+  // A path the task opens as a document is its own description.
+  assert.deepEqual(chosen(config,['NOTES.md','a.cjs'],{'TASK-01':['NOTES.md']}),[[assigned('docs/behavior','a.cjs'),['a.cjs']]]);
+  assert.deepEqual(chosen(config,['NOTES.md'],{'TASK-01':['NOTES.md']}),[]);
+  assert.deepEqual(chosen(config,['NOTES.md'],{'TASK-02':['NOTES.md']}),[[assigned('docs/behavior','NOTES.md'),['NOTES.md']]]);
+  assert.deepEqual(chosen({...config,behaviorDocuments:'handbook/behavior'},['a.cjs']),[[assigned('handbook/behavior','a.cjs'),['a.cjs']]]);
+});

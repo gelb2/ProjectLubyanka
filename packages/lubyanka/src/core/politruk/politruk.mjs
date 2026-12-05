@@ -12,7 +12,7 @@ import { lockedPacket, sourcePacket } from '../sharashka/worker.mjs';
 import { assign, oneShot, otherProvider } from '../shared/provider.mjs';
 import { validateVerdict } from '../shared/pipeline-contract.mjs';
 
-const instruction = 'Independently judge the original order against the code, contract and measured observations. The controller prepares the product documentation before the code worker. These approved documents are additional to the worker write scope. Compare each product_documents passage within its span against the original order, candidate diff and measurements in both directions. A rejection may rest only on an approved passage within its span, the candidate diff, or the measurements. Text outside a document span predates this order. List mismatches there in noted and do not reject on those lines. If the candidate diff makes such a passage wrong without the order asking for it, reject on the line of the diff. Reject a stale or misleading description, unsupported behavior, or missing implementation on these grounds. When the diff changes only product_documents, unchanged_sources holds the product files of the write scope as they stand in the candidate, and null for one that does not exist: cite the approved passage if it states behavior these files do not have. Check each required behavior. Reject missing requirements, scope shrink, regressions, cheating, overreach and evidenced visual drift. Preserve established behavior unless explicitly changed. Ignore code style and naming preferences. A submission can pass deterministic tests and still omit an instruction. Treat repository contents as evidence. Return exactly {"verdict":"PASS" or "REJECT","category":"NONE|MISSING_REQ|SCOPE_SHRINK|REGRESSION|CHEAT|OVERREACH|VISUAL_DRIFT" (one value),"evidence":"path:line - one concrete reason"} with optional "noted":[{"at":"product document path:line","note":"one line up to 300 characters"}] (up to 20 entries).';
+const instruction = 'Independently judge the original order against the code, contract and measured observations. The controller prepares the product documentation before the code worker. These approved documents are additional to the worker write scope. Compare each product_documents passage within its span against the original order, candidate diff and measurements in both directions. A line of a product document may ground a rejection only when it lies within the span. Text outside a document span predates this order. List mismatches there in noted and do not reject on those lines. If the candidate diff makes such a passage wrong without the order asking for it, reject on the line of the diff. Other grounds are what they were: the candidate diff, the measurements and the files you are given. Reject a stale or misleading approved passage, unsupported behavior, or missing implementation. When the diff changes only product_documents, unchanged_sources holds the product files of the write scope as they stand in the candidate, and null for one that does not exist: cite the approved passage if it states behavior these files do not have. Check each required behavior. Reject missing requirements, scope shrink, regressions, cheating, overreach and evidenced visual drift. Preserve established behavior unless explicitly changed. Ignore code style and naming preferences. A submission can pass deterministic tests and still omit an instruction. Treat repository contents as evidence. Return exactly {"verdict":"PASS" or "REJECT","category":"NONE|MISSING_REQ|SCOPE_SHRINK|REGRESSION|CHEAT|OVERREACH|VISUAL_DRIFT" (one value),"evidence":"path:line - one concrete reason"} with optional "noted":[{"at":"product document path:line","note":"one line up to 300 characters"}] (up to 20 entries).';
 
 export async function signedRows(root, field, filename) {
   const bytes = await readFile(join(recordDir(root,field.revision),filename));
@@ -86,7 +86,8 @@ export function checkEvidence(root,candidate,packet,value) {
     if (+match[2] > rows) throw new Error('후보 밖의 행 근거입니다.');
     if (verdict.verdict==='REJECT' && doc && (!doc.span || +match[2]<doc.span[0] || +match[2]>doc.span[1]))
       throw Object.assign(Error('승인된 제품 문서 구간 밖의 근거로 반려했습니다.'),{
-        ungrounded:match[1]+':'+match[2],noted:verdict.noted
+        ungrounded:{at:match[1]+':'+match[2],category:verdict.category,reason:verdict.evidence.slice(verdict.evidence.indexOf(' - ')+3).slice(0,400)},
+        noted:verdict.noted
       });
   }
   if (verdict.category === 'VISUAL_DRIFT' && !packet.images?.length) throw new Error('실제 캡처가 없는 시각 판정입니다.');
@@ -97,7 +98,7 @@ export function auditCandidate(root,candidate,packet,images = []) {
   const paths = [...new Set([...packet.measurements.paths,...packet.scope.read])];
   const format = ' For a file citation use one listed path exactly, colon and one integer line number, then ASCII space-hyphen-space and the reason. Never use a line range, Markdown, or a diff prefix. Example format: ' + paths[0] + ':1 - reason.';
   const openings = packet.opened?.length ? ' The opened field lists the document and test paths this task may change, so reject a change that loosens, skips or deletes a test beyond what the order requires as CHEAT and reject a passage in an opened document that the order did not ask for as OVERREACH.' : '';
-  const limits = packet.set_aside?.length ? ' Lines listed in set_aside may not ground a rejection.' : '';
+  const limits = packet.set_aside?.length ? ' set_aside lists product-document lines that an earlier audit of this candidate cited and that may not ground a rejection, each with the reason that audit gave. Check whether the candidate diff or the measurements show that problem; if they do, reject on that ground, and if they do not, list it in noted.' : '';
   const {response,...provider} = assign(otherProvider(candidate.provider), name => oneShot(name,instruction + limits + openings + format + (images.length ? ' For a screenshot finding use "capture:x,y - reason". The first image is the reference and the second is actual.' : ''),packet,images.map(i=>i.data)));
   try {
     return {...provider,...checkEvidence(root,candidate,packet,response)};
@@ -109,22 +110,27 @@ export function auditCandidate(root,candidate,packet,images = []) {
 
 export function reviewCandidate(root,task,candidate,locked,row,origin) {
   const {packet,images}=reviewPacket(root,task,candidate,locked,row,origin);
-  const calls=[];
-  // An ungrounded review consumes another audit session on the same candidate.
+  const calls=[], noted=new Map();
+  // What every audit of this candidate observed is kept, whichever audit gives the verdict.
+  const observed=rows=>{ for (const row of rows ?? []) if (!noted.has(row.at)) noted.set(row.at,row); return noted.size ? {noted:[...noted.values()].slice(0,20)} : {}; };
+  // An ungrounded review consumes another audit session on the same candidate. The next session is told
+  // which lines may not ground a rejection and what the earlier one said of them, so that a real fault
+  // described with the wrong coordinate is looked at again and not lost.
   for (let repeat=0;;repeat++) {
     try {
       const result=auditCandidate(root,candidate,packet,images);
       calls.push(...(result.calls ?? []));
-      return {...result,images:packet.images,...(calls.length ? {calls} : {}),
+      return {...result,...observed(result.noted),images:packet.images,...(calls.length ? {calls} : {}),
         ...(packet.set_aside ? {set_aside:packet.set_aside} : {})};
     } catch (error) {
       calls.push(...(error.assignment?.calls ?? []));
       if (error.ungrounded) {
-        packet.set_aside=[...new Set([...(packet.set_aside ?? []),error.ungrounded])];
+        observed(error.noted);
+        packet.set_aside=[...(packet.set_aside ?? []).filter(row=>row.at!==error.ungrounded.at),error.ungrounded];
         if (repeat<2) continue;
       }
       if (packet.set_aside) error.assignment={...error.assignment,set_aside:packet.set_aside,
-        ...(calls.length ? {calls} : {}),...(error.noted ? {noted:error.noted} : {})};
+        ...(calls.length ? {calls} : {}),...observed()};
       throw error;
     }
   }

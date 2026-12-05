@@ -83,6 +83,7 @@ async function auditGrounds(mode) {
       "old_text:'Value is zero.\\n',new_text:'Value is one.'");
     writeFileSync(join(root,path),'A retired mode is available.\n\nValue is zero.\n\nKeep this note.\n');
     writeFileSync(join(root,'a.cjs'),'exports.value=()=>0;\n');
+    writeFileSync(join(root,'lib.cjs'),'exports.unit=1;\n');
   }});
   const control=join(p.root,'..','control'), providers=join(p.root,'..','providers');
   mkdirSync(control); mkdirSync(providers);
@@ -101,11 +102,20 @@ if (q.diff) {
   assert.match(told,/passage within its span/);
   assert.match(told,/List mismatches there in noted and do not reject on those lines/);
   assert.match(told,/reject on the line of the diff/);
-  if (q.set_aside) assert.match(told,/set_aside may not ground a rejection/);
+  assert.match(told,/Other grounds are what they were: the candidate diff, the measurements and the files you are given/);
+  // A repeated audit is told which line was set aside and what the earlier audit said of it.
+  const earlier=q.set_aside?.find(row=>row.at===stale);
+  if (q.set_aside) {
+    assert.match(told,/set_aside lists product-document lines that an earlier audit of this candidate cited.*reject on that ground/);
+    assert.deepEqual(q.set_aside,[{at:stale,category:'MISSING_REQ',reason:'The claimed behavior is absent.'}]);
+  }
   fs.appendFileSync(path.join(__dirname,'audits.jsonl'),JSON.stringify({diff:q.diff,session:process.cwd(),set_aside:q.set_aside ?? []})+'\\n');
-  r=mode==='recover' && q.set_aside?.includes(stale)
+  r=mode==='recover' && earlier
     ? {verdict:'PASS',category:'NONE',evidence:stale+' - Reviewed the candidate.',noted:[{at:stale,note:'The retired mode was already absent.'}]}
-    : {verdict:'REJECT',category:'MISSING_REQ',evidence:doc+(mode==='grounded'?':3':':1')+' - The claimed behavior is absent.'};
+    : mode==='regrounded' && earlier
+    ? {verdict:'REJECT',category:'REGRESSION',evidence:'a.cjs:1 - The candidate shows the fault the earlier audit described.'}
+    : {verdict:'REJECT',category:'MISSING_REQ',evidence:doc+(mode==='grounded'?':3':':1')+' - The claimed behavior is absent.',
+        ...(mode==='recover' ? {noted:[{at:doc+':5',note:'The note is older than this order.'}]} : {})};
 }
 if(path.basename(process.argv[1])==='claude')console.log(JSON.stringify({subtype:'success',result:JSON.stringify(r)}));
 else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(r));console.log('{"type":"turn.completed"}');}
@@ -113,7 +123,7 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
   for (const n of ['codex','claude']) writeFileSync(join(providers,n),shim,{mode:0o755});
   put('orders.md',text); put('basis.json',{contract:'contract.md'}); put('intake.json',{kind:'change'});
   put('gost.json',{version:1,method_locks:[],forbidden_shortcuts:[],protected_paths:['contract.md'],visual_tokens:{}});
-  put('scope.json',{'TASK-01':{read:[],write:['a.cjs'],snapshots:[],intentional_constraints:[]}});
+  put('scope.json',{'TASK-01':{read:['lib.cjs'],write:['a.cjs'],snapshots:[],intentional_constraints:[]}});
   put('checks.json',{'TASK-01':{image:'native',build:['node','--check','a.cjs'],
     oracle:{command:['node','-e',"console.log(JSON.stringify({value:require('./a.cjs').value()}))"],expected:{value:1}}}});
   ok(p.git('switch','-qc','feature/audit-grounds'),'branch');
@@ -126,13 +136,29 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
   const locked=JSON.parse(readFileSync(join(record(before.lockRevision),'lock',before.id,'product-documents.json')));
   assert.deepEqual(locked.map(({span})=>span),[[3,3]]);
   if (mode==='recover') {
-    const {lockedPacket}=await import(join(dirname(bin),'worker.mjs'));
-    const {reviewPacket}=await import(join(dirname(bin),'politruk.mjs'));
+    // The installed command is a link into the package, so the modules are found beside the file it names.
+    const home=dirname(realpathSync(bin));
+    const {lockedPacket}=await import(join(home,'worker.mjs'));
+    const {reviewPacket,checkEvidence}=await import(join(home,'politruk.mjs'));
     const oldLock=await lockedPacket(p.root,before);
     oldLock['product-documents.json']=locked.map(({span,...doc})=>doc);
     const [row]=JSON.parse(readFileSync(join(record(before.voenpred.revision),'voenpred_report.json')));
     const {packet}=reviewPacket(p.root,before,candidate,oldLock,row);
     assert.deepEqual(packet.product_documents,locked);
+    // Outside the product documents a rejection cites what it could cite before: a changed file, a file of the
+    // read scope, or a product file that a document-only candidate left as it was.
+    const reject=evidence=>({verdict:'REJECT',category:'REGRESSION',evidence});
+    for (const at of ['a.cjs:1','lib.cjs:1',path+':3'])
+      assert.equal(checkEvidence(p.root,candidate,packet,reject(at+' - The cited line shows the fault.')).verdict,'REJECT',at);
+    assert.throws(()=>checkEvidence(p.root,candidate,packet,reject(path+':1 - The passage is stale.')),
+      error=>error.ungrounded?.at===path+':1' && error.ungrounded.reason==='The passage is stale.');
+    assert.equal(checkEvidence(p.root,candidate,packet,{verdict:'PASS',category:'NONE',evidence:path+':1 - Read.'}).verdict,'PASS');
+    const documentOnly={...packet,measurements:{...packet.measurements,paths:[path]},scope:{...packet.scope,read:[]}};
+    assert.throws(()=>checkEvidence(p.root,candidate,documentOnly,reject('a.cjs:1 - The code lacks the behavior.')),/경로 또는 한 줄 좌표 오류/u);
+    assert.equal(checkEvidence(p.root,candidate,{...documentOnly,unchanged_sources:{'a.cjs':'exports.value=()=>0;\n'}},
+      reject('a.cjs:1 - The code lacks the behavior.')).verdict,'REJECT');
+    assert.throws(()=>checkEvidence(p.root,candidate,{...documentOnly,unchanged_sources:{'a.cjs':null}},
+      reject('a.cjs:1 - The code lacks the behavior.')),/경로 또는 한 줄 좌표 오류/u);
   }
   const result=run('politruk');
   assert.equal(result.code,mode==='recover'?0:1,result.out);
@@ -623,9 +649,11 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
   { // A stale passage is set aside, and a fresh audit of the same candidate can pass and record the observation.
     const {task,before,verdict,audits,run,path}=await auditGrounds('recover');
     assert.equal(verdict.verdict,'PASS');
-    assert.deepEqual(audits.map(row=>row.set_aside),[[],[path+':1']]);
-    assert.deepEqual(verdict.set_aside,[path+':1']);
-    assert.deepEqual(verdict.noted,[{at:path+':1',note:'The retired mode was already absent.'}]);
+    const aside=[{at:path+':1',category:'MISSING_REQ',reason:'The claimed behavior is absent.'}];
+    assert.deepEqual(audits.map(row=>row.set_aside),[[],aside]);
+    assert.deepEqual(verdict.set_aside,aside);
+    // The record keeps what the audit that was not taken observed, beside what the last one observed.
+    assert.deepEqual(verdict.noted,[{at:path+':5',note:'The note is older than this order.'},{at:path+':1',note:'The retired mode was already absent.'}]);
     ok(run('execute'),'settle the same candidate');
     const done=task();
     assert.equal(done.state,'DONE'); assert.equal(done.winner,before.worker.candidates[0].id);
@@ -635,8 +663,9 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
   { // Three ungrounded verdicts reach INVALID_REVIEW and yield a generic anti-prior for the next attempt.
     const {task,before,verdict,audits,run,path,p,ref,record}=await auditGrounds('stale');
     assert.equal(verdict.stage,'INVALID_REVIEW'); assert.equal(verdict.verdict,'REJECT');
-    assert.deepEqual(audits.map(row=>row.set_aside),[[],[path+':1'],[path+':1']]);
-    assert.deepEqual(verdict.set_aside,[path+':1']);
+    const aside=[{at:path+':1',category:'MISSING_REQ',reason:'The claimed behavior is absent.'}];
+    assert.deepEqual(audits.map(row=>row.set_aside),[[],aside,aside]);
+    assert.deepEqual(verdict.set_aside,aside);
     assert.doesNotMatch(verdict.evidence,/behavior\.md:\d+/u);
     ok(run('retry'),'retry invalid review');
     assert.equal(task().state,'PURGED'); assert.notEqual(p.git('show-ref','--verify',ref).code,0);
@@ -646,6 +675,17 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     const priors=JSON.parse(readFileSync(join(record(next.lockRevision),'lock',next.id,'anti_priors.json')));
     assert.deepEqual(priors.map(prior=>[prior.rejected_prior,prior.refutation_evidence]),[['INVALID_REVIEW','REVIEW_SCHEMA']]);
     assert.doesNotMatch(JSON.stringify(priors),/behavior\.md:\d+/u);
+  }
+  { // A repeated audit that finds the described fault in the candidate rejects on that line, and the rejection is taken as any other.
+    const {task,before,verdict,audits,run,path,p,ref}=await auditGrounds('regrounded');
+    const aside=[{at:path+':1',category:'MISSING_REQ',reason:'The claimed behavior is absent.'}];
+    assert.deepEqual(audits.map(row=>row.set_aside),[[],aside]);
+    assert.equal(verdict.verdict,'REJECT'); assert.equal(verdict.category,'REGRESSION'); assert.equal(verdict.stage,undefined);
+    assert.deepEqual(verdict.set_aside,aside);
+    const retry=JSON.parse(ok(run('retry'),'retry the rejection of the repeated audit').stdout);
+    assert.equal(task().state,'PURGED'); assert.notEqual(p.git('show-ref','--verify',ref).code,0);
+    assert.deepEqual(retry.priors.map(prior=>prior.refutation_evidence),['a.cjs:1']);
+    assert.equal(before.attempt,1);
   }
   { // A rejection inside the approved span reaches the existing rejection and purge path on its first audit.
     const {task,verdict,audits,run,path,p,ref}=await auditGrounds('grounded');
@@ -877,6 +917,23 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     const audited=readFileSync(join(providers,'audited.jsonl'),'utf8').trim().split('\n').map(line=>JSON.parse(line));
     assert.deepEqual(audited.find(row=>row.file==='CHANGELOG').opened,['CHANGELOG']); assert.equal(audited.find(row=>row.file==='a.cjs').opened,null);
     assert.equal(p.git('show','HEAD:CHANGELOG').out,'Release notes.'); assert.equal(p.git('show','HEAD:a.cjs').out,'exports.value=()=>1;');
+  }
+  { // A registered guide is prepared for the file it governs, also when that file bears a document's name and the task has to open it.
+    const text='1. Say hello in greeting.txt.\n';
+    const p=project({order:text,config(c,root) {
+      c.productDocuments=[{path:'GUIDE.md',governs:['greeting.txt']}];
+      writeFileSync(join(root,'GUIDE.md'),'The greeting is old.\n'); writeFileSync(join(root,'greeting.txt'),'old\n');
+    }});
+    const control=join(p.root,'..','control'); mkdirSync(control);
+    const put=(n,v)=>writeFileSync(join(control,n),typeof v==='string'?v:JSON.stringify(v));
+    put('orders.md',text); put('basis.json',{contract:'contract.md'}); put('intake.json',{kind:'change'});
+    put('gost.json',{version:1,method_locks:[],forbidden_shortcuts:[],protected_paths:['contract.md'],visual_tokens:{}});
+    put('scope.json',{'TASK-01':{read:[],write:['greeting.txt'],snapshots:[],intentional_constraints:[]}});
+    ok(p.git('switch','-qc','feature/registered-guide'),'branch'); ok(p.cli('install-hooks'),'install-hooks');
+    ok(p.cli('begin',join(control,'orders.md')),'begin');
+    const draft=JSON.parse(p.cli('intake','scan',control).stdout);
+    assert.deepEqual(draft.record.openings,{'TASK-01':[{path:'greeting.txt',kind:'document'}]});
+    assert.deepEqual(draft.record.documents['TASK-01'].map(row=>row.path),['GUIDE.md'],'the registered guide is selected for the governed file');
   }
   { // F-28: protected document folders warn at install and refuse intake. A configured open folder accepts the same scope.
     const text='1. Return one.\n';

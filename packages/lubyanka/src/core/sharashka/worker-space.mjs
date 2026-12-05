@@ -10,9 +10,8 @@ const previous = JSON.parse(readFileSync(new URL('../../../migrations/containmen
 const previousDocuments = new RegExp(previous.documents,'iu');
 const previousSuites = new RegExp(previous.suites,'iu');
 export const previousPacketDocuments = new RegExp(previous.packetDocuments,'iu');
-export const documentPath = path => previousDocuments.test(path);
 // A path that the name classification takes for a document or for a test.
-export const namedPath = path => documentPath(path) || previousSuites.test(path);
+export const namedPath = path => previousDocuments.test(path) || previousSuites.test(path);
 const denied=(message='작업 공간 접근 거부')=>Object.assign(Error(message),{code:'EACCES'});
 const missing=()=>Object.assign(Error('해당 파일이 작업 공간에 없습니다.'),{code:'ENOENT'});
 const localPath=path=>typeof path==='string' ? posix.normalize(path) : path;

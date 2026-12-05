@@ -2,7 +2,6 @@
 import {git,gitText} from '../shared/lab.mjs';
 import {hash,hasText} from '../shared/project.mjs';
 import {behaviorFolder,repoPath,pathsOverlap} from '../shared/pipeline-contract.mjs';
-import {documentPath} from '../sharashka/worker-space.mjs';
 import {globPattern,protectedPath} from '../shared/ports.mjs';
 
 export function readProductDocument(root, tree, path) {
@@ -15,7 +14,9 @@ export function readProductDocument(root, tree, path) {
   return text;
 }
 
-export function documentTargets(root,tree,config,policy,basis,scopes) {
+// `opened` names, per task, the write paths that the task opens as documents. Such a path is its own
+// description and gets no behavior document; a registered document still covers every file it governs.
+export function documentTargets(root,tree,config,policy,basis,scopes,opened={}) {
   const folder=behaviorFolder(config);
   const configured=config.productDocuments === undefined ? [] : config.productDocuments;
   if (!Array.isArray(configured)) throw Error('productDocuments 배열이 필요합니다.');
@@ -30,10 +31,9 @@ export function documentTargets(root,tree,config,policy,basis,scopes) {
   }
   const result={};
   for (const [id,scope] of Object.entries(scopes)) {
-    const sources=scope.write.filter(path=>!documentPath(path));
-    const selected=configured.map(({path,governs})=>({path,governs:sources.filter(p=>governs.some(g=>globPattern(g).test(p)))}))
+    const selected=configured.map(({path,governs})=>({path,governs:scope.write.filter(p=>governs.some(g=>globPattern(g).test(p)))}))
       .filter(row=>row.governs.length);
-    for (const source of sources.filter(p=>!selected.some(row=>row.governs.includes(p))))
+    for (const source of scope.write.filter(p=>!opened[id]?.includes(p) && !selected.some(row=>row.governs.includes(p))))
       selected.push({path:folder+'/'+hash(source).slice(0,20)+'.md',governs:[source],source});
     result[id]=selected.map(({path,governs,source})=>{
       const shape=!path.toLowerCase().endsWith('.md') || path.split('/').some(p=>p.startsWith('.'));
@@ -75,22 +75,27 @@ export function editedDocument(current,edit) {
     after='\n';
   }
   const text=before+passage+after;
-  if (text===current) return {text};
-  const first=before.split('\n').length;
-  return {text,span:[first,first+passage.replace(/\n$/u,'').split('\n').length-1]};
+  // The approved passage is the lines that came out different, not everything the edit quoted.
+  const span=changedDocumentSpan(current,text);
+  return span ? {text,span} : {text};
 }
 
 export const applyDocumentEdit = (current,edit) => editedDocument(current,edit).text;
 
-// Older locks carry only the resulting text. Drop unchanged lines from both ends.
+// The lines of the new text that an edit added or changed: what is left after the lines that stand
+// unchanged at both ends are dropped. An edit that only removed lines is carried by the line that now stands
+// where they were. A lock sealed before spans were kept holds only the resulting text, and is read the same way.
 export function changedDocumentSpan(current,text) {
+  if (current===text) return;
   const lines=body=>body ? body.replace(/\n$/u,'').split('\n') : [];
   const before=lines(current), after=lines(text);
   let first=0, oldEnd=before.length, newEnd=after.length;
   while (first<oldEnd && first<newEnd && before[first]===after[first]) first++;
-  if (first && first===oldEnd && first===newEnd && current!==text) return [first,first];
   while (oldEnd>first && newEnd>first && before[oldEnd-1]===after[newEnd-1]) { oldEnd--; newEnd--; }
   if (first<newEnd) return [first+1,newEnd];
+  if (!after.length) return;
+  const at=Math.min(first+1,after.length);
+  return [at,at];
 }
 
 export function documentEdits(targets,proposal) {
