@@ -71,6 +71,10 @@ test('bound the approved passage in the sealed text and derive the span of a leg
   assert.deepEqual(changedDocumentSpan('',single.text),[1,3]);
   // A text that differs only in its final newline has no line that differs.
   assert.equal(changedDocumentSpan('Same.','Same.\n'),undefined);
+  assert.equal(changedDocumentSpan('heading\r\nbody\r\n','heading\r\nbody'),undefined);
+  assert.equal(changedDocumentSpan('','\n'),undefined);
+  assert.deepEqual(changedDocumentSpan('a\r\nb\r\nc\r\n','a\r\nB\r\nc\r\n'),[2,2]);
+  assert.deepEqual(changedDocumentSpan('a\r\nb\r\n','a\nb\nc\n'),[3,3]);
   assert.deepEqual(editedDocument('a\nb\n',{...edit,old_text:'b\n',new_text:'b'}),{text:'a\nb'});
   assert.deepEqual(editedDocument('old\nkeep\n',{...edit,old_text:'old\nkeep\n',new_text:'new\nkeep'}),{text:'new\nkeep',span:[1,1]});
   assert.equal(changedDocumentSpan(current,current),undefined);

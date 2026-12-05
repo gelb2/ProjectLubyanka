@@ -118,7 +118,7 @@ if (q.diff) {
   fs.appendFileSync(path.join(__dirname,'audits.jsonl'),JSON.stringify({diff:q.diff,session:process.cwd(),set_aside:q.set_aside ?? []})+'\\n');
   // It follows that instruction by the candidate, not by the mode: a reason the diff shows is rejected on the
   // line of the diff, and one it does not show is listed as an observation.
-  const shown=earlier && /^-exports\\.legacy/m.test(q.diff);
+  const shown=earlier && /^-exports\\.legacy=/m.test(q.diff);
   r=!earlier || mode==='stale'
     ? {verdict:'REJECT',category:first.category,evidence:doc+(mode==='grounded'?':3':':1')+' - '+first.reason,
         ...(mode==='recover' ? {noted:[{at:doc+':5',note:'The note is older than this order.'}]} : {})}

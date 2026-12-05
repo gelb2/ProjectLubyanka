@@ -87,7 +87,8 @@ export const applyDocumentEdit = (current,edit) => editedDocument(current,edit).
 // where they were. A lock sealed before spans were kept holds only the resulting text, and is read the same way.
 export function changedDocumentSpan(current,text) {
   if (current===text) return;
-  const lines=body=>body ? body.replace(/\n$/u,'').split('\n') : [];
+  // Lines are compared by content: a line ends at LF or CRLF, and one final line ending is not a line.
+  const lines=body=>{ const kept=body.replace(/\r?\n$/u,''); return kept ? kept.split(/\r?\n/u) : []; };
   const before=lines(current), after=lines(text);
   let first=0, oldEnd=before.length, newEnd=after.length;
   while (first<oldEnd && first<newEnd && before[first]===after[first]) first++;
