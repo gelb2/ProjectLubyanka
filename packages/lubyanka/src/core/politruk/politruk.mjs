@@ -115,7 +115,7 @@ export function reviewCandidate(root,task,candidate,locked,row,origin) {
   const calls=[], noted=new Map();
   // What the audits of this candidate observed is kept, whichever gives the verdict: the one that is taken and
   // those set aside for citing a line outside the approved passage. One observation is kept for a line, the
-  // first seen, and twenty in all. The observations of a void verdict are not kept.
+  // first seen, and twenty in all. The observations of a verdict that is void for its form or its evidence path are not kept.
   const observed=rows=>{ for (const row of rows ?? []) if (!noted.has(row.at)) noted.set(row.at,row); return noted.size ? {noted:[...noted.values()].slice(0,20)} : {}; };
   // An ungrounded review consumes another audit session on the same candidate. The next session is told
   // which lines may not ground a rejection and what the earlier one said of them, so that a real fault
