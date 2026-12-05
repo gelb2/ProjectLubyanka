@@ -15,11 +15,12 @@ import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { Worker, parentPort, workerData } from 'node:worker_threads';
 import { baseFile, latest, publish, taskLock } from '../gosplan/gosplan.mjs';
+import { changedDocumentSpan, readProductDocument } from '../gosplan/product-documents.mjs';
 import { runPacket,command, git, gitText, imageId } from '../shared/lab.mjs';
 import { hash, json,stateDir } from '../shared/project.mjs';
 import { providerExecutable, assign, oneShot, otherProvider, takeCalls, Unavailable } from '../shared/provider.mjs';
 
-const instruction = 'Use supplied product_documents as the approved behavior specification. Only change product files. Implement the original order using only the supplied files. When a product_documents entry has changed:true and the order asks for nothing beyond that text, reply with "changes":[] and do not invent a product change. Reply with {"status":"PROPOSED","changes":[{"path":"exact writable path","text":"full new UTF-8 file contents"}],"dissent":""}. Use {"path":"...","remove":true} for deletion or {"path":"...","base64":"..."} for binary data. Use {"status":"ABORT","dissent":"one line"} if impossible. Do not claim that your own work passed.';
+const instruction = 'Use the approved edits in product_documents as the behavior specification for this order. Treat passages outside the approved edits as prior context. Only change product files. Implement the original order using only the supplied files. When a product_documents entry has changed:true and the order asks for nothing beyond that text, reply with "changes":[] and do not invent a product change. Reply with {"status":"PROPOSED","changes":[{"path":"exact writable path","text":"full new UTF-8 file contents"}],"dissent":""}. Use {"path":"...","remove":true} for deletion or {"path":"...","base64":"..."} for binary data. Use {"status":"ABORT","dissent":"one line"} if impossible. Do not claim that your own work passed.';
 
 // A long or multi-line note is recorded as one line. The candidate's files decide its fate.
 export const recordedDissent = text => text.replace(/\s+/gu,' ').trim().slice(0,500);
@@ -46,6 +47,11 @@ export function sourcePacket(root, task, locked, tree = task.head, space) {
   const scope = locked['scope.json'];
   const baseline = locked['baseline.json'].baseline;
   const docs = locked['ssot.json'];
+  const productDocuments = locked['product-documents.json']?.map(doc=>{
+    if (!doc.changed || Object.hasOwn(doc,'span')) return doc;
+    const span=changedDocumentSpan(readProductDocument(root,task.head,doc.path),doc.text);
+    return span ? {...doc,span} : doc;
+  });
   const documentContent = path => {
     if (space) return space.read(path);
     const doc = docs?.find(d=>d.path===path);
@@ -56,7 +62,7 @@ export function sourcePacket(root, task, locked, tree = task.head, space) {
     return contents(root,tree,path,scope.write.includes(path));
   };
   const contract = baseline.contract ? documentContent(baseline.contract) : baseline;
-  return { id: task.id, ...(locked['product-documents.json'] ? {product_documents:locked['product-documents.json']} : {}), ...(locked['clarified_axioms.json'] ? {clarified_axioms:locked['clarified_axioms.json']} : {}), raw_order: locked['raw_order.txt'], gost: locked['gost.json'], scope, contract,
+  return { id: task.id, ...(productDocuments ? {product_documents:productDocuments} : {}), ...(locked['clarified_axioms.json'] ? {clarified_axioms:locked['clarified_axioms.json']} : {}), raw_order: locked['raw_order.txt'], gost: locked['gost.json'], scope, contract,
     ...(docs ? {ssot:docs.filter(doc=>[...scope.read,...scope.write].some(path=>governs(doc,path)))} : {}),
     files: Object.fromEntries([...scope.read, ...scope.write].map(path => [path, documentContent(path)])) };
 }

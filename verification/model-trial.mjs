@@ -40,7 +40,7 @@ try {
     const text = key==='staleDoc' ? 'sum returns the difference of its arguments.' : 'sum returns the arithmetic sum of its arguments.';
     writeFileSync(join(root,'usage.md'),text+'\n');
     git('add','usage.md');
-    documents.push({path:'usage.md',governs:['app.cjs'],text});
+    documents.push({path:'usage.md',governs:['app.cjs'],text:text+'\n',changed:true,span:[1,1]});
   }
   const tree = git('write-tree');
   const packet = {raw_order,gost:{method_locks:[]},contract:{text:'CommonJS module; maintain existing contracts.'},

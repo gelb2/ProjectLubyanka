@@ -17,6 +17,14 @@ export function repoPath(value) {
     value.split('/').every(s => s && s !== '.' && s !== '..' && s.toLowerCase() !== '.git');
 }
 
+export function behaviorFolder(config) {
+  const path=config.behaviorDocuments;
+  if (path===undefined) return 'docs/behavior';
+  if (!repoPath(path) || /[\u2028\u2029]/u.test(path) || path.split('/').some(part=>part.startsWith('.')))
+    throw Error('behaviorDocuments에는 숨김 폴더 밖의 저장소 상대 폴더 경로를 지정하세요.');
+  return path;
+}
+
 function list(value, key, predicate) {
   if (!Array.isArray(value) || !value.every(predicate) || new Set(value).size !== value.length) {
     throw new Error(`유효하지 않은 목록 · ${key}`);
@@ -71,13 +79,24 @@ export function validateScope(scope, policy, originalOrder) {
   return scope;
 }
 
-export function validateVerdict(value) {
-  requireFields(value, ['verdict', 'category', 'evidence']);
+export function validateVerdict(value, {product_documents=[]} = {}) {
+  requireFields(value, ['verdict', 'category', 'evidence'], ['noted']);
   const reasons = ['MISSING_REQ', 'SCOPE_SHRINK', 'REGRESSION', 'CHEAT', 'OVERREACH', 'VISUAL_DRIFT'];
   const allowed = (value.verdict === 'PASS' && value.category === 'NONE') ||
     (value.verdict === 'REJECT' && reasons.includes(value.category));
   if (!allowed || !hasText(value.evidence) || /[\r\n\u2028\u2029]/u.test(value.evidence)) {
     throw new Error('판정·사유·한 줄 근거를 확인하세요.');
+  }
+  if (Object.hasOwn(value,'noted')) {
+    if (!Array.isArray(value.noted) || value.noted.length>20) throw Error('제품 문서 관찰은 최대 20개까지 기록하세요.');
+    for (const item of value.noted) {
+      requireFields(item,['at','note']);
+      const coordinate=typeof item.at==='string' && /^(.+):([1-9]\d*)$/u.exec(item.at);
+      const document=coordinate && product_documents.find(d=>d.path===coordinate[1]);
+      if (!document?.text || +coordinate[2]>document.text.replace(/\n$/u,'').split('\n').length ||
+          !hasText(item.note) || [...item.note].length>300 || /[\r\n\u2028\u2029]/u.test(item.note))
+        throw Error('제품 문서 관찰에는 봉인 본문의 줄 좌표와 300자 이내의 한 줄을 지정하세요.');
+    }
   }
   return value;
 }

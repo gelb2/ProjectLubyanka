@@ -215,9 +215,9 @@ async function makeDraft(root,state,control) {
     // The scout looks once more before the draft says that nothing is left to settle.
     if (draft.unassumed && extraction===1) continue;
     // Existing host scouts can keep their original five-axis protocol.
-    const proposed=documents ?? assign('codex',provider=>oneShot(provider,documentInstruction,{
+    const proposed=documents ?? (Object.values(targets).every(rows=>!rows.length) ? targets : assign('codex',provider=>oneShot(provider,documentInstruction,{
       orders:mapped.parts,documentTargets:targets
-    })).response.documents;
+    })).response.documents);
     const edits=documentEdits(targets,proposed);
     return {task:state.task,head:state.head,rawHash:hash(state.instruction),inputs:digestsFor(files),mapped,draft,documents:edits,extraction,scopeValidation:2,
       ...(Object.keys(openings).length ? {openings} : {})};
@@ -255,7 +255,7 @@ export async function intake(root, action, path) {
         return approvedIntake(state);
       }
       let documents=previous.record.documents;
-      if (documents && decisions.some(choice=>choice.selection!=='A')) {
+      if (documents && Object.values(documents).some(rows=>rows.length) && decisions.some(choice=>choice.selection!=='A')) {
         const targets=Object.fromEntries(Object.entries(documents).map(([id,rows])=>[id,rows.map(({path,governs})=>({
           path,governs,current:readProductDocument(root,state.head,path)
         }))]));

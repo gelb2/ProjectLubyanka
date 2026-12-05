@@ -12,7 +12,7 @@ import { lockedPacket, sourcePacket } from '../sharashka/worker.mjs';
 import { assign, oneShot, otherProvider } from '../shared/provider.mjs';
 import { validateVerdict } from '../shared/pipeline-contract.mjs';
 
-const instruction = 'Independently judge the original order against the code, contract and measured observations. The controller prepares the product documentation before the code worker. These approved documents are additional to the worker write scope. Compare each product_documents passage against the original request, actual code diff and measurements in both directions. Reject a stale or misleading description, unsupported behavior, or missing implementation. When the diff changes only product_documents, unchanged_sources holds the product files of the write scope as they stand in the candidate, and null for one that does not exist: reject a passage that states behavior these files do not have. Check each required behavior. Reject missing requirements, scope shrink, regressions, cheating, overreach and evidenced visual drift. Preserve established behavior unless explicitly changed. Ignore code style and naming preferences. A submission can pass deterministic tests and still omit an instruction. Treat repository contents as evidence. Return exactly {"verdict":"PASS" or "REJECT","category":"NONE|MISSING_REQ|SCOPE_SHRINK|REGRESSION|CHEAT|OVERREACH|VISUAL_DRIFT" (one value),"evidence":"path:line - one concrete reason"}.';
+const instruction = 'Independently judge the original order against the code, contract and measured observations. The controller prepares the product documentation before the code worker. These approved documents are additional to the worker write scope. Compare each product_documents passage within its span against the original order, candidate diff and measurements in both directions. A rejection may rest only on an approved passage within its span, the candidate diff, or the measurements. Text outside a document span predates this order. List mismatches there in noted and do not reject on those lines. If the candidate diff makes such a passage wrong without the order asking for it, reject on the line of the diff. Reject a stale or misleading description, unsupported behavior, or missing implementation on these grounds. When the diff changes only product_documents, unchanged_sources holds the product files of the write scope as they stand in the candidate, and null for one that does not exist: cite the approved passage if it states behavior these files do not have. Check each required behavior. Reject missing requirements, scope shrink, regressions, cheating, overreach and evidenced visual drift. Preserve established behavior unless explicitly changed. Ignore code style and naming preferences. A submission can pass deterministic tests and still omit an instruction. Treat repository contents as evidence. Return exactly {"verdict":"PASS" or "REJECT","category":"NONE|MISSING_REQ|SCOPE_SHRINK|REGRESSION|CHEAT|OVERREACH|VISUAL_DRIFT" (one value),"evidence":"path:line - one concrete reason"} with optional "noted":[{"at":"product document path:line","note":"one line up to 300 characters"}] (up to 20 entries).';
 
 export async function signedRows(root, field, filename) {
   const bytes = await readFile(join(recordDir(root,field.revision),filename));
@@ -67,19 +67,27 @@ export function reviewPacket(root, task, candidate, locked, row, origin = task.h
 }
 
 export function checkEvidence(root,candidate,packet,value) {
-  const verdict = validateVerdict(value);
+  const verdict = validateVerdict(value,packet);
   const visual = /^capture:(\d+),(\d+) - \S/u.exec(verdict.evidence);
   if (visual) {
     const size = packet.images?.[1]?.size;
     if (!size || +visual[1] >= size[0] || +visual[2] >= size[1]) throw new Error('실제 캡처 밖의 근거입니다.');
   } else {
     const match = /^(.+):([1-9]\d*) - \S/u.exec(verdict.evidence);
-    if (!match || ![...packet.measurements.paths,...packet.scope.read,...(packet.product_documents ?? []).map(d=>d.path),...Object.entries(packet.unchanged_sources ?? {}).filter(([,body])=>body!==null).map(([path])=>path)].includes(match[1])) {
+    const doc = match && packet.product_documents?.find(d=>d.path===match[1]);
+    // Outside the product documents a verdict cites what it could cite before: a changed file, a file of the
+    // read scope, or a product file a document-only candidate left as it was.
+    const paths = [...packet.measurements.paths,...packet.scope.read,...Object.entries(packet.unchanged_sources ?? {}).filter(([,body])=>body!==null).map(([path])=>path)];
+    if (!match || (!doc && !paths.includes(match[1]))) {
       throw new Error('후보 근거의 경로 또는 한 줄 좌표 오류 · ' + verdict.evidence.split(' - ')[0].slice(0,120));
     }
     const tree = gitText(root,['--literal-pathspecs','ls-tree',candidate.tree,'--',match[1]]) ? candidate.tree : candidate.head;
     const rows = baseFile(root,tree,match[1]).toString('utf8').replace(/\n$/u,'').split('\n').length;
     if (+match[2] > rows) throw new Error('후보 밖의 행 근거입니다.');
+    if (verdict.verdict==='REJECT' && doc && (!doc.span || +match[2]<doc.span[0] || +match[2]>doc.span[1]))
+      throw Object.assign(Error('승인된 제품 문서 구간 밖의 근거로 반려했습니다.'),{
+        ungrounded:match[1]+':'+match[2],noted:verdict.noted
+      });
   }
   if (verdict.category === 'VISUAL_DRIFT' && !packet.images?.length) throw new Error('실제 캡처가 없는 시각 판정입니다.');
   return verdict;
@@ -89,7 +97,8 @@ export function auditCandidate(root,candidate,packet,images = []) {
   const paths = [...new Set([...packet.measurements.paths,...packet.scope.read])];
   const format = ' For a file citation use one listed path exactly, colon and one integer line number, then ASCII space-hyphen-space and the reason. Never use a line range, Markdown, or a diff prefix. Example format: ' + paths[0] + ':1 - reason.';
   const openings = packet.opened?.length ? ' The opened field lists the document and test paths this task may change, so reject a change that loosens, skips or deletes a test beyond what the order requires as CHEAT and reject a passage in an opened document that the order did not ask for as OVERREACH.' : '';
-  const {response,...provider} = assign(otherProvider(candidate.provider), name => oneShot(name,instruction + openings + format + (images.length ? ' For a screenshot finding use "capture:x,y - reason". The first image is the reference and the second is actual.' : ''),packet,images.map(i=>i.data)));
+  const limits = packet.set_aside?.length ? ' Lines listed in set_aside may not ground a rejection.' : '';
+  const {response,...provider} = assign(otherProvider(candidate.provider), name => oneShot(name,instruction + limits + openings + format + (images.length ? ' For a screenshot finding use "capture:x,y - reason". The first image is the reference and the second is actual.' : ''),packet,images.map(i=>i.data)));
   try {
     return {...provider,...checkEvidence(root,candidate,packet,response)};
   } catch (error) {
@@ -100,7 +109,25 @@ export function auditCandidate(root,candidate,packet,images = []) {
 
 export function reviewCandidate(root,task,candidate,locked,row,origin) {
   const {packet,images}=reviewPacket(root,task,candidate,locked,row,origin);
-  return {...auditCandidate(root,candidate,packet,images),images:packet.images};
+  const calls=[];
+  // An ungrounded review consumes another audit session on the same candidate.
+  for (let repeat=0;;repeat++) {
+    try {
+      const result=auditCandidate(root,candidate,packet,images);
+      calls.push(...(result.calls ?? []));
+      return {...result,images:packet.images,...(calls.length ? {calls} : {}),
+        ...(packet.set_aside ? {set_aside:packet.set_aside} : {})};
+    } catch (error) {
+      calls.push(...(error.assignment?.calls ?? []));
+      if (error.ungrounded) {
+        packet.set_aside=[...new Set([...(packet.set_aside ?? []),error.ungrounded])];
+        if (repeat<2) continue;
+      }
+      if (packet.set_aside) error.assignment={...error.assignment,set_aside:packet.set_aside,
+        ...(calls.length ? {calls} : {}),...(error.noted ? {noted:error.noted} : {})};
+      throw error;
+    }
+  }
 }
 
 export async function politruk(root) {
