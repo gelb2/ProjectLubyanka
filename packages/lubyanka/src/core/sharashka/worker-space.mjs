@@ -12,6 +12,18 @@ const previousSuites = new RegExp(previous.suites,'iu');
 export const previousPacketDocuments = new RegExp(previous.packetDocuments,'iu');
 // A path that the name classification takes for a document or for a test.
 export const namedPath = path => previousDocuments.test(path) || previousSuites.test(path);
+const instructionName=/^(?:AGENTS(?:\.override)?|CLAUDE)\.md$/i;
+const foldedInstructionName=new RegExp(instructionName.source,'iu');
+export const agentInstruction = path => instructionName.test(posix.basename(path));
+export const instructionAlias = path => foldedInstructionName.test(posix.basename(path)) && !agentInstruction(path);
+// The root AGENTS.md is the one the package manages: it carries the managed marker and the default block.
+// An instruction file in another folder is the host's own and carries neither.
+export function amendmentKind(path,contract) {
+  if (instructionAlias(path)) return;
+  const agents=/^AGENTS\.md$/i.test(path);
+  if (path===localPath(contract)) return agents ? 'agents-contract' : 'contract';
+  return agents ? 'agents' : agentInstruction(path) ? 'instruction' : undefined;
+}
 const denied=(message='작업 공간 접근 거부')=>Object.assign(Error(message),{code:'EACCES'});
 const missing=()=>Object.assign(Error('해당 파일이 작업 공간에 없습니다.'),{code:'ENOENT'});
 const localPath=path=>typeof path==='string' ? posix.normalize(path) : path;
@@ -44,6 +56,7 @@ function spaceRules(root,tree,scope,locked,policy) {
   const bound=new Set(registered.keys());
   const baseline=locked['baseline.json']?.baseline.contract;
   if (baseline) bound.add(baseline);
+  const contract=localPath(host.contract);
   const config=locked['checks.json'] ?? {};
   const checkFiles=[...(host.checkSources ?? []),host.oracle,host.selfCritique,host.methodAudit,host.scenarioInventory,
     ...(host.pathCritiques ?? []),...scope.snapshots,config.gate_rules].map(localPath).filter(repoPath);
@@ -84,31 +97,33 @@ function spaceRules(root,tree,scope,locked,policy) {
     if (matches(boundary.hidden_paths,path)) return 'lubyanka.json의 containment.hidden_paths에 든 경로입니다';
     if (!bound.has(path) && matches(locked['gost.json'].protected_paths,path)) return '정책의 protected_paths에 든 보호 경로입니다';
   }
-  const required=['AGENTS.md',localPath(host.contract)].filter(Boolean);
-  const requiredPath=path=>required.some(name=>pathsOverlap(name,path));
-  const boundPaths=[...bound];
-  // What a write path is to this task: within reach ({}), closed by its name alone ({kind}), or closed for a
-  // reason that no approval lifts ({reason}).
+  const required=['AGENTS.md',contract].filter(Boolean);
   function writeBlock(path) {
     if (!repoPath(path)) return {reason:'저장소 안의 경로가 아닙니다'};
-    if (requiredPath(path)) return {reason:'과업이 착수 때 지문을 기록하는 필수 문서는 과업으로 바꾸지 않습니다. 설명서의 관리자 절차를 따르세요'};
-    // Instruction files for agents are read by the next agent that works here, at any depth of the tree.
-    if (/^(?:AGENTS(?:\.override)?|CLAUDE)\.md$/iu.test(posix.basename(path))) return {reason:'에이전트 지침 파일은 과업으로 바꾸지 않습니다. 설명서의 관리자 절차를 따르세요'};
-    if (boundPaths.some(name=>pathsOverlap(name,path))) return {reason:'바인딩한 문서입니다'};
     const reason=policyBlock(path);
     if (reason) return {reason};
+    const amend=amendmentKind(path,contract);
+    if ([...registered.keys()].some(name=>pathsOverlap(name,path)) ||
+        baseline && pathsOverlap(baseline,path) && !(amend && baseline===path)) return {reason:'바인딩한 문서입니다'};
+    if (required.some(name=>name!==path && pathsOverlap(name,path))) return {reason:'필수 문서 경로와 겹칩니다'};
+    if (instructionAlias(path)) return {reason:'에이전트 지침 파일 이름의 표기가 다릅니다'};
+    if (amend) {
+      if (path.split('/').some(part=>part.startsWith('.'))) return {reason:'숨김 경로입니다'};
+      if (matches(locked['gost.json'].protected_paths,path)) return {reason:'정책의 protected_paths에 든 보호 경로입니다'};
+      if ([...objects.keys()].some(name=>pathKey(name)===pathKey(path) && name!==path)) return {reason:'기준 파일의 경로 표기가 다릅니다'};
+      return {amend};
+    }
     if (isSource(path)) return {};
     if (previousDocuments.test(path)) return {kind:'document'};
     if (previousSuites.test(path)) return {kind:'test'};
     return {reason:'제품 소스로 열려 있지 않은 경로입니다'};
   }
-  function validateWrites(onOpening) {
-    // Required documents are refused before other write paths are considered.
-    for (const path of writable) if (requiredPath(path)) throw denied('워커가 쓸 수 없는 경로입니다 · '+path+' · '+writeBlock(path).reason);
+  function validateWrites(onOpening,onAmendment) {
     for (const path of writable) {
-      const {kind,reason}=writeBlock(path);
+      const {kind,reason,amend}=writeBlock(path);
       if (reason) throw denied('워커가 쓸 수 없는 경로입니다 · '+path+' · '+reason);
       if (kind) onOpening(path,kind);
+      if (amend) onAmendment(path,amend);
     }
   }
   function readBlock(path,opened) {
@@ -122,23 +137,38 @@ function spaceRules(root,tree,scope,locked,policy) {
   return {objects,host,registered,bound,writable,writeBlock,validateWrites,readBlock};
 }
 
-export function askedOpenings(root,tree,scope,locked,policy) {
-  const openings=new Map();
-  spaceRules(root,tree,scope,locked,policy).validateWrites((path,kind)=>openings.set(path,kind));
-  return [...openings.keys()].sort().map(path=>({path,kind:openings.get(path)}));
+export function askedWrites(root,tree,scope,locked,policy) {
+  const openings=[], amendments=[];
+  spaceRules(root,tree,scope,locked,policy).validateWrites(
+    (path,kind)=>openings.push({path,kind}), (path,amend)=>amendments.push({path,amend}));
+  const sorted=rows=>rows.sort((a,b)=>a.path<b.path ? -1 : Number(a.path>b.path));
+  return {openings:sorted(openings),amendments:sorted(amendments)};
 }
 
+export const askedOpenings = (...args) => askedWrites(...args).openings;
+export const workerScope = (scope,amendments) => amendments?.length
+  ? {...scope,write:scope.write.filter(path=>!amendments.some(row=>row.path===path)),
+    read:[...scope.read,...amendments.map(row=>row.path)]}
+  : scope;
+
 export function workerSpace(root,tree,scope,locked,policy) {
-  const {objects,host,registered,bound,writable,writeBlock,validateWrites,readBlock}=spaceRules(root,tree,scope,locked,policy);
+  const {objects,host,registered,bound,writable:requested,writeBlock,validateWrites,readBlock}=spaceRules(root,tree,scope,locked,policy);
   const paths=Object.hasOwn(locked,'opened.json') ? locked['opened.json'] : [];
   if (!Array.isArray(paths)) throw denied('열 수 없는 경로입니다 · '+JSON.stringify(paths));
   const opened=new Set(paths);
-  for (const path of opened) if (!writable.has(path) || !writeBlock(path).kind)
+  for (const path of opened) if (!requested.has(path) || !writeBlock(path).kind)
     throw denied('열 수 없는 경로입니다 · '+(typeof path==='string' ? path : JSON.stringify(path)));
+  const amendments=new Set((locked['amended.json'] ?? []).map(row=>row.path));
+  for (const path of amendments) if (!requested.has(path) || !writeBlock(path).amend)
+    throw denied('고칠 수 없는 지침·계약 경로입니다 · '+path);
   validateWrites(path=>{
     if (!opened.has(path)) throw denied('워커가 쓸 수 없는 경로입니다 · '+path+' · 문서·시험 경로는 예심에서 사용자가 여는 것을 승인해야 워커가 씁니다');
+  },path=>{
+    if (!amendments.has(path)) throw denied('워커가 쓸 수 없는 경로입니다 · '+path+' · 승인한 지침·계약 본문이 필요합니다');
   });
-  const hidden=path=>Boolean(readBlock(path,opened));
+  const writable=new Set([...requested].filter(path=>!amendments.has(path)));
+  const readable=new Set([...opened,...amendments]);
+  const hidden=path=>Boolean(readBlock(path,readable));
   const overlay=new Map();
   const tools=host.workerTools ?? {};
   for (const [name,args] of Object.entries(tools)) {
@@ -148,7 +178,7 @@ export function workerSpace(root,tree,scope,locked,policy) {
   }
 
   function visible(path) {
-    return repoPath(path) && !hidden(path) && (objects.has(path) || writable.has(path));
+    return repoPath(path) && !hidden(path) && (objects.has(path) || writable.has(path) || amendments.has(path));
   }
   function read(path) {
     if (!visible(path)) throw missing();
@@ -195,12 +225,14 @@ export function workerSpace(root,tree,scope,locked,policy) {
   // Why a path is out of the worker's reach, in the host's terms. Undefined for a path within reach.
   function closedBy(path) {
     if (!repoPath(path)) return '저장소 안의 경로가 아닙니다';
-    const reason=readBlock(path,opened);
+    const reason=readBlock(path,readable);
     if (reason) return reason;
-    if (!objects.has(path) && !writable.has(path))
+    if (!objects.has(path) && !writable.has(path) && !amendments.has(path))
       return gitText(root,['--literal-pathspecs','ls-tree',tree,'--',path]) ? '일반 파일이 아닙니다' : '기준 커밋에 없는 파일입니다';
   }
-  return {read,write,visible,closedBy,materialize,tools,expandable:path=>objects.has(path) && !hidden(path) && !bound.has(path),changes:()=>[...overlay.values()]};
+  return {read,write,visible,closedBy,materialize,tools,
+    expandable:path=>objects.has(path) && !hidden(path) && !bound.has(path) && !instructionAlias(path) && !writeBlock(path).amend,
+    changes:()=>[...overlay.values()]};
 }
 
 export function runWorkerTool(space, call, execute) {
