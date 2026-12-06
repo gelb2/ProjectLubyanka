@@ -7,9 +7,10 @@ import {appendFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSyn
 import {spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {dirname,join,resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
 
 const part=process.argv[3];
-assert.ok([undefined,'feedback','owed','owed-ended','amendments'].includes(part),'Unknown feedback part: '+part);
+assert.ok([undefined,'feedback','owed','owed-ended','amendments','intake'].includes(part),'Unknown feedback part: '+part);
 const bin=resolve(process.argv[2]);
 const base=realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-feedback-')));
 const env={PATH:process.env.PATH,HOME:process.env.HOME,TMPDIR:base,GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1',
@@ -1891,6 +1892,7 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
         if (folder.startsWith('hidden/')) c.containment={hidden_paths:[folder+'/*.md']};
         writeFileSync(join(root,'a.cjs'),'exports.value=()=>0;\n');
         mkdirSync(join(root,'docs')); writeFileSync(join(root,'docs','guide.md'),'Guide.\n');
+        writeFileSync(join(root,'docs','data.json'),'{}\n');
         writeFileSync(join(root,'gost.json'),JSON.stringify(policy));
       }});
       const control=join(p.root,'..','control'); mkdirSync(control);
@@ -1922,8 +1924,18 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
         assert.ok(assigned.out.includes('behaviorDocuments 폴더('+folder+')'));
         assert.match(assigned.out,/productDocuments에서 기존 제품 문서의 governs에 a\.cjs를 등록/u);
       }
-      const unread=scan(['docs/guide.md']);
-      assert.equal(unread.code,1); assert.match(unread.out,/워커가 읽을 수 없는 경로입니다 · docs\/guide\.md · 정책의 protected_paths에 든 보호 경로입니다/u);
+      // Protected code stays closed to reading. A protected document in the read scope is offered to the user as a
+      // read-only opening, and the scan goes on to the checks that follow.
+      const unread=scan(['docs/data.json']);
+      assert.equal(unread.code,1); assert.match(unread.out,/워커가 읽을 수 없는 경로입니다 · docs\/data\.json · 정책의 protected_paths에 든 보호 경로입니다/u);
+      const offered=scan(['docs/guide.md']);
+      if (open) {
+        assert.equal(offered.code,2,offered.out);
+        assert.deepEqual(JSON.parse(offered.stdout).record.readOpenings,{'TASK-01':[{path:'docs/guide.md',kind:'document',protected:true}]});
+      } else {
+        assert.equal(offered.code,1);
+        assert.ok(offered.out.includes(target+' · 보호 경로(protected_paths)나 숨김 경로(containment.hidden_paths)와 겹칩니다'));
+      }
     }
   }
   { // F-22: a branch made before the configuration was integrated says that the file is missing, not ENOENT.
@@ -1984,6 +1996,217 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
   console.log('Host feedback: release and integration branches follow integrated or remote commits only, unlinked requirements shown, worktree evidence archived, composed and decomposed phrases matched, hooks installed over a file path, argument and failure messages named, an official version raise committed without a task, a session without a task allowed to stop, the optional audit named, a new order opened after a confirmed abort, the missing remote record named, lock fields, file modes, submodule pointers and replacement refs refused in a version raise, a cancelled task released, a recreated or grafted release branch and a rewritten remote address refused, a tip left by a branch copy refused at push, update and task start, nothing judged from an unaccounted integration tip, an older tool folder list named at install, a missing configuration named in words, an order settled elsewhere no longer holding the next one back, an ordinary branch following its remote, a cancel that says why, an order issued again after its branch was lost, a document-only order done, an order with nothing to settle approved by the user.');
 }
 
+function intakeFixture({mode,read=[],guarded=false,second=false,actions=[]}) {
+  const first='1. Set x.cjs to value 1. 실행 결과를 확인하세요.\n';
+  const order=first+(second ? '2. Set y.cjs to value 1.\n' : '');
+  const next='1. Set x.cjs to value 2.\n';
+  const policy={version:1,method_locks:[],forbidden_shortcuts:[],visual_tokens:{},
+    protected_paths:['contract.md',...(guarded ? ['AGENTS.md','docs/**'] : [])],
+    ...(actions.length ? {verify_commands:[{id:'smoke',cmd:['node','--check','x.cjs'],timeout_ms:10000,required:true}]} : {})};
+  const p=project({order,config(c,root){
+    c.behaviorDocuments='handbook/behavior';
+    mkdirSync(join(root,'docs'));
+    for (const file of ['NOTES.md','behavior.test.cjs','docs/guide.md','docs/other.md'])
+      writeFileSync(join(root,file),file+' fixture body\n');
+    for (const file of ['x.cjs','y.cjs']) writeFileSync(join(root,file),'exports.value=()=>0;\n');
+    writeFileSync(join(root,'accepted-orders.json'),JSON.stringify([order,next]));
+    const expectedSources=read.filter(file=>file!=='AGENTS.md');
+    c.intakeScout[2]=c.intakeScout[2].replace('console.log(JSON.stringify({axes,',
+      'console.log(JSON.stringify({axes,...('+actions.length+' ? {actions:'+JSON.stringify(actions)+'} : {}),').replace('const axes =',
+      'if (p.instruction==='+JSON.stringify(order)+') { const assert=require("node:assert/strict"); for (const file of '+
+      JSON.stringify(expectedSources)+') assert.equal(p.sources[file],file+" fixture body\\n"); assert.ok(p.registeredChecks["TASK-01"]); } const axes =');
+  }});
+  const control=join(p.root,'..','control'), providers=join(p.root,'..','providers'), log=join(p.root,'..','calls.jsonl');
+  mkdirSync(control); mkdirSync(providers);
+  const shim='#!'+process.execPath+`
+const fs=require('node:fs'),path=require('node:path');
+const raw=fs.readFileSync(0,'utf8'), marker='\\nReturn a single JSON object without Markdown. Do not invoke tools.\\n';
+const prompt=raw.slice(0,raw.indexOf(marker)), q=JSON.parse(raw.slice(raw.indexOf(marker)+marker.length));
+fs.appendFileSync(${JSON.stringify(log)},JSON.stringify({prompt,q})+'\\n');
+const file=q.scope.write[0], mode=${JSON.stringify(mode)};
+let r={status:'PROPOSED',changes:[{path:file,text:'exports.value=()=>1;\\n'}],dissent:''};
+if (q.diff) r={verdict:'PASS',category:'NONE',evidence:file+':1 - Checked the candidate.'};
+else if (q.claim) r={verdict:'VALID_ABORT',coord:q.claim.blocking_coord,evidence:'The fixture confirms the obstacle.'};
+else if (mode==='fake' || mode==='abort') r={status:'ABORT',abort_reason:'AXIOM_CONFLICT',blocking_coord:'K1',minimal_proof:'The worker reports a conflict.'};
+else if ((file==='y.cjs' || mode==='guarded') && !q.exchanges.length) r={status:'TOOLS',calls:[{tool:'read',path:mode==='guarded'?'docs/other.md':'NOTES.md'}]};
+if(path.basename(process.argv[1])==='claude')console.log(JSON.stringify({subtype:'success',result:JSON.stringify(r)}));
+else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(r));console.log('{"type":"turn.completed"}');}
+`;
+  for (const name of ['codex','claude']) writeFileSync(join(providers,name),shim,{mode:0o755});
+  const e={...env,PATH:providers+':'+env.PATH};
+  const run=(action,...args)=>{
+    const r=spawnSync(process.execPath,[bin,action,p.root,...args],{cwd:p.root,env:e,encoding:'utf8'});
+    return {code:r.status,out:((r.stdout||'')+(r.stderr||'')).trim(),stdout:r.stdout||''};
+  };
+  const value=(action,...args)=>JSON.parse(ok(run(action,...args),action).stdout);
+  const put=(name,value)=>writeFileSync(join(control,name),typeof value==='string' ? value : JSON.stringify(value));
+  const checks=file=>({image:'native',build:['node','--check',file],oracle:{
+    command:['node','-e','console.log(JSON.stringify({value:require("./'+file+'").value()}))'],expected:{value:1}}});
+  const scope=(file,read=[])=>({read,write:[file],snapshots:[],intentional_constraints:[]});
+  const validations={'TASK-01':checks('x.cjs'),...(second ? {'TASK-02':checks('y.cjs')} : {})};
+  if (mode==='intersection') validations['TASK-01'].metrics={command:['node','--version'],expected:{value:1}};
+  put('orders.md',order); put('gost.json',policy); put('basis.json',{contract:'contract.md'}); put('intake.json',{kind:'change'});
+  put('scope.json',{'TASK-01':scope('x.cjs',read),...(second ? {'TASK-02':scope('y.cjs')} : {})});
+  put('checks.json',validations);
+  ok(p.git('switch','-qc','feature/intake'),'branch'); ok(run('install-hooks'),'hooks');
+  const begin=()=>value('begin',join(control,'orders.md'));
+  const scan=()=>{
+    const r=run('intake','scan',control); assert.equal(r.code,2,r.out);
+    return JSON.parse(r.stdout);
+  };
+  const begun=begin(), draft=scan();
+  const approve=(fields={})=>{
+    put('reply.json',{digest:draft.digest,decision:{approveDefaults:true},...fields});
+    return run('intake','approve',join(control,'reply.json'));
+  };
+  const refused=(fields,reason)=>{const r=approve(fields); assert.equal(r.code,1,r.out); assert.match(r.out,reason);};
+  const stage=fields=>{
+    const approved=JSON.parse(ok(approve(fields),'approve').stdout);
+    const quote=begun.selfCritique[0].content.trim().split('\n').find(line=>line.trim());
+    put('plan.json',{instruction:begun.instruction,decisions:[{id:'CONTRACT',path:begun.selfCritique[0].path,quote,
+      decision:'Read contract.md',reason:'Preserve the contract.',falsifier:'The contract is empty.'}]});
+    value('plan',join(control,'plan.json')); value('verify','plan');
+    return {approved,ledger:value('gosplan','prepare',control)};
+  };
+  const record=(revision,...names)=>join(p.root,'.git','lubyanka','gosplan',String(revision).padStart(12,'0'),...names);
+  return {draft,approve,refused,stage,run,value,record,first,root:p.root,
+    sealed:(task,name)=>readFileSync(record(task.lockRevision,'lock',task.id,name)),
+    calls:()=>existsSync(log) ? readFileSync(log,'utf8').trim().split('\n').map(JSON.parse) : [],
+    next:()=>{put('orders.md',next); put('scope.json',{'TASK-01':scope('x.cjs')}); put('checks.json',{'TASK-01':checks('x.cjs')}); begin(); return scan();}};
+}
+
+async function testIntake() {
+  const hash=text=>createHash('sha256').update(text).digest('hex');
+  const oldWorker='86d42a0645dcfe4d301a9939a4b291e26ddb3958032e87dbd8eb0cd2381a5217';
+  for (const [read,guarded] of [[['NOTES.md'],false],[['AGENTS.md','behavior.test.cjs','docs/guide.md'],true]]) {
+    const f=intakeFixture({mode:guarded?'guarded':'read',read,guarded,second:!guarded});
+    const items=read.map(path=>({path,kind:path.endsWith('.cjs') ? 'test' : 'document',
+      ...(guarded && path.endsWith('.md') ? {protected:true} : {})}));
+    assert.deepEqual(f.draft.record.readOpenings,{'TASK-01':items});
+    for (const fields of [{},{openRead:['other.md']},{open:read}])
+      f.refused(fields,/닫힌 경로를 읽기 전용으로 여는 사용자 승인이 필요합니다/u);
+    f.refused({openRead:read,open:read},/열 경로가 없는 예심입니다/u);
+    f.refused({openRead:read,actions:{}},/선택할 행위가 없는 예심입니다/u);
+    const {approved,ledger}=f.stage({openRead:read});
+    assert.deepEqual(approved.openRead,read);
+    assert.deepEqual(JSON.parse(readFileSync(f.record(ledger.inputRevision,'read-openings.json'))),{'TASK-01':items});
+    assert.equal(f.value('execute').status,'done');
+    const [task,second]=f.value('gosplan','status').tasks;
+    assert.deepEqual(JSON.parse(f.sealed(task,'opened-read.json')),read);
+    const calls=f.calls();
+    const worker=calls.find(({q})=>q.files && q.id===task.id);
+    for (const path of read) assert.match(worker.q.files[path].text,path==='AGENTS.md' ? /lubyanka-managed/u : /fixture body/u);
+    const audit=calls.find(({q})=>q.diff && q.id===task.id);
+    assert.deepEqual(audit.q.opened_read,read);
+    assert.equal(audit.q.opened,undefined);
+    assert.match(audit.prompt,/opened_read paths were read-only.*as CHEAT/u);
+    const tool=calls.find(({q})=>q.id===(second ?? task).id && q.exchanges?.length);
+    assert.deepEqual(tool.q.exchanges[0].results,[{error:'ENOENT'}]);
+    if (second) {
+      assert.deepEqual(Object.keys(second.lockHashes).sort(),[
+        'baseline.json','checks.json','clarified_axioms.json','gost.json','interface-handoff.json','orders.md','product-documents.json',
+        'protected_hashes.json','raw_order.txt','retry-budget.json','scope.json','worker-limits.json']);
+      const workers=calls.filter(({q})=>q.files && q.id===second.id);
+      assert.ok(workers.every(({q})=>q.files['NOTES.md']===undefined));
+      const auditor=calls.find(({q})=>q.diff && q.id===second.id);
+      assert.equal(auditor.q.opened_read,undefined);
+      assert.equal(hash(workers[0].prompt),oldWorker);
+      assert.equal(hash(auditor.prompt.replace('Example format: '+auditor.q.measurements.paths[0]+':1','Example format: <path>:1')),
+        '2ed8f5caf4f889cdc8b84ecc94fcf76ad12b7c9697af1fd31404e78842a49e83');
+      assert.deepEqual(Object.keys(f.next().record).sort(),[
+        'documents','draft','extraction','head','inputs','mapped','rawHash','scopeValidation','task']);
+    }
+  }
+  const action={id:'K1',quote:'실행 결과를 확인하세요.',act:'Run the smoke check',check:'verify:smoke'};
+  for (const mode of ['check','fake','abort','overclassified','intersection']) {
+    const check=mode==='check' || mode==='fake';
+    const scout=mode==='intersection' ? {...action,quote:action.quote+'\n2. Set y.cjs',check:'checks:metrics'} :
+      mode==='overclassified' ? {...action,quote:'Set x.cjs to value 1.',check:'verify:missing'} : action;
+    const f=intakeFixture({mode,actions:[scout],second:mode==='intersection'});
+    const [row]=f.draft.record.actions;
+    if (mode==='intersection') {
+      assert.deepEqual(row.tasks,['TASK-01','TASK-02']);
+      assert.deepEqual(row.checks,['checks:build','checks:oracle','verify:smoke']);
+      assert.equal(row.proposed,undefined);
+      assert.equal(JSON.parse(ok(f.approve({actions:{K1:'as-written'}}),'accept intersection').stdout).status,'approved');
+      continue;
+    }
+    assert.deepEqual(row.tasks,['TASK-01']);
+    assert.equal(row.proposed,mode==='overclassified' ? undefined : 'verify:smoke');
+    if (mode==='check') for (const fields of [{},{actions:{}},{actions:{K1:{check:'verify:missing'}}}])
+      f.refused(fields,/파일 편집으로 이룰 수 없는 행위마다 사용자의 선택이 필요합니다.*verify:smoke.*다시 정찰하세요/u);
+    const actions={K1:check ? {check:'verify:smoke'} : 'as-written'};
+    const {approved,ledger}=f.stage({actions});
+    assert.deepEqual(approved.actions,actions);
+    const actionRecord={id:'K1',quote:scout.quote,act:scout.act,...(check ? {choice:'check',check:'verify:smoke'} : {choice:'as-written'})};
+    const input=f.record(ledger.inputRevision,'clarified_axioms.json');
+    const clarified=JSON.parse(readFileSync(input));
+    assert.deepEqual(clarified.actions,[actionRecord]);
+    const missing={...clarified,actions:[{...actionRecord,check:'verify:missing'}]};
+    if (mode==='check') {
+      // Supply an internally consistent input digest with a stale check name to reach dispatch's own check.
+      const bytes=JSON.stringify(missing);
+      const digests={...ledger.digests,'clarified_axioms.json':hash(bytes)};
+      withChangedFile(input,bytes,()=>withChangedFile(f.record(ledger.revision,'ledger.json'),
+        JSON.stringify({...ledger,digests}),()=>{
+          const refused=f.run('gosplan','dispatch');
+          assert.equal(refused.code,1,refused.out);
+          assert.match(refused.out,/행위에 묶인 검사가 봉인한 정책·검사에 없습니다 · K1 · verify:missing/u);
+        }));
+    }
+    f.value('gosplan','dispatch');
+    const [task]=f.value('gosplan','status').tasks;
+    assert.deepEqual(JSON.parse(f.sealed(task,'clarified_axioms.json')).actions,[actionRecord]);
+    assert.deepEqual(f.sealed(task,'raw_order.txt'),Buffer.from(f.first));
+    f.value('worker','run');
+    const worker=f.calls().find(({q})=>q.files);
+    assert.deepEqual(worker.q.clarified_axioms.actions,[actionRecord]);
+    assert.equal(worker.q.raw_order,f.first);
+    if (check) assert.match(worker.prompt,/Do not perform, simulate or ABORT because of those actions/u);
+    else {
+      assert.match(worker.prompt,/path:line, axiom ID or action ID/u);
+      assert.equal(hash(worker.prompt.replace('path:line, axiom ID or action ID','path:line or axiom ID')),oldWorker);
+    }
+    if (mode==='fake' || mode==='abort') {
+      const retry=f.run('retry'); assert.ok([0,2].includes(retry.code),retry.out);
+      const [current]=f.value('gosplan','status').tasks;
+      const reviewed=JSON.parse(readFileSync(f.record(current.abortReviews[0].revision,'abort-review.json'))).results[0];
+      const auditor=f.calls().find(({q})=>q.claim);
+      if (mode==='fake') {
+        assert.equal(reviewed.verdict,'FAKE_ABORT');
+        assert.equal(reviewed.evidence,'사용자가 검사 verify:smoke에 묶은 행위입니다');
+        assert.equal(auditor,undefined);
+      } else {
+        assert.deepEqual(auditor.q.coordinate,{action:actionRecord});
+        assert.deepEqual(auditor.q.axioms.actions,[actionRecord]);
+        assert.equal(reviewed.verdict,'VALID_ABORT');
+        assert.equal(current.state,'QUARANTINED');
+        assert.equal(current.halt_proof.reason,'VALID_ABORT');
+      }
+    } else {
+      if (mode==='check') {
+        const packageDir=dirname(realpathSync(bin));
+        const {lockedPacket}=await import(pathToFileURL(join(packageDir,'worker.mjs')));
+        const {inspect}=await import(pathToFileURL(join(packageDir,'voenpred.mjs')));
+        const [worked]=f.value('gosplan','status').tasks;
+        const locked=await lockedPacket(f.root,worked);
+        const incomplete={...clarified,actions:[actionRecord,{...actionRecord,id:'K2',check:'checks:paths'}]};
+        const report=inspect(f.root,worked,worked.worker.candidates[0],{...locked,'clarified_axioms.json':incomplete});
+        assert.equal(report.verdict,'REJECT',JSON.stringify(report));
+        assert.equal(report.stage,'VERIFY');
+        assert.equal(report.faultCode,'ACTION_CHECK_MISSING');
+        assert.deepEqual(report.observations.actions.map(({id})=>id),['K1']);
+      }
+      assert.equal(f.value('execute').status,'done');
+      const auditor=f.calls().find(({q})=>q.diff);
+      assert.match(auditor.prompt,/named check observation.*MISSING_REQ/u);
+      assert.deepEqual(auditor.q.measurements.actions,check ? [{id:'K1',check:'verify:smoke',
+        observation:{id:'smoke',exit_code:0,summary:''}}] : undefined);
+    }
+  }
+  console.log('Intake: task-local read openings, sealed action choices, candidate observations and independent abort handling.');
+}
+
 try {
   if (!part || part==='amendments') {
     await amendmentCampaign();
@@ -1993,6 +2216,7 @@ try {
     replaceAmendmentCampaign('owed-reissue');
   }
   if (!part || part==='feedback') await feedback();
+  if (!part || part==='intake') await testIntake();
   if (!part || part==='owed') {
     for (const mode of ['reissue','second-debt','document-overlap','integration-debt','damaged-original']) await owedOrders(mode);
     console.log('Owed orders: sealed deferrals, reserved paths and reissue.');

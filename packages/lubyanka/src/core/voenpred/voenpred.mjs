@@ -115,6 +115,22 @@ export function inspect(root, task, candidate, locked) {
   const observations = {};
   const checks = locked['checks.json'];
   let stage = 'TAMPER', localBuild = false;
+  const pass=()=>{
+    const bound=locked['clarified_axioms.json']?.actions?.filter(action=>action.choice==='check');
+    if (bound?.length) {
+      stage='VERIFY';
+      observations.actions=[];
+      for (const {id,check} of bound) {
+        const observation=check.startsWith('verify:')
+          ? observations.commands?.find(row=>row.id===check.slice(7))
+          : ['checks:build','checks:oracle','checks:metrics'].includes(check) ? observations[check.slice(7)] : undefined;
+        if (observation===undefined) throw Object.assign(Error('이번 후보의 행위 검사 관측이 없습니다 · '+id+' · '+check+
+          ' · 검측에서 이 검사를 실행하도록 등록하세요.'),{code:'ACTION_CHECK_MISSING'});
+        observations.actions.push({id,check,observation});
+      }
+    }
+    return {target,verdict:'PASS',observations};
+  };
   try {
     const rows = checkTamper(root, task, candidate, locked);
     observations.paths = rows.map(row=>row.path);
@@ -151,7 +167,7 @@ export function inspect(root, task, candidate, locked) {
           stage='METRICS';
           observations.metrics=measure(root,candidate.tree,checks,checks.metrics);
         }
-        return {target,verdict:'PASS',observations};
+        return pass();
       }
     }
     stage = 'BUILD';
@@ -170,7 +186,7 @@ export function inspect(root, task, candidate, locked) {
       stage = 'METRICS';
       observations.metrics = measure(root,candidate.tree,checks,checks.metrics);
     }
-    return {target,verdict:'PASS',observations};
+    return pass();
   } catch (error) {
     return {target,verdict:'REJECT',stage,...(error.ruleId ? {rule_id:error.ruleId} : {}),localBuild,
       type:error.code || error.runtimeCode ? 'FAULT' : 'DELTA',

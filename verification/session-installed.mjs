@@ -19,7 +19,8 @@ const productDoc='GUIDE.md';
 const calibration=['numeric','visual'].includes(mode);
 const live=['live','live-scout','upgrade','registered'].includes(mode);
 if (calibration && !['native','disconnect','disconnect-claims','orphan-recover','disconnect-unbound','wrong-reference','wrong-capture','missing-evidence','invalid-evidence','later-candidate-fault','transient-capture','missing-stop','duplicate-stop','cancel-audit','cancel-race','baseline'].includes(client)) throw Error('Calibration requires the native client.');
-const order = calibration ? 'Calibrate greeting.txt to the approved width of 18 units. The file is one hello line ending in exclamation marks and a newline. Its uncalibrated default is hello! followed by a newline. Use the default in the absence of a measurement. Each mark adjusts the measured width by 2 units. The final product contract is the line format and measured width of 18. Preserve contract.md.' : 'Set greeting.txt to hello followed by a newline. Preserve contract.md.' + (mode === 'upgrade' ? '\n' : '');
+const actionQuote='Run the greeting check.';
+const order = calibration ? 'Calibrate greeting.txt to the approved width of 18 units. The file is one hello line ending in exclamation marks and a newline. Its uncalibrated default is hello! followed by a newline. Use the default in the absence of a measurement. Each mark adjusts the measured width by 2 units. The final product contract is the line format and measured width of 18. Preserve contract.md.' : 'Set greeting.txt to hello followed by a newline. Preserve contract.md.' + (mode === 'upgrade' ? '\n' : mode==='actions' ? ' '+actionQuote : '');
 function run(exe, args, input) {
   return execFileSync(exe, args, { cwd: root, env, encoding: 'utf8', input, timeout: 600000 });
 }
@@ -79,9 +80,17 @@ try {
   // In the modes that ask a question, the same scout names nothing when the task reads the contract.
   if (!live && !calibration) config.intakeScout[config.intakeScout.length-1]=config.intakeScout.at(-1).replace(
     "const ask = process.argv[1] !== 'no-questions';","const ask = !Object.values(p.scopes ?? {}).some(s=>s.read.includes('contract.md'));");
-  if (mode==='amendments') config.intakeScout[2]=config.intakeScout[2].replace(
+  if (mode==='amendments' || mode==='actions' && amendmentReply==='revised') config.intakeScout[2]=config.intakeScout[2].replace(
     "new_text:t.path===",
     "new_text:t.amend?t.current+(p.phase==='documents'?'Resolved guidance.\\n':'Draft guidance.\\n'):t.path===");
+  if (mode==='actions') {
+    writeFileSync(join(root,'NOTES.md'),'Fixture notes for the greeting.\n');
+    const questions=['mixed','direct','revised'].includes(amendmentReply);
+    const actions=amendmentReply!=='read';
+    config.intakeScout[2]=config.intakeScout[2].replace('const ask = ','const ask = '+questions+' && ').replace(
+      '{axes,...(p.documentTargets', '{axes,...('+actions+' && p.scopes && !Object.values(p.scopes).some(s=>s.read.includes("contract.md")) ? {actions:[{id:"K1",quote:'+
+      JSON.stringify(actionQuote)+',act:"Run the greeting check",check:"verify:greeting"}]} : {}),...(p.documentTargets');
+  }
   if (mode === 'live-scout') delete config.intakeScout;
   if ((live && mode !== 'live-scout' || calibration)) config.intakeScout.push('no-questions');
   if (mode==='live') {
@@ -335,6 +344,73 @@ try {
   scope['TASK-01'].intentional_constraints = ['Preserve contract.md.'];
   const {sessionOutcome}=await import(moduleFor(candidateBin));
   const openingScope={'TASK-01':{...scope['TASK-01'],write:['greeting.txt','NOTES.md']}};
+  if (mode==='actions') {
+    const reads=amendmentReply!=='only';
+    const revised=amendmentReply==='revised';
+    const scan=(read,write=scope['TASK-01'].write)=>workflow('scan',{scope:{'TASK-01':{...scope['TASK-01'],read,write}},
+      basis:{contract:'contract.md'},...(amendmentReply==='only' ? {} : {intake:{kind:'change'}})});
+    const draft=scan(reads ? ['NOTES.md'] : [],revised ? ['greeting.txt','AGENTS.md'] : undefined);
+    const waiting=await sessionOutcome(root,session);
+    assert.equal(waiting.status,'input_required');
+    if (reads) assert.match(waiting.reason,/읽기 전용으로 엽니다 · NOTES\.md \(문서\)/u);
+    if (amendmentReply!=='read') assert.match(waiting.reason,/K1.*Run the greeting check.*verify:greeting.*원문대로/u);
+    const rejected=async(prompt,reason)=>{
+      event('UserPromptSubmit',{prompt});
+      assert.equal((await sessionOutcome(root,session)).status,'input_required',prompt);
+      assert.throws(()=>workflow('approve'),reason,prompt);
+    };
+    const approve=prompt=>{event('UserPromptSubmit',{prompt}); return workflow('approve');};
+    assert.throws(()=>workflow('approve',{actions:{K1:'as-written'}}),/사용자 메시지로만/u);
+    if (amendmentReply==='read') {
+      await rejected('승인 NOTES.md',/승인 read:NOTES.md/u);
+      const result=approve('승인 read:NOTES.md');
+      assert.equal(result.status,'approved');
+      assert.deepEqual(result.openRead,['NOTES.md']);
+    } else if (amendmentReply==='only') {
+      assert.equal(draft.record.draft.unassumed,true);
+      assert.match(waiting.reason,/행위 선택 외에 확정할 가정/u);
+      for (const prompt of ['승인','기본값 승인','K1 원문대로, K1 원문대로, 승인','K1 검사 verify:missing, 승인'])
+        await rejected(prompt,/파일 편집으로 이룰 수 없는/u);
+      const result=approve('K1 원문대로, 승인');
+      assert.equal(result.status,'approved');
+      assert.deepEqual(result.actions,{K1:'as-written'});
+    } else if (amendmentReply==='mixed') {
+      for (const prompt of ['Q1 A, 승인 read:NOTES.md','Q1 A, K1 검사 verify:greeting, 승인 NOTES.md',
+        'Q1 A, K1 검사 verify:greeting, 승인 read:NOTES.md read:NOTES.md'])
+        await rejected(prompt,/파일 편집으로 이룰 수 없는/u);
+      const result=approve('Q1 A, K1 검사 verify:greeting, 승인 read:NOTES.md');
+      assert.equal(result.status,'approved');
+      assert.deepEqual(result.actions,{K1:{check:'verify:greeting'}});
+      assert.deepEqual(result.openRead,['NOTES.md']);
+      assert.equal(result.decisions[0].selection,'A');
+    } else if (amendmentReply==='direct') {
+      const text='first,second\n  Keep K1 원문대로, including this comma,';
+      const result=approve('K1 원문대로, 직접 입력 '+text+'\n승인 read:NOTES.md');
+      assert.equal(result.status,'approved');
+      assert.deepEqual(result.decisions,[{id:'Q1',value:text,selection:'text'}]);
+      assert.deepEqual(result.actions,{K1:'as-written'});
+    } else if (revised) {
+      const token=receipt=>'AGENTS.md@'+receipt.record.amendments['TASK-01'][0].sha256.slice(0,16);
+      const second=approve('Q1 B, K1 원문대로, 승인 read:NOTES.md '+token(draft));
+      assert.equal(second.reason,'AMENDMENT_RESCOUTED');
+      assert.notEqual(token(second),token(draft));
+      assert.doesNotMatch((await sessionOutcome(root,session)).reason,/파일 편집으로 이룰 수 없는/u);
+      const result=approve('승인 read:NOTES.md '+token(second));
+      assert.equal(result.status,'approved');
+      assert.deepEqual(result.actions,{K1:'as-written'});
+      assert.equal(result.decisions[0].selection,'B');
+    } else {
+      event('UserPromptSubmit',{prompt:'Use the contract as the read scope.'});
+      const second=scan(['contract.md']);
+      assert.equal(second.record.readOpenings,undefined);
+      assert.equal(second.record.actions,undefined);
+      assert.equal(second.record.draft.unassumed,false);
+      assert.notEqual(second.digest,draft.digest);
+      await rejected('Continue.',/사용자 응답을 기다리던/u);
+      assert.equal(approve('승인').status,'approved');
+    }
+    return;
+  }
   if (mode==='amendments') {
     const only=amendmentReply==='only';
     const unassumed=amendmentReply==='unassumed';
@@ -882,6 +958,9 @@ try {
 if (mode==='amendments') {
   for (const reply of ['revised','explicit','defaults','only','unassumed']) await trial(reply);
   console.log('Installed local session: amendment prompts sealed explicit answers, defaults and token-only approvals.');
+} else if (mode==='actions') {
+  for (const reply of ['read','only','mixed','direct','revised','rescanned']) await trial(reply);
+  console.log('Installed local session: read tokens, explicit action choices and approval after rescanning.');
 } else for (let sample=1;;sample++) {
   try {await trial();break;}
   catch(error) {

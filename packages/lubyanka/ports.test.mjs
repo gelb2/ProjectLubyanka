@@ -3,10 +3,23 @@ import test from 'node:test';
 import {spawnSync} from 'node:child_process';
 import {validateGost,validateScope} from './pipeline-contract.mjs';
 import {selectTask} from './dispatch.mjs';
-import {validateCheckOwnership,verifyCommands,verifyGoalReferences} from './src/core/shared/ports.mjs';
+import {registeredChecks,validateCheckOwnership,verifyCommands,verifyGoalReferences} from './src/core/shared/ports.mjs';
 
 const command={id:'owner',cmd:['check','item'],timeout_ms:3000,required:true};
 const policy={method_locks:[],protected_paths:['private/**/checks.*'],ssot_docs:[],forbidden_patterns:[],verify_commands:[command]};
+test('only candidate checks can be named as action evidence',()=>{
+  const checks={build:['builder'],oracle:{command:['observe']},metrics:{command:['measure']},plan:[['plan']],
+    feature:[['feature']],merge:[['merge']],bindings:{registered:['binding']},scenarioInventory:'inventory.json',workerTools:{build:['worker']}};
+  const verify={'verify:owner':command.cmd};
+  assert.deepEqual(registeredChecks({...policy,version:3},checks),verify);
+  for (const version of [1,2]) {
+    assert.deepEqual(registeredChecks({...policy,version},checks),
+      {...verify,'checks:build':['builder'],'checks:oracle':['observe'],'checks:metrics':['measure']});
+    assert.deepEqual(registeredChecks({version}, {metrics:{command:['measure','',' ']},oracle:{command:[]}}),{'checks:metrics':['measure','',' ']});
+    assert.deepEqual(registeredChecks({version}, {build:['check','\0'],oracle:{command:['-bad']}}),{});
+    assert.deepEqual(registeredChecks({version}),{});
+  }
+});
 test('portable host contracts reject malformed patterns, duplicate checks and protected future files',()=>{
   assert.equal(validateGost(policy),policy);
   for (const key of ['build','oracle','metrics']) assert.throws(()=>validateCheckOwnership(policy,{[key]:{}}));

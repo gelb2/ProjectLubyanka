@@ -1,12 +1,39 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { behaviorFolder, validateGost, validateScope, validateVerdict, offersDocumentsOnly, openingApproval } from './pipeline-contract.mjs';
+import { actionChoices, behaviorFolder, validateGost, validateScope, validateVerdict, offersDocumentsOnly, openingApproval, originalApprovalAnswers } from './pipeline-contract.mjs';
 import { ssotVerificationFiles } from './ssot.mjs';
 import { amendmentKind } from './worker-space.mjs';
 
 const gost = { version: 1, method_locks: ['기준 보존'], forbidden_shortcuts: [],
   protected_paths: ['tests/reference.json'], visual_tokens: {} };
 const scope = { write: ['src/a.js'], read: [], snapshots: [], intentional_constraints: [] };
+
+test('action choices are explicit, unique and come before direct input',()=>{
+  const actions=[{id:'K1',checks:['verify:build']},{id:'K2',checks:[]}];
+  const selection={K1:{check:'verify:build'},K2:'as-written'};
+  for (const answers of ['Q1 A, K1 검사 verify:build, K2 원문대로','K1 check verify:build, Q1 A, K2 as-written'])
+    assert.deepEqual(actionChoices(answers,actions),{answers:'Q1 A',actions:selection});
+  for (const invalid of ['', '기본값 승인','K1 검사 verify:build','K1 검사 verify:build, K2 원문대로, K2 as-written',
+    'K1 검사 verify:unknown, K2 원문대로','K1 검사 verify:build, K2 원문대로, K3 as-written',
+    'K1 검사 verify:build, K2 원문대로, UNKNOWN as-written',
+    '직접 입력 later, K1 검사 verify:build, K2 원문대로','K1 검사 verify:build, 직접 입력 keep, K2 원문대로'])
+    assert.equal(actionChoices(invalid,actions),undefined,invalid);
+  const direct='직접 입력 keep, K1 원문대로\n그리고 K2 검사 verify:build';
+  assert.deepEqual(actionChoices('K1 검사 verify:build, K2 원문대로, '+direct,actions),{answers:direct,actions:selection});
+  const legacy=' Q1 A,\n  직접 입력 K2 원문대로 ';
+  assert.deepEqual(actionChoices(legacy,[]),{answers:legacy});
+});
+
+test('action approval with named openings preserves punctuation and line breaks in direct input',()=>{
+  const action={id:'K1',checks:[]};
+  const direct='직접 입력 first,second\r\n  승인 vague,, K1 원문대로,';
+  const prefix='K1 원문대로, '+direct;
+  const response=prefix+'\r\n승인 read:NOTES.md';
+  const approved=openingApproval(response,true,['read:NOTES.md']);
+  assert.notEqual(approved,prefix);
+  assert.deepEqual(actionChoices(originalApprovalAnswers(response,approved),[action]),
+    {answers:direct,actions:{K1:'as-written'}});
+});
 
 test('공통 계약은 상위 보호 규칙을 완화하거나 판정 근거를 생략할 수 없다', () => {
   assert.equal(validateGost(gost), gost);

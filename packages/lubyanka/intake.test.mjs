@@ -1,13 +1,78 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { amendmentTokens, approveAmendments, approvedIntake, auditAssumptions, deriveOrders, decide, openingPaths } from './intake.mjs';
+import { amendmentTokens, approveAmendments, approvedIntake, auditAssumptions, deriveOrders, decide, openingPaths, sealFor, recordActions, taskAxioms } from './intake.mjs';
 import { awaited } from './session.mjs';
 import { contractPendingMarker, hash, managedAgentLines, managedMarker } from './src/core/shared/project.mjs';
 import { documentEdits, validateAmendment } from './src/core/gosplan/product-documents.mjs';
 import { orderPaths, validateDefer } from './src/core/gosplan/owed.mjs';
-import { agentInstruction, amendmentKind, instructionAlias } from './worker-space.mjs';
+import { agentInstruction, amendmentKind, instructionAlias, readOpeningKind } from './worker-space.mjs';
 
 const axes = () => Object.fromEntries(['boundary','compatibility','ownership','method','acceptance'].map(key=>[key,[]]));
+
+test('a read opening only lifts the name or protected-document closure',()=>{
+  const protectedReason='정책의 protected_paths에 든 보호 경로입니다';
+  const independent='독립 검사에 쓰는 자료입니다';
+  const cases=[
+    ['NOTES.md','문서 경로이고 제품 소스로 열려 있지 않습니다',{kind:'document'}],
+    ['spec/widget.test.js','시험 경로이고 제품 소스로 열려 있지 않습니다',{kind:'test'}],
+    ['spec/widget.test.js',undefined,{reason:'이미 읽을 수 있는 경로입니다'}],
+    ['AGENTS.md',protectedReason,{kind:'document',protected:true}],
+    ['spec/widget.test.js',protectedReason,{reason:protectedReason}],
+    ['docs/code.cjs',protectedReason,{reason:protectedReason}],
+    ['docs/reference.md',protectedReason,{reason:independent},true],
+    ['docs/hidden.md','lubyanka.json의 containment.hidden_paths에 든 경로입니다'],
+    ['.env.md','자격 증명이나 내부 기록 경로입니다'],
+    ['lubyanka.json','설정·정책 파일입니다'],
+    ['docs/measurement.md',independent],
+    ['x.cjs','과업 범위와 containment.readable_paths에 없는 경로입니다'],
+    ['x.cjs','제품 소스로 열려 있지 않은 경로입니다'],
+  ];
+  for (const [path,reason,result,reference] of cases)
+    assert.deepEqual(readOpeningKind(path,reason,()=>reference),result ?? {reason},path);
+});
+
+test('scout actions have unique coordinates and cite one intact original substring',()=>{
+  const raw='Build the tool.\nPublish the result.';
+  const base={axes:axes(),questions:[]};
+  const row={id:'K1',quote:'Build the tool.',act:'Run the build',check:null};
+  const audit=actions=>auditAssumptions({...base,actions},false,raw);
+  assert.deepEqual(audit([row]).actions,[row]);
+  assert.deepEqual(audit([]),auditAssumptions(base,false,raw));
+  for (const bad of [[{...row,quote:'Build a tool.'}],[{...row,quote:''}],[row,row],[{...row,id:'K01'}],
+    [{...row,id:'Q1'}],[{...row,act:'Run\nBuild'}],[{...row,act:'x'.repeat(301)}],[{...row,check:42}],
+    Array.from({length:6},(_,index)=>({...row,id:'K'+(index+1)}))])
+    assert.throws(()=>audit(bad),/예심 행위/u);
+  for (const [assumption,question] of [['K1','Q1'],['A1','K1']]) {
+    const axis={...axes(),acceptance:[{id:assumption,quote:row.quote,uncertainty:'Which?',question}]};
+    assert.throws(()=>auditAssumptions({axes:axis,questions:[{id:question,prompt:'Which?',A:'Build',B:'Publish'}],
+      actions:[row]},false,raw),/예심 행위/u);
+  }
+});
+
+test('an action spanning two orders retains its quote and only checks shared by both tasks',()=>{
+  const parts=['첫 과업. Build.\n','Publish. 둘째.', '끝.'];
+  const raw=parts.join(''), quote='Build.\nPublish.';
+  const keys=['TASK-01','TASK-02','TASK-03'];
+  const [action]=recordActions([{id:'K1',quote,act:'Build and publish',check:'checks:build'}],raw,keys,parts,
+    {'TASK-01':{'checks:build':['one'],'verify:shared':['shared']},'TASK-02':{'verify:shared':['shared'],'checks:oracle':['two']},'TASK-03':{}});
+  assert.deepEqual(action,{id:'K1',quote,act:'Build and publish',tasks:keys.slice(0,2),checks:['verify:shared']});
+  const sealed={id:'K1',quote,act:action.act,choice:'as-written'};
+  let end=0;
+  for (const [index,part] of parts.entries()) {
+    const rawStart=end, rawEnd=end+=Buffer.byteLength(part);
+    const packet=taskAxioms({seal:'seal',axes:axes(),decisions:[],actions:[sealed]},{rawStart,rawEnd},Buffer.from(raw));
+    assert.deepEqual(packet.actions,index<2 ? [sealed] : undefined);
+  }
+});
+
+test('no read openings or action choices preserve the 0.14.6 seal',()=>{
+  const plain={digest:'draft',decisions:[],documents:{'TASK-01':[]}};
+  const previous='265b88814b971b2210d3f984022a0360f6edee25d03bae4dacab20018cb498e4';
+  assert.equal(sealFor(plain),previous);
+  assert.equal(sealFor({...plain,openRead:[],actions:[]}),previous);
+  assert.notEqual(sealFor({...plain,openRead:['NOTES.md']}),previous);
+  assert.notEqual(sealFor({...plain,actions:{K1:'as-written'}}),previous);
+});
 
 test('deferral requires the exact campaign and one reason of at most 500 characters', () => {
   const campaign = 'ab'.repeat(32);

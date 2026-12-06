@@ -137,12 +137,17 @@ function localCheck(root,space,image,args) {
 const toolContract=' For ABORT return exactly {status:"ABORT",abort_reason:"TYPE_IMPOSSIBLE|MISSING_DEPENDENCY|AXIOM_CONFLICT|UNDER_SCOPED" (choose one),blocking_coord:"path:line or axiom ID",minimal_proof:"one line"}. To use the workspace send {"status":"TOOLS","calls":[{"tool":"read","path":"..."},{"tool":"write","change":{"path":"...","text":"..."}} or for a small edit of a large file {"tool":"write","change":{"path":"...","patch":[{"old_text":"exact existing block that occurs once","new_text":"replacement"}]}},{"tool":"build"}]}. Read and write use exact repository paths. Only registered build/lint tools exist. Output PROPOSED with changes, or an empty changes array to submit staged writes. A PROPOSED change may use the same patch form instead of full text.';
 
 const measurementContract = ' An independent verifier measures the candidate after you submit it. In submit_candidate, implement the order using its specified initial or default behavior when supplied, then submit the candidate for measurement. In correct_candidate, use the current candidate and supplied delta. A pending post-submission measurement alone does not prevent a proposal. Report a separate genuine blocker through ABORT.';
+const boundActionInstruction = ' In clarified_axioms.actions, entries with choice "check" are checked by the named verifier after submission. Do not perform, simulate or ABORT because of those actions. Edit the files in scope so the named checks pass.';
 
 async function produce({root,fixture,packet,preferred,workspace,modelTimeout}) {
   const call=modelTimeout ? {timeout:modelTimeout} : undefined;
+  const actions=packet.clarified_axioms?.actions;
   const prompt=instruction+(packet.product_documents?.some(row=>row.amend) ? amendmentInstruction : '');
+  const bound=actions?.some(action=>action.choice==='check') ? boundActionInstruction : '';
+  const tools=actions?.some(action=>action.choice==='as-written')
+    ? toolContract.replace('path:line or axiom ID','path:line, axiom ID or action ID') : toolContract;
   if (!workspace) return fixture ? {provider:'fixture',response:sandbox(root,fixture,packet)}
-    : assign(preferred,name=>oneShot(name,prompt,packet,[],undefined,call));
+    : assign(preferred,name=>oneShot(name,prompt+bound,packet,[],undefined,call));
   async function drive(provider) {
     process.send({kind:'checkpoint',provider,changes:[]});
     const space=workerSpace(root,workspace.tree,workspace.locked['scope.json'],workspace.locked,{origin:workspace.origin});
@@ -158,7 +163,7 @@ async function produce({root,fixture,packet,preferred,workspace,modelTimeout}) {
     for (;;) {
       await requestTurn();
       input.exchanges=exchanges;
-      const response=fixture ? sandbox(root,fixture,input) : oneShot(provider,prompt+toolContract+(input.measurement_stage ? measurementContract : ''),input,[],undefined,call);
+      const response=fixture ? sandbox(root,fixture,input) : oneShot(provider,prompt+tools+(input.measurement_stage ? measurementContract : '')+bound,input,[],undefined,call);
       if (response.status!=='TOOLS') {
         if (response.status==='PROPOSED') {
           if (!Array.isArray(response.changes) || new Set(response.changes.map(c=>c.path)).size!==response.changes.length) throw Error('후보 변경 중복 또는 형식 오류');

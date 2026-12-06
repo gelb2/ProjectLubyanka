@@ -26,6 +26,8 @@ function coordinate(root,task,locked,claim,space) {
     if (+match[2]<=text.length) return {path:match[1],line:+match[2],source:text[+match[2]-1]};
   }
   const axioms=locked['clarified_axioms.json'];
+  const action=axioms.actions?.find(row=>row.id===claim.blocking_coord);
+  if (action) return {action};
   const entry=Object.values(axioms.axes).flat().find(row=>row.id===claim.blocking_coord || row.question===claim.blocking_coord);
   if (entry) return {axiom:entry,decision:axioms.decisions.find(d=>d.id===entry.question)};
   return {missing:true};
@@ -36,6 +38,8 @@ export function assessAbort(root,ledger,task,locked,claim,provider) {
   const scope=workerScope(sealedScope,locked['amended.json']);
   const space=workerSpace(root,task.head,sealedScope,locked,{origin:ledger.originHead});
   const coord=coordinate(root,task,locked,claim,space);
+  if (coord.action?.choice==='check') return {verdict:'FAKE_ABORT',coord:claim.blocking_coord,
+    evidence:'사용자가 검사 '+coord.action.check+'에 묶은 행위입니다'};
   const packet={order:locked['raw_order.txt'],claim,coordinate:coord,scope,contract:locked['baseline.json'].baseline,
     axioms:locked['clarified_axioms.json'],constraints:locked['gost.json'].method_locks,dependencies:[]};
   if (packet.contract.contract) packet.contract=baseFile(root,task.head,packet.contract.contract).toString();
