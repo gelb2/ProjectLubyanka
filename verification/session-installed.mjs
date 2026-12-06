@@ -276,6 +276,43 @@ try {
       .hookSpecificOutput.permissionDecision,
     'deny',
   );
+  {
+    const denied = tool_name => event('PreToolUse', { tool_name, tool_input: {} }).hookSpecificOutput;
+    for (const tool_name of ['image_gen', 'shell']) {
+      const output = denied(tool_name);
+      assert.equal(output.permissionDecision, 'deny');
+      assert.match(output.permissionDecisionReason, /workflow와 inspect 도구로만/u);
+      assert.ok(output.permissionDecisionReason.includes(' · ' + tool_name + ' · '));
+      assert.match(output.permissionDecisionReason, /sessionTools/u);
+    }
+    const hostConfig = JSON.parse(readFileSync(join(root, 'lubyanka.json'), 'utf8'));
+    const setTools = sessionTools => writeFileSync(join(root, 'lubyanka.json'), JSON.stringify({ ...hostConfig, sessionTools }));
+    const integration = git('symbolic-ref', '--short', 'HEAD');
+    const restore = () => { git('switch', '-q', integration); git('reset', '-q', '--hard', before); };
+    // A list that only the work branch carries opens nothing.
+    git('switch', '-qc', 'feature/session-tools');
+    setTools(['image_gen']);
+    git('commit', '-qam', 'work branch list');
+    assert.equal(denied('image_gen').permissionDecision, 'deny');
+    restore();
+    git('branch', '-qD', 'feature/session-tools');
+    // The integration branch's list opens the named tools only; the session's own tool stays checked.
+    setTools(['image_gen', 'mcp__lubyanka__workflow', '', 7]);
+    git('commit', '-qam', 'session tools');
+    assert.deepEqual(event('PreToolUse', { tool_name: 'image_gen', tool_input: {} }), {});
+    assert.equal(denied('shell').permissionDecision, 'deny');
+    assert.equal(
+      event('PreToolUse', { tool_name: 'mcp__lubyanka__workflow', tool_input: { session: 'wrong' } })
+        .hookSpecificOutput.permissionDecision,
+      'deny',
+    );
+    git('reset', '-q', '--hard', before);
+    setTools('image_gen');
+    git('commit', '-qam', 'session tools not a list');
+    assert.equal(denied('image_gen').permissionDecision, 'deny');
+    git('reset', '-q', '--hard', before);
+    assert.equal(git('status', '--porcelain', '--', 'lubyanka.json'), '');
+  }
   assert.deepEqual(
     event('PreToolUse', { tool_name: 'mcp__lubyanka__workflow', tool_input: { session } }),
     {},

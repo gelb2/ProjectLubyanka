@@ -459,6 +459,21 @@ export async function submitCancellation(root,session,prompt) {
   return drainedCancellation(root,receipt);
 }
 
+// Host tools the session may use besides its own: names listed in `sessionTools` of lubyanka.json on the
+// local integration branch. The list is read from git, never from the working copy or the current branch,
+// and any failure means no extra tools. The session's own workflow tool cannot be opened by the list.
+function registeredSessionTool(root, name) {
+  if (typeof name !== 'string' || !name || name.startsWith('mcp__lubyanka__')) return false;
+  try {
+    const head = JSON.parse(gitText(root, ['show', 'HEAD:lubyanka.json']));
+    if (typeof head.integrationBranch !== 'string' || !head.integrationBranch) return false;
+    const host = JSON.parse(gitText(root, ['show', 'refs/heads/' + head.integrationBranch + ':lubyanka.json']));
+    return Array.isArray(host.sessionTools) && host.sessionTools.includes(name);
+  } catch {
+    return false;
+  }
+}
+
 export async function hook(event, root) {
   if (!event.session_id) throw Error('세션 식별자가 없습니다.');
   const session = hash(event.session_id);
@@ -549,12 +564,15 @@ export async function hook(event, root) {
     )
   )
     return {};
+  if (registeredSessionTool(root, event.tool_name)) return {};
   return {
     hookSpecificOutput: {
       hookEventName: 'PreToolUse',
       permissionDecision: 'deny',
       permissionDecisionReason:
-        '제품 변경은 승인된 샤라시카 워커가 수행합니다. Use the lubyanka workflow and inspect tools.',
+        '이 세션은 루비얀카의 workflow와 inspect 도구로만 일합니다 · ' +
+        (typeof event.tool_name === 'string' ? event.tool_name + ' · ' : '') +
+        '제품 변경은 승인된 샤라시카 워커가 수행합니다. 작업 트리를 읽거나 쓰지 않는 도구는 통합 브랜치 lubyanka.json의 sessionTools에 이름을 등록하면 이 세션에서 쓸 수 있습니다. Use the lubyanka workflow and inspect tools.',
     },
   };
 }
