@@ -54,13 +54,19 @@ try {
   const policyPath = join(workspace, 'gost.json');
   const scopePath = join(workspace, 'scope.json');
   await writeFile(policyPath, JSON.stringify({ version: 1, method_locks: [], forbidden_shortcuts: [],
-    protected_paths: ['oracle.json'], visual_tokens: {} }));
+    protected_paths: ['oracle.json', 'AGENTS.md', 'docs/guide.md'], visual_tokens: {} }));
   const scope = { write: ['app.js'], read: [], snapshots: [], intentional_constraints: [] };
   const contractArgs = [join(installed, 'managed.mjs'), 'contract', policyPath, scopePath];
   await writeFile(scopePath, JSON.stringify(scope));
   run(process.execPath, contractArgs, installation, 0);
   await writeFile(scopePath, JSON.stringify({ ...scope, write: ['oracle.json'] }));
   run(process.execPath, contractArgs, installation, 1);
+  await writeFile(scopePath, JSON.stringify({ ...scope, write: ['AGENTS.md'] }));
+  assert.deepEqual(JSON.parse(run(process.execPath, contractArgs, installation, 0).stdout),
+    { status: 'valid', version: 1 });
+  await writeFile(scopePath, JSON.stringify({ ...scope, write: ['docs/guide.md'] }));
+  const protectedDocument = run(process.execPath, contractArgs, installation, 1);
+  assert.match(protectedDocument.stderr, /쓰기 경로가 보호 경로 또는 다른 쓰기 경로와 겹칩니다 · docs\/guide\.md/u);
   const pipelineTest = fileURLToPath(new URL('./pipeline.mjs', import.meta.url));
   process.stdout.write(run(process.execPath, [pipelineTest, join(installed, 'managed.mjs')], installation, 0).stdout);
   const executable = process.platform === 'win32' ? process.execPath : join(installation, 'node_modules', '.bin', 'lubyanka-oracle');

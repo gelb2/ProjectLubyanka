@@ -437,6 +437,77 @@ test('워커는 이름으로 닫힌 현재 과업의 쓰기 경로만 연다', t
     'baseline.json':{baseline:{contract:'HOST.md'}},'ssot.json':[{path:'HOST.md',text:'bound'}]},host),/바인딩/u);
 });
 
+test('protected amendments enter only their task workspace as read-only documents',t=>{
+  const {repo,out,git}=fixture(t);
+  const contract='docs/host contract', guide='docs/guide.md';
+  const agents='AGENTS.md', verifier='docs/CLAUDE.md', phaseCheck='docs/AGENTS.override.md', hidden='docs/private/AGENTS.md';
+  const scope={read:[],write:[agents,contract],snapshots:[],intentional_constraints:[]};
+  const writeScope=path=>({...scope,write:[path]});
+  mkdirSync(join(repo,'docs','private'),{recursive:true});
+  writeFileSync(join(repo,'lubyanka.json'),JSON.stringify({contract,containment:{hidden_paths:['docs/private/**']},
+    reviewPlan:['node','./'+phaseCheck]}));
+  for (const path of [agents,contract,guide,verifier,phaseCheck,hidden]) writeFileSync(join(repo,path),path+' baseline\n');
+  git('add','.'); git('commit','-qm','base');
+  const head=git('rev-parse','HEAD'), origin={origin:head};
+  const policy={version:3,protected_paths:[agents,'docs/**'],verify_commands:[]};
+  const locked={'gost.json':policy,'scope.json':scope,'baseline.json':{baseline:{contract}}};
+  assert.deepEqual(askedWrites(repo,head,scope,locked,origin),{openings:[],amendments:[
+    {path:agents,amend:'agents'},{path:contract,amend:'contract'}]});
+  assert.throws(()=>workerSpace(repo,head,scope,locked,origin),/protected_paths/u);
+  assert.throws(()=>workerSpace(repo,head,scope,{...locked,'opened.json':[agents]},origin),/열 수 없는 경로/u);
+  const changes=scope.write.map(path=>({path,text:path+' approved\n'}));
+  const sealed={...locked,'amended.json':changes.map(row=>({...row,sha256:hash(row.text)}))};
+  const documented=candidateTree(repo,head,scope,changes);
+  const space=workerSpace(repo,documented,scope,sealed,origin);
+  const packet=sourcePacket(repo,{id:'TASK-01',head},sealed,documented,space);
+  assert.deepEqual(packet.scope,{...scope,write:[],read:[agents,contract]});
+  assert.deepEqual(packet.contract,{text:contract+' baseline\n'});
+  space.materialize(out);
+  for (const {path,text} of changes) {
+    assert.deepEqual(packet.files[path],{text});
+    assert.deepEqual(space.read(path),{text});
+    assert.equal(readFileSync(join(out,path),'utf8'),text);
+    assert.throws(()=>space.write({path,text:'Worker change.'}),{code:'EACCES'});
+    assert.equal(space.expandable(path),false);
+  }
+  assert.throws(()=>space.read(guide),{code:'ENOENT'});
+  assert.throws(()=>readFileSync(join(out,guide)),{code:'ENOENT'});
+  assert.throws(()=>space.write({path:guide,text:'Worker change.'}),{code:'EACCES'});
+  assert.equal(space.expandable(guide),false);
+  const another=workerSpace(repo,head,{...scope,write:[],read:[agents]},locked,origin);
+  assert.throws(()=>another.read(agents),{code:'ENOENT'});
+
+  const withCommands=(verify_commands,rules=locked)=>({...rules,'gost.json':{...policy,verify_commands}});
+  const withGoal=reference=>withCommands([{goal:{reference}}]);
+  const bound={...locked,'ssot.json':[{path:'spec.md',text:'Bound.',governs:[agents],verified_by:['spec']}]};
+  const withBinding=cmd=>withCommands([{id:'spec',cmd}],bound);
+  const withGate={...locked,'checks.json':{gate_rules:verifier}};
+  for (const [path,rules,reason] of [
+    [guide,locked,/protected_paths/u],[hidden,locked,/containment\.hidden_paths/u],
+    ['.private/AGENTS.md',locked,/숨김 경로/u],[agents,withGoal('./'+agents),/독립 검사/u],
+    [agents,withGoal('agents.MD'),/독립 검사/u],
+    [verifier,withBinding(['node',verifier]),/독립 검사/u],[verifier,withGate,/독립 검사/u],
+    // The verifier file is the same file however the command spells it.
+    [verifier,withBinding(['node','./'+verifier]),/독립 검사/u],[verifier,withBinding(['node','DOCS/claude.MD']),/독립 검사/u],
+    [phaseCheck,locked,/독립 검사/u],
+  ]) {
+    assert.throws(()=>askedWrites(repo,head,writeScope(path),rules,origin),reason);
+    assert.throws(()=>workerSpace(repo,head,writeScope(path),{...rules,'amended.json':[{path,text:'Approved.'}]},origin),/고칠 수 없는/u);
+  }
+  for (const [path,amend,rules] of [
+    ...[['node',verifier,agents],['node',verifier,'./'+agents],['node',verifier,'agents.MD'],`cat ${agents}`,['/bin/sh','-c',`cat ${agents}`]]
+      .map(cmd=>[agents,'agents',withBinding(cmd)]),
+    [contract,'contract',withCommands([{cmd:`cat '${contract}'`}])],
+    [verifier,'instruction',withBinding(['bash','-c',`cat ${verifier}`])],
+    [verifier,'instruction',withCommands([{cmd:['node',verifier]}])],
+    [agents,'agents',withGoal(false)],
+  ]) {
+    assert.deepEqual(askedWrites(repo,head,writeScope(path),rules,origin).amendments,[{path,amend}]);
+    const approved={...rules,'amended.json':[{path,text:'Approved.'}]};
+    assert.equal(workerSpace(repo,head,writeScope(path),approved,origin).visible(path),true);
+  }
+});
+
 test('an amended contract stays pinned for judgment and a one-byte candidate alteration fails inspection',t=>{
   const {repo,git}=fixture(t);
   const path='host contract', old='Prior contract.\n', text='Approved contract.\n';
@@ -462,6 +533,15 @@ test('an amended contract stays pinned for judgment and a one-byte candidate alt
   const verdict=inspect(repo,task,candidate,locked);
   assert.equal(verdict.stage,'TAMPER');
   assert.match(verdict.evidence,/봉인한 지침·계약 본문과 후보가 다릅니다/u);
+  const protectedLock={...locked,'protected_hashes.json':{[path]:hash(text)}};
+  assert.match(inspect(repo,task,candidate,protectedLock).evidence,/보호 파일 변경/u);
+  git('update-ref','refs/lubyanka/candidates/test',approved);
+  assert.notEqual(inspect(repo,task,{...candidate,tree:approved},protectedLock).stage,'TAMPER');
+  git('read-tree',approved);
+  git('update-index','--cacheinfo','100755',git('rev-parse',approved+':'+path),path);
+  const changedMode=git('write-tree');
+  git('update-ref','refs/lubyanka/candidates/test',changedMode);
+  assert.match(inspect(repo,task,{...candidate,tree:changedMode},protectedLock).evidence,/지침·계약 파일 모드 이탈/u);
 });
 
 test('등록한 제품 문서는 관할하는 쓰기 파일마다 선택되고, 과업이 문서로 여는 경로에만 동작 문서를 배정하지 않는다', async t=>{

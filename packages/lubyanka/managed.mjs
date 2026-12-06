@@ -14,6 +14,7 @@ import { installHooks } from './hooks.mjs';
 import { command } from './src/core/shared/lab.mjs';
 import { adopt, json } from './src/core/shared/project.mjs';
 import { validateGost, validateScope } from './pipeline-contract.mjs';
+import { amendmentKind } from './worker-space.mjs';
 import { gosplan } from './gosplan.mjs';
 import { worker } from './worker.mjs';
 import { voenpred } from './voenpred.mjs';
@@ -110,7 +111,7 @@ async function main() {
   }
   if (action === 'contract' && !source) {
     const policy = validateGost(json(await readFile(path), path));
-    if (arg) validateScope(json(await readFile(arg), arg), policy);
+    if (arg) validateScope(json(await readFile(arg), arg), policy, undefined, amendmentKind);
     return report({ status: 'valid', version: policy.version });
   }
   const root = await realpath(path);

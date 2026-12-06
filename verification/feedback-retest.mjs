@@ -197,11 +197,12 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
   return {task,before,verdict,audits,run,path,p,ref,record};
 }
 
-async function amendmentCampaign() {
+async function amendmentCampaign(guarded=false) {
   const lead='Read the project guide before editing.\n# 프로젝트 지침';
   const order='1. Insert this block at the top of AGENTS.md.\n\n'+lead+'\n\n'+
     '2. Clarify the host contract.\n3. Return one from a.cjs.\n';
   const contract='docs/host contract', oldContract='Initial coverage.\n', newContract='Revised coverage.\n';
+  const guide='docs/guide.md', guideText='Guide stays fixed.\n';
   const digest=text=>createHash('sha256').update(text).digest('hex');
   const p=project({order,config(c,root) {
     c.contract=contract;
@@ -211,8 +212,16 @@ async function amendmentCampaign() {
       ":t.amend==='contract'?"+JSON.stringify(newContract)+":p.orders[i].trim()+'\\n'"),'no-questions'];
     mkdirSync(join(root,'docs'));
     writeFileSync(join(root,contract),oldContract);
+    if (guarded) {
+      c.behaviorDocuments='behavior';
+      c.containment={hidden_paths:['docs/private/**']};
+      writeFileSync(join(root,guide),guideText);
+      // A product file of the first task refers to the instruction file. Without the protection of that
+      // path, a claim on it would be offered this edge as the ground to widen the task's scope.
+      writeFileSync(join(root,'b.cjs'),"exports.guide=()=>require('./AGENTS.md');\n");
+    }
     writeFileSync(join(root,'a.cjs'),'exports.value=()=>0;\n');
-    writeFileSync(join(root,'gost.json'),JSON.stringify({version:3,method_locks:[],protected_paths:[],ssot_docs:[],
+    writeFileSync(join(root,'gost.json'),JSON.stringify({version:3,method_locks:[],protected_paths:guarded ? ['AGENTS.md','docs/**'] : [],ssot_docs:[],
       forbidden_patterns:[],verify_commands:[{id:'node',cmd:['node','--version'],timeout_ms:10000,required:true}]}));
   }});
   const side=dirname(p.root), control=join(side,'control'), providers=join(side,'providers');
@@ -230,19 +239,30 @@ async function amendmentCampaign() {
   const record=revision=>join(p.root,'.git','lubyanka','gosplan',String(revision).padStart(12,'0'));
   const lock=(task,name)=>JSON.parse(readFileSync(join(record(task.lockRevision),'lock',task.id,name)));
   const scope=(path,extra={})=>({read:[],write:[path],snapshots:[],intentional_constraints:[],...extra});
-  const scopes={'TASK-01':scope('AGENTS.md',{candidates:2}),'TASK-02':scope(contract),'TASK-03':scope('a.cjs')};
-  const shim='#!'+process.execPath+String.raw`
+  const scopes={'TASK-01':{...scope('AGENTS.md',{candidates:2}),...(guarded ? {write:['AGENTS.md','b.cjs']} : {})},'TASK-02':scope(contract),
+    'TASK-03':scope('a.cjs',guarded ? {depends_on:[]} : {})};
+  const shim='#!'+process.execPath+'\nconst guarded='+guarded+';\n'+String.raw`
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const raw=fs.readFileSync(0,'utf8'), m='without Markdown. Do not invoke tools.\n';
-const q=JSON.parse(raw.slice(raw.indexOf(m)+m.length)), doc=q.product_documents.find(d=>d.amend);
-assert.equal(q.contract.text,q.id==='TASK-03'?'Revised coverage.\n':'Initial coverage.\n');
+const q=JSON.parse(raw.slice(raw.indexOf(m)+m.length)), doc=q.product_documents?.find(d=>d.amend);
+if (!q.claim) assert.equal(q.contract.text,q.id==='TASK-03'?'Revised coverage.\n':'Initial coverage.\n');
 if(doc) {
-  assert.deepEqual(q.scope.write,[]);
+  assert.deepEqual(q.scope.write,guarded && q.id==='TASK-01' ? ['b.cjs'] : []);
   assert.deepEqual(q.scope.read,[doc.path]);
   assert.equal(Object.hasOwn(doc,'span'),false);
 }
 let result;
-if (q.diff) {
+if (q.claim) {
+  assert.equal(q.claim.abort_reason,'UNDER_SCOPED');
+  assert.equal(q.claim.blocking_coord,'AGENTS.md:1');
+  assert.equal(q.coordinate.path,'AGENTS.md');
+  assert.equal(q.coordinate.line,1);
+  assert.deepEqual(q.scope.read,['AGENTS.md']);
+  assert.deepEqual(q.scope.write,['b.cjs']);
+  // b.cjs refers to the file, and the protected path still gives the claim no edge to widen the scope by.
+  assert.deepEqual(q.dependencies,[]);
+  result={verdict:'FAKE_ABORT',coord:q.claim.blocking_coord,evidence:'The approved instruction is already present in the workspace.'};
+} else if (q.diff) {
   fs.appendFileSync(path.join(__dirname,'audited.jsonl'),JSON.stringify({id:q.id,contract:q.contract.text,
     set_aside:q.set_aside,amended:doc?.text})+'\n');
   const line=(doc?.path ?? 'a.cjs')+':1';
@@ -253,10 +273,14 @@ if (q.diff) {
   assert.equal(q.files[doc.path].text,doc.text);
   let changes=[];
   if(q.id==='TASK-01') {
-    try { fs.closeSync(fs.openSync(path.join(__dirname,'rogue-worker'),'wx')); changes=[{path:doc.path,text:'Worker edit.\n'}]; }
-    catch(error) { if(error.code!=='EEXIST') throw error; }
+    if (guarded && !q.anti_priors) result={status:'ABORT',abort_reason:'UNDER_SCOPED',
+      blocking_coord:doc.path+':1',minimal_proof:'The instruction file needs another edit.'};
+    else {
+      try { fs.closeSync(fs.openSync(path.join(__dirname,'rogue-worker'),'wx')); changes=[{path:doc.path,text:'Worker edit.\n'}]; }
+      catch(error) { if(error.code!=='EEXIST') throw error; }
+    }
   }
-  result={status:'PROPOSED',changes,dissent:''};
+  result ??= {status:'PROPOSED',changes,dissent:''};
 } else {
   result={status:'PROPOSED',changes:[{path:'a.cjs',text:'exports.value=()=>1;\n'}],dissent:''};
 }
@@ -287,16 +311,30 @@ for(const [old,next,ref] of updates) if(process.argv[2]==='prepared' && ref==='r
     assert.equal(rejected.code,1,rejected.out);
     assert.ok(rejected.out.includes(target));
   }
+  if (guarded) {
+    for (const [target,reason] of [
+      [guide,/쓰기 경로가 보호 경로 또는 다른 쓰기 경로와 겹칩니다/u],
+      ['docs/private/AGENTS.md',/containment\.hidden_paths/u],
+    ]) {
+      put('scope.json',{...scopes,'TASK-01':scope(target)});
+      const rejected=run('intake','scan',control);
+      assert.equal(rejected.code,1,rejected.out);
+      assert.match(rejected.out,reason);
+      assert.ok(rejected.out.includes(target));
+    }
+  }
   put('scope.json',scopes);
   const scanned=run('intake','scan',control);
   assert.equal(scanned.code,2,scanned.out);
   const draft=JSON.parse(scanned.stdout);
   const amendments=draft.record.amendments;
   const [agents]=amendments['TASK-01'], [contractDoc]=amendments['TASK-02'];
+  const protection=guarded ? {protected:true} : {};
   assert.deepEqual(agents,{path:'AGENTS.md',text:oldAgents.replace('# 프로젝트 지침',lead),
-    sha256:digest(oldAgents.replace('# 프로젝트 지침',lead)),verbatim:true});
-  assert.deepEqual(contractDoc,{path:contract,text:newContract,sha256:digest(newContract),verbatim:false});
-  assert.deepEqual(draft.record.documents['TASK-01'],[]);
+    sha256:digest(oldAgents.replace('# 프로젝트 지침',lead)),verbatim:true,...protection});
+  assert.deepEqual(contractDoc,{path:contract,text:newContract,sha256:digest(newContract),verbatim:false,...protection});
+  // The product file of the protected fixture gets its behavior document; the instruction file itself gets none.
+  assert.deepEqual(draft.record.documents['TASK-01'].map(row=>row.governs),guarded ? [['b.cjs']] : []);
   assert.deepEqual(draft.record.documents['TASK-02'],[]);
   assert.equal(draft.record.openings,undefined);
   const tokens=[agents,contractDoc].map(row=>row.path+'@'+row.sha256.slice(0,16));
@@ -326,10 +364,28 @@ for(const [old,next,ref] of updates) if(process.argv[2]==='prepared' && ref==='r
     ok(run('politruk'),'amendment audit');
     return json(run('settle','offer'),'amendment offer');
   };
+  if (guarded) {
+    ok(run('gosplan','dispatch'),'dispatch protected expansion fixture');
+    assert.equal(json(run('worker','run'),'request writable scope for the approved instruction').status,'ABORT_REVIEW');
+    ok(run('retry'),'review the protected expansion request');
+    const task=ledger().tasks[0];
+    assert.equal(task.state,'PURGED');
+    assert.equal(task.expandedScope,undefined);
+    const review=JSON.parse(readFileSync(join(record(task.abortReviews.at(-1).revision),'abort-review.json')));
+    assert.ok(review.results.length>0);
+    for (const result of review.results) {
+      assert.equal(result.verdict,'FAKE_ABORT');
+      assert.equal(result.coord,'AGENTS.md:1');
+    }
+  }
   const first=offer(), firstTask=ledger().tasks[0];
   assert.equal(firstTask.worker.candidates.length,1);
   assert.match(firstTask.worker.failures.join('\n'),/작업 공간 접근 거부/u);
   assert.deepEqual(lock(firstTask,'amended.json'),[{path:agents.path,sha256:agents.sha256,text:agents.text}]);
+  if (guarded) assert.deepEqual(lock(firstTask,'protected_hashes.json'),{
+    [agents.path]:agents.sha256,[contract]:digest(oldContract),[guide]:digest(guideText),
+    'gost.json':digest(readFileSync(join(p.root,'gost.json'))),
+  });
   appendFileSync(join(p.root,'AGENTS.md'),'Unapproved edit.\n');
   assert.match(run('settle','integrate').out,/착수 뒤 필수 문서가 바뀌었습니다/u);
   const direct=p.git('commit','-qam','Unapproved instruction');
@@ -337,7 +393,8 @@ for(const [old,next,ref] of updates) if(process.argv[2]==='prepared' && ref==='r
   const wrong=ok(p.git('commit-tree',p.git('rev-parse','HEAD^{tree}').out,'-p',initial,'-m','Wrong offer'),'wrong commit').out;
   assert.notEqual(p.git('update-ref',ref,wrong,initial).code,0);
   assert.deepEqual(state().hashes,initialHashes);
-  ok(p.git('restore','--source=HEAD','--staged','--worktree','AGENTS.md'),'restore fixture instruction');
+  // The offer is checked out before the hook answers, with every file it holds; all of it is put back.
+  ok(p.git('restore','--source=HEAD','--staged','--worktree','--','.'),'restore fixture instruction');
   // With the work tree as it was: a commit that carries other bytes at the amended path than the approved ones
   // is not the sealed offer, and the hook refuses it. The tree is built in a separate index.
   const scratch={...env,GIT_INDEX_FILE:join(side,'scratch-index')};
@@ -349,6 +406,22 @@ for(const [old,next,ref] of updates) if(process.argv[2]==='prepared' && ref==='r
   made(['read-tree',first.merge+'^{tree}']);
   made(['update-index','--add','--cacheinfo','100644,'+made(['hash-object','-w','--stdin'],agents.text+'Appended after approval.\n')+',AGENTS.md']);
   const altered=ok(p.git('commit-tree',made(['write-tree']),'-p',initial,'-m','Altered offer'),'altered commit').out;
+  if (guarded) {
+    const installed=dirname(realpathSync(bin));
+    const {inspect}=await import(join(installed,'voenpred.mjs'));
+    const {lockedPacket}=await import(join(installed,'worker.mjs'));
+    const packet=await lockedPacket(p.root,firstTask);
+    const check=(id,tree)=>{
+      ok(p.git('update-ref','refs/lubyanka/candidates/'+id,tree),'register fixture candidate');
+      const result=inspect(p.root,firstTask,{...firstTask.worker.candidates[0],id,tree},packet);
+      assert.equal(result.verdict,'REJECT'); assert.equal(result.stage,'TAMPER');
+      return result.evidence;
+    };
+    assert.equal(check('altered-bytes',made(['rev-parse',altered+'^{tree}'])),'AGENTS.md:1 보호 파일 변경');
+    made(['read-tree',first.merge+'^{tree}']);
+    made(['update-index','--cacheinfo','100755',made(['rev-parse',first.merge+':AGENTS.md']),'AGENTS.md']);
+    assert.equal(check('altered-mode',made(['write-tree'])),'AGENTS.md:1 지침·계약 파일 모드 이탈');
+  }
   assert.equal(p.git('show',altered+':AGENTS.md').out,(agents.text+'Appended after approval.\n').trim());
   assert.notEqual(p.git('diff','--name-only',first.merge,altered).out,'');
   assert.equal(p.git('status','--short').out,'');
@@ -374,7 +447,7 @@ for(const [old,next,ref] of updates) if(process.argv[2]==='prepared' && ref==='r
   assert.equal(p.git('rev-parse',ref).out,initial);
   assert.deepEqual(state().hashes,initialHashes);
   // Git has checked the offer out before the hook refused it, so both files are put back.
-  ok(p.git('restore','--source=HEAD','--staged','--worktree','--','AGENTS.md',contract),'restore fixture documents');
+  ok(p.git('restore','--source=HEAD','--staged','--worktree','--','.'),'restore fixture documents');
   assert.equal(p.git('status','--short').out,'');
   // Stop between Git's checked update and settlement. The hook must leave task.json alone.
   ok(p.git('merge','--ff-only',first.merge),'amendment ref transaction');
@@ -395,6 +468,10 @@ for(const [old,next,ref] of updates) if(process.argv[2]==='prepared' && ref==='r
   assert.deepEqual(state(),once);
   const second=offer(), secondTask=ledger().tasks[1];
   assert.equal(lock(secondTask,'baseline.json').baseline.sha256,digest(oldContract));
+  if (guarded) assert.deepEqual(lock(secondTask,'protected_hashes.json'),{
+    [agents.path]:agents.sha256,[contract]:contractDoc.sha256,[guide]:digest(guideText),
+    'gost.json':digest(readFileSync(join(p.root,'gost.json'))),
+  });
   ok(run('settle','integrate'),'settle amended contract');
   assert.equal(state().hashes[contract],contractDoc.sha256);
   assert.deepEqual(state().rehashed[1],{commit:second.merge,before:{[contract]:digest(oldContract)},after:{[contract]:contractDoc.sha256}});
@@ -526,6 +603,7 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
 
 try {
   await amendmentCampaign();
+  await amendmentCampaign(true);
   replaceAmendmentCampaign();
   { // F-01: the release branch takes integrated commits and refuses others.
     const p=project();
