@@ -1484,7 +1484,7 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     byHand('a.cjs','exports.value=()=>1;\n','fix/first-task');
     // The waiting task's target is still what it was: half an order is not a settled order.
     ok(p.git('switch','-qc','feature/half'),'a branch from the half-settled state'); order(other,['b.cjs'],['node','--check','b.cjs']);
-    approveWorkflow(p.root,bin,e,join(control,'orders.md'),join(control,'plan-half.json'));
+    assert.equal(approveWorkflow(p.root,bin,e,join(control,'orders.md'),join(control,'plan-half.json')).approvalCarried,true,'the same order begun again on the half-settled state carries its approval: head is a descendant, nothing the draft read changed');
     assert.notEqual(run('gosplan','prepare',control).code,0,'the task that waited is still owed');
     byHand('c.cjs',"const dep=require('./a.cjs'); exports.value=()=>dep.value();\n",'fix/second-task');
     // The first order's branch is gone, as it is after a merge. That is no obstacle.

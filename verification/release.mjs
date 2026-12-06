@@ -94,6 +94,9 @@ try {
   const lanes=Math.max(1,Math.min(Number(process.env.LUBYANKA_SUITE_LANES)||Math.min(4,availableParallelism()),suites.length || 1));
   await Promise.all(Array.from({length:lanes},worker));
   for (const result of started) {
+    if (result.error || result.status!==0) console.error(`FAILED suite ${result.name} ${result.options.join(' ')} · ${result.error ? result.error.message : (result.signal ?? 'exit '+result.status)}`);
+  }
+  for (const result of started) {
     assert.ifError(result.error);
     assert.equal(result.status,0,`${result.name} ${result.options.join(' ')} · ${result.signal ?? result.status}\n${result.stdout}\n${result.stderr}`);
     process.stdout.write(result.stdout);
