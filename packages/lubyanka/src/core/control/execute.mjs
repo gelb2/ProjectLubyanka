@@ -2,7 +2,7 @@ import { partialSummary, selectTask } from '../gosplan/dispatch.mjs';
 import { status as auditStatus } from '../razbor/razbor.mjs';
 import { gitText } from '../shared/lab.mjs';
 import { loadState, stateDir } from '../shared/project.mjs';
-import { dispatch, latest, prepare } from '../gosplan/gosplan.mjs';
+import { dispatch, latest, owedOutput, prepare } from '../gosplan/gosplan.mjs';
 import { worker } from '../sharashka/worker.mjs';
 import { voenpred } from '../voenpred/voenpred.mjs';
 import { politruk } from '../politruk/politruk.mjs';
@@ -28,7 +28,7 @@ export async function execute(root, control) {
       const state = await loadState(stateDir(root));
       const head = gitText(root,['rev-parse',ledger.ref]);
       await completedCampaign(root,state,gitText(root,['rev-parse',head + '^{tree}']),head);
-      return {status:'done',head,tasks:ledger.tasks.map(t=>({id:t.id,head:t.merged}))};
+      return {status:'done',head,tasks:ledger.tasks.map(t=>({id:t.id,head:t.merged})),...await owedOutput(root,ledger)};
     }
     if (task.state==='QUARANTINED') return {status:'pending',state:task.state,id:task.id,halt_proof:task.halt_proof,razbor:task.razborTerminal?.id};
     if (task.state==='PURGING' || ['RUNNING','CHECKING_ABORT'].includes(task.worker?.status) || task.politruk?.status === 'RUNNING') {
