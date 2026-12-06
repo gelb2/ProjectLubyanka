@@ -4,7 +4,7 @@ import {policyFiles,validateCheckOwnership,verifyGoalReferences} from '../shared
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { baseFile, latest, splitOrders } from './gosplan.mjs';
+import { baseFile, latest, owedOrder, splitOrders } from './gosplan.mjs';
 import { runPacket, gitText, imageId } from '../shared/lab.mjs';
 import { readRegularFile } from '../shared/lifecycle.mjs';
 import { current } from '../../../plan-authority.mjs';
@@ -154,14 +154,19 @@ function scout(root,config,prompt,packet) {
 async function markAppliedAmendments(root,targets) {
   const amended=Object.values(targets).flat().filter(target=>target.amend);
   if (!amended.length) return;
-  const ledger=await latest(root);
-  if (!ledger?.tasks.some(task=>task.state!=='DONE')) return;
-  for (const task of ledger.tasks) {
-    if (task.state!=='DONE' || !task.lockHashes?.['amended.json']) continue;
+  const active=await latest(root);
+  const mark=async task=>{
+    if (task.state!=='DONE' || !task.lockHashes?.['amended.json']) return;
     const sealed=(await lockedPacket(root,task))['amended.json'];
     for (const target of amended) {
       if (sealed.some(row=>row.path===target.path && row.sha256===hash(target.current))) target.alreadyApplied=true;
     }
+  };
+  if (active?.tasks.some(task=>task.state!=='DONE')) for (const task of active.tasks) await mark(task);
+  // The owed order's seals are compared where they can be read. Intake does not stop on them.
+  if (active?.owed) {
+    const debt=await owedOrder(root, active.owed).catch(() => undefined);
+    for (const task of debt?.tasks ?? []) await mark(task).catch(() => undefined);
   }
 }
 

@@ -1,5 +1,6 @@
 import {protectedPath} from '../shared/ports.mjs';
 import { baseFile } from '../gosplan/gosplan.mjs';
+import { overlappingOwedPath } from '../gosplan/owed.mjs';
 import { gitText, hostLimitsOf, runLab } from '../shared/lab.mjs';
 import { repoPath } from '../shared/pipeline-contract.mjs';
 import { hasText } from '../shared/project.mjs';
@@ -59,7 +60,8 @@ export function assessAbort(root,ledger,task,locked,claim,provider) {
         if (run.exitCode!==0 && diagnostic) proof={required:true,path:coord.path,...packet.dependencies[0],evidence:diagnostic.slice(0,500)};
       }
       if (space.expandable(coord.path) && proof?.required===true && proof.path===coord.path &&
-          packet.dependencies.some(edge=>edge.from===proof.from && edge.line===proof.line) && line(proof.evidence)) {
+          packet.dependencies.some(edge=>edge.from===proof.from && edge.line===proof.line) && line(proof.evidence) &&
+          !overlappingOwedPath(ledger.owed, [coord.path])) {
         return {verdict:'EXPAND',path:coord.path,evidence:proof.evidence,edge:{from:proof.from,line:proof.line}};
       }
     }

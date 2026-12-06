@@ -7,7 +7,7 @@ import { assessAbort } from '../sharashka/abort-review.mjs';
 import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
 
-import { latest, publish, recordDir } from '../gosplan/gosplan.mjs';
+import { latest, owedOutput, publish, recordDir } from '../gosplan/gosplan.mjs';
 import { amendmentPromotionPlan, approvedPlan, rehashAmendments } from '../../../plan-authority.mjs';
 import { git,gitText } from '../shared/lab.mjs';
 import { hasWorktreeChanges, hash,stateDir } from '../shared/project.mjs';
@@ -239,7 +239,7 @@ export async function settle(root,action,approvalFile) {
     await approvedPlan(root,ledger);
     const done = ledger.tasks.find(t=>t.state === 'DONE' && t.merged === ledger.head);
     if (done && currentRef(root) === ledger.ref && gitText(root,['rev-parse',ledger.ref]) === done.merged) {
-      return {status:'done',id:done.id,head:done.merged};
+      return {status:'done',id:done.id,head:done.merged,...await owedOutput(root,ledger)};
     }
   }
   if (task?.state !== 'POLITRUK_PASS') throw new Error('양쪽 판정이 필요한 작업입니다.');
@@ -289,7 +289,7 @@ export async function settle(root,action,approvalFile) {
       for (const c of task.worker.candidates) git(root,['update-ref','-d','refs/lubyanka/candidates/'+c.id]);
       for (const id of task.retained ?? []) git(root,['update-ref','-d','refs/lubyanka/candidates/'+id]);
       git(root,['update-ref','-d','refs/lubyanka/offers/'+task.token]);
-      return {status:'done',id:task.id,head};
+      return {status:'done',id:task.id,head,...await owedOutput(root,ledger)};
     };
     return applyingAmendment ? admission(root,ledger.plan.task,recordSettlement) : recordSettlement();
   }
