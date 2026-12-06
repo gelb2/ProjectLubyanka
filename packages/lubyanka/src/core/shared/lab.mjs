@@ -2,6 +2,7 @@ import {AsyncLocalStorage} from 'node:async_hooks';
 import { spawnSync } from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {executeNative,identify} from '../../../native-runtime.mjs';
+import {runGit} from './git.mjs';
 
 const maxBuffer = 64 * 1024 * 1024;
 
@@ -25,8 +26,8 @@ export function command(program, args, cwd, options = {}) {
   return result;
 }
 
-export function git(root, args) {
-  const result = command('git', ['-C', root, ...args], root);
+export function git(root, args, options) {
+  const result = runGit(root, args, options);
   if (result.status !== 0) throw new Error(result.stderr.toString().trim() || `Git 실행 실패 · ${args[0]}`);
   return result.stdout;
 }

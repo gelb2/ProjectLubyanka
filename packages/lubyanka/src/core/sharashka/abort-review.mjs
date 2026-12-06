@@ -1,5 +1,5 @@
 import {protectedPath} from '../shared/ports.mjs';
-import { baseFile } from '../gosplan/gosplan.mjs';
+import { baseFile, settingsCommit } from '../gosplan/gosplan.mjs';
 import { overlappingOwedPath } from '../gosplan/owed.mjs';
 import { gitText, hostLimitsOf, runLab } from '../shared/lab.mjs';
 import { repoPath } from '../shared/pipeline-contract.mjs';
@@ -39,7 +39,7 @@ export const abortInstruction = actions => 'Fresh read-only auditor. Judge if th
 export function assessAbort(root,ledger,task,locked,claim,provider) {
   const sealedScope=locked['scope.json'];
   const scope=workerScope(sealedScope,locked['amended.json']);
-  const space=workerSpace(root,task.head,sealedScope,locked,{origin:ledger.originHead});
+  const space=workerSpace(root,task.head,sealedScope,locked,{origin:settingsCommit(root,ledger)});
   const coord=coordinate(root,task,locked,claim,space);
   if (coord.action?.choice==='check') return {verdict:'FAKE_ABORT',coord:claim.blocking_coord,
     evidence:'사용자가 검사 '+coord.action.check+'에 묶은 행위입니다'};
@@ -51,11 +51,11 @@ export function assessAbort(root,ledger,task,locked,claim,provider) {
       !scope.intentional_constraints.some(q=>q.includes(coord.path)) && !scope.snapshots.includes(coord.path)) {
     for (const from of scope.write) {
       if (!gitText(root,['--literal-pathspecs','ls-tree',task.head,'--',from])) continue;
-      const imports=sourceImports(root,task.head,from,ledger.originHead);
+      const imports=sourceImports(root,task.head,from,settingsCommit(root,ledger));
       for (const edge of imports.edges.filter(e=>e.to===coord.path)) packet.dependencies.push({from,...edge});
     }
     if (packet.dependencies.length) {
-      let proof=hostAnalysis(root,ledger.originHead,'scopeProof',{...packet,tree:task.head});
+      let proof=hostAnalysis(root,settingsCommit(root,ledger),'scopeProof',{...packet,tree:task.head});
       const checks=locked['checks.json'];
       if (proof===undefined && checks?.build) {
         const run=runLab(root,task.head,checks.image,checks.build,undefined,hostLimitsOf(checks));
@@ -73,7 +73,7 @@ export function assessAbort(root,ledger,task,locked,claim,provider) {
       }
     }
   }
-  const checks=hostAnalysis(root,ledger.originHead,'abortProof',{...packet,tree:task.head});
+  const checks=hostAnalysis(root,settingsCommit(root,ledger),'abortProof',{...packet,tree:task.head});
   if (checks!==undefined) packet.independentProof=checks;
   const instruction=abortInstruction(locked['clarified_axioms.json'].actions);
   const preferred=provider==='claude' ? 'codex' : otherProvider('codex');

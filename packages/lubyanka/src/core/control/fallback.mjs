@@ -1,13 +1,14 @@
 import {admission,cancelled,retryBudget,recoverableWorker,canRemeasure,recordDecision,makeHaltProof} from './halt.mjs';
 import {workerSlots,drainSlot} from '../sharashka/worker-processes.mjs';
-import {portProtocol} from '../shared/ports.mjs';
+import {acceptsProtocol} from '../shared/ports.mjs';
+import {read as readFormat} from '../shared/formats.mjs';
 import {requiresApproval} from '../shared/ports.mjs';
 import { dependencyGraph, selectTask } from '../gosplan/dispatch.mjs';
 import { assessAbort } from '../sharashka/abort-review.mjs';
 import { join } from 'node:path';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 
-import { latest, owedOutput, publish, recordDir } from '../gosplan/gosplan.mjs';
+import { latest, owedOutput, publish, recordDir, controllerDir, settingsGuard } from '../gosplan/gosplan.mjs';
 import { amendmentPromotionPlan, approvedPlan, rehashAmendments } from '../../../plan-authority.mjs';
 import { git,gitText } from '../shared/lab.mjs';
 import { hasWorktreeChanges, hash,stateDir } from '../shared/project.mjs';
@@ -262,6 +263,10 @@ export async function settle(root,action,approvalFile) {
     await publish(root,ledger);
     return {status:'approved',...permit};
   }
+  // An audit that did not see a whole file cannot clear the candidate for settlement by itself.
+  const unseen=task.politruk?.digest ? (await signedRows(root,task.politruk,'politruk_verdict.json')).find(row=>row.id===candidate.id && row.verdict==='PASS')?.coverage?.partial ?? [] : [];
+  if (unseen.length && task.approval?.tree !== candidate.tree)
+    return {status:'pending',reason:'감찰이 전문을 보지 못한 파일이 있습니다 · '+unseen.join(', ')+' · 사용자 승인 대기',...permit};
   if (high && task.approval?.tree !== candidate.tree) return {status:'pending',reason:'고위험 사용자 승인 대기',...permit};
   const head = gitText(root,['rev-parse',ledger.ref]);
   // The branch is read twice. Whether this run records the amended fingerprints was decided at the first reading.
@@ -295,6 +300,8 @@ export async function settle(root,action,approvalFile) {
   }
   if (head !== task.head) throw new Error('기준 브랜치가 이동했습니다.');
   if (!task.offer) {
+    const guard = plan && await settingsGuard(root,ledger,plan.integrationRef);
+    if (guard?.stop || guard?.refuse) return {status:'pending',id:task.id,state:task.state,reason:guard.stop ?? guard.refuse};
     if (task.mergeCheck) {
       const previous=await signedRows(root,task.mergeCheck,'merge_check.json');
       if (previous.verdict==='REJECT') return rejectCandidates(root,ledger,task,[previous]);
@@ -356,7 +363,7 @@ async function checkedCandidate(root,task,final = false) {
 
 export async function sealedPromotion(root,ref,old,next) {
   const ledger = await latest(root);
-  if (ledger?.portProtocol!==portProtocol) return false;
+  if (!acceptsProtocol(ledger?.portProtocol)) return false;
   const task = selectTask(ledger);
   if (!ledger?.plan || ledger.ref !== ref ||
       task?.state !== 'POLITRUK_PASS' || task.head !== old || task.offer?.merge !== next) return false;
@@ -368,6 +375,50 @@ export async function sealedPromotion(root,ref,old,next) {
   const candidate=await checkedCandidate(root,task,true);
   return offerParents(root,task,next,ref === plan.integrationRef) &&
     gitText(root,['rev-parse',next + '^{tree}']) === candidate.tree;
+}
+
+// Commits that lie between the integration tip and a work branch's base must be integration history or a
+// commit that a ledger of this repository settled: a task that audited them, whose checked candidate is
+// the commit's tree. Anything else reached the branch without intake, measurement or audit.
+export async function unauditedBase(root,head,integrationTip) {
+  const listed=gitText(root,['rev-list',head,'--not',integrationTip]);
+  const commits=listed ? listed.split('\n') : [];
+  if (commits.length>1000) return {count:commits.length,commits:commits.slice(0,1),tooMany:true};
+  const open=new Set(commits);
+  if (!open.size) return {count:0,commits:[]};
+  let names=[];
+  try { names=(await readdir(controllerDir(root))).filter(n=>/^\d{12}$/u.test(n)).sort().reverse(); }
+  catch (error) { if (error.code!=='ENOENT') throw error; }
+  for (const name of names) {
+    if (!open.size) break;
+    let ledger;
+    try { ledger=JSON.parse(await readFile(join(controllerDir(root),name,'ledger.json'))); } catch { continue; }
+    if (ledger.revision!==Number(name) || !Array.isArray(ledger.tasks)) continue;
+    for (const task of ledger.tasks) {
+      if (task.state!=='DONE') continue;
+      const hit=[task.merged,task.offer?.proposal].filter(c=>open.has(c));
+      if (!hit.length) continue;
+      let candidate;
+      try { candidate=await checkedCandidate(root,task,true); } catch { continue; }
+      for (const c of hit) if (gitText(root,['rev-parse',c+'^{tree}'])===candidate.tree) open.delete(c);
+    }
+  }
+  const left=commits.filter(c=>open.has(c));
+  return {count:left.length,commits:left};
+}
+
+// True when a ledger of this repository recorded this commit as the end of this branch: the standing order's own
+// branch, which a moved integration tip does not make a stale base.
+export async function endsOrderBranch(root,head,ref) {
+  let names=[];
+  try { names=(await readdir(controllerDir(root))).filter(n=>/^\d{12}$/u.test(n)); }
+  catch (error) { if (error.code!=='ENOENT') throw error; return false; }
+  for (const name of names) {
+    let ledger;
+    try { ledger=JSON.parse(await readFile(join(controllerDir(root),name,'ledger.json'))); } catch { continue; }
+    if (ledger.revision===Number(name) && ledger.head===head && ledger.ref===ref) return true;
+  }
+  return false;
 }
 
 export async function completedCampaign(root,state,tree,source) {
@@ -391,7 +442,7 @@ export async function verifySettlements(root,ledger,integrationRef,base) {
     if (!Number.isSafeInteger(revision) || revision<1 || revision>=ledger.inputRevision) throw Error('재발령 원장 판본 오류');
     const bytes=await readFile(join(recordDir(root,revision),'ledger.json'));
     if (hash(bytes)!==digest) throw Error('재발령 원장 지문 오류');
-    const prior=JSON.parse(bytes);
+    const prior=readFormat('ledger',JSON.parse(bytes),join(recordDir(root,revision),'ledger.json')).value;
     if (prior.ref!==ledger.ref || prior.head!==base || prior.revision!==revision) throw Error('재발령 기준 커밋 오류');
     await verifySettlements(root,prior,integrationRef,prior.originHead ?? prior.plan.head);
     for (const id of carried) {

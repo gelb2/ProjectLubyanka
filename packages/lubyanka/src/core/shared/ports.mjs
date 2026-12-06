@@ -2,7 +2,11 @@ import {createHash} from 'node:crypto';
 // The host owns the rule text, command and file selectors. This module owns their contracts.
 import {Script} from 'node:vm';
 
-export const portProtocol = 4;
+// The generation of the rules that judge the rest of a ledger's tasks. 5 is the first number written under a format
+// stamp. A ledger issued as 4 (0.12.0 through 0.14.7) is continued, not refused: its judging is the same.
+export const portProtocol = 5;
+export const continuedProtocols = Object.freeze([4, 5]);
+export const acceptsProtocol = protocol => continuedProtocols.includes(protocol);
 export const policyFiles = ['gost.json', 'lubyanka.manifest.json'];
 
 const nonempty=value=>typeof value==='string' && value.trim().length>0;
@@ -110,7 +114,12 @@ const testPattern=new Script("new RegExp(pattern,'u').test(text)");
 export function patternMatches(pattern,text) {
   return testPattern.runInNewContext({pattern,text},{timeout:150,contextCodeGeneration:{strings:false,wasm:false}});
 }
-// Capture the file produced by this invocation in the host verifier's sandbox.
+// Descriptor channel: the verifier hands the measuring side a pipe (descriptor 4) that judged code cannot reopen by name.
+function descriptorCommand(args) {
+  return ['/bin/sh','-c','exec "$@" >&2','lubyanka-measure',...args];
+}
+export const channelHint=' · 측정 통로는 열어서 쓰는 파일 서술자입니다. $LUBYANKA_MEASUREMENT_FILE을 열어 값을 쓰세요(이름 바꾸기·삭제 불가).';
+// File channel (locks sealed by 0.14.7 and earlier): capture the file produced by this invocation in the host verifier's sandbox.
 function measurementCommand(args) {
   const script=[
     'set -eu',
@@ -124,22 +133,28 @@ function measurementCommand(args) {
   return ['/bin/sh','-c',script,'lubyanka-measure',...args];
 }
 
-export function verifyCommands(rows,invoke,observations) {
+export function verifyCommands(rows,invoke,observations,{channel='file'}={}) {
+  const descriptor=channel==='descriptor';
   if (!rows.some(r=>r.required)) throw Error('필수 검증 명령이 필요합니다.');
   for (const row of rows) {
     let result;
     try {
       let args=commandArgs(row.cmd);
-      if (row.measurement) args=measurementCommand(args);
-      result=invoke(row,args);
+      if (row.measurement) args=descriptor ? descriptorCommand(args) : measurementCommand(args);
+      result=descriptor && row.measurement ? invoke(row,args,{measure:true}) : invoke(row,args);
     }
     catch (error) { result={exitCode:null,stderr:error.message,runtimeCode:error.code ?? error.runtimeCode ?? 'VERIFY_LAUNCH'}; }
     const stderr=String(result.stderr ?? '').trim();
-    const stdout=String(result.stdout ?? '').trim();
-    const summary=stderr && stdout ? stderr.slice(0,199)+'\n'+stdout.slice(0,200) : (stderr || stdout).slice(0,400);
+    const measured=descriptor && row.measurement;
+    const stdout=measured ? String(result.measurement ?? '').trim() : String(result.stdout ?? '').trim();
+    const output=String(result.stdout ?? '').trim();
+    const shown=measured ? output : stdout;
+    const summary=stderr && shown ? stderr.slice(0,199)+'\n'+shown.slice(0,200) : (stderr || shown).slice(0,400);
     const record={id:row.id,exit_code:result.exitCode,summary};
     observations.push(record);
-    if (result.exitCode!==0) throw Object.assign(Error(row.id+' · exit '+result.exitCode+' · '+summary),{ruleId:row.id,runtimeCode:result.runtimeCode ?? (row.measurement && result.exitCode===120 && stdout==='LUBYANKA_MISSING_MEASUREMENT' ? 'MISSING_MEASUREMENT' : undefined),
+    if (measured && result.exitCode===0 && !stdout)
+      throw Object.assign(Error(row.id+' · 측정값이 없습니다'),{ruleId:row.id,runtimeCode:'MISSING_MEASUREMENT'});
+    if (result.exitCode!==0) throw Object.assign(Error(row.id+' · exit '+result.exitCode+' · '+summary+(measured && !result.runtimeCode ? channelHint : '')),{ruleId:row.id,runtimeCode:result.runtimeCode ?? (!measured && row.measurement && result.exitCode===120 && stdout==='LUBYANKA_MISSING_MEASUREMENT' ? 'MISSING_MEASUREMENT' : undefined),
         localBuild:result.exitCode===1 && row.local_build_pattern!==undefined && patternMatches(row.local_build_pattern,stderr)});
     if (row.measurement) {
       let observed;
@@ -152,7 +167,7 @@ export function verifyCommands(rows,invoke,observations) {
       }
       if (!Number.isFinite(observed)) throw Object.assign(Error('유한한 수치 관측 파일이 필요합니다.'),{ruleId:row.id,runtimeCode:'INVALID_MEASUREMENT'});
       const {metric,expected}=row.measurement;
-      record.measurement={metric,expected,observed,measurementHash:createHash('sha256').update(result.stdout).digest('hex')};
+      record.measurement={metric,expected,observed,measurementHash:createHash('sha256').update(measured ? String(result.measurement) : result.stdout).digest('hex'),channel};
       const ok=typeof expected==='number' ? observed===expected : observed>=(expected.min ?? -Infinity) && observed<=(expected.max ?? Infinity);
       if (!ok) throw Object.assign(Error(row.id+' · '+metric+' 실측 '+observed),{ruleId:row.id,delta:record.measurement});
     }

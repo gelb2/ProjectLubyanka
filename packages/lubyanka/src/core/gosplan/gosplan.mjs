@@ -1,10 +1,11 @@
-import {controllerDir,recordDir,revision,taskLock} from '../shared/ledger-paths.mjs';
+import {controllerDir,readLedgerFile,recordDir,revision,taskLock} from '../shared/ledger-paths.mjs';
 export {controllerDir,recordDir,taskLock} from '../shared/ledger-paths.mjs';
 import {applyDocumentEdit,editedDocument,readProductDocument,validateAmendment} from './product-documents.mjs';
 import {amendmentKind} from '../sharashka/worker-space.mjs';
 import {registeredChecks,verifyGoalReferences} from '../shared/ports.mjs';
 import {admission,limits,retryBudget,validateHalts,cancelled} from '../control/halt.mjs';
-import {policyFiles,portProtocol,protectedPath,requiresApproval} from '../shared/ports.mjs';
+import {acceptsProtocol,policyFiles,portProtocol,protectedPath,requiresApproval} from '../shared/ports.mjs';
+import {stamp} from '../shared/formats.mjs';
 import { dependencyGraph, selectTask } from './dispatch.mjs';
 import { projectInterface } from './interface-handoff.mjs';
 import { workerLimits } from '../sharashka/leash.mjs';
@@ -19,7 +20,7 @@ import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { command, git, gitText, hostLimitsOf, imageId, runLab } from '../shared/lab.mjs';
 import { readRegularFile } from '../shared/lifecycle.mjs';
-import { hasWorktreeChanges, hash, hasText, integrationTipRecorded, json, loadState, stateDir } from '../shared/project.mjs';
+import { checkIntegrationTip, hasWorktreeChanges, hash, hasText, integrationTipRecorded, json, loadState, stateDir } from '../shared/project.mjs';
 import { pathsOverlap, repoPath, validateGost, validateScope } from '../shared/pipeline-contract.mjs';
 import { orderPaths, overlappingOwedPath, validateDefer } from './owed.mjs';
 
@@ -54,7 +55,7 @@ export function splitOrders(bytes) {
 }
 
 async function readLedger(directory, number) {
-  const ledger = json(await readFile(join(directory, 'ledger.json')), 'ledger.json');
+  const ledger = await readLedgerFile(directory);
   if (ledger.version !== 1 || ledger.revision !== number || !Array.isArray(ledger.tasks) || !ledger.tasks.length) {
     throw new Error('고스플란 원장 판본이 손상되었습니다.');
   }
@@ -77,17 +78,17 @@ async function readLatestLedger(root) {
 export async function latest(root,{repairInvalidStop=false, onInvalidHalt}={}) {
   const ledger = await readLatestLedger(root);
   if (!ledger) return undefined;
-  if (ledger.portProtocol===portProtocol) {
-    const origin=ledger.inputRevision===ledger.revision ? ledger : json(await readFile(join(recordDir(root,ledger.inputRevision),'ledger.json')),'발령 원장');
+  if (acceptsProtocol(ledger.portProtocol)) {
+    const origin=ledger.inputRevision===ledger.revision ? ledger : await readLedgerFile(recordDir(root,ledger.inputRevision));
     if (origin.campaign!==ledger.campaign || origin.retryVersion!==ledger.retryVersion) throw Error('발령 당시 재시도 예산 판본이 다릅니다.');
     try { await validateHalts(root,ledger); }
     catch (error) {
       if (onInvalidHalt) throw await onInvalidHalt(error, ledger);
       if (!repairInvalidStop || !error.message.startsWith('ILLEGAL_HALT') || ledger.revision<2) throw error;
-      const prior=JSON.parse(await readFile(join(recordDir(root,ledger.revision-1),'ledger.json')));
+      const prior=await readLedgerFile(recordDir(root,ledger.revision-1));
       const changed=ledger.tasks.filter((task,i)=>!isDeepStrictEqual(task,prior.tasks[i]));
       // Replay a rejected halt proposal only from the adjacent, still-current task and tree.
-      if (prior.portProtocol!==portProtocol || prior.revision!==ledger.revision-1 ||
+      if (!acceptsProtocol(prior.portProtocol) || prior.revision!==ledger.revision-1 ||
           prior.campaign!==ledger.campaign || prior.inputRevision!==ledger.inputRevision || prior.ref!==ledger.ref ||
           prior.tasks.length!==ledger.tasks.length || prior.head!==ledger.head || gitText(root,['rev-parse',prior.ref])!==prior.head ||
           changed.length!==1 || changed[0].state!=='QUARANTINED' || changed[0].id!==selectTask(prior)?.id) throw error;
@@ -115,7 +116,7 @@ export async function publish(root, ledger, files = {}) {
       await mkdir(dirname(path), { recursive: true, mode: 0o700 });
       await writeFile(path, bytes, { mode: 0o400, flag: 'wx' });
     }
-    await writeFile(join(temp, 'ledger.json'), JSON.stringify(next, null, 2) + '\n', { mode: 0o400 });
+    await writeFile(join(temp, 'ledger.json'), JSON.stringify(stamp('ledger', next), null, 2) + '\n', { mode: 0o400 });
     try {
       const commit=()=>rename(temp,join(dir,revision(next.revision)));
       if (ledger.plan?.task) await admission(root,ledger.plan.task,commit);
@@ -148,6 +149,69 @@ export function baseFile(root, commit, path) {
   const rows = linesAt(root, commit, path);
   if (rows.length !== 1 || rows[0].path !== path) throw new Error('기준 커밋에 일반 파일이 필요합니다 · ' + path);
   return git(root, ['cat-file', 'blob', rows[0].oid]);
+}
+
+// The settings of an order come from one commit: the integration baseline sealed when the order was
+// prepared. An order started by 0.14.7 or earlier has no seal: it reads the integration tip it recorded,
+// which is what the intake showed the user, and falls back to the base commit only when that is gone.
+export function settingsCommit(root, ledger) {
+  if (ledger.settings?.commit) return ledger.settings.commit;
+  const tip = ledger.integrationHead;
+  if (typeof tip === 'string' && tip && command('git', ['cat-file', '-e', tip + '^{commit}'], root).status === 0) return tip;
+  return ledger.originHead ?? ledger.head;
+}
+const settingNames = ['lubyanka.json', ...policyFiles];
+const blobAt = (root, commit, name) => {
+  const shown = command('git', ['rev-parse', '--verify', '--quiet', commit + ':' + name], root);
+  return shown.status === 0 ? shown.stdout.toString().trim() : null;
+};
+export function sealSettings(root, baseline) {
+  if (!baseline) return undefined;
+  const files = {};
+  for (const name of settingNames) { const oid = blobAt(root, baseline, name); if (oid) files[name] = oid; }
+  return {commit: baseline, files};
+}
+const changedKeys = (root, from, to) => {
+  try {
+    const a = JSON.parse(git(root, ['cat-file', 'blob', from]).toString()), b = JSON.parse(git(root, ['cat-file', 'blob', to]).toString());
+    const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(key => !isDeepStrictEqual(a[key], b[key]));
+    return keys.join(', ') || '(내용)';
+  } catch { return '(내용)'; }
+};
+const settingsDiffer = (root, left, right) => settingNames.filter(name => blobAt(root, left, name) !== blobAt(root, right, name));
+// Returns {refuse}, {stop}, {warn} or {}.
+// The base commit of a work branch must carry the settings of the integration baseline. Returns the refusal text.
+export function settingsRefusal(root, head, baseline, integrationRef) {
+  for (const name of settingNames) {
+    const had = blobAt(root, head, name), now = blobAt(root, baseline, name);
+    if (had !== now) {
+      return '작업 브랜치의 기준 커밋이 가진 설정이 통합 기준과 다릅니다 · ' + name + '(' + (had && now ? changedKeys(root, had, now) : '(내용)') +
+        ') · 기준 커밋 ' + head.slice(0, 12) + ' · 통합 기준 ' + baseline.slice(0, 12) + '(' + (integrationRef ?? '통합 브랜치') +
+        '). 워커가 보는 범위와 검사 한도는 통합 기준의 설정으로 정합니다. 다음: 통합 브랜치의 끝에서 작업 브랜치를 다시 만들어 begin부터 시작하세요.';
+    }
+  }
+}
+export async function settingsGuard(root, ledger, integrationRef) {
+  const base = ledger.originHead ?? ledger.head;
+  const tip = integrationRef ? branchHead(root, integrationRef) : undefined;
+  if (tip) await checkIntegrationTip(root, tip);
+  if (ledger.settings) {
+    const sealed = ledger.settings;
+    const refusal = settingsRefusal(root, base, sealed.commit, integrationRef);
+    if (refusal) return {refuse: refusal};
+    if (tip) for (const name of Object.keys(sealed.files)) {
+      const now = blobAt(root, tip, name);
+      if (now !== sealed.files[name]) return {stop: '통합 브랜치의 설정이 이 지시를 발령한 뒤 바뀌었습니다 · ' + name + '(' +
+        (now ? changedKeys(root, sealed.files[name], now) : '(내용)') + ') · 발령 때 ' + sealed.files[name].slice(0, 12) + ' · 지금 ' + (now ?? '없음').slice(0, 12) +
+        '(' + tip.slice(0, 12) + '). 바뀐 설정으로 워커 공간과 검사를 다시 정해야 해서 멈춥니다. 다음: 통합 브랜치의 끝에서 작업 브랜치를 다시 만들어 같은 지시로 begin부터 시작하세요. 내용이 같은 승인은 다시 묻지 않습니다.'};
+    }
+    return {};
+  }
+  // Started by 0.14.7 or earlier: continue, and say what differs.
+  const seen = settingsCommit(root, ledger);
+  const differing = [...new Set([...settingsDiffer(root, base, seen), ...(tip ? settingsDiffer(root, seen, tip) : [])])];
+  return differing.length ? {warn: '이 지시는 설정을 하나로 봉인하는 판 이전에 시작해, 설정이 달라도 이어 갑니다 · ' + differing.join(', ') +
+    ' · 기준 커밋 ' + base.slice(0, 12) + ' · 통합 기준 ' + seen.slice(0, 12) + '. 워커 공간과 한도는 통합 기준의 설정을 씁니다. 다음: 가능하면 통합 브랜치의 끝에서 새로 시작하세요.'} : {};
 }
 
 function verifyTarget(root, head, name) {
@@ -401,6 +465,7 @@ export async function prepare(root, control, replace = false) {
   const held = !activeEnded && previous?.tasks.find(t=>t.state !== 'DONE');
   const head = gitText(root, ['rev-parse', ref]);
   const originHead=owner.head;
+  if (owner.baseline) { const refusal = settingsRefusal(root, owner.head, owner.baseline); if (refusal) throw new Error(refusal); }
   const approved = await approvedPlan(root,{head,originHead,ref,digests,tasks,intakeSeal:intake.seal});
   if (head!==originHead) throw Error('예심 기준 커밋이 이동했습니다.');
   if (replace) {
@@ -555,7 +620,7 @@ export async function prepare(root, control, replace = false) {
   }
   const revision = active?.revision ?? 0;
   return publish(root, { version: 1, portProtocol, retryVersion:replace ? retryBudget(previous.retryVersion).version : limits.version, revision, inputRevision: revision + 1,
-    campaign:files['defer.json'] ? hash(JSON.stringify(digests)) : campaign, ref, head, originHead, integrationHead, dependencies,settlements:[],carry,plan:approved.binding, intakeSeal:intake.seal, digests, tasks,
+    campaign:files['defer.json'] ? hash(JSON.stringify(digests)) : campaign, ref, head, originHead, integrationHead, ...(owner.baseline ? {settings:sealSettings(root,owner.baseline)} : {}), dependencies,settlements:[],carry,plan:approved.binding, intakeSeal:intake.seal, digests, tasks,
     invariants:active?.invariants ?? [], supersedes:replace || amended || settled || reissued ? previous.campaign : activeHalted ? active.campaign : undefined,
     settledElsewhere:settled || undefined, reissued:reissued || undefined, ...(owed ? {owed} : {}) }, files);
 }
@@ -589,6 +654,9 @@ export async function dispatch(root) {
   if (gitText(root,['symbolic-ref','HEAD']) !== ledger.ref) throw new Error('배차할 작업 브랜치가 다릅니다.');
   const approved = await approvedPlan(root, ledger);
   if (ledger.ref === approved.releaseRef) throw new Error('배포 브랜치에서는 생산을 배차할 수 없습니다. 기능 브랜치에서 시작하세요.');
+  const guard = await settingsGuard(root, ledger, approved.integrationRef);
+  if (guard.refuse || guard.stop) throw new Error(guard.refuse ?? guard.stop);
+  const settingsAt = settingsCommit(root, ledger);
   if (ledger.dependencies) ledger.active=task.id;
   ledger.plan = approved.binding;
   const source = recordDir(root, ledger.inputRevision);
@@ -630,14 +698,14 @@ export async function dispatch(root) {
   for (const path of scope.read) baseFile(root, ledger.head, path);
   const fixtures = Object.fromEntries(scope.snapshots.map(path => [path, hash(baseFile(root, ledger.head, path))]));
   const baseline = observe(root, ledger.head, basis, scope,
-    hostLimitsOf(json(baseFile(root, ledger.originHead ?? ledger.head, 'lubyanka.json'), '기준 설정')));
+    hostLimitsOf(json(baseFile(root, settingsAt, 'lubyanka.json'), '기준 설정')));
   const files = { 'raw_order.txt': raw, 'scope.json': JSON.stringify(scope), 'gost.json': JSON.stringify(policy),
     'protected_hashes.json': undefined, 'baseline.json': JSON.stringify({ baseline, fixtures }) };
   let axioms;
   if (ledger.intakeSeal) {
     const last=ledger.tasks.find(t=>t.state==='DONE' && t.merged===ledger.head);
-    files['interface-handoff.json']=JSON.stringify(projectInterface(root,last,ledger.originHead));
-    files['worker-limits.json']=JSON.stringify(workerLimits(json(baseFile(root,ledger.originHead,'lubyanka.json'),'기준 설정'),scope));
+    files['interface-handoff.json']=JSON.stringify(projectInterface(root,last,settingsAt));
+    files['worker-limits.json']=JSON.stringify(workerLimits(json(baseFile(root,settingsAt,'lubyanka.json'),'기준 설정'),scope));
     files['orders.md']=inputs['orders.md'].subarray(task.start,task.end);
     axioms=taskAxioms(json(inputs['clarified_axioms.json'],'공리'),task,inputs['original.txt']);
     files['clarified_axioms.json']=JSON.stringify(axioms);
@@ -658,13 +726,23 @@ export async function dispatch(root) {
       if (!policy.protected_paths.some(pattern=>protectedPath(pattern,checks.gate_rules))) throw Error('검측 규칙 파일을 보호하세요.');
       files['gate-rules.json'] = JSON.stringify(ruleSet(JSON.parse(baseFile(root,ledger.head,checks.gate_rules))));
     }
-    const owner=json(baseFile(root,ledger.originHead ?? ledger.head,'lubyanka.json'),'기준 설정');
+    const owner=json(baseFile(root,settingsAt,'lubyanka.json'),'기준 설정');
     files['checks.json'] = JSON.stringify({...checks,image:checks.image && imageId(root,checks.image),verifyTools:owner.verifyTools,checkTimeoutMs:owner.checkTimeoutMs});
   }
   if (policy.verify_commands?.length) {
-    const config=json(baseFile(root,ledger.originHead,'lubyanka.json'),'기준 설정');
+    const config=json(baseFile(root,settingsAt,'lubyanka.json'),'기준 설정');
     const checks=JSON.parse(files['checks.json'] ?? '{}');
-    files['checks.json']=JSON.stringify({...checks,image:checks.image ?? imageId(root,config.image),verifyAdapter:config.verifyAdapter,verifyTools:config.verifyTools,checkTimeoutMs:config.checkTimeoutMs});
+    files['checks.json']=JSON.stringify({...checks,image:checks.image ?? imageId(root,config.image),verifyAdapter:config.verifyAdapter,...(config.verifyAdapter!==undefined && {measurementChannel:'descriptor'}),verifyTools:config.verifyTools,checkTimeoutMs:config.checkTimeoutMs});
+  }
+  if (files['checks.json']) {
+    // Which checks the order brought and which the policy registered: a later reader weighs them differently.
+    const sealedChecks=JSON.parse(files['checks.json']);
+    const origins={};
+    for (const key of ['build','oracle','metrics']) if (sealedChecks[key]) origins['checks:'+key]='order';
+    if (sealedChecks.visual?.command) origins['visual.command']='order';
+    if (sealedChecks.bindings) origins.bindings='order';
+    for (const rule of policy.verify_commands ?? []) origins['verify:'+rule.id]='policy';
+    files['checks.json']=JSON.stringify({...sealedChecks,origins});
   }
   if (axioms?.actions?.some(action=>action.choice==='check')) {
     const registered=registeredChecks(policy,JSON.parse(files['checks.json'] ?? '{}'));
@@ -698,7 +776,7 @@ export async function dispatch(root) {
   const openedRead=inputs['read-openings.json'] && json(inputs['read-openings.json'],'읽기 열림 경로')[task.id];
   if (openedRead?.length) files['opened-read.json']=JSON.stringify(openedRead.map(row=>row.path));
   if (amendments?.length) {
-    const {contract}=json(baseFile(root,ledger.originHead,'lubyanka.json'),'기준 설정');
+    const {contract}=json(baseFile(root,settingsAt,'lubyanka.json'),'기준 설정');
     const sealed=amendments.map(({path,text,sha256})=>{
       const kind=amendmentKind(path,contract);
       if (!kind || !scope.write.includes(path) || typeof text!=='string' || hash(text)!==sha256)
@@ -724,7 +802,7 @@ export async function dispatch(root) {
   const locks = Object.fromEntries(Object.entries(files).map(([name, bytes]) => ['lock/' + task.id + '/' + name, bytes]));
   if (gitText(root, ['rev-parse', ledger.ref]) !== ledger.head) throw new Error('관측 도중 기준 커밋이 변경되었습니다.');
   await publish(root, ledger, locks);
-  return { id: task.id, state: task.state, attempt: task.attempt, lockHash: task.lockHash, lock: taskLock(root, task) };
+  return { id: task.id, state: task.state, attempt: task.attempt, lockHash: task.lockHash, lock: taskLock(root, task), ...(guard.warn ? {warning: guard.warn} : {}) };
 }
 
 export async function gosplan(root, action, control) {

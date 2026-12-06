@@ -12,6 +12,13 @@ import {askedOpenings,askedReads,askedWrites,workerScope,workerSpace} from './sr
 import {candidateTree,sourcePacket} from './worker.mjs';
 import {inspect} from './voenpred.mjs';
 import {hash} from './src/core/shared/project.mjs';
+import * as gosplanModule from './src/core/gosplan/gosplan.mjs';
+import {checkContent,checkPatterns} from './src/core/voenpred/voenpred.mjs';
+import {changedEntries,renderChanges} from './src/core/shared/tree-delta.mjs';
+import {runGit} from './src/core/shared/git.mjs';
+import {createHash as createHashSha} from 'node:crypto';
+import {cpSync,realpathSync} from 'node:fs';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 
 function fixture(t) {
   const dir=mkdtempSync(join(tmpdir(),'lubyanka-snapshot-test-'));
@@ -199,6 +206,90 @@ test('macOS verification reads the candidate, confines writes, and enforces its 
   assert.equal(verify(['/bin/sleep','5'],100).runtimeCode,'TIMEOUT');
   assert.equal(readFileSync(outside,'utf8'),'private');
   assert.equal(readFileSync(join(repo,'file'),'utf8'),'candidate');
+});
+
+test('macOS measurement arrives on a descriptor judged code cannot reopen; a 0.14.7 lock keeps the file channel',{skip:process.platform!=='darwin'},async t=>{
+  const {runVerification}=await import('./verify-adapter.mjs');
+  const {repo,git}=fixture(t);
+  // The candidate runs as the measurer's child and tries to overwrite the measurement by every route it can see.
+  const named='LUBYANKA'+'_MEASUREMENT_FILE';
+  writeFileSync(join(repo,'candidate.cjs'),[
+    "const fs=require('fs');",
+    "for (const target of [process.env."+named+",'/dev/fd/4']) { try { fs.writeFileSync(target,'1'); } catch (error) { process.stderr.write(String(error.code)+'\\n'); } }",
+    "try { fs.writeSync(4,'1'); } catch (error) { process.stderr.write('fd '+error.code+'\\n'); }"].join('\n'));
+  writeFileSync(join(repo,'measure.cjs'),[
+    "const fs=require('fs'),cp=require('child_process');",
+    "fs.writeFileSync(process.env."+named+",'0');",
+    "cp.spawnSync(process.execPath,['candidate.cjs'],{stdio:'inherit'});"].join('\n'));
+  git('add','.');git('commit','-qm','base');
+  const tree=git('write-tree');
+  const row={id:'count',required:true,cmd:['node','measure.cjs'],timeout_ms:20000,measurement:{metric:'count',expected:1}};
+  const sealed={verifyAdapter:'macos',measurementChannel:'descriptor'};
+  const run=(rule,channel,checks)=>{
+    const observations=[];
+    try {
+      verifyCommands([rule],(_,args,options)=>runVerification(repo,tree,checks,args,rule.timeout_ms,options),observations,{channel});
+    } catch (error) { return {error,observations}; }
+    return {observations};
+  };
+  const forged=run(row,'descriptor',sealed);
+  assert.equal(forged.error?.delta?.observed,0,forged.error?.message);
+  assert.equal(forged.error.delta.channel,'descriptor');
+  // 0.14.7 file channel: the same candidate forges the value (the known limit that the descriptor channel closes).
+  const legacy=run(row,'file',{verifyAdapter:'macos'});
+  assert.equal(legacy.error,undefined,legacy.error?.message);
+  assert.equal(legacy.observations[0].measurement.observed,1);
+  assert.equal(legacy.observations[0].measurement.channel,'file');
+  // The descriptor channel is refused unless the lock sealed it.
+  assert.throws(()=>runVerification(repo,tree,{verifyAdapter:'macos'},['/bin/echo'],5000,{measure:true}),/측정 통로/u);
+  // Host measurers written for 0.14.7 (node write, shell redirect) still report, now on the descriptor.
+  for (const cmd of [['node','-e','require("fs").writeFileSync(process.env.'+named+',"1")'],['/bin/sh','-c','printf 1 > "$'+named+'"']]) {
+    const honest=run({...row,cmd},'descriptor',sealed);
+    assert.equal(honest.error,undefined,honest.error?.message);
+    assert.deepEqual([honest.observations[0].measurement.observed,honest.observations[0].measurement.channel],[1,'descriptor']);
+  }
+  const failing=(command,check)=>{
+    const {error}=run({...row,cmd:['/bin/sh','-c',command]},'descriptor',sealed);
+    assert.ok(error && check(error),error?.message);
+  };
+  failing('exit 0',e=>e.runtimeCode==='MISSING_MEASUREMENT');
+  failing('head -c 70000 /dev/zero > "$'+named+'"',e=>e.runtimeCode==='MEASUREMENT_LIMIT');
+  failing('printf 1 > "$TMPDIR/v" && mv "$TMPDIR/v" "$'+named+'"',e=>/서술자/u.test(e.message));
+});
+
+test('the file channel refuses a measurement file that a measurer replaced with a symlink',()=>{
+  const row={id:'count',required:true,cmd:[],timeout_ms:5000,measurement:{metric:'count',expected:1}};
+  const run=script=>verifyCommands([{...row,cmd:['/bin/sh','-c',script]}],(_,[program,...args])=>{
+    const done=spawnSync(program,args,{encoding:'utf8'});
+    return {exitCode:done.status,stdout:done.stdout,stderr:done.stderr};
+  },[]);
+  assert.throws(()=>run('ln -s /etc/hostname "$LUBYANKA_MEASUREMENT_FILE"'),e=>e.runtimeCode==='MISSING_MEASUREMENT');
+  assert.throws(()=>run('printf 1 > "$TMPDIR/x"; ln -sf "$TMPDIR/x" "$LUBYANKA_MEASUREMENT_FILE"'),e=>e.runtimeCode==='MISSING_MEASUREMENT');
+});
+
+test('the tripwire refuses judged code that names a LUBYANKA_ variable, unless the host exempts the path',t=>{
+  const {repo,git}=fixture(t);
+  const old='export const value=()=>2;\n'+'// LUBYANKA'+'_HOST_NOTE kept from before\n';
+  writeFileSync(join(repo,'x.mjs'),old);writeFileSync(join(repo,'y.mjs'),'export const y=1;\n');
+  git('add','.');git('commit','-qm','base');
+  const head=git('rev-parse','HEAD');
+  const scope={read:[],write:['x.mjs','y.mjs'],snapshots:[],intentional_constraints:[]};
+  const task={id:'TASK-01',head,attempt:1,lockHash:'lock',token:'token'};
+  const policy={version:3,protected_paths:[],forbidden_patterns:[]};
+  const locked=gost=>({'scope.json':scope,'baseline.json':{baseline:{},fixtures:{}},'gost.json':gost,'checks.json':{}});
+  const judge=(files,gost=policy)=>{
+    const tree=candidateTree(repo,head,scope,files);
+    git('update-ref','refs/lubyanka/candidates/test',tree);
+    return inspect(repo,task,{id:'test',tree,head,attempt:1,lockHash:'lock'},locked(gost));
+  };
+  const forge='fs.writeFileSync(process.env.LUBYANKA'+'_MEASUREMENT_FILE,"1");process.exit(0);\n';
+  const caught=judge([{path:'y.mjs',text:'import fs from "node:fs";\nexport const y=1;\n'+forge}]);
+  assert.equal(caught.stage,'ANTI_CHEAT');
+  assert.match(caught.evidence,/^y\.mjs:3 LUBYANKA_CHANNEL/u);
+  // A reference that was already in the file does not fire; only added lines do.
+  assert.notEqual(judge([{path:'x.mjs',text:old+'export const more=3;\n'}]).stage,'ANTI_CHEAT');
+  // Hosts whose product handles these names exempt those paths in policy.
+  assert.notEqual(judge([{path:'y.mjs',text:'export const y=1;\n'+forge}],{...policy,channel_reference_paths:['y.mjs']}).stage,'ANTI_CHEAT');
 });
 
 test('snapshot refuses an oversized blob and leaves no archive or partial candidate',t=>{
@@ -626,4 +717,186 @@ test('등록한 제품 문서는 관할하는 쓰기 파일마다 선택되고, 
   assert.deepEqual(chosen({...config,behaviorDocuments:'handbook/behavior'},['a.cjs']),[[assigned('handbook/behavior','a.cjs'),['a.cjs']]]);
   // A governed path written with a decomposed letter is matched as the same path.
   assert.deepEqual(chosen({productDocuments:[{path:'GUIDE.md',governs:['src/cafe\u0301.cjs']}]},['src/cafe\u0301.cjs']),[['GUIDE.md',['src/cafe\u0301.cjs']]]);
+});
+
+test('the worker space of an order is built from the integration baseline, not from the older base commit',t=>{
+  const {repo,git}=fixture(t);
+  writeFileSync(join(repo,'secret.cjs'),'exports.key=1;\n');writeFileSync(join(repo,'x.cjs'),'exports.value=0;\n');
+  writeFileSync(join(repo,'lubyanka.json'),JSON.stringify({containment:{}}));
+  git('add','.');git('commit','-qm','base');
+  const originHead=git('rev-parse','HEAD');
+  writeFileSync(join(repo,'lubyanka.json'),JSON.stringify({containment:{hidden_paths:['secret.cjs']}}));
+  git('commit','-qam','hide');
+  const integrationHead=git('rev-parse','HEAD');
+  const scope={read:[],write:['x.cjs'],snapshots:[],intentional_constraints:[]};
+  const locked={'gost.json':{version:1,protected_paths:[]},'baseline.json':{baseline:{}}};
+  const spaceAt=ledger=>workerSpace(repo,originHead,scope,locked,{origin:gosplanModule.settingsCommit(repo,ledger)});
+  // An order started before the seal reads the tip it recorded, the one the intake showed the user.
+  assert.equal(gosplanModule.settingsCommit(repo,{originHead,integrationHead}),integrationHead);
+  assert.throws(()=>spaceAt({originHead,integrationHead}).read('secret.cjs'),{code:'ENOENT'});
+  // A sealed order reads the commit it sealed; a ledger without either falls back to the base commit.
+  assert.equal(gosplanModule.settingsCommit(repo,{originHead,integrationHead:'0'.repeat(40),settings:{commit:integrationHead,files:{}}}),integrationHead);
+  assert.equal(gosplanModule.settingsCommit(repo,{originHead}),originHead);
+  assert.deepEqual(workerSpace(repo,originHead,scope,locked,{origin:originHead}).read('secret.cjs'),{text:'exports.key=1;\n'});
+});
+
+// Inspection tests: they build Git repositories, so they run here and not in the isolated lab.
+const inspectionForbidden = 'process.exit(1)';
+const inspectionPolicy = { forbidden_shortcuts: [inspectionForbidden], forbidden_patterns: [{ id: 'NO_EXIT', regex: 'process\\.exit', scope_glob: '**', reason: 'exit' }] };
+
+function inspectionRepo(files, { gitattributes, info } = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'lubyanka-inspection-'));
+  const git = (args, input) => execFileSync('git', args, { cwd: root, input,
+    env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } }).toString().trim();
+  git(['init', '-q']);
+  for (const [path, body] of Object.entries(files)) writeFileSync(join(root, path), body);
+  if (gitattributes) writeFileSync(join(root, '.gitattributes'), gitattributes);
+  git(['add', '-A']);
+  git(['commit', '-qm', 'base']);
+  if (info) { mkdirSync(join(root, '.git', 'info'), { recursive: true }); writeFileSync(join(root, '.git', 'info', 'attributes'), info); }
+  const head = git(['rev-parse', 'HEAD']);
+  const candidate = changes => {
+    const index = join(root, '.git', 'cand-index');
+    const env = { ...process.env, GIT_INDEX_FILE: index, GIT_CONFIG_GLOBAL: '/dev/null' };
+    const run = (args, input) => execFileSync('git', args, { cwd: root, input, env }).toString().trim();
+    run(['read-tree', head]);
+    for (const [path, body] of Object.entries(changes)) {
+      const oid = run(['hash-object', '-w', '--stdin'], body);
+      run(['update-index', '--add', '--cacheinfo', '100644,' + oid + ',' + path]);
+    }
+    return run(['write-tree']);
+  };
+  return { root, head, candidate, clean: () => rmSync(root, { recursive: true, force: true }) };
+}
+
+const inspectionRejects = (r, tree, pattern) => assert.throws(() => checkPatterns(r.root, r.head, tree, [{ path: 'a.js' }], inspectionPolicy, []), pattern);
+const withInspectionEnvironment = (values, body) => {
+  const saved = Object.fromEntries(Object.keys(values).map(key => [key, process.env[key]]));
+  Object.assign(process.env, values);
+  try { return body(); } finally { for (const [key, value] of Object.entries(saved)) value === undefined ? delete process.env[key] : process.env[key] = value; }
+};
+
+test('금지 문자열은 파일에 NUL 바이트가 있어도 걸린다', () => {
+  const r = inspectionRepo({ 'a.js': 'ok\n' });
+  try {
+    const tree = r.candidate({ 'a.js': Buffer.from('ok\n\0\n' + inspectionForbidden + '\n') });
+    inspectionRejects(r, tree, /a\.js:3 /u);
+  } finally { r.clean(); }
+});
+
+test('금지 문자열은 설정이 color.ui=always여도 걸린다', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lubyanka-config-'));
+  const r = inspectionRepo({ 'a.js': 'ok\n' });
+  try {
+    writeFileSync(join(dir, 'config'), '[color]\n\tui = always\n[diff]\n\tcolor = always\n');
+    const tree = r.candidate({ 'a.js': 'ok\n' + inspectionForbidden + '\n' });
+    withInspectionEnvironment({ GIT_CONFIG_GLOBAL: join(dir, 'config') }, () => inspectionRejects(r, tree, /a\.js:2 /u));
+  } finally { r.clean(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('금지 문자열은 -diff 속성과 .git/info/attributes가 있어도 걸린다', () => {
+  const r = inspectionRepo({ 'a.js': 'ok\n' }, { gitattributes: '*.js -diff\n', info: '*.js binary\n' });
+  try {
+    const tree = r.candidate({ 'a.js': 'ok\n' + inspectionForbidden + '\n' });
+    inspectionRejects(r, tree, /a\.js:2 /u);
+  } finally { r.clean(); }
+});
+
+test('금지 문자열은 GIT_EXTERNAL_DIFF가 있어도 걸린다', () => {
+  const r = inspectionRepo({ 'a.js': 'ok\n' });
+  try {
+    const tree = r.candidate({ 'a.js': 'ok\n' + inspectionForbidden + '\n' });
+    withInspectionEnvironment({ GIT_EXTERNAL_DIFF: '/usr/bin/true', GIT_DIFF_OPTS: '--color' }, () => inspectionRejects(r, tree, /a\.js:2 /u));
+  } finally { r.clean(); }
+});
+
+test('텍스트였던 파일이 이진이 되면 파일 이름을 대어 반려한다', () => {
+  const r = inspectionRepo({ 'a.js': 'ok\n' });
+  try {
+    const tree = r.candidate({ 'a.js': Buffer.from('ok\0\n') });
+    const entries = changedEntries(r.root, r.head, tree);
+    assert.throws(() => checkContent(r.root, r.head, entries), /^Error: a\.js:1 텍스트 파일이 이진 내용으로 바뀌었습니다 · NUL 바이트 첫 위치 2/u);
+    const bad = r.candidate({ 'a.js': Buffer.from([0x6f, 0xff, 0x0a]) });
+    assert.throws(() => checkContent(r.root, r.head, changedEntries(r.root, r.head, bad)), /a\.js:1 .*UTF-8이 아닌 바이트 첫 위치 1/u);
+  } finally { r.clean(); }
+});
+
+test('새 이진 파일은 금지 문자열이 있으면 걸리고, 새 자산은 통과한다', () => {
+  const r = inspectionRepo({ 'a.js': 'ok\n', 'b.png': Buffer.from([0, 1, 2]) });
+  try {
+    const tree = r.candidate({ 'c.png': Buffer.from([0, 1, 2, ...Buffer.from(inspectionForbidden)]) });
+    const entries = changedEntries(r.root, r.head, tree);
+    checkContent(r.root, r.head, entries);
+    assert.throws(() => checkPatterns(r.root, r.head, tree, [{ path: 'c.png' }], inspectionPolicy, []), /c\.png:1 /u);
+    assert.throws(() => checkContent(r.root, r.head, changedEntries(r.root, r.head, r.candidate({ 'd.js': Buffer.from('a\0') }))), /d\.js:1 이 저장소에서 \.js 파일은 모두 텍스트/u);
+    assert.throws(() => checkContent(r.root, r.head, changedEntries(r.root, r.head, r.candidate({ 'run': Buffer.from('#!/bin/sh\0') }))), /run:1 실행 스크립트가 이진 내용입니다/u);
+  } finally { r.clean(); }
+});
+
+test('감찰이 받는 변경 본문은 NUL·속성·설정에 상관없이 내용을 싣고 범위를 요약한다', () => {
+  const r = inspectionRepo({ 'a.js': 'ok\nkeep\n' }, { gitattributes: '*.js -diff\n' });
+  try {
+    const tree = r.candidate({ 'a.js': Buffer.from('ok\nkeep\n' + inspectionForbidden + '\n'), 'blob.bin': Buffer.from('\0\0header ' + inspectionForbidden) });
+    const { diff, coverage, binary } = withInspectionEnvironment({ GIT_EXTERNAL_DIFF: '/usr/bin/true' }, () => renderChanges(r.root, r.head, tree));
+    assert.match(diff, /^diff --git a\/a\.js b\/a\.js\n--- a\/a\.js\n\+\+\+ b\/a\.js\n@@ -1,2 \+1,3 @@\n ok\n keep\n\+process\.exit\(1\)/mu);
+    assert.match(diff, /Binary content · blob\.bin · before none · after \d+ bytes sha256:[0-9a-f]{12}/u);
+    assert.deepEqual(coverage.binary, ['blob.bin']);
+    assert.equal(coverage.entries, 2);
+    assert.ok(binary[0].strings.some(text => text.includes(inspectionForbidden)));
+    const nul = r.candidate({ 'a.js': Buffer.from('ok\nkeep\n\0\n' + inspectionForbidden + '\n') });
+    assert.match(renderChanges(r.root, r.head, nul).diff, /Binary content · a\.js/u);
+  } finally { r.clean(); }
+});
+
+test('모든 Git 호출은 이름이 GIT_로 시작하는 환경 변수를 물려받지 않는다', () => {
+  const r = inspectionRepo({ 'a.js': 'ok\n' });
+  try {
+    withInspectionEnvironment({ GIT_DIR: '/nonexistent', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.bare', GIT_CONFIG_VALUE_0: 'true' }, () => {
+      assert.equal(runGit(r.root, ['rev-parse', '--verify', 'HEAD']).status, 0);
+      assert.throws(() => runGit(r.root, ['gc']), /하위 명령의 실행 환경이 정해지지 않았습니다 · gc/u);
+    });
+  } finally { r.clean(); }
+});
+
+// Needs the OS sandbox runner, so it runs here and not in the isolated lab (a skip would fail the lab's `# skipped 0`).
+const here=fileURLToPath(new URL('.',import.meta.url));
+const scratch=()=>realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-formats-')));
+const pathOf={'macos/verify':'adapters/macos/verify.mjs','native/harness':'adapters/native/harness.mjs','native-runtime':'native-runtime.mjs',
+  snapshot:'src/core/shared/snapshot.mjs',lab:'src/core/shared/lab.mjs','razbor-sandbox':'razbor-sandbox.mjs',provider:'src/core/shared/provider.mjs',
+  'verify-adapter':'verify-adapter.mjs','worker-processes':'src/core/sharashka/worker-processes.mjs','macos/razbor':'adapters/macos/razbor.mjs',
+  'native/verify':'adapters/native/verify.mjs','native/target':'adapters/native/target.mjs'};
+const identifyLabels=['native-runtime','snapshot','lab','razbor-sandbox','provider','verify-adapter','worker-processes','macos/razbor','native/verify','native/target'];
+const identifyOrder=identifyLabels.map(label=>pathOf[label]);
+const fileSha=(tree,path)=>createHashSha('sha256').update(readFileSync(join(tree,path))).digest('hex');
+const rowOf=tree=>({since:'x',through:'y',entry:{
+  macos:{path:'macos/verify',sha256:fileSha(tree,pathOf['macos/verify'])},
+  native:{path:'native/harness',sha256:fileSha(tree,pathOf['native/harness'])}},
+  files:identifyLabels.map(label=>[label,fileSha(tree,pathOf[label])])});
+
+// The break this guards against: a one-line comment in a package file the fingerprint binds, made between
+// dispatch and the next step (a package upgrade does the same), made every dispatched task RUNTIME_FAULT.
+test('a comment changed in a hashed package file after the fingerprint was sealed does not change the sealed run',async t=>{
+  const copy=scratch();
+  try {
+    const a=pathToFileURL(join(here,'native-runtime.mjs')).href;
+    let identifyA;
+    try { identifyA=(await import(a)).identify; identifyA('native'); }
+    catch (error) { t.skip('이 호스트에는 샌드박스 실행기가 없습니다 · '+error.message); return; }
+    const sealed=identifyA('native');
+    for (const path of [...identifyOrder,pathOf['macos/verify'],pathOf['native/harness'],'src/core/shared/formats.mjs','src/core/shared/formats-0.14.mjs','src/core/shared/version.mjs'])
+      { mkdirSync(join(copy,path,'..'),{recursive:true}); cpSync(join(here,path),join(copy,path)); }
+    const changed=join(copy,'src/core/shared/provider.mjs');
+    writeFileSync(changed,readFileSync(changed,'utf8')+'\n// a comment, nothing else\n');
+    const {identify:identifyB}=await import(pathToFileURL(join(copy,'native-runtime.mjs')).href);
+    const current=identifyB('native');
+    assert.notEqual(current,sealed,'the comment changes the fingerprint');
+    // Without a record of the earlier files this is the old behavior: the sealed run is stopped.
+    assert.throws(()=>identifyB(sealed,{seals:[]}),{code:'RUNTIME_CHANGED'});
+    // With the earlier version's row the sealed fingerprint is the one that version made on this host.
+    const seen=[];
+    assert.equal(identifyB(sealed,{seals:[rowOf(here)],onReleased:row=>seen.push(row)}),current);
+    assert.deepEqual(seen.map(row=>[row.sealed,row.ran]),[[sealed,current]]);
+    // A row for files that were never released does not make a foreign fingerprint pass.
+    assert.throws(()=>identifyB('sha256:'+'2'.repeat(64),{seals:[rowOf(here)]}),{code:'RUNTIME_CHANGED'});
+  } finally { rmSync(copy,{recursive:true,force:true}); }
 });

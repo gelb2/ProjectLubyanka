@@ -7,6 +7,7 @@ import { atomicFile, exclusive, journal, pending } from './razbor-store.mjs';
 import { baseFile, controllerDir, recordDir } from '../gosplan/gosplan.mjs';
 import { command, gitText, imageId } from '../shared/lab.mjs';
 import { hash } from '../shared/project.mjs';
+import { readLedgerFile } from '../shared/ledger-paths.mjs';
 import { layers, validateECN } from './ecn.mjs';
 import { repoPath } from '../shared/pipeline-contract.mjs';
 import { sealAuditProviders } from '../../../razbor-sandbox.mjs';
@@ -82,7 +83,7 @@ async function events(root) {
   catch (e) { if (e.code==='ENOENT') return []; throw e; }
   const result=[];
   for (const dir of dirs.filter(s=>/^\d{12}$/u.test(s)).sort()) {
-    const ledger=JSON.parse(await readFile(join(recordDir(root,Number(dir)),'ledger.json')));
+    const ledger=await readLedgerFile(recordDir(root,Number(dir)));
     for (const task of ledger.tasks.filter(t=>t.razborTerminal?.revision===ledger.revision)) result.push(task);
   }
   return result;

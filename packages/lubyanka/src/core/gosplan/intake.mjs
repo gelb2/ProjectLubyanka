@@ -1,14 +1,15 @@
 import {cancelled,withProjectLock} from '../control/halt.mjs';
 import {amendmentInstruction,documentEdits,documentInstruction,documentTargets,readProductDocument} from './product-documents.mjs';
 import {policyFiles,registeredChecks,validateCheckOwnership,verifyGoalReferences} from '../shared/ports.mjs';
-import { mkdir, readFile, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { baseFile, latest, owedOrder, splitOrders } from './gosplan.mjs';
+import { baseFile, latest, owedOrder, settingsRefusal, splitOrders } from './gosplan.mjs';
 import { command, git, runPacket, gitText, imageId } from '../shared/lab.mjs';
 import { readRegularFile } from '../shared/lifecycle.mjs';
 import { current } from '../../../plan-authority.mjs';
 import { hash, hasText, json, save, stateDir } from '../shared/project.mjs';
+import { kindOfFile, read as readFormat } from '../shared/formats.mjs';
 import { governs, sealDocuments, ssotVerificationFiles } from '../shared/ssot.mjs';
 import { approvalOf, archiveFor, basisOf, carriedRecord, carryVersion, eligible, replyFor, treeRows } from './carry.mjs';
 import { amendmentKind, askedReads, askedWrites, workerSpace } from '../sharashka/worker-space.mjs';
@@ -172,9 +173,9 @@ export function approveAmendments(record,reply) {
   return amend;
 }
 
-export const sealFor = ({digest,decisions,documents,open,amend,openRead,actions}) =>
+export const sealFor = ({digest,decisions,documents,open,amend,openRead,actions,policyApproved}) =>
   hash(JSON.stringify([digest,decisions,...(documents ? [documents] : []),...(open ? [open] : []),...(amend?.length ? [amend] : []),
-    ...(openRead?.length ? [openRead] : []),...(actions && Object.keys(actions).length ? [actions] : [])]));
+    ...(openRead?.length ? [openRead] : []),...(actions && Object.keys(actions).length ? [actions] : []),...(policyApproved ? [{policy:policyApproved}] : [])]));
 
 export function approvedActions(record,reply) {
   const actions=record.actions;
@@ -226,6 +227,62 @@ async function markAppliedAmendments(root,targets) {
   }
 }
 
+// The policy of GOST v1 and v2 is not tracked: the instruction folder carries it. The first policy and the
+// build commands of the checks are pinned in the common Git directory, and a later order whose folder
+// differs needs the user's token before it is sealed.
+const pinDirectory = root => join(resolve(root,gitText(root,['rev-parse','--git-common-dir'])),'lubyanka');
+async function readPin(directory,name) {
+  let value;
+  try { value=JSON.parse(await readFile(join(directory,name),'utf8')); } catch { return undefined; }
+  // The host's own policy copy is kept byte for byte and has no stamp; the two pin records are stamped.
+  const kind=kindOfFile(name);
+  return kind ? readFormat(kind,value,join(directory,name)).value : value;
+}
+const buildList = checks => [...new Set(Object.keys(checks).sort().flatMap(key=>checks[key]?.build ? [JSON.stringify(checks[key].build)] : []))].sort();
+const buildDigest = checks => hash(JSON.stringify(buildList(checks)));
+const topKeys = (before,after) => [...new Set([...Object.keys(before ?? {}),...Object.keys(after ?? {})])]
+  .filter(key=>!isDeepStrictEqual(before?.[key],after?.[key])).sort();
+async function policyPin(root,state,files) {
+  const tracked=gitText(root,['ls-tree','--name-only',state.head,'--',...policyFiles]).split('\n').filter(Boolean);
+  if (tracked.length) return;
+  const directory=pinDirectory(root), checks=files['checks.json'] ? json(files['checks.json'],'checks.json') : {};
+  const policy=hash(files['gost.json']), builds=buildList(checks), build=buildDigest(checks), digest=hash(JSON.stringify([policy,build]));
+  const pin=await readPin(directory,'policy-pin.json');
+  await mkdir(directory,{recursive:true,mode:0o700});
+  if (!pin) {
+    await save(directory,'policy-pin.json',{policy,build,builds,since:new Date().toISOString(),task:state.task});
+    await writeFile(join(directory,'policy-pin.gost.json'),files['gost.json'],{mode:0o600});
+    return {source:'instruction-folder',pinned:'new',digest};
+  }
+  // An order with fewer build commands than the pin is not a change: only a command the pin has not seen is.
+  const buildsSame=Array.isArray(pin.builds) ? builds.every(row=>pin.builds.includes(row)) : pin.build===build;
+  // The order that wrote the pin keeps being its first user when it is scouted again.
+  if (pin.policy===policy && buildsSame) return {source:'instruction-folder',pinned:pin.task===state.task ? 'new' : 'same',digest};
+  const earlier=await readPin(directory,'policy-pin.gost.json');
+  const next={policy,build,builds,since:new Date().toISOString(),task:state.task};
+  await save(directory,'policy-pin.pending.json',{digest,pin:next,gost:files['gost.json'].toString('utf8')});
+  return {source:'instruction-folder',pinned:'changed',digest,previous:hash(JSON.stringify([pin.policy,pin.build])),
+    changed:[...(pin.policy!==policy ? topKeys(earlier,JSON.parse(files['gost.json'].toString('utf8'))).map(key=>'policy.'+key) : []),
+      ...(!buildsSame ? ['checks.build'] : [])]};
+}
+export const policyToken = record => record?.policy?.pinned==='changed' ? record.policy.digest.slice(0,12) : undefined;
+function approvePolicy(record,reply) {
+  const token=policyToken(record);
+  if (token) {
+    if (reply.policy!==token) throw Error('지시 폴더의 정책 변경을 승인하는 토큰이 필요합니다 · '+JSON.stringify({policy:token})+
+      ' · 지시 폴더의 정책이 앞선 지시와 다릅니다 · '+record.policy.changed.join(', ')+'. 승인하려면 승인 뒤에 policy:'+token+'을 적으세요.');
+  } else if (Object.hasOwn(reply,'policy')) throw Error('정책 변경이 없는 예심입니다.');
+  return token;
+}
+async function commitPolicyPin(root,record) {
+  if (!policyToken(record)) return;
+  const directory=pinDirectory(root), pending=await readPin(directory,'policy-pin.pending.json');
+  if (pending?.digest!==record.policy.digest) throw Error('정책 고정 기록의 대기본이 승인한 정책과 다릅니다. 예심을 다시 하세요.');
+  await save(directory,'policy-pin.json',pending.pin);
+  await writeFile(join(directory,'policy-pin.gost.json'),pending.gost,{mode:0o600});
+  await rm(join(directory,'policy-pin.pending.json'),{force:true});
+}
+
 async function makeDraft(root,state,control,attempt) {
   const files=await inputFiles(root,state.head,control);
   const options=files['intake.json'] ? json(files['intake.json'],'intake.json') : {};
@@ -234,6 +291,7 @@ async function makeDraft(root,state,control,attempt) {
   const submitted=files['orders.md'];
   if (![mapped.orders,state.instruction].some(text=>Buffer.from(text).equals(submitted))) throw Error('지시 파일이 착수 원문과 다릅니다.');
   const policy=validateGost(json(files['gost.json'],'gost.json'));
+  const pinned=await policyPin(root,state,files);
   verifyGoalReferences(policy,path=>baseFile(root,state.head,path));
   const scopes=json(files['scope.json'],'scope.json');
   const keys=splitOrders(Buffer.from(mapped.orders)).map(row=>row.id);
@@ -328,7 +386,12 @@ async function makeDraft(root,state,control,attempt) {
   const carryBasis=ledger===undefined || drawn.has('\0bindings') ? undefined : basisOf({rows,paths:[...drawn],ledger,
     extras:{'baseline:lubyanka.json':gitText(root,['rev-parse','--verify',state.baseline+':lubyanka.json'])}});
   const carry=carryBasis && await attempt?.(carryBasis);
-  if (carry) return {record:carriedRecord(carry,state),basis:carryBasis,carry};
+  if (carry) {
+    // The pin is read now: a carried draft keeps what it read, not what the pin said when it was written.
+    const {policy:earlier,...carried}=carriedRecord(carry,state);
+    const mark=earlier?.pinned==='new' && earlier.digest===pinned?.digest ? earlier : pinned?.pinned==='same' ? undefined : pinned;
+    return {record:mark ? {...carried,policy:mark} : carried,basis:carryBasis,carry};
+  }
   const documentPrompt=documentInstruction+(Object.keys(amendmentTargets).length ? amendmentInstruction : '');
   const packet={documentTargets:targets,instruction:state.instruction,orders:mapped.parts,gost:policy,scopes,sources,registeredChecks:taskChecks};
   const config=json(baseFile(root,state.baseline,'lubyanka.json'),'기준 설정');
@@ -353,6 +416,7 @@ async function makeDraft(root,state,control,attempt) {
     const edits=documentEdits(targets,proposed,state.instruction,amendments);
     const {actions,...ordinary}=draft;
     return {basis:carryBasis,record:{task:state.task,head:state.head,rawHash:hash(state.instruction),inputs:digestsFor(files),mapped,draft:ordinary,documents:edits,extraction,scopeValidation:2,
+      ...(pinned && pinned.pinned!=='same' ? {policy:pinned} : {}),
       ...(actions ? {actions:recordActions(actions,state.instruction,keys,mapped.parts,taskChecks)} : {}),
       ...(Object.keys(readOpenings).length ? {readOpenings} : {}),
       ...(Object.keys(openings).length ? {openings} : {}),...(Object.keys(amendments).length ? {amendments} : {})}};
@@ -371,22 +435,23 @@ function checkApproval(previous,reply) {
     if (!isDeepStrictEqual(reply.open,open)) throw Error('닫힌 경로를 여는 사용자 승인이 필요합니다 · '+JSON.stringify({open}));
   } else if (Object.hasOwn(reply,'open')) throw Error('열 경로가 없는 예심입니다.');
   const amend=approveAmendments(previous.record,reply);
+  const policy=approvePolicy(previous.record,reply);
   const actions=approvedActions(previous.record,reply);
   if (previous.record.amendmentActions && !isDeepStrictEqual(actions,previous.record.amendmentActions))
     throw Error('다시 정찰한 변경안을 승인할 때는 확정한 행위 선택을 사용하세요.');
   const priorDecision=previous.record.amendmentDecision;
   const answer=priorDecision && !Object.hasOwn(reply,'decision') ? priorDecision : reply.decision;
   const decisions=decide(previous.record.draft,answer);
-  return {openRead,open,amend,actions,priorDecision,decisions};
+  return {openRead,open,amend,actions,priorDecision,decisions,policy};
 }
 
-function approvedResult(previous,{decisions,documents,open,amend,openRead,actions}) {
+function approvedResult(previous,{decisions,documents,open,amend,openRead,actions,policy}) {
   // The reason of a draft that was written again belongs to the wait, not to the approval. Any other
   // reason stays on the record as it did before.
   const {reason:waited,...rest}=previous;
   const kept=waited==='AMENDMENT_RESCOUTED' ? rest : previous;
   const result={...kept,status:'approved',decisions,documents,...(open.length ? {open} : {}),...(amend.length ? {amend} : {}),
-    ...(openRead.length ? {openRead} : {}),...(actions ? {actions} : {})};
+    ...(openRead.length ? {openRead} : {}),...(actions ? {actions} : {}),...(policy ? {policyApproved:policy} : {})};
   result.seal=sealFor(result);
   return result;
 }
@@ -447,6 +512,8 @@ export async function intake(root, action, path) {
     const previous=state.intake;
     if (action==='status' && !path) return previous ?? {status:'pending',task:state.task};
     if (action==='scan' && path) {
+      const refusal=settingsRefusal(root,state.head,state.baseline);
+      if (refusal) throw Error(refusal);
       const fingerprints=digestsFor(await inputFiles(root,state.head,path));
       // A draft that an earlier version failed for naming no assumptions is scouted again.
       if (previous?.status!=='fail' && previous?.record.scopeValidation===2 && isDeepStrictEqual(fingerprints,previous.record.inputs)) return previous;
@@ -483,7 +550,7 @@ export async function intake(root, action, path) {
       if (previous.status==='pending' && previous.record.scopeValidation!==2) throw Error('봉인 전에 예심 범위를 다시 검사하세요.');
       const reply=json(await readFile(path),'예심 답변');
       if (reply.digest!==previous.digest || hash(JSON.stringify(previous.record))!==reply.digest) throw Error('승인 대상 예심이 다릅니다.');
-      const {openRead,open,amend,actions,priorDecision,decisions}=checkApproval(previous,reply);
+      const {openRead,open,amend,actions,priorDecision,decisions,policy}=checkApproval(previous,reply);
       if (previous.status==='approved') {
         if (!isDeepStrictEqual(previous.decisions,decisions)) throw Error('확정한 예심 답변이 다릅니다.');
         if (!isDeepStrictEqual(previous.actions,actions)) throw Error('확정한 행위 선택이 다릅니다. 선택을 바꾸려면 새 원문으로 착수하세요.');
@@ -519,7 +586,8 @@ export async function intake(root, action, path) {
           return result;
         }
       }
-      const result=approvedResult(previous,{decisions,documents,open,amend,openRead,actions});
+      await commitPolicyPin(root,previous.record);
+      const result=approvedResult(previous,{decisions,documents,open,amend,openRead,actions,policy});
       await save(directory,'task.json',{...state,intake:result,plan:undefined,receipts:{}});
       await archiveApproval(directory,state,result,await sessionApproval(directory,state,reply));
       return result;
@@ -534,6 +602,7 @@ export function approvedIntake(state) {
       row.record.rawHash!==hash(state.instruction) || row.digest!==hash(JSON.stringify(row.record)) ||
       !isDeepStrictEqual(row.open,openingPaths(row.record).length ? openingPaths(row.record) : undefined) ||
       !isDeepStrictEqual(row.openRead,readOpeningPaths(row.record).length ? readOpeningPaths(row.record) : undefined) ||
+      !isDeepStrictEqual(row.policyApproved,policyToken(row.record)) ||
       !isDeepStrictEqual(row.amend,amendmentTokens(row.record).length ? amendmentTokens(row.record) : undefined) ||
       row.seal!==sealFor(row)) throw Error('현재 원문·범위에 승인된 고스플란 예심이 필요합니다.');
   if (!isDeepStrictEqual(row.actions,approvedActions(row.record,row))) throw Error('현재 원문에 승인된 행위 선택이 필요합니다. 새 원문으로 착수해 예심에서 행위마다 선택하세요.');

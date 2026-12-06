@@ -2,10 +2,11 @@ import {withProjectLock} from '../control/halt.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { command, git, gitText } from './lab.mjs';
 import { readRegularFile, resolveDocument } from './lifecycle.mjs';
+import { isStamped, kindOfFile, preUpgradeName, read as readFormat, stamp } from './formats.mjs';
 
 export const configName = 'lubyanka.json';
 export const managedMarker = '<!-- lubyanka-managed -->';
@@ -232,19 +233,39 @@ export async function withLock(dir, action) {
   }
 }
 
+// A task state read from its bytes: an older shape is lifted, a newer writer's is refused by name.
+export const readState = (bytes, path = 'task.json') => readFormat('task', json(bytes, '작업 상태'), path).value;
+
 export async function loadState(dir) {
   try {
-    return json(await readFile(join(dir, 'task.json')), '작업 상태');
+    return readState(await readFile(join(dir, 'task.json')), join(dir, 'task.json'));
   } catch (error) {
     if (error.code === 'ENOENT') throw new Error('begin으로 자아비판문 전문부터 읽으세요.');
     throw error;
   }
 }
 
+// A record written before stamping is kept once, byte for byte, in pre-upgrade/ beside the file that replaces
+// it. The package never reads that copy: it is for a person who wants to compare what was read with what was.
+async function keepLegacy(dest) {
+  let old;
+  try { old = await readFile(dest); } catch (error) { if (error.code === 'ENOENT') return; throw error; }
+  const text = old.toString('utf8');
+  if (isStamped(text)) return;
+  const name = preUpgradeName(dest, text);
+  if (!name) return;
+  const folder = join(dirname(dest), 'pre-upgrade');
+  await mkdir(folder, { recursive: true, mode: 0o700 });
+  try { await writeFile(join(folder, basename(name)), old, { flag: 'wx', mode: 0o600 }); }
+  catch (error) { if (error.code !== 'EEXIST') throw error; }
+}
+
 export async function save(dir, name, value) {
   const dest = join(dir, name);
   const temp = `${dest}.new`;
-  const content = JSON.stringify(value, null, 2) + '\n';
+  const kind = kindOfFile(name);
+  if (kind) await keepLegacy(dest);
+  const content = JSON.stringify(kind ? stamp(kind, value) : value, null, 2) + '\n';
   await writeFile(temp, content, { mode: 0o600 });
   await rename(temp, dest);
   return hash(content);
@@ -256,20 +277,27 @@ export async function save(dir, name, value) {
 // its own record, so a writer for one never rewrites the other.
 const tipRecord = (root, name) => join(gitText(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']), 'lubyanka', name);
 async function recordedTips(root, name, label) {
-  try { return json(await readFile(tipRecord(root, name)), label); }
+  try { return readFormat('tips', json(await readFile(tipRecord(root, name)), label), tipRecord(root, name)).value; }
   catch (error) { if (error.code === 'ENOENT') return null; throw error; }
 }
 async function recordTips(root, name, record) {
   const path = tipRecord(root, name);
   await mkdir(join(path, '..'), { recursive: true, mode: 0o700 });
   const temp = path + '.' + randomUUID();
-  await writeFile(temp, JSON.stringify(record), { mode: 0o600 });
+  await keepLegacy(path);
+  await writeFile(temp, JSON.stringify(stamp('tips', record)), { mode: 0o600 });
   await rename(temp, path);
 }
 export const recordIntegrationTips = (root, tips) => recordTips(root, 'integration-tip.json', { tips });
+// The accepted-tip record moves only by an `install-hooks --accept-tip` receipt, never by an automatic reconnect.
+export const integrationRecord = root => recordedTips(root, 'integration-tip.json', '통합 브랜치 기록');
+export const acceptIntegrationTip = (root, tip, acceptance) => recordTips(root, 'integration-tip.json', { tips: [tip], acceptance });
 export const recordReleaseTips = (root, branch, tips) => recordTips(root, 'release-tip.json', { branch, tips });
 function seen(kind, tips, tip) {
   if (tip && Array.isArray(tips) && !tips.includes(tip)) {
+    if (kind === '통합') throw new Error('통합 브랜치가 검증 훅을 거치지 않고 갱신됐습니다 · 기록 ' + (tips.at(-1) ?? '없음').slice(0, 12) + ' · 현재 ' + tip.slice(0, 12) +
+      '. 기준은 사람이 커밋을 지정해야 다시 등록됩니다. 변경 내용을 확인한 뒤 터미널에서 lubyanka install-hooks <Git 루트> --accept-tip ' + tip +
+      ' --reason "<확인한 내용>"을 실행하세요. 세션과 자동 연결은 이 기준을 옮기지 않습니다.');
     throw new Error(kind + ' 브랜치가 검증 훅을 거치지 않고 갱신됐습니다 · 기록 ' + (tips.at(-1) ?? '없음') + ' · 현재 ' + tip +
       '. 변경 내용을 확인한 뒤 install-hooks로 기준을 다시 등록하세요.');
   }
@@ -334,11 +362,12 @@ export async function recordRemotes(root) {
   const dir = commonDir(root);
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const temp = join(dir, 'remotes.json.' + randomUUID());
-  await writeFile(temp, JSON.stringify(remotes), { mode: 0o600 });
+  await keepLegacy(join(dir, 'remotes.json'));
+  await writeFile(temp, JSON.stringify(stamp('remotes', remotes)), { mode: 0o600 });
   await rename(temp, join(dir, 'remotes.json'));
   return remotes;
 }
 export async function recordedRemotes(root) {
-  try { return json(await readFile(join(commonDir(root), 'remotes.json')), '원격 기록'); }
+  try { return readFormat('remotes', json(await readFile(join(commonDir(root), 'remotes.json')), '원격 기록'), join(commonDir(root), 'remotes.json')).value; }
   catch (error) { if (error.code === 'ENOENT') return null; throw error; }
 }

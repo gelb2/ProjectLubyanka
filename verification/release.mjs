@@ -48,7 +48,7 @@ try {
   const suites = [
     // Each feedback part has its own timeout.
     ['feedback-retest.mjs','feedback'], ['feedback-retest.mjs','owed'], ['feedback-retest.mjs','owed-ended'],
-    ['feedback-retest.mjs','amendments'], ['feedback-retest.mjs','intake'], ['feedback-retest.mjs','carry'],
+    ['feedback-retest.mjs','amendments'], ['feedback-retest.mjs','intake'], ['feedback-retest.mjs','carry'], ['feedback-retest.mjs','bypass'], ['feedback-retest.mjs','causes'],
     ['session-installed.mjs',image], ['session-installed.mjs',image,'cancel'], ['session-installed.mjs',image,'openings'],
     ['session-installed.mjs',image,'amendments'], ['session-installed.mjs',image,'actions'], ['session-installed.mjs',image,'carry'],
     ...['normal','turn','timeout','abort'].map(mode=>['amendment-v11-installed.mjs',image,mode]),
@@ -67,7 +67,7 @@ try {
     const count=Number(shard[2]),index=Number(shard[1]);
     assert.ok(count>0 && index<count,'LUBYANKA_SUITE_SHARD');
     // Estimated seconds in suite order. Keep the feedback parts on separate shares when possible.
-    const seconds=[486,412,434,391,279,139,45,33,36,104,132,55,56,1,81,100,85,5,28,20,128,64,15,18,64,15];
+    const seconds=[486,412,434,391,279,139,60,60,45,33,36,104,132,55,56,1,81,100,85,5,28,20,128,64,15,18,64,15];
     assert.equal(seconds.length,suites.length);
     const load=Array(count).fill(0),share=suites.map(()=>0);
     for (const i of seconds.map((_,i)=>i).sort((a,b)=>seconds[b]-seconds[a])) {

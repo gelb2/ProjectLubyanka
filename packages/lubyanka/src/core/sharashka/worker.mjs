@@ -6,7 +6,7 @@ import {workerSlots,watchSupervisor,drainSlot} from './worker-processes.mjs';
 import { supervised, requestTurn } from './leash.mjs';
 import { workerScope, workerSpace, runWorkerTool, previousPacketDocuments } from './worker-space.mjs';
 import { governs } from '../shared/ssot.mjs';
-import { offersDocumentsOnly } from '../shared/pipeline-contract.mjs';
+import { emptyAnswerBasis, emptyAnswerOffer } from '../shared/pipeline-contract.mjs';
 import { requireDispatchPlan } from '../../../plan-authority.mjs';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -14,13 +14,20 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { Worker, parentPort, workerData } from 'node:worker_threads';
-import { baseFile, latest, publish, taskLock } from '../gosplan/gosplan.mjs';
+import { baseFile, latest, publish, settingsCommit, taskLock } from '../gosplan/gosplan.mjs';
 import { changedDocumentSpan, readProductDocument } from '../gosplan/product-documents.mjs';
 import { runPacket,command, git, gitText, imageId } from '../shared/lab.mjs';
 import { hash, json,stateDir } from '../shared/project.mjs';
-import { providerExecutable, assign, oneShot, otherProvider, takeCalls, Unavailable } from '../shared/provider.mjs';
+import { runGit } from '../shared/git.mjs';
+import { providerExecutable, assign, oneShot, otherProvider, takeAnswers, takeCalls, Unavailable } from '../shared/provider.mjs';
 
-const instruction = 'Use the approved edits in product_documents as the behavior specification for this order. Treat passages outside the approved edits as prior context. Only change product files. Implement the original order using only the supplied files. When a product_documents entry has changed:true and the order asks for nothing beyond that text, reply with "changes":[] and do not invent a product change. Reply with {"status":"PROPOSED","changes":[{"path":"exact writable path","text":"full new UTF-8 file contents"}],"dissent":""}. Use {"path":"...","remove":true} for deletion or {"path":"...","base64":"..."} for binary data. Use {"status":"ABORT","dissent":"one line"} if impossible. Do not claim that your own work passed.';
+const instruction = 'Use the approved edits in product_documents as the behavior specification for this order. Treat passages outside the approved edits as prior context. Only change product files. Implement the original order using only the supplied files. Reply with {"status":"PROPOSED","changes":[{"path":"exact writable path","text":"full new UTF-8 file contents"}],"dissent":""}. Use {"path":"...","remove":true} for deletion or {"path":"...","base64":"..."} for binary data. Use {"status":"ABORT","dissent":"one line"} if impossible. Do not claim that your own work passed.';
+// Added only where the dispatch decided that an answer with no change is the whole deliverable.
+const emptyBasisInstruction = {
+  NO_WRITABLE:' This task has no writable file. The controller has already applied the approved text. Reply with {"status":"PROPOSED","changes":[],"dissent":""}.',
+  DECLARED:' The user approved this task as documentation only: the approved edits in product_documents are the whole deliverable. Reply with {"status":"PROPOSED","changes":[],"dissent":""} unless a file in scope.write must change for those edits to be true.'
+};
+const emptyReply = response => response?.status==='PROPOSED' && Array.isArray(response.changes) && response.changes.length===0;
 const amendmentInstruction = ' The controller applies the entries marked amend. These files are read-only. When the basis contract is amended, the contract field holds the version from before this task.';
 
 // A long or multi-line note is recorded as one line. The candidate's files decide its fate.
@@ -81,7 +88,7 @@ export function candidateTree(root, base, scope, changes) {
   const seen = new Set();
   const dir = mkdtempSync(join(tmpdir(), 'lubyanka-worker-index-'));
   function index(args, input) {
-    const result = command('git', ['-C', root, ...args], root, { env: { ...process.env, GIT_INDEX_FILE: join(dir,'index') }, input });
+    const result = runGit(root, args, { index: join(dir,'index'), input });
     if (result.status !== 0) throw new Error('후보 인덱스 작업 실패 · ' + args[0]);
     return result.stdout.toString().trim();
   }
@@ -139,15 +146,40 @@ const toolContract=' For ABORT return exactly {status:"ABORT",abort_reason:"TYPE
 const measurementContract = ' An independent verifier measures the candidate after you submit it. In submit_candidate, implement the order using its specified initial or default behavior when supplied, then submit the candidate for measurement. In correct_candidate, use the current candidate and supplied delta. A pending post-submission measurement alone does not prevent a proposal. Report a separate genuine blocker through ABORT.';
 const boundActionInstruction = ' In clarified_axioms.actions, entries with choice "check" are checked by the named verifier after submission. Do not perform, simulate or ABORT because of those actions. Edit the files in scope so the named checks pass.';
 
-async function produce({root,fixture,packet,preferred,workspace,modelTimeout}) {
+async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emptyBasis,second}) {
   const call=modelTimeout ? {timeout:modelTimeout} : undefined;
   const actions=packet.clarified_axioms?.actions;
-  const prompt=instruction+(packet.product_documents?.some(row=>row.amend) ? amendmentInstruction : '');
+  const prompt=instruction+(emptyBasisInstruction[emptyBasis] ?? '')+(packet.product_documents?.some(row=>row.amend) ? amendmentInstruction : '');
   const bound=actions?.some(action=>action.choice==='check') ? boundActionInstruction : '';
   const tools=actions?.some(action=>action.choice==='as-written')
     ? toolContract.replace('path:line or axiom ID','path:line, axiom ID or action ID') : toolContract;
-  if (!workspace) return fixture ? {provider:'fixture',response:sandbox(root,fixture,packet)}
-    : assign(preferred,name=>oneShot(name,prompt+bound,packet,[],undefined,call));
+  // An answer that changed nothing is kept as the model wrote it. Where one empty answer is not enough, the
+  // other provider is asked once with the same input, and a change from it is the result of this stage.
+  async function afterEmpty(first,ask) {
+    const empties=[];
+    const keep=result=>empties.push({provider:result.provider,...takeAnswers().at(-1)});
+    if (!emptyReply(first.response)) { takeAnswers(); return first; }
+    keep(first);
+    let final=first;
+    if (second) {
+      const other=otherProvider(first.provider);
+      takeAnswers(); takeCalls();
+      try { final=await ask(other); }
+      catch (error) {
+        if (!(error instanceof Unavailable)) throw error;
+        throw Error('다른 제공자의 둘째 의견을 받지 못했습니다 · '+other+' · '+error.message);
+      }
+      if (emptyReply(final.response)) keep(final); else takeAnswers();
+      final={...final,preferred:first.preferred,calls:[...(first.calls ?? []),...(final.calls ?? [])]};
+    }
+    return {...final,emptyAnswers:empties};
+  }
+  if (!workspace) {
+    if (fixture) return {provider:'fixture',response:sandbox(root,fixture,packet)};
+    takeAnswers();
+    const ask=name=>{ const r=oneShot(name,prompt+bound,packet,[],undefined,call); const calls=takeCalls(); return {provider:name,response:r,executable:providerExecutable(name),...(calls.length?{calls}:{})}; };
+    return afterEmpty(assign(preferred,name=>oneShot(name,prompt+bound,packet,[],undefined,call)),ask);
+  }
   async function drive(provider) {
     process.send({kind:'checkpoint',provider,changes:[]});
     const space=workerSpace(root,workspace.tree,workspace.locked['scope.json'],workspace.locked,{origin:workspace.origin});
@@ -179,12 +211,15 @@ async function produce({root,fixture,packet,preferred,workspace,modelTimeout}) {
     }
   }
   if (fixture) return {provider:'fixture',response:await drive('fixture')};
-  takeCalls();
-  try { return {preferred,provider:preferred,response:await drive(preferred),executable:providerExecutable(preferred),calls:takeCalls()}; }
+  takeCalls(); takeAnswers();
+  const run=async (provider,extra)=>({preferred,provider,...extra,response:await drive(provider),executable:providerExecutable(provider),calls:takeCalls()});
+  const ask=provider=>run(provider);
+  try { return await afterEmpty(await run(preferred),ask); }
   catch (error) {
     if (!(error instanceof Unavailable)) throw error;
     const alternate=otherProvider(preferred);
-    return {preferred,provider:alternate,fallback:error.message,response:await drive(alternate),executable:providerExecutable(alternate),calls:takeCalls()};
+    takeAnswers();
+    return afterEmpty(await run(alternate,{fallback:error.message}),ask);
   }
 }
 
@@ -237,14 +272,22 @@ export async function worker(root, fixturePath) {
     const changes=[...(locked['product-documents.json'] ?? []).filter(d=>d.changed),...amended].map(({path,text})=>({path,text}));
     const documented=changes.length ? candidateTree(root,task.head,{write:changes.map(c=>c.path)},changes) : task.head;
     const workingTree = task.patchTree ?? documented;
-    const space = ledger.intakeSeal ? workerSpace(root,workingTree,locked['scope.json'],locked,{origin:ledger.originHead}) : undefined;
+    const settingsAt = settingsCommit(root,ledger);
+    const space = ledger.intakeSeal ? workerSpace(root,workingTree,locked['scope.json'],locked,{origin:settingsAt}) : undefined;
     const packet = sourcePacket(root, task, locked, workingTree, space);
     if (locked['interface-handoff.json']) packet.interface_handoff=locked['interface-handoff.json'];
     if (!task.patchTree && locked['anti_priors.json']) packet.anti_priors = locked['anti_priors.json'];
     if (task.patchReason) packet.delta = task.patchReason;
-    const workspace=ledger.intakeSeal ? {tree:workingTree,origin:ledger.originHead,locked,
-      image:locked['checks.json']?.image ?? imageId(root,JSON.parse(baseFile(root,ledger.originHead,'lubyanka.json')).image)} : undefined;
-    const input = { kind:'sharashka', root, fixture, packet, workspace, preferred:task.preferred ?? 'codex', modelTimeout:limits?.model_timeout };
+    const workspace=ledger.intakeSeal ? {tree:workingTree,origin:settingsAt,locked,
+      image:locked['checks.json']?.image ?? imageId(root,JSON.parse(baseFile(root,settingsAt,'lubyanka.json')).image)} : undefined;
+    // Where the worker may answer with no change at once is decided here. Anywhere else one empty answer is
+    // not a candidate: the other provider is asked as well.
+    const documentsChanged=packet.product_documents?.some(row=>row?.changed===true) ?? false;
+    const writable=packet.scope.write.filter(path=>!changes.some(row=>row.path===path));
+    const emptyBasis=emptyAnswerBasis({writable,declared:locked['scope.json'].documents_only,fixture:Boolean(fixture)});
+    const correcting=Boolean(task.patchTree);
+    const input = { kind:'sharashka', root, fixture, packet, workspace, preferred:task.preferred ?? 'codex', modelTimeout:limits?.model_timeout,
+      emptyBasis, second:!fixture && (!emptyBasis || correcting) };
     const {running}=await admission(root,ledger.plan?.task,async ()=>{
       reserved=await publish(root,ledger);
       return {running:Promise.allSettled(Array.from({length:count},(_,index)=>limits
@@ -266,7 +309,8 @@ export async function worker(root, fixturePath) {
         try {
           if (result.status === 'rejected') throw result.reason;
           const answer = result.value;
-          const { response, ...assignment } = answer;
+          const { response, emptyAnswers, ...assignment } = answer;
+          if (emptyAnswers?.length) (task.worker.emptyAnswers ??= []).push(...emptyAnswers);
           if (ledger.intakeSeal && response?.status==='ABORT') {
             let claim;
             try { claim=abortClaim(response); } catch (error) { invalidAbort=true; throw error; }
@@ -281,11 +325,12 @@ export async function worker(root, fixturePath) {
           // The controller has already written the approved documents into the working tree. A worker that
           // adds nothing to them offers that tree; one that has nothing at all to offer, or nothing to add
           // to a candidate it was told to correct, offers no candidate.
-          const tree = offersDocumentsOnly(response.changes, packet.product_documents, Boolean(task.patchTree))
-            ? workingTree : candidateTree(root, workingTree, packet.scope, response.changes);
+          const noChange = emptyReply(response) ? emptyAnswerOffer({basis:emptyBasis,documentsChanged,correcting,
+            providers:emptyAnswers?.length ? emptyAnswers.map(row=>row.provider) : [assignment.provider]}) : undefined;
+          const tree = noChange ? workingTree : candidateTree(root, workingTree, packet.scope, response.changes);
           const id = randomUUID();
           git(root, ['update-ref','refs/lubyanka/candidates/' + id,tree,'']);
-          task.worker.candidates.push({ id, tree, head:task.head, lockHash:task.lockHash, attempt:task.attempt, ...assignment, dissent:response.dissent });
+          task.worker.candidates.push({ id, tree, head:task.head, lockHash:task.lockHash, attempt:task.attempt, ...assignment, dissent:response.dissent, rules:1, ...(noChange ? {noChange} : {}) });
         } catch (error) { errors.push(error); }
       }
       if (errors.length) task.worker.failures=errors.map(error=>error.message);

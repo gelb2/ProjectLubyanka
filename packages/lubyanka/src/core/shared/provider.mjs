@@ -30,6 +30,15 @@ export function providerExecutable(name) {
 // The ledger keeps them beside the assignment so a stage's cost can be read later.
 const finished = [];
 export function takeCalls() { return finished.splice(0); }
+// The final text of each model reply is kept as read, before it is parsed, so an answer that carried no change
+// can be read later as the model wrote it. Text beyond 262,144 bytes is cut to its first 65,536.
+const replies = [];
+export function takeAnswers() { return replies.splice(0); }
+function keepReply(provider, text) {
+  const bytes = Buffer.byteLength(text), whole = bytes <= 262144;
+  const kept = whole ? text : Buffer.from(text).subarray(0, 65536).toString('utf8').replace(/\uFFFD+$/u, '');
+  replies.push({ provider, sha256: createHash('sha256').update(text).digest('hex'), bytes, text: kept, truncated: !whole });
+}
 const counted = (target, key, value) => { if (Number.isFinite(value)) target[key] = value; };
 
 export function assign(preferred, invoke) {
@@ -122,6 +131,7 @@ export function oneShot(provider, instruction, packet, images = [], isolation, {
       if (reason) throw Object.assign(new Unavailable(provider + '/' + reason),{code:'PROVIDER_'+reason.toUpperCase()});
       throw new Error(provider + ' 실행 실패 (exit ' + run.status + ')');
     }
+    keepReply(provider, response);
     return JSON.parse(response);
   } finally {
     call.ms = Math.round(performance.now() - started);

@@ -3,10 +3,11 @@ import {Worker,parentPort,workerData} from 'node:worker_threads';
 import {readFile,link,writeFile,rm,mkdir,access,rename,symlink,readlink,unlink} from 'node:fs/promises';
 import {join} from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
-import {recordDir,taskLock} from '../shared/ledger-paths.mjs';
+import {readLedgerFile as ledgerAt,recordDir,taskLock} from '../shared/ledger-paths.mjs';
 import {randomUUID} from 'node:crypto';
 import {executionContext,command,gitText} from '../shared/lab.mjs';
 import {hash,save,stateDir} from '../shared/project.mjs';
+import {algorithms,originOf,read as readFormat,stamp} from '../shared/formats.mjs';
 
 const originalBudget = Object.freeze({version:1, corrections:3, purges:3});
 export const limits = Object.freeze({version:2, corrections:3, purges:3, recoveries:1, remeasurements:1});
@@ -34,7 +35,13 @@ export async function cancelled(root,task) {
   let raw;
   try { raw=await readFile(cancellationPath(root,task),'utf8'); }
   catch (error) { if (error.code==='ENOENT') return null; throw error; }
-  const receipt=JSON.parse(raw);
+  const path=cancellationPath(root,task);
+  let receipt;
+  try { receipt=readFormat('cancel',JSON.parse(raw),path).value; }
+  catch (error) {
+    if (error.code!=='FORMAT_UNKNOWN') throw error;
+    throw Error('사용자 취소 영수증이 손상됐습니다.');
+  }
   if (receipt.status!=='cancelled' || receipt.task!==task || !/^[0-9a-f]{64}$/u.test(receipt.session))
     throw Error('사용자 취소 영수증이 손상됐습니다.');
   return receipt;
@@ -145,7 +152,7 @@ export async function completeCancellation(root,receipt) {
   if (usedContainers) throw Error('이전 실행기의 과업 정리를 확인할 수 없습니다.');
   const directory=stateDir(root);
   await withProjectLock(root,directory,async ()=>{
-    const state=JSON.parse(await readFile(join(directory,'task.json')));
+    const state=readFormat('task',JSON.parse(await readFile(join(directory,'task.json'))),join(directory,'task.json')).value;
     if (state.task === receipt.task && state.pendingRequest) {
       delete state.pendingRequest;
       await save(directory,'task.json',state);
@@ -154,7 +161,7 @@ export async function completeCancellation(root,receipt) {
   const result={...persisted,drained:true};
   const path=cancellationPath(root,receipt.task);
   const temp=path+'.'+randomUUID();
-  await writeFile(temp,JSON.stringify(result),{mode:0o400,flag:'wx'});
+  await writeFile(temp,JSON.stringify(stamp('cancel',result)),{mode:0o400,flag:'wx'});
   await rename(temp,path);
   return result;
 }
@@ -226,7 +233,7 @@ if (parentPort && workerData?.kind==='candidate-check') setImmediate(async ()=>{
 export async function recordCancellation(root,receipt) {
   const path=cancellationPath(root,receipt.task);
   const temp=path+'.'+randomUUID();
-  await writeFile(temp,JSON.stringify(receipt),{flag:'wx',mode:0o400});
+  await writeFile(temp,JSON.stringify(stamp('cancel',receipt)),{flag:'wx',mode:0o400});
   try { await link(temp,path); }
   catch (error) { if (error.code!=='EEXIST') throw error; }
   finally { await rm(temp,{force:true}); }
@@ -266,7 +273,7 @@ async function verifiedRemeasurement(root,ledger,event,until) {
   const filename=visual?'politruk_verdict.json':'voenpred_report.json';
   for (let revision=event.revision;revision<until;revision++) {
     const dir=recordDir(root,revision);
-    const snapshot=JSON.parse(await readFile(join(dir,'ledger.json')));
+    const snapshot=await ledgerAt(dir);
     const task=snapshot.tasks.find(row=>row.id===event.id);
     if (snapshot.revision!==revision || snapshot.campaign!==ledger.campaign ||
         snapshot.inputRevision!==ledger.inputRevision || task?.worker?.session!==event.session ||
@@ -287,7 +294,7 @@ async function verifiedRemeasurement(root,ledger,event,until) {
 }
 
 async function verifyOrigin(root,ledger,event,previousRefs,files) {
-  const before=JSON.parse(await readFile(join(recordDir(root,event.revision-1),'ledger.json')));
+  const before=await ledgerAt(recordDir(root,event.revision-1));
   const task=before.tasks.find(row=>row.id===event.id);
   if (before.campaign!==ledger.campaign || before.inputRevision!==ledger.inputRevision ||
       !task || task.attempt!==event.attempt || task.lockHash!==event.lockHash || task.head!==event.head ||
@@ -371,7 +378,7 @@ export async function makeHaltProof(root,ledger,task,reason,files) {
           task.worker.abortClaims.some(c=>c.id===r.id && c.claim.blocking_coord===r.coord))) throw invalid();
   } else if (reason==='RUNTIME_FAULT') {
     if (policy.remeasurements && event.reportHash) {
-      const before=JSON.parse(await readFile(join(recordDir(root,event.revision-1),'ledger.json')));
+      const before=await ledgerAt(recordDir(root,event.revision-1));
       const stopped=before.tasks.find(t=>t.id===task.id);
       if (await canRemeasure(root,stopped,event.code)) {
         const retries=events.filter(row=>row.action==='REMEASURE');
@@ -384,7 +391,7 @@ export async function makeHaltProof(root,ledger,task,reason,files) {
       }
     }
     if (policy.recoveries && !event.reportHash) {
-      const before=JSON.parse(await readFile(join(recordDir(root,event.revision-1),'ledger.json')));
+      const before=await ledgerAt(recordDir(root,event.revision-1));
       if (recoverableWorker(before.tasks.find(t=>t.id===task.id),event.code)) {
         const recoveries=events.filter(row=>row.action==='RECOVER');
         if (recoveries.length!==policy.recoveries ||
@@ -397,9 +404,16 @@ export async function makeHaltProof(root,ledger,task,reason,files) {
     lockHash:task.lockHash,tree:event.tree ?? null,evidence:task.decisions.at(-1)};
 }
 
-export async function validateHalts(root,ledger) {
+// A halt proof is checked with the method of the format that wrote it (rule 9). A ledger written before
+// stamping, or by an older writer, keeps its method when a later release changes how proofs are made: the
+// quarantine then stays a quarantine instead of failing the new method and being run again. A proof that its
+// own method does not confirm is an illegal halt, as before. `methods` and `table` are for tests.
+export const haltProofMethods = Object.freeze({A0:makeHaltProof});
+export async function validateHalts(root,ledger,{methods=haltProofMethods,table}={}) {
+  const make=methods[algorithms.select('haltProof',originOf(ledger),table)];
+  if (!make) throw invalid();
   for (const task of ledger.tasks.filter(row=>row.state==='QUARANTINED')) {
     const proof=task.halt_proof;
-    if (!proof || !isDeepStrictEqual(proof,await makeHaltProof(root,ledger,task,proof.reason))) throw invalid();
+    if (!proof || !isDeepStrictEqual(proof,await make(root,ledger,task,proof.reason))) throw invalid();
   }
 }

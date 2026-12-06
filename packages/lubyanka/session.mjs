@@ -18,7 +18,7 @@ import {current,receiptFor} from './plan-authority.mjs';
 import {isDeepStrictEqual} from 'node:util';
 import {selectTask} from './dispatch.mjs';
 import { signedRows } from './politruk.mjs';
-import { installHooks, requireHooks } from './hooks.mjs';
+import { sessionHooks } from './hooks.mjs';
 import { hasWorktreeChanges, hash, readProject, stateDir } from './src/core/shared/project.mjs';
 
 const entry = fileURLToPath(import.meta.url);
@@ -632,12 +632,7 @@ async function workflow(root, args) {
       ((prior.task === active?.task && !active.finished) || prior.submission === prompt.submission)
     )
       return prior.begin;
-    const directory = stateDir(root);
-    const installed = await readFile(join(directory, 'hook-receipt.json')).catch((error) => {
-      if (error.code !== 'ENOENT') throw error;
-    });
-    if (installed) await requireHooks(root, directory);
-    else await installHooks(root);
+    await sessionHooks(root);
     const host = JSON.parse(gitText(root, ['show', 'HEAD:lubyanka.json']));
     const branch = gitText(root, ['symbolic-ref', '--short', 'HEAD']);
     if (branch === (host.releaseBranch ?? 'main') || branch === host.integrationBranch) {

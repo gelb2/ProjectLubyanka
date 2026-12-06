@@ -42,9 +42,13 @@ test('execute in declared order, stop at the first uncertain result and retain i
   },observations),e=>e.ruleId==='two');
   assert.equal(observations[0].summary,'diagnostic\nready');
   assert.deepEqual(called,['owner','two']);assert.equal(observations[1].exit_code,null);
+  // A ledger from before 0.14.0 is history: the refusal names the floor and the way out (rule 6).
   for (const version of [undefined,1,2,3]) {
-    assert.throws(()=>selectTask({plan:{},portProtocol:version,tasks:[{state:'PENDING'}]}),/이전 배차/u);
+    assert.throws(()=>selectTask({plan:{},portProtocol:version,tasks:[{state:'PENDING'}]}),/0\.14\.0보다 앞선 판이 남긴 끝나지 않은 원장/u);
   }
+  // Generation 4 (0.12.0 through 0.14.7) and 5 are continued; a number this version does not know is not.
+  for (const version of [4,5]) assert.equal(selectTask({plan:{},portProtocol:version,tasks:[{state:'PENDING',id:'T'}]}).id,'T');
+  assert.throws(()=>selectTask({plan:{},portProtocol:6,tasks:[{state:'PENDING'}]}),/이전 배차의 판정 정책이 다릅니다/u);
 });
 test('measure only the file produced by the registered host command in this run',()=>{
   const measure=(cmd,observations=[])=>{
@@ -111,4 +115,21 @@ test('a worker note is recorded as one bounded line instead of discarding the ca
   assert.equal(recordedDissent('first line\nsecond\r\n third'),'first line second third');
   assert.equal(recordedDissent('x'.repeat(900)).length,500);
   assert.equal(recordedDissent(''),'');
+});
+
+test('descriptor channel reads result.measurement, never stdout or a file named in the environment',()=>{
+  const row={...command,cmd:['measure'],measurement:{metric:'offset',expected:3}};
+  const run=(result,observations=[])=>{
+    verifyCommands([row],(_rule,args,options)=>{
+      assert.deepEqual(args.slice(0,4),['/bin/sh','-c','exec "$@" >&2','lubyanka-measure']);
+      assert.deepEqual(options,{measure:true});
+      return {exitCode:0,stderr:'',...result};
+    },observations,{channel:'descriptor'});
+    return observations;
+  };
+  const seen=run({stdout:'9',measurement:'3\n'});
+  assert.deepEqual([seen[0].measurement.observed,seen[0].measurement.channel],[3,'descriptor']);
+  assert.throws(()=>run({stdout:'3'}),e=>e.runtimeCode==='MISSING_MEASUREMENT');
+  assert.throws(()=>run({measurement:'4'}),e=>e.delta?.observed===4 && e.delta.channel==='descriptor');
+  assert.throws(()=>run({exitCode:1,runtimeCode:'MEASUREMENT_LIMIT',measurement:''}),e=>e.runtimeCode==='MEASUREMENT_LIMIT');
 });

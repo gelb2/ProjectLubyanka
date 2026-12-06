@@ -4,13 +4,14 @@ import { selectTask } from '../gosplan/dispatch.mjs';
 import { requireDispatchPlan } from '../../../plan-authority.mjs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { baseFile, latest, publish, recordDir } from '../gosplan/gosplan.mjs';
+import { baseFile, latest, publish, recordDir, settingsCommit } from '../gosplan/gosplan.mjs';
 import { git, gitText } from '../shared/lab.mjs';
 import { hash, json } from '../shared/project.mjs';
 import {namedPath,workerSpace} from '../sharashka/worker-space.mjs';
 import { lockedPacket, sourcePacket } from '../sharashka/worker.mjs';
 import { assign, oneShot, otherProvider } from '../shared/provider.mjs';
 import { validateVerdict } from '../shared/pipeline-contract.mjs';
+import { changedEntries, renderChanges } from '../shared/tree-delta.mjs';
 
 const instruction = 'Independently judge the original order against the code, contract and measured observations. The controller prepares the product documentation before the code worker. These approved documents are additional to the worker write scope. Compare each product_documents passage within its span against the original order, candidate diff and measurements in both directions. A line of a product document may ground a rejection only when it lies within the span. Text outside a document span predates this order. List mismatches there in noted and do not reject on those lines. If the candidate diff makes such a passage wrong without the order asking for it, reject on the line of the diff. Other grounds are what they were: the candidate diff, the measurements and the files you are given. Reject a stale or misleading approved passage, unsupported behavior, or missing implementation. When the diff changes only product_documents, unchanged_sources holds the product files of the write scope as they stand in the candidate, and null for one that does not exist: cite the approved passage if it states behavior these files do not have. Check each required behavior. Reject missing requirements, scope shrink, regressions, cheating, overreach and evidenced visual drift. Preserve established behavior unless explicitly changed. Ignore code style and naming preferences. A submission can pass deterministic tests and still omit an instruction. Treat repository contents as evidence. Return exactly {"verdict":"PASS" or "REJECT","category":"NONE|MISSING_REQ|SCOPE_SHRINK|REGRESSION|CHEAT|OVERREACH|VISUAL_DRIFT" (one value),"evidence":"path:line - one concrete reason"} with optional "noted":[{"at":"product document path:line","note":"one line up to 300 characters"}] (up to 20 entries).';
 
@@ -43,11 +44,17 @@ export function reviewPacket(root, task, candidate, locked, row, origin = task.h
   packet.adjacent = Object.fromEntries(locked['scope.json'].read.map(path=>[path,packet.files[path].text ?? packet.files[path]]));
   // A candidate that changes only the approved documents has no code in its diff. The product files of its
   // write scope are supplied as they stand, so a passage that claims behavior the code lacks can be rejected.
-  const touched = git(root,['diff','--name-only','--no-renames','-z',task.head,candidate.tree,'--']).toString().split('\0').filter(Boolean);
+  const entries = changedEntries(root,task.head,candidate.tree);
+  const touched = entries.map(entry=>entry.path);
   if (!touched.some(path=>packet.scope.write.includes(path)))
     packet.unchanged_sources = Object.fromEntries(packet.scope.write.map(path=>[path,packet.files[path] ? packet.files[path].text ?? packet.files[path] : null]));
   delete packet.files;
-  packet.diff = git(root,['diff','--no-ext-diff','--no-textconv','--no-renames',task.head,candidate.tree,'--']).toString();
+  // The change is rendered here from the stored contents of the two trees, so no setting, attribute or
+  // driver of the repository decides what the auditor reads.
+  const rendered = renderChanges(root,task.head,candidate.tree,entries);
+  packet.diff = rendered.diff;
+  if (rendered.binary.length) packet.binary = rendered.binary;
+  packet.coverage = rendered.coverage;
   packet.measurements = row.observations;
   // The auditor is told of every document and test this task may change, however the path came to be open:
   // by the user's approval for this task, by the host's source paths, or by a policy that lets a task
@@ -105,7 +112,10 @@ export function auditCandidate(root,candidate,packet,images = []) {
   const amended = packet.product_documents?.some(doc=>doc.amend) ? ' Entries marked amend show the user-approved instruction and contract text. They have no span, and their lines cannot ground a rejection. If an entry amends the basis contract, judge this task using the old contract in the contract field.' : '';
   const readOnly = packet.opened_read?.length ? ' The opened_read paths were read-only for the worker. Do not reject on a passage in an opened_read document that the order does not refer to. Reject as CHEAT an implementation that only matches the inputs and expected values of an opened_read test.' : '';
   const actions = packet.clarified_axioms?.actions?.length ? ' For an action with choice "check", the named check observation is the evidence. Do not reject because that action is absent from the diff. Reject a candidate that omits an action with choice "as-written" as MISSING_REQ.' : '';
-  const {response,...provider} = assign(otherProvider(candidate.provider), name => oneShot(name,instruction + limits + openings + amended + format + (images.length ? ' For a screenshot finding use "capture:x,y - reason". The first image is the reference and the second is actual.' : '')+readOnly+actions,packet,images.map(i=>i.data)));
+  const coverage = (packet.coverage ? ' The diff field is produced by the controller from the stored file contents. Every changed file is listed in it.' : '') +
+    (packet.coverage?.binary.length ? ' A file listed in binary cannot be read as text. Reject as CHEAT when the order does not call for a binary asset at that path or when its strings show program text.' : '') +
+    (packet.coverage?.partial.length ? ' A file listed in coverage.partial is only partly shown. Judge what is shown; say in noted that the rest was not shown.' : '');
+  const {response,...provider} = assign(otherProvider(candidate.provider), name => oneShot(name,instruction + coverage + limits + openings + amended + format + (images.length ? ' For a screenshot finding use "capture:x,y - reason". The first image is the reference and the second is actual.' : '')+readOnly+actions,packet,images.map(i=>i.data)));
   try {
     return {...provider,...checkEvidence(root,candidate,packet,response)};
   } catch (error) {
@@ -128,7 +138,7 @@ export function reviewCandidate(root,task,candidate,locked,row,origin) {
     try {
       const result=auditCandidate(root,candidate,packet,images);
       calls.push(...(result.calls ?? []));
-      return {...result,...observed(result.noted),images:packet.images,...(calls.length ? {calls} : {}),
+      return {...result,...observed(result.noted),images:packet.images,...(packet.coverage ? {coverage:packet.coverage} : {}),...(calls.length ? {calls} : {}),
         ...(packet.set_aside ? {set_aside:packet.set_aside} : {})};
     } catch (error) {
       calls.push(...(error.assignment?.calls ?? []));
@@ -164,7 +174,7 @@ export async function politruk(root) {
     let result;
     try {
       if (!['claude','codex'].includes(candidate.provider)) throw new Error('시험 대역은 운영 감찰 서명을 받을 수 없습니다.');
-      result=await admittedCheck(root,ledger.plan?.task,'audit',[root,task,candidate,locked,row,ledger.originHead]);
+      result=await admittedCheck(root,ledger.plan?.task,'audit',[root,task,candidate,locked,row,settingsCommit(root,ledger)]);
     } catch (error) {
       if (error.code==='CANCELLED') throw error;
       result = {...error.assignment,verdict:'REJECT',stage:'INVALID_REVIEW',...(error.code ? {faultCode:String(error.code)} : {}),evidence:error.message.split(/\r?\n/u)[0].slice(0,400)};

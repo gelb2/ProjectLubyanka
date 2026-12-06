@@ -3,14 +3,14 @@
 import {approveWorkflow,configureWorkflow} from './workflow-project.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {appendFileSync,existsSync,mkdirSync,mkdtempSync,readdirSync,readFileSync,realpathSync,renameSync,rmSync,writeFileSync} from 'node:fs';
+import {appendFileSync,chmodSync,existsSync,mkdirSync,mkdtempSync,readdirSync,readFileSync,realpathSync,renameSync,rmSync,writeFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {dirname,join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
 const part=process.argv[3];
-assert.ok([undefined,'feedback','owed','owed-ended','amendments','intake','carry'].includes(part),'Unknown feedback part: '+part);
+assert.ok([undefined,'feedback','owed','owed-ended','amendments','intake','carry','bypass','causes'].includes(part),'Unknown feedback part: '+part);
 const bin=resolve(process.argv[2]);
 const base=realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-feedback-')));
 const env={PATH:process.env.PATH,HOME:process.env.HOME,TMPDIR:base,GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1',
@@ -821,8 +821,9 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
     refused(legacy,cleanBranch);
     ok(p.git('switch','-q','feature/stale'),'branch at the prior integration commit');
     assert.notEqual(p.git('rev-parse','HEAD').out,p.git('rev-parse','develop').out);
-    staged(second,b);
-    refused(legacy,cleanBranch);
+    // begin now refuses a branch behind the integration tip before prepare is asked; the prepare-level refusal
+    // stays covered by the integration branch itself above.
+    assert.throws(()=>staged(second,b),/통합 브랜치 develop의 끝보다 1커밋 뒤에 있습니다/u);
   }
   branch('feature/second');
   staged(second,b,{fails:mode==='second-debt',read:mode==='reissue'?[a]:[]});
@@ -1542,8 +1543,12 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
       // Nor does the same order from somewhere other than the integration tip.
       p.git('switch','-q','develop'); p.git('switch','-qc','feature/ahead');
       ok(p.git('-c','core.hooksPath=/dev/null','commit','--allow-empty','-qm','a commit the integration branch does not have'),'ahead');
-      const ahead=issue(first,'a.cjs',failing);
-      assert.notEqual(ahead.code,0,'issued again only from the integration tip'); assert.match(ahead.out,/미완료 원장/u);
+      // begin now refuses the unaudited commit before the ledger is asked.
+      assert.throws(()=>issue(first,'a.cjs',failing),/검사받지 않은 커밋/u,'issued again only from the integration tip');
+      // A branch cut from the tip is allowed to begin; the prepare guard still refuses a changed order while the ledger stands.
+      p.git('switch','-q','develop'); p.git('switch','-qc','feature/from-tip');
+      const fromTip=issue(other,'b.cjs',['node','--check','b.cjs']);
+      assert.notEqual(fromTip.code,0,'another order from the integration tip is refused by prepare'); assert.match(fromTip.out,/미완료 원장/u);
       p.git('switch','-q','develop'); p.git('switch','-qc','feature/same-line');
       // Text added on the order's own last line makes another order.
       const altered=issue(sameLine,'a.cjs',failing);
@@ -2001,7 +2006,7 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
   console.log('Host feedback: release and integration branches follow integrated or remote commits only, unlinked requirements shown, worktree evidence archived, composed and decomposed phrases matched, hooks installed over a file path, argument and failure messages named, an official version raise committed without a task, a session without a task allowed to stop, the optional audit named, a new order opened after a confirmed abort, the missing remote record named, lock fields, file modes, submodule pointers and replacement refs refused in a version raise, a cancelled task released, a recreated or grafted release branch and a rewritten remote address refused, a tip left by a branch copy refused at push, update and task start, nothing judged from an unaccounted integration tip, an older tool folder list named at install, a missing configuration named in words, an order settled elsewhere no longer holding the next one back, an ordinary branch following its remote, a cancel that says why, an order issued again after its branch was lost, a document-only order done, an order with nothing to settle approved by the user.');
 }
 
-function intakeFixture({mode,read=[],guarded=false,second=false,actions=[]}) {
+function intakeFixture({mode,read=[],guarded=false,second=false,actions=[],advance,secret=false,stale=false,tracked=false}) {
   const first='1. Set x.cjs to value 1. 실행 결과를 확인하세요.\n';
   const order=first+(second ? '2. Set y.cjs to value 1.\n' : '');
   const next='1. Set x.cjs to value 2.\n';
@@ -2014,6 +2019,7 @@ function intakeFixture({mode,read=[],guarded=false,second=false,actions=[]}) {
     for (const file of ['NOTES.md','behavior.test.cjs','docs/guide.md','docs/other.md'])
       writeFileSync(join(root,file),file+' fixture body\n');
     for (const file of ['x.cjs','y.cjs']) writeFileSync(join(root,file),'exports.value=()=>0;\n');
+    if (secret) writeFileSync(join(root,'secret.cjs'),'exports.key=1;\n');
     writeFileSync(join(root,'accepted-orders.json'),JSON.stringify([order,next,first+'2. Set y.cjs to value 2.\n']));
     const expectedSources=read.filter(file=>file!=='AGENTS.md');
     const bindable=file=>({...(actions.length ? {'verify:smoke':['node','--check','x.cjs']} : {}),'checks:build':['node','--check',file],
@@ -2038,7 +2044,7 @@ if (q.diff) r={verdict:'PASS',category:'NONE',evidence:file+':1 - Checked the ca
 else if (q.claim) r={verdict:'VALID_ABORT',coord:q.claim.blocking_coord,evidence:'The fixture confirms the obstacle.'};
 else if (mode==='fake' || mode==='abort') r={status:'ABORT',abort_reason:'AXIOM_CONFLICT',blocking_coord:'K1',minimal_proof:'The worker reports a conflict.'};
 else if (mode==='held' && file==='y.cjs' && !q.raw_order.includes('value 2')) r={status:'ABORT',abort_reason:'AXIOM_CONFLICT',blocking_coord:'K9',minimal_proof:'The fixture holds the second task.'};
-else if ((file==='y.cjs' || mode==='guarded') && !q.exchanges.length) r={status:'TOOLS',calls:[{tool:'read',path:mode==='guarded'?'docs/other.md':'NOTES.md'}]};
+else if ((file==='y.cjs' || mode==='guarded' || mode==='secret') && !q.exchanges.length) r={status:'TOOLS',calls:[{tool:'read',path:mode==='guarded'?'docs/other.md':mode==='secret'?'secret.cjs':'NOTES.md'}]};
 if(path.basename(process.argv[1])==='claude')console.log(JSON.stringify({subtype:'success',result:JSON.stringify(r)}));
 else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(r));console.log('{"type":"turn.completed"}');}
 `;
@@ -2058,7 +2064,12 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
   put('orders.md',order); put('gost.json',policy); put('basis.json',{contract:'contract.md'}); put('intake.json',{kind:'change'});
   put('scope.json',{'TASK-01':scope('x.cjs',read),...(second ? {'TASK-02':scope('y.cjs')} : {})});
   put('checks.json',validations);
-  ok(p.git('switch','-qc','feature/intake'),'branch'); ok(run('install-hooks'),'hooks');
+  ok(p.git('switch','-qc','feature/intake'),'branch');
+  // The integration branch moves on after the work branch was cut, before hooks record its tip.
+  if (advance) { ok(p.git('switch','-q','develop'),'develop'); advance(p.root); ok(p.git('commit','-qam','Integration settings'),'advance'); ok(p.git('switch','-q','feature/intake'),'back'); }
+  const remote=tracked ? trackIntegration(p) : undefined;
+  ok(run('install-hooks'),'hooks');
+  if (stale) return {run,put,control,git:p.git,root:p.root};
   const begin=()=>value('begin',join(control,'orders.md'));
   const scan=()=>{
     const r=run('intake','scan',control); assert.equal(r.code,2,r.out);
@@ -2079,7 +2090,7 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     return {approved,ledger:value('gosplan','prepare',control)};
   };
   const record=(revision,...names)=>join(p.root,'.git','lubyanka','gosplan',String(revision).padStart(12,'0'),...names);
-  return {draft,approve,refused,stage,run,value,record,first,root:p.root,put,control,begin,scope,validations,git:p.git,
+  return {p,remote,draft,approve,refused,stage,run,value,record,first,root:p.root,put,control,begin,scope,validations,git:p.git,
     sealed:(task,name)=>readFileSync(record(task.lockRevision,'lock',task.id,name)),
     calls:()=>existsSync(log) ? readFileSync(log,'utf8').trim().split('\n').map(JSON.parse) : [],
     next:()=>{put('orders.md',next); put('scope.json',{'TASK-01':scope('x.cjs')}); put('checks.json',{'TASK-01':checks('x.cjs')}); begin(); return scan();}};
@@ -2087,7 +2098,8 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
 
 async function testIntake() {
   const hash=text=>createHash('sha256').update(text).digest('hex');
-  const oldWorker='86d42a0645dcfe4d301a9939a4b291e26ddb3958032e87dbd8eb0cd2381a5217';
+  // The worker instruction without the 0.14.1 sentence about answering with no change (the sentence made empty answers).
+  const oldWorker='d56382924c07cf50b9effe0f763a9c06e73351a7f4982b9e051c6e920b0a9d25';
   for (const [read,guarded] of [[['NOTES.md'],false],[['AGENTS.md','behavior.test.cjs','docs/guide.md'],true]]) {
     const f=intakeFixture({mode:guarded?'guarded':'read',read,guarded,second:!guarded});
     const items=read.map(path=>({path,kind:path.endsWith('.cjs') ? 'test' : 'document',
@@ -2124,7 +2136,7 @@ async function testIntake() {
       assert.equal(auditor.q.opened_read,undefined);
       assert.equal(hash(workers[0].prompt),oldWorker);
       assert.equal(hash(auditor.prompt.replace('Example format: '+auditor.q.measurements.paths[0]+':1','Example format: <path>:1')),
-        '2ed8f5caf4f889cdc8b84ecc94fcf76ad12b7c9697af1fd31404e78842a49e83');
+        '1ecf9db972e90a6f199917be2954554b9eef299b38bce837d3d5d3ed7ebd2cde');
       assert.deepEqual(Object.keys(f.next().record).sort(),[
         'documents','draft','extraction','head','inputs','mapped','rawHash','scopeValidation','task']);
     }
@@ -2240,6 +2252,71 @@ async function testIntake() {
 
 // The intake of one order and the user's approval carry into a new begin when nothing the draft read has changed.
 // A replacement keeps a finished task only when its approved read openings and action choices are the ones it was done with.
+async function testSettingsSource() {
+  const blob=(f,commit)=>f.git('rev-parse',commit+':lubyanka.json').out;
+  const hide=root=>{
+    const path=join(root,'lubyanka.json'), c=JSON.parse(readFileSync(path));
+    c.containment={...c.containment,hidden_paths:['secret.cjs']}; writeFileSync(path,JSON.stringify(c));
+  };
+  { // A branch cut before the integration branch changed its settings is refused where the order starts.
+    const f=intakeFixture({mode:'ok',advance:hide,stale:true,secret:true});
+    const refused=f.run('begin',join(f.control,'orders.md'));
+    assert.equal(refused.code,1,refused.out);
+    // A branch behind the tip is told to move first (the behind refusal precedes the settings refusal).
+    assert.match(refused.out,/통합 브랜치 develop의 끝보다 1커밋 뒤에 있습니다/u);
+  }
+  // The settings drift between prepare and dispatch.
+  const f=intakeFixture({mode:'secret',secret:true,tracked:true});
+  const {ledger}=f.stage();
+  const tip=f.git('rev-parse','develop').out;
+  // The settings sealed in the ledger are the integration baseline's.
+  assert.equal(ledger.settings.commit,tip);
+  assert.equal(ledger.settings.files['lubyanka.json'],blob(f,'develop'));
+  advanceIntegration(f.p,f.remote,(clone,git)=>{ hide(clone); git('commit','-qam','Hide a path'); });
+  ok(f.git('switch','-q','feature/intake'),'back');
+  const stopped=f.run('gosplan','dispatch');
+  assert.equal(stopped.code,1,stopped.out);
+  assert.match(stopped.out,/통합 브랜치의 설정이 이 지시를 발령한 뒤 바뀌었습니다 · lubyanka\.json\(containment\)/u);
+  assert.equal(f.value('gosplan','status').tasks[0].state,'PENDING');
+  // An order the earlier version started has no seal: it continues with a warning, and its worker space follows the tip it recorded.
+  const status=f.value('gosplan','status'), {settings:_,...legacy}=status;
+  const path=f.record(status.revision,'ledger.json');
+  withChangedFile(path,JSON.stringify({...legacy,integrationHead:f.git('rev-parse','develop').out}),()=>{
+    const result=f.value('gosplan','dispatch');
+    assert.match(result.warning,/설정이 달라도 이어 갑니다 · lubyanka\.json/u);
+    f.value('worker','run');
+    const results=f.calls().flatMap(({q})=>q.exchanges ?? []).flatMap(row=>row.results);
+    assert.deepEqual(results,[{error:'ENOENT'}],'the hidden file is not returned to the worker');
+  });
+  console.log('Settings: one integration baseline sets the worker space; a sealed order is refused, an earlier order continues with a warning.');
+}
+
+async function testPolicyPin() {
+  const f=intakeFixture({mode:'ok'});
+  const pin=join(f.root,'.git','lubyanka','policy-pin.json');
+  const first=JSON.parse(readFileSync(pin));
+  assert.equal(f.draft.record.policy.pinned,'new');
+  f.stage();
+  assert.equal(JSON.parse(readFileSync(pin)).policy,first.policy);
+  // The same instruction folder is not asked about again; a changed policy needs the token.
+  const policy=JSON.parse(readFileSync(join(f.control,'gost.json')));
+  f.put('gost.json',{...policy,forbidden_shortcuts:['skip-the-check']});
+  const draft=f.next();
+  assert.equal(draft.record.policy.pinned,'changed');
+  const token=draft.record.policy.digest.slice(0,12);
+  const answer=fields=>{ f.put('reply.json',{digest:draft.digest,decision:{approveDefaults:true},...fields}); return f.run('intake','approve',join(f.control,'reply.json')); };
+  for (const fields of [{},{policy:'0'.repeat(12)}]) {
+    const refused=answer(fields);
+    assert.equal(refused.code,1,refused.out);
+    assert.match(refused.out,/지시 폴더의 정책 변경을 승인하는 토큰이 필요합니다/u);
+    assert.equal(JSON.parse(readFileSync(pin)).policy,first.policy);
+  }
+  const approved=JSON.parse(ok(answer({policy:token}),'approve the policy change').stdout);
+  assert.equal(approved.policyApproved,token);
+  assert.notEqual(JSON.parse(readFileSync(pin)).policy,first.policy);
+  console.log('Policy pin: the instruction folder policy of an earlier order is pinned; a change is sealed only with its token.');
+}
+
 async function testReplaceChanges() {
   const action={id:'K1',quote:'실행 결과를 확인하세요.',act:'Run the smoke check',check:'verify:smoke'};
   for (const variant of ['kept','read','actions']) {
@@ -2289,7 +2366,7 @@ async function testReplaceChanges() {
   console.log('Replacement: a finished task is kept only under the same read openings and action choices.');
 }
 
-function carryFixture({kind='amend',special=false,acting=false}={}) {
+function carryFixture({kind='amend',special=false,acting=false,reply,seed}={}) {
   const read=kind==='amend' && !special ? ['x.cjs'] : [];
   const lead='Read the project guide before editing.\n# 프로젝트 지침';
   const order=kind==='plain' ? '1. Set x.cjs to value 1.\n' : special ? '1. Set x.cjs to value 1. 실행 결과를 확인하세요.\n' :
@@ -2303,6 +2380,7 @@ function carryFixture({kind='amend',special=false,acting=false}={}) {
     mkdirSync(join(root,'docs'));
     for (const file of ['NOTES.md','docs/guide.md','other.md']) writeFileSync(join(root,file),file+' fixture body\n');
     writeFileSync(join(root,'x.cjs'),'exports.value=()=>0;\n');
+    if (seed) { mkdirSync(join(root,'docs','behavior')); writeFileSync(join(root,'docs','behavior',seed),order); }
     if (kind!=='plain') writeFileSync(join(root,'gost.json'),JSON.stringify(policy));
     writeFileSync(join(root,'accepted-orders.json'),JSON.stringify([order]));
     // The wording of the question changes on every call, so a draft that was not scouted again is the same draft.
@@ -2319,11 +2397,13 @@ const fs=require('node:fs'),path=require('node:path');
 const raw=fs.readFileSync(0,'utf8'), m='without Markdown. Do not invoke tools.\n';
 const q=JSON.parse(raw.slice(raw.indexOf(m)+m.length)), doc=q.product_documents?.find(d=>d.amend);
 const file=doc?.path ?? q.scope.write[0];
+const named=path.basename(process.argv[1]);
 const r=q.diff ? {verdict:'PASS',category:'NONE',evidence:file+':1 - Reviewed.'}
   : {status:'PROPOSED',changes:doc ? [] : [{path:'x.cjs',text:'exports.value=()=>1;\n'}],dissent:''};
-if(path.basename(process.argv[1])==='claude')console.log(JSON.stringify({subtype:'success',result:JSON.stringify(r)}));
+if(!q.diff && (REPLY)!==undefined)r.changes=(REPLY);
+if(named==='claude')console.log(JSON.stringify({subtype:'success',result:JSON.stringify(r)}));
 else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(r));console.log('{"type":"turn.completed"}');}
-`;
+`.replaceAll('REPLY',reply ?? 'undefined');
   for (const name of ['codex','claude']) writeFileSync(join(providers,name),shim,{mode:0o755});
   const e={...env,PATH:providers+':'+env.PATH};
   const run=(action,...args)=>{
@@ -2477,7 +2557,9 @@ async function testCarry() {
     const f=carryFixture({kind:'plain'});
     f.begin();
     const draft=f.scan();
-    assert.deepEqual(Object.keys(draft.record).sort(),['documents','draft','extraction','head','inputs','mapped','rawHash','scopeValidation','task']);
+    // The first policy of an instruction folder is pinned, and the draft says so: the one key a draft gained.
+    assert.deepEqual(Object.keys(draft.record).sort(),['documents','draft','extraction','head','inputs','mapped','policy','rawHash','scopeValidation','task']);
+    assert.equal(draft.record.policy.pinned,'new');
     assert.deepEqual(Object.keys(draft).filter(key=>key!=='code').sort(),['digest','record','status']);
     assert.equal(createHash('sha256').update(JSON.stringify(draft.record)).digest('hex'),draft.digest);
     assert.equal(f.archives().length,1);
@@ -2601,6 +2683,136 @@ async function testCarry() {
   console.log('Carry: approvals and drafts follow the same order across a begin until what the draft read changes.');
 }
 
+// A work branch begins at the integration tip or on commits a ledger settled. Nothing else rides along.
+async function testBypass() {
+  const quiet=['-c','core.hooksPath=/dev/null'];
+  const unaudited=f=>{
+    appendFileSync(join(f.p.root,'README.md'),'a commit no task produced\n');
+    ok(f.p.git(...quiet,'commit','-qam','unreviewed change'),'commit U');
+    return f.p.git('rev-parse','HEAD').out;
+  };
+  // 1. A normal branch cut from the tip is unaffected, and its start is recorded.
+  {
+    const f=carryFixture({kind:'plain'});
+    const tip=f.p.git('rev-parse','develop').out;
+    f.begin();
+    assert.deepEqual(f.state().base,{integration:tip});
+  }
+  // 2. A commit that is neither integration history nor ledger-settled is refused at begin, with the message.
+  {
+    const f=carryFixture({kind:'plain'});
+    const U=unaudited(f);
+    const r=f.run('begin',join(f.control,'orders.md'));
+    assert.notEqual(r.code,0); assert.ok(r.out.includes('작업 브랜치의 밑에 검사받지 않은 커밋이 있습니다'),r.out);
+    assert.ok(r.out.includes(U.slice(0,12)) && r.out.includes('unreviewed change'),r.out);
+  }
+  // 3. A branch behind the integration tip is refused at begin with the command to run.
+  {
+    const f=carryFixture({kind:'plain'});
+    advanceIntegration(f.p,join(f.p.root,'..','remote.git'),(clone,git)=>{ appendFileSync(join(clone,'other.md'),'x\n'); git('add','other.md'); git('commit','-qm','Add a file'); });
+    ok(f.p.git('switch','-q','feature/carry'),'back to the work branch');
+    const r=f.run('begin',join(f.control,'orders.md'));
+    assert.notEqual(r.code,0);
+    assert.ok(r.out.includes('커밋 뒤에 있습니다') && r.out.includes('git switch -c <새 브랜치> develop'),r.out);
+  }
+  // 4. The merge phase refuses when such a commit stands under the task's base. A task that 0.14.7 began has
+  // no record of its start: it continues and says so.
+  for (const old of [false,true]) {
+    const f=carryFixture({kind:'plain'});
+    const first=f.begin(); f.approve(f.scan());
+    const critique=first.selfCritique[0], quote=critique.content.trim().split('\n').find(line=>line.trim());
+    f.put('plan.json',{instruction:first.instruction,decisions:[{id:'CONTRACT',path:critique.path,quote,decision:'Read contract.md',
+      reason:'Preserve the contract.',falsifier:'The contract is empty.'}]});
+    ok(f.run('plan',join(f.control,'plan.json')),'plan'); ok(f.run('verify','plan'),'verify plan');
+    const U=unaudited(f);
+    const file=join(f.p.root,'.git','lubyanka','task.json'), state=JSON.parse(readFileSync(file));
+    state.head=U; if (old) delete state.base;
+    writeFileSync(file,JSON.stringify(state));
+    const r=f.run('verify','merge','feature/carry');
+    if (old) assert.ok(r.out.includes('경고 · 이전 판으로 시작한 과업'),r.out);
+    else { assert.notEqual(r.code,0); assert.ok(r.out.includes('작업 브랜치의 밑에 검사받지 않은 커밋이 있습니다'),r.out); assert.ok(!r.out.includes('경고 ·'),r.out); }
+  }
+  console.log('Bypass: a work branch begins at the integration tip or on settled commits.');
+}
+
+// A worker answer that changed nothing is not a candidate where the task has a writable product file.
+async function testCauses() {
+  const change="[{path:'x.cjs',text:'exports.value=()=>1;\\n'}]";
+  const issue=(reply,seed)=>{
+    const f=carryFixture({kind:'plain',reply,seed});
+    const started=f.begin(), draft=f.scan();
+    f.approve(draft);
+    const critique=started.selfCritique[0], quote=critique.content.trim().split('\n').find(line=>line.trim());
+    f.put('plan.json',{instruction:started.instruction,decisions:[{id:'CONTRACT',path:critique.path,quote,decision:'Read contract.md',
+      reason:'Preserve the contract.',falsifier:'The contract is empty.'}]});
+    ok(f.run('plan',join(f.control,'plan.json')),'plan'); ok(f.run('verify','plan'),'verify plan');
+    f.value('gosplan','prepare',f.control);
+    const folder=join(f.p.root,'.git','lubyanka','gosplan');
+    const ledger=()=>JSON.parse(readFileSync(join(folder,String(Math.max(...readdirSync(folder).map(Number))).padStart(12,'0'),'ledger.json')));
+    const decisions=()=>(ledger().tasks[0].decisions ?? []).map(row=>row.action);
+    return {f,ledger,decisions};
+  };
+  const empty='{"status":"PROPOSED","changes":[],"dissent":""}';
+  // 1. The first provider answers with no change and the other with a real one: the task completes and no purge is spent.
+  {
+    const {f,ledger,decisions}=issue("named==='codex' ? [] : "+change);
+    assert.equal(f.value('execute').status,'done');
+    const task=ledger().tasks[0];
+    assert.equal(decisions().filter(action=>action==='PURGE').length,0);
+    assert.deepEqual(task.worker.emptyAnswers.map(row=>[row.provider,row.text,row.bytes,row.truncated]),[['codex',empty,empty.length,false]]);
+    assert.equal(task.worker.emptyAnswers[0].sha256,createHash('sha256').update(empty).digest('hex'));
+    assert.equal(task.worker.candidates[0].provider,'claude');
+    assert.equal(task.worker.candidates[0].noChange,undefined);
+  }
+  // 2. Both providers answer with no change and no approved document changed: one purge is spent, once.
+  {
+    const {f,ledger,decisions}=issue('[]','94dc4cf04e35025e250f.md');
+    f.value('gosplan','dispatch');
+    f.run('worker','run');
+    const failed=ledger().tasks[0].worker;
+    assert.equal(failed.status,'FAILED');
+    assert.deepEqual(failed.emptyAnswers.map(row=>row.provider),['codex','claude']);
+    assert.equal(decisions().filter(action=>action==='PURGE').length,0);
+    assert.equal(f.value('retry').status,'purged');
+    assert.equal(decisions().filter(action=>action==='PURGE').length,1);
+  }
+  // 3. Both answer with no change and the approved document changed: the documents alone are offered on that agreement.
+  {
+    const {f,ledger,decisions}=issue('[]');
+    f.value('gosplan','dispatch');
+    f.run('worker','run');
+    const task=ledger().tasks[0], [candidate]=task.worker.candidates;
+    assert.equal(task.worker.status,'PROPOSED');
+    assert.deepEqual(candidate.noChange,{basis:'AGREED',providers:['codex','claude']});
+    assert.equal(task.worker.emptyAnswers.length,2);
+    assert.equal(decisions().filter(action=>action==='PURGE').length,0);
+    const report=()=>{
+      const folder=join(f.p.root,'.git','lubyanka','gosplan'), last=String(Math.max(...readdirSync(folder).map(Number))).padStart(12,'0');
+      return JSON.parse(readFileSync(join(folder,last,'voenpred_report.json'),'utf8'))[0];
+    };
+    f.run('voenpred');
+    // The recorded agreement is accepted: the candidate fails on the missing behavior, not on the missing change.
+    assert.equal(report().stage,'ORACLE');
+  }
+  // 4. A candidate with no change from the worker that records no valid reason is rejected by the inspector.
+  for (const [name,noChange] of [['none',undefined],['declared',{basis:'DECLARED',providers:['codex']}],['one provider',{basis:'AGREED',providers:['codex']}]]) {
+    const {f}=issue('[]');
+    f.value('gosplan','dispatch');
+    f.run('worker','run');
+    const folder=join(f.p.root,'.git','lubyanka','gosplan'), last=String(Math.max(...readdirSync(folder).map(Number))).padStart(12,'0');
+    const file=join(folder,last,'ledger.json'), ledger=JSON.parse(readFileSync(file,'utf8'));
+    ledger.tasks[0].worker.candidates[0].noChange=noChange;
+    chmodSync(file,0o600); writeFileSync(file,JSON.stringify(ledger));
+    f.run('voenpred');
+    const latest=String(Math.max(...readdirSync(folder).map(Number))).padStart(12,'0');
+    const row=JSON.parse(readFileSync(join(folder,latest,'voenpred_report.json'),'utf8'))[0];
+    assert.equal(row.verdict,'REJECT',name);
+    assert.equal(row.stage,'TAMPER',name);
+    assert.match(row.evidence,/쓰기 범위의 파일이 하나도 바뀌지 않았습니다/u,name);
+  }
+  console.log('Causes: an empty worker answer asks the other provider, keeps its text and spends a purge only when both change nothing.');
+}
+
 try {
   if (!part || part==='amendments') {
     await amendmentCampaign();
@@ -2610,8 +2822,10 @@ try {
     replaceAmendmentCampaign('owed-reissue');
   }
   if (!part || part==='feedback') await feedback();
-  if (!part || part==='intake') { await testIntake(); await testReplaceChanges(); }
+  if (!part || part==='intake') { await testIntake(); await testReplaceChanges(); await testSettingsSource(); await testPolicyPin(); }
   if (!part || part==='carry') await testCarry();
+  if (!part || part==='bypass') await testBypass();
+  if (!part || part==='causes') await testCauses();
   if (!part || part==='owed') {
     for (const mode of ['reissue','second-debt','document-overlap','integration-debt','damaged-original']) await owedOrders(mode);
     console.log('Owed orders: sealed deferrals, reserved paths and reissue.');

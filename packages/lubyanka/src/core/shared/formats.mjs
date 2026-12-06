@@ -1,0 +1,204 @@
+import {createHash} from 'node:crypto';
+import {packageVersion} from './version.mjs';
+import {floorShapes,identityUpgrade,legacyShapes} from './formats-0.14.mjs';
+
+// The one place that knows how a record on disk is shaped. Every JSON record the package writes carries
+// {kind, v, by}: what it is, which format of it, and the package version that wrote it. Reading goes
+// through read(), writing through stamp(). A record from an unknown or newer writer is refused with the
+// writer named; a record from before stamping (0.14.0 through 0.14.7) is told from its fields.
+
+// The format number of each kind this package writes now.
+export const kinds = Object.freeze({
+  task: 1, ledger: 1, evidence: 1, report: 1, 'draft-recheck': 1,
+  'hook-receipt': 1, 'hook-origin': 1, tips: 1, remotes: 1, cancel: 1,
+  // No released version wrote these three: they have no unstamped form to recognise.
+  'policy-pin': 1, 'policy-pin-pending': 1, 'tip-acceptance': 1,
+});
+
+// The oldest version whose unfinished state this version continues (rule 6).
+export const floor = '0.14.0';
+
+// kind -> [{from: legacy shape name or format number, to, since, fn}]. Applied in order on read; the
+// bytes on disk are never changed.
+export const upgrades = Object.freeze(Object.fromEntries(Object.keys(kinds).map(kind => [kind,
+  Object.freeze([{from: kind === 'ledger' ? 'ledger/L4' : kind + '/L1', to: 1, since: '0.14.0', fn: identityUpgrade}])])));
+
+const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const isStamp = format => isObject(format) && typeof format.kind === 'string' && Number.isSafeInteger(format.v) &&
+  format.v >= 1 && typeof format.by === 'string' && format.by.length > 0;
+const stripped = value => { const {stamp, ...rest} = value; return rest; };
+
+export class FormatError extends Error {
+  constructor(message, code, detail) { super(message); this.code = code; this.format = detail; }
+}
+
+// Where each value read came from. Spreading a value into a new object starts it afresh: a copy that is
+// written out is written in the current format.
+const origins = new WeakMap();
+export const originOf = value => (value && typeof value === 'object' ? origins.get(value) : undefined);
+
+export function stamp(kind, value) {
+  if (!Object.hasOwn(kinds, kind)) throw Error('알 수 없는 기록 종류입니다 · ' + kind);
+  if (!isObject(value)) throw Error('형식 표지는 객체 기록에만 적습니다 · ' + kind);
+  const {stamp, ...rest} = value;
+  return {stamp: {kind, v: kinds[kind], by: packageVersion}, ...rest};
+}
+
+export function legacyShape(kind, value) {
+  return legacyShapes[kind]?.(value);
+}
+
+const newerRefusal = (where, kind, format) =>
+  new FormatError('이 기록은 이 설치본보다 새 판이 썼습니다 · ' + where + ' · 기록 ' + kind + ' 형식 ' + format.v + '(쓴 판 ' + format.by + ') · 이 설치본 ' +
+    packageVersion + '은 형식 ' + kinds[kind] + '까지 읽습니다. 기록은 바꾸지 않았습니다. 다음: 이 작업 사본의 패키지를 ' + format.by +
+    ' 이상으로 맞춘 뒤 같은 명령을 다시 실행하세요. 설치 절차는 managed.md의 판 올림 절을 따르세요.',
+  'FORMAT_NEWER', {path: where, kind, v: format.v, by: format.by});
+
+const unknownRefusal = (where, kind, reason) =>
+  new FormatError('이 기록의 형식을 알 수 없습니다 · ' + where + ' · ' + kind + ' 기록 ' + reason +
+    ' 기록은 바꾸지 않았습니다. 다음: 이 기록의 경로와 종류를 패키지 저장소에 보고하세요. ' +
+    ({task: '이 작업 사본의 과업은 같은 지시로 begin --resume 하면 새로 착수됩니다. 원장과 승인 기록은 그대로 남습니다.',
+      ledger: '이 원장의 지시는 닫히지 않았습니다. 그 지시의 원문으로 다시 발령하면 이어집니다.'}[kind] ??
+      '이 기록을 읽지 않는 명령은 계속 동작합니다.'),
+  'FORMAT_UNKNOWN', {path: where, kind});
+
+// Returns {value, origin: {v, shape, by}}. The value has no `stamp` key: readers see the shape they always saw.
+export function read(kind, value, where = kind) {
+  if (!Object.hasOwn(kinds, kind)) throw Error('알 수 없는 기록 종류입니다 · ' + kind);
+  const format = isObject(value) ? value.stamp : undefined;
+  if (isStamp(format)) {
+    if (format.kind !== kind) {
+      throw new FormatError('이 기록의 종류가 다릅니다 · ' + where + ' · 기대 ' + kind + ' · 기록 ' + format.kind + '. 기록은 바꾸지 않았습니다.',
+        'FORMAT_KIND', {path: where, kind: format.kind, v: format.v, by: format.by});
+    }
+    if (format.v > kinds[kind]) throw newerRefusal(where, kind, format);
+    let result = stripped(value);
+    for (const step of upgrades[kind]) if (step.from === format.v && Number.isInteger(step.from)) result = step.fn(result);
+    origins.set(result, {v: format.v, shape: kind + '/v' + format.v, by: format.by});
+    return {value: result, origin: origins.get(result)};
+  }
+  const shape = legacyShape(kind, value);
+  if (!shape) {
+    throw unknownRefusal(where, kind, '에 형식 표지가 없고 이 판이 아는 옛 형식 어느 것과도 맞지 않습니다.');
+  }
+  let result = value;
+  for (const step of upgrades[kind]) if (step.from === shape) result = step.fn(result);
+  if (result === value) result = {...value};
+  origins.set(result, {v: 0, shape, by: null});
+  return {value: result, origin: origins.get(result)};
+}
+
+// Like read(), for the commands that only report: a record that cannot be read is named, not thrown.
+export function peek(kind, value, where = kind) {
+  try { return read(kind, value, where); }
+  catch (error) { if (error instanceof FormatError) return {unreadable: {path: where, kind, ...(error.format ?? {})}}; throw error; }
+}
+
+export function parse(kind, content, where) {
+  let value;
+  try { value = JSON.parse(content); }
+  catch { throw Error(where + '을 JSON으로 읽을 수 없습니다.'); }
+  return read(kind, value, where).value;
+}
+
+// A record written before stamping is kept once, byte for byte, beside the file that replaces it.
+export const preUpgradeName = (name, content) => {
+  let shape;
+  try { shape = legacyShape(kindOfFile(name), JSON.parse(content)); } catch { return undefined; }
+  return name + '.' + (shape ? shape.replace('/', '-') : 'unrecognized');
+};
+export function kindOfFile(name) {
+  const base = name.split('/').at(-1);
+  if (base === 'task.json') return 'task';
+  if (base === 'hook-receipt.json') return 'hook-receipt';
+  if (base === 'hook-origin.json') return 'hook-origin';
+  if (base === 'integration-tip.json' || base === 'release-tip.json') return 'tips';
+  if (base === 'remotes.json') return 'remotes';
+  if (base === 'policy-pin.json') return 'policy-pin';
+  if (base === 'policy-pin.pending.json') return 'policy-pin-pending';
+  if (name.split('/').at(-2) === 'tip-acceptances' && base.endsWith('.json')) return 'tip-acceptance';
+  if (/^evidence-.+\.json$/u.test(base)) return 'evidence';
+  if (/^report-.+\.json$/u.test(base)) return 'report';
+  if (/^draft-recheck-.+\.json$/u.test(base)) return 'draft-recheck';
+  if (/^cancel-.+\.json$/u.test(base)) return 'cancel';
+  return undefined;
+}
+export function isStamped(content) {
+  try { return isStamp(JSON.parse(content)?.stamp); } catch { return false; }
+}
+
+// --- the floor (rule 6) ---------------------------------------------------------------------------------
+export function floorProblem(ledger) {
+  if (!isObject(ledger)) return undefined;
+  const found = originOf(ledger)?.shape ?? legacyShape('ledger', ledger);
+  if (found === 'ledger/L0') return ledger.portProtocol === undefined ? 'portProtocol 없음' : 'portProtocol ' + ledger.portProtocol;
+  if (isStamp(ledger.stamp) || floorShapes.includes(found) || found === undefined) return undefined;
+  return undefined;
+}
+export const floorRefusal = (problem, where = '원장') =>
+  new FormatError('0.14.0보다 앞선 판이 남긴 끝나지 않은 원장입니다 · ' + where + ' · 근거: ' + problem + ' · 이 판은 이 형식을 이력으로만 읽고 이어서 실행하지 않습니다. ' +
+    '지시는 닫히지 않았습니다. 다음: 통합 브랜치의 끝에서 만든 브랜치에서 같은 원문으로 begin 한 뒤 gosplan prepare <지시 폴더>를 실행하세요. 새 원장에 reissued와 supersedes가 남습니다.',
+  'FORMAT_FLOOR', {path: where, problem});
+
+// --- calculation methods belong to the record's format (rules 7 and 9) -----------------------------------
+// name -> [{name, fromV}]: the method for a record is the last entry whose fromV is not above the record's
+// format number. A record written before stamping has number 0. A change to how a value is calculated adds an
+// entry here and a function under the new name; the old function stays, because sealed records are checked
+// with the method that sealed them.
+export const algorithms = Object.freeze({
+  haltProof: Object.freeze([{name: 'A0', fromV: 0}]),
+  select(name, origin, table = algorithms) {
+    const v = origin?.v ?? kinds.ledger;
+    const rows = table[name];
+    if (!rows?.length) throw Error('알 수 없는 계산법입니다 · ' + name);
+    return rows.filter(row => row.fromV <= v).at(-1).name;
+  },
+});
+
+// --- released runtime fingerprints (rule 8) --------------------------------------------------------------
+// The runner fingerprint binds the package files that start a check, with the operating system, Node, the
+// sandbox runner and /bin/sh. The files change with every release that touches them; a fingerprint sealed by
+// a released version is still the one that version made. Each row is the SHA-256 of those files, in the
+// order the fingerprint binds them, for a range of released versions. A row is added when a release changes
+// one of the files; rows are never edited.
+export const runtimeSeals = Object.freeze([
+  Object.freeze({
+    since: '0.13.9', through: '0.14.7',
+    // The first input is the platform's entry file; the others follow in the order of the fingerprint.
+    entry: Object.freeze({
+      macos: Object.freeze({path: 'macos/verify', sha256: '96b4485555f173ddd79b2872f29f39038ee464b3c8890151a48369445c67f470'}),
+      native: Object.freeze({path: 'native/harness', sha256: 'c63a86e94cd62ffb70d292781bdc7386b5888d6b0e4ba5f26e7b14040c7e6e53'}),
+    }),
+    files: Object.freeze([
+      ['native-runtime', 'ba839afecb762f48e4a97106108e9d8f82e9062a1409ff0c645c6607be61f2d3'],
+      ['snapshot', '2c45876eb99b3bb9ca5498e17772a2c6632c2299c2e416115ecb77f459d59f51'],
+      ['lab', '40797560727a60f4da3772cf43ea16bbbd274d9f4e1768fc87aa4f6de93c2cdd'],
+      ['razbor-sandbox', '2b65f4b8d554f1cbe9356bb736e71f157d7e2899e5bce3cf1a7d17cddeebdbfa'],
+      ['provider', 'cd8186338978ba7b50c8d6a581dbeae43d806f5272b4264288980d257af997e2'],
+      ['verify-adapter', '44353a54a9801db50dc231e2cfb333e7eb90ae5e008e6c1e413a790a179f4e9f'],
+      ['worker-processes', '044b58fc74e8d9fe8e14d835777d769c5d5f0daef21aa80f88f3f3ea06f696db'],
+      ['macos/razbor', '0055f3de1f4ae41d71005f94f9a124efb92cd39e9184bbe0a0915dd4a9366bfe'],
+      ['native/verify', '2bbd9286fba2ac4bdb6b530b2e42a8d16f86f480ecf84411003b03c843b05385'],
+      ['native/target', 'c9ec380ad6d42705c50e1817544732d824736ca161695de6a75edbcd9cc8e9c6'],
+    ]),
+  }),
+]);
+
+// Recompute the fingerprint a released version would have sealed on this host. `host` holds the digests
+// of the Node executable, the sandbox runner and /bin/sh (Buffers), in that order.
+export function releasedRuntimeId(row, {platform, arch, release, host}) {
+  const entry = platform === 'macos' ? row.entry.macos : row.entry.native;
+  const hash = createHash('sha256').update(JSON.stringify([platform === 'macos' ? 'macos' : 'native', arch, release]));
+  for (const [, sha256] of [[entry.path, entry.sha256], ...row.files]) hash.update(Buffer.from(sha256, 'hex'));
+  for (const digest of host) hash.update(digest);
+  return 'sha256:' + hash.digest('hex');
+}
+
+// A sealed fingerprint that differs from the current one is accepted when a released version's files,
+// on this host, give exactly that value. Returns {sealed, sealedBy, ran} or undefined.
+export function acceptedRuntimeSeal(sealed, ran, host, seals = runtimeSeals) {
+  for (const row of seals) {
+    if (releasedRuntimeId(row, host) === sealed) return {sealed, sealedBy: row.since + '–' + row.through, ran};
+  }
+  return undefined;
+}

@@ -1,10 +1,13 @@
 import {withProjectLock} from './src/core/control/halt.mjs';
-import { constants } from 'node:fs';
-import { access, chmod, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { constants, existsSync } from 'node:fs';
+import { access, chmod, mkdir, readFile, readdir, realpath, rename, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { userInfo } from 'node:os';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { command, gitText } from './src/core/shared/lab.mjs';
-import { configName, hash, json, readProject, recordIntegrationTips, recordReleaseTips, recordRemotes, releaseBranchOf, save, stateDir, toolFolderProblems } from './src/core/shared/project.mjs';
+import { read as readFormat, stamp } from './src/core/shared/formats.mjs';
+import { acceptIntegrationTip, checkIntegrationTip, configName, hash, integrationRecord, json, readProject, recordReleaseTips, recordRemotes, releaseBranchOf, save, stateDir, toolFolderProblems } from './src/core/shared/project.mjs';
 import { readRegularFile } from './src/core/shared/lifecycle.mjs';
 import { behaviorFolder } from './src/core/shared/pipeline-contract.mjs';
 import { policyFiles, protectedPath } from './src/core/shared/ports.mjs';
@@ -27,118 +30,340 @@ async function executable(path) {
   }
 }
 
-export async function requireHooks(root, directory) {
-  const target = join(directory, 'hooks');
-  const configured = command('git', ['config', '--path', '--get', 'core.hooksPath'], root);
+const sharedDirectory = root => join(gitText(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']), 'lubyanka');
+
+async function atomicWrite(path, content, mode) {
+  const temp = `${path}.${randomUUID()}`;
+  await writeFile(temp, content, { mode });
+  if (mode === 0o755) await chmod(temp, mode);
+  await rename(temp, path);
+}
+
+// A wrapper is a pure function of these fields, so two processes that write it write the same bytes.
+const wrapperHead = '#!/bin/sh\n# lubyanka-hook 2 · install-hooks가 쓴 파일입니다. 고치지 말고 lubyanka install-hooks <Git 루트>로 다시 쓰세요.\n';
+function renderWrapper({ name, branch, prior, node, entry, entryRelative, mainRoot }) {
+  const nodeMissing = 'lubyanka: 이 저장소의 Git 훅을 실행할 수 없습니다 · 원인: Node 실행 파일이 없습니다(설치 때의 경로 ' + node +
+    ', PATH에도 없음) · 다음: Node 20 이상을 PATH에 두고 lubyanka install-hooks <Git 루트>를 실행하세요. 그때까지 커밋과 브랜치를 건드리는 명령은 거부됩니다. 태그와 패키지 내부 참조는 막지 않습니다.';
+  return wrapperHead + [
+    `name=${quote(name)}`, `branch=${quote(branch)}`, `prior=${quote(prior)}`, `node_recorded=${quote(node)}`,
+    `entry_recorded=${quote(entry)}`, `entry_relative=${quote(entryRelative)}`, `main_root=${quote(mainRoot)}`,
+    'if [ "$name" = reference-transaction ] && [ -z "$prior" ]; then',
+    '  [ "$1" = prepared ] || exit 0',
+    '  input=$(cat) || exit 1',
+    "  case \"$input\" in *' refs/heads/'*) ;; *) exit 0 ;; esac",
+    'fi',
+    'top=$(git rev-parse --show-toplevel 2>/dev/null) || top=$main_root',
+    '[ -d "$main_root" ] || { common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && case "$common" in */.git) main_root=${common%/.git} ;; esac; }',
+    'node=$node_recorded',
+    '[ -x "$node" ] || node=$(command -v node 2>/dev/null) || node=',
+    'entry=',
+    'try() { [ -z "$entry" ] && [ -n "$1" ] && [ -f "$1" ] && entry=$1; return 0; }',
+    '[ -n "$entry_relative" ] && try "$top/$entry_relative"',
+    '[ -n "$entry_relative" ] && try "$main_root/$entry_relative"',
+    'try "$entry_recorded"',
+    'if [ -z "$node" ] || [ -z "$entry" ]; then',
+    '  if [ "$name" = reference-transaction ]; then',
+    '    [ -n "${input+x}" ] || input=$(cat) || exit 1',
+    "    case \"$1:$input\" in prepared:*' refs/heads/'*) ;; *) [ -x \"$prior\" ] || exit 0; printf '%s\\n' \"$input\" | \"$prior\" \"$@\"; exit $? ;; esac",
+    '  fi',
+    `  if [ -z "$node" ]; then echo ${quote(nodeMissing)} >&2; else echo "lubyanka: 이 저장소의 Git 훅을 실행할 수 없습니다 · 원인: 패키지를 찾지 못했습니다(찾아본 곳: $top/$entry_relative, $main_root/$entry_relative, $entry_recorded) · 다음: 저장소에 패키지를 다시 설치한 뒤 그 설치본으로 lubyanka install-hooks <Git 루트>를 실행하세요. 그때까지 커밋과 브랜치를 건드리는 명령은 거부됩니다." >&2; fi`,
+    '  [ "$name" = post-checkout ] || exit 1',
+    '  [ -x "$prior" ] || exit 0',
+    '  exec "$prior" "$@"',
+    'fi',
+    'if [ -n "${input+x}" ]; then printf \'%s\\n\' "$input" | "$node" "$entry" _hook "$top" "$name" "$branch" "$prior" "$@"; exit $?; fi',
+    'exec "$node" "$entry" _hook "$top" "$name" "$branch" "$prior" "$@"',
+  ].join('\n') + '\n';
+}
+
+const unquote = text => text.slice(1, -1).replaceAll("'\\''", "'");
+// Reads back what renderWrapper wrote (format 2) or the two-line form of 0.14.0 to 0.14.7 (format 1).
+function parseWrapper(text) {
+  if (text.startsWith('#!/bin/sh\n# lubyanka-hook 2')) {
+    const field = key => {
+      const match = text.match(new RegExp(`^${key}=('(?:[^']|'\\\\'')*')$`, 'mu'));
+      return match ? unquote(match[1]) : undefined;
+    };
+    const fields = { name: field('name'), branch: field('branch'), prior: field('prior'), node: field('node_recorded'), entry: field('entry_recorded'), entryRelative: field('entry_relative'), mainRoot: field('main_root') };
+    return Object.values(fields).includes(undefined) ? null : { format: 2, ...fields };
+  }
+  const old = text.match(/^#!\/bin\/sh\nexec ((?:'(?:[^']|'\\'')*' ?)+) "\$@"\n$/u);
+  if (!old) return null;
+  const tokens = old[1].match(/'(?:[^']|'\\'')*'/gu).map(unquote);
+  if (tokens.length !== 7 || tokens[2] !== '_hook') return null;
+  return { format: 1, name: tokens[4], branch: tokens[5], prior: tokens[6], node: tokens[0], entry: tokens[1] };
+}
+
+function worktreesOf(root) {
+  const rows = [];
+  for (const field of gitText(root, ['worktree', 'list', '--porcelain', '-z']).split('\0')) {
+    if (field.startsWith('worktree ')) rows.push({ path: field.slice(9), branch: null, bare: false });
+    else if (field.startsWith('branch ') && rows.length) rows.at(-1).branch = field.slice(7).replace(/^refs\/heads\//u, '');
+    else if (field === 'bare' && rows.length) rows.at(-1).bare = true;
+  }
+  return rows;
+}
+
+function mainRootOf(root) {
+  const first = worktreesOf(root)[0];
+  return first && !first.bare ? first.path : root;
+}
+
+// Names the working tree a hook runs for from the GIT_DIR Git passed, not from the root a wrapper recorded.
+export async function hookWorktree(root) {
+  if (!process.env.GIT_DIR) return root;
   try {
-    const receipt = json(await readFile(join(directory, 'hook-receipt.json')), 'Git 훅');
-    if (configured.status === 0 && configured.stdout.toString().trim() === target) {
-      for (const name of guarded.filter(name => required.includes(name) || receipt[name])) {
-        const path = join(target, name);
-        if (!(await executable(path)) || hash((await readRegularFile(path, name)).content) !== receipt[name]) {
-          throw new Error('실행 훅이 저장한 내용과 다릅니다.');
-        }
-      }
-      return;
-    }
+    const dir = command('git', ['rev-parse', '--absolute-git-dir'], process.cwd());
+    const common = command('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], process.cwd());
+    if (dir.status !== 0 || common.status !== 0) return root;
+    const gitDir = dir.stdout.toString().trim(), commonDir = common.stdout.toString().trim();
+    if (gitDir === commonDir) return commonDir.endsWith('/.git') ? await realpath(dirname(commonDir)) : root;
+    if (dirname(gitDir) !== join(commonDir, 'worktrees')) return root;
+    const pointer = (await readFile(join(gitDir, 'gitdir'), 'utf8')).trim();
+    return await realpath(dirname(pointer));
   } catch {
-    throw new Error('install-hooks로 현재 복제본의 커밋·참조 검사를 연결하세요.');
+    return root;
   }
-  throw new Error('install-hooks로 현재 복제본의 커밋·참조 검사를 연결하세요.');
 }
 
-function hookConfigScope(root, common, directory) {
-  const enabled = command('git',['config','--bool','--get','extensions.worktreeConfig'],root);
-  if (enabled.status === 0 && enabled.stdout.toString().trim() === 'true') return '--worktree';
-  const linked = directory !== join(common,'lubyanka');
-  const worktrees = gitText(root,['worktree','list','--porcelain','-z']).split('\0').filter(row=>row.startsWith('worktree '));
-  if (!linked && worktrees.length === 1) return '--local';
-  // In legacy repositories Git applies these common options only to the main checkout.
-  // Enabling per-worktree configuration must not change another checkout's working directory.
-  const worktree = command('git',['config','--local','--get','core.worktree'],root);
-  const bare = command('git',['config','--local','--bool','--get','core.bare'],root);
-  if (![0,1].includes(worktree.status) || ![0,1].includes(bare.status) || worktree.status===0 || bare.stdout.toString().trim()==='true') {
-    throw Error('기존 core.worktree 또는 bare 설정을 보존하려면 먼저 Git의 작업 트리별 설정으로 이전하세요.');
+async function receiptMatches(folder) {
+  const where = join(folder, '..', 'hook-receipt.json');
+  const receipt = readFormat('hook-receipt', json(await readFile(where), 'Git 훅'), where).value;
+  for (const name of guarded.filter(name => required.includes(name) || receipt[name])) {
+    const path = join(folder, name);
+    if (!(await executable(path)) || hash((await readRegularFile(path, name)).content) !== receipt[name]) throw new Error(path);
   }
-  gitText(root,['config','--local','extensions.worktreeConfig','true']);
-  return '--worktree';
 }
 
-export async function installHooks(root) {
+export async function requireHooks(root, directory) {
+  const shared = sharedDirectory(root);
+  const configured = command('git', ['config', '--path', '--get', 'core.hooksPath'], root);
+  const value = configured.status === 0 ? configured.stdout.toString().trim() : '';
+  // The shared folder guards every working tree. A folder of this working tree alone is the host's own hook path
+  // (H-1 4 라) or the connection an earlier version made per working tree.
+  for (const owner of new Set([shared, directory])) {
+    if (!value || value !== join(owner, 'hooks')) continue;
+    try {
+      await receiptMatches(join(owner, 'hooks'));
+      return;
+    } catch (error) {
+      if (error.code === 'FORMAT_NEWER') throw error;
+      throw new Error('install-hooks로 현재 복제본의 커밋·참조 검사를 연결하세요. · 원인: 훅 파일 ' + (error.message.startsWith('/') ? error.message : join(owner, 'hooks')) +
+        '가 설치 때의 내용과 다르거나 실행할 수 없습니다 · 다음: lubyanka install-hooks <Git 루트>를 실행해 훅 파일을 다시 씁니다.');
+    }
+  }
+  throw new Error('install-hooks로 현재 복제본의 커밋·참조 검사를 연결하세요. · 원인: 이 작업 트리(' + root + ')의 훅 경로가 ' + (value || '없음') +
+    '입니다. 패키지의 훅 폴더는 ' + join(shared, 'hooks') + '입니다 · 다음: lubyanka install-hooks <Git 루트>를 실행하세요. 저장소의 모든 작업 트리가 함께 연결됩니다. 통합 브랜치의 기준 기록은 바뀌지 않습니다.');
+}
+
+function configValue(root, scope) {
+  const result = command('git', ['config', scope, '--path', '--get', 'core.hooksPath'], root);
+  if (![0, 1].includes(result.status)) throw new Error('기존 Git 훅 경로를 확인할 수 없습니다.');
+  return result.status === 0 ? result.stdout.toString().trim() : null;
+}
+
+function entryPaths(root) {
+  const entry = fileURLToPath(new URL('./managed.mjs', import.meta.url));
+  const mainRoot = mainRootOf(root);
+  const inside = [mainRoot, root].map(base => relative(base, entry)).find(path => path && !path.startsWith('..') && !isAbsolute(path)) ?? '';
+  return { entry, mainRoot, entryRelative: inside };
+}
+
+async function wrappersFor(root, folder, previous, branch) {
+  await mkdir(folder, { recursive: true });
+  // core.hooksPath may name a file such as /dev/null. Such a clone has no previous hooks.
+  const files = await readdir(previous).catch(error => {
+    if (!['ENOENT', 'ENOTDIR'].includes(error.code)) throw error;
+    return [];
+  });
+  const where = entryPaths(root);
+  const receipt = {};
+  for (const name of new Set([...guarded, ...files])) {
+    if (!/^[a-z][a-z-]+$/.test(name)) continue;
+    const prior = join(previous, name);
+    const hasPrior = await executable(prior);
+    const text = guarded.includes(name) ? renderWrapper({ name, branch, prior: hasPrior ? prior : '', node: process.execPath, ...where }) :
+      hasPrior ? `#!/bin/sh\nexec ${quote(prior)} "$@"\n` : '';
+    if (!text) continue;
+    await atomicWrite(join(folder, name), text, 0o755);
+    if (guarded.includes(name)) receipt[name] = hash(text);
+  }
+  return { ...receipt, format: 2 };
+}
+
+// Connects every working tree of the repository: the shared configuration reaches those that exist now and those made later.
+async function connectHooks(root, branch) {
+  const shared = sharedDirectory(root);
+  const target = join(shared, 'hooks');
+  const main = mainRootOf(root);
+  const base = raw => isAbsolute(raw) ? raw : resolve(main, raw);
+  const local = configValue(root, '--local');
+  const recorded = await readFile(join(shared, 'hook-origin.json')).then(text => readFormat('hook-origin', json(text, 'hook-origin.json'), join(shared, 'hook-origin.json')).value.previous, error => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  const outer = configValue(root, '--global') ?? configValue(root, '--system');
+  const own = local ? base(local) : null;
+  let previous = own && own !== target ? own : typeof recorded === 'string' && recorded !== target && isAbsolute(recorded) ? recorded :
+    outer ? base(outer) : gitText(root, ['rev-parse', '--path-format=absolute', '--git-path', 'hooks']);
+  if (previous === target) previous = gitText(root, ['rev-parse', '--path-format=absolute', '--git-path', 'hooks']);
+  await mkdir(shared, { recursive: true, mode: 0o700 });
+  await save(shared, 'hook-origin.json', { previous });
+  const receipt = await wrappersFor(root, target, previous, branch);
+  if (own !== target) gitText(root, ['config', '--local', 'core.hooksPath', target]);
+  await save(shared, 'hook-receipt.json', receipt);
+
+  const perWorktree = command('git', ['config', '--bool', '--get', 'extensions.worktreeConfig'], root);
+  const scoped = perWorktree.status === 0 && perWorktree.stdout.toString().trim() === 'true';
+  const worktrees = [], skipped = [];
+  for (const row of worktreesOf(root)) {
+    if (row.bare) continue;
+    if (!existsSync(row.path)) { skipped.push({ path: row.path, reason: '작업 트리 폴더가 없습니다' }); continue; }
+    const entry = { path: row.path, branch: row.branch, hooks: 'shared', changed: false };
+    if (scoped) {
+      const found = command('git', ['-C', row.path, 'config', '--worktree', '--path', '--get', 'core.hooksPath'], row.path);
+      const value = found.status === 0 ? found.stdout.toString().trim() : null;
+      if (value) {
+        const dir = gitText(row.path, ['rev-parse', '--absolute-git-dir']);
+        const folder = join(dir, 'lubyanka', 'hooks');
+        let keep = null;
+        if (value === target) keep = null; // an earlier version set the shared folder for this working tree alone
+        else if (value === folder) {
+          const origin = await readFile(join(dir, 'lubyanka', 'hook-origin.json')).then(text => readFormat('hook-origin', json(text, 'hook-origin.json'), join(dir, 'lubyanka', 'hook-origin.json')).value.previous, () => null);
+          if (typeof origin === 'string' && isAbsolute(origin) && origin !== previous) keep = origin;
+        } else keep = value;
+        if (keep === null) {
+          gitText(row.path, ['config', '--worktree', '--unset', 'core.hooksPath']);
+        } else {
+          // The host set a hook path for this working tree alone: keep it as the previous hook of a wrapper of its own.
+          const ownDir = join(dir, 'lubyanka');
+          await mkdir(ownDir, { recursive: true, mode: 0o700 });
+          await save(ownDir, 'hook-origin.json', { previous: keep });
+          await save(ownDir, 'hook-receipt.json', await wrappersFor(root, folder, keep, branch));
+          gitText(row.path, ['config', '--worktree', 'core.hooksPath', folder]);
+          entry.hooks = 'own';
+        }
+        entry.changed = true;
+      }
+    }
+    worktrees.push(entry);
+  }
+  return { target, previous, worktrees, skipped };
+}
+
+async function tipReceipt(shared, kind, fields) {
+  const dir = join(shared, 'tip-acceptances');
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const at = new Date().toISOString();
+  const name = `${at.replace(/[:.]/gu, '-')}-${kind === 'bootstrap' ? 'bootstrap' : fields.accepted.slice(0, 12)}.json`;
+  await atomicWrite(join(dir, name), JSON.stringify(stamp('tip-acceptance', { kind: 'integration', ...fields, entry: kind === 'bootstrap' ? 'bootstrap' : 'cli', user: userInfo().username, pid: process.pid, at }), null, 2) + '\n', 0o600);
+  return name;
+}
+
+export async function installHooks(root, options = {}) {
   const directory = stateDir(root);
+  const { acceptTip, reason, strict } = options;
+  if (acceptTip !== undefined && !/^[a-f0-9]{40,64}$/u.test(acceptTip)) throw new Error('--accept-tip에는 전체 커밋 해시를 지정하세요.');
+  if (acceptTip !== undefined && !String(reason ?? '').trim()) throw new Error('--accept-tip에는 --reason으로 확인한 내용을 한 줄 적어야 합니다.');
+  if (acceptTip === undefined && reason !== undefined) throw new Error('--reason은 --accept-tip과 함께만 씁니다.');
   return withProjectLock(root,directory, async () => {
     const { config } = await readProject(root);
     const tip=gitText(root, ['rev-parse', '--verify', `refs/heads/${config.integrationBranch}^{commit}`]);
     const warnings=baselineWarnings(root,tip);
-    const target = join(directory, 'hooks');
-    const configured = command('git', ['config', '--path', '--get', 'core.hooksPath'], root);
-    if (![0, 1].includes(configured.status)) throw new Error('기존 Git 훅 경로를 확인할 수 없습니다.');
-    const raw = configured.stdout.toString().trim();
-    const originName = 'hook-origin.json';
-    let previous = raw ? (isAbsolute(raw) ? raw : resolve(root, raw)) :
-      gitText(root, ['rev-parse', '--path-format=absolute', '--git-path', 'hooks']);
-    const common = gitText(root,['rev-parse','--path-format=absolute','--git-common-dir']);
-    const scope = hookConfigScope(root,common,directory);
-    if (previous !== target && previous === join(common,'lubyanka','hooks')) {
-      // An older installation used the main checkout's wrapper as the shared hooksPath.
-      // Compose its original host hooks with a wrapper bound to this checkout.
-      const parent = json(await readFile(join(common,'lubyanka',originName)),originName);
-      if (!isAbsolute(parent.previous) || parent.previous===previous) throw Error('원본 작업 트리의 기존 훅 경로를 확인하세요.');
-      previous = parent.previous;
-    }
-    if (previous === target) {
-      const origin = await readFile(join(directory, originName)).catch(error => {
-        if (error.code !== 'ENOENT') throw error;
-        return null;
-      });
-      if (!origin) {
-        await requireHooks(root, directory);
-        await recordBaseline(root, config.integrationBranch, tip);
-        return { status: 'installed', hooks: target, preserved: true, ...(warnings.length ? { warnings } : {}) };
-      }
-      ({ previous } = json(origin, originName));
-      if (typeof previous !== 'string' || !isAbsolute(previous) || previous === target) {
-        throw new Error('기존 Git 훅 경로 기록을 확인할 수 없습니다.');
-      }
-    } else {
-      await save(directory, originName, { previous });
-    }
-
-    await mkdir(target, { recursive: true });
-    // core.hooksPath may name a file such as /dev/null. Such a clone has no previous hooks.
-    const files = await readdir(previous).catch(error => {
-      if (!['ENOENT', 'ENOTDIR'].includes(error.code)) throw error;
-      return [];
-    });
-    const entry = fileURLToPath(new URL('./managed.mjs', import.meta.url));
-    const receipt = {};
-    for (const name of new Set([...guarded, ...files])) {
-      if (!/^[a-z][a-z-]+$/.test(name)) continue;
-      const prior = join(previous, name);
-      const hasPrior = await executable(prior);
-      const args = [process.execPath, entry, '_hook', root, name, config.integrationBranch, hasPrior ? prior : ''].map(quote).join(' ');
-      const script = guarded.includes(name) ? `exec ${args} "$@"` :
-        hasPrior ? `exec ${quote(prior)} "$@"` : '';
-      if (script) {
-        const destination = join(target, name);
-        const wrapper = `#!/bin/sh\n${script}\n`;
-        await writeFile(destination, wrapper, { mode: 0o755 });
-        await chmod(destination, 0o755);
-        if (guarded.includes(name)) receipt[name] = hash(wrapper);
-      }
-    }
-    gitText(root, ['config', scope, 'core.hooksPath', target]);
-    await save(directory, 'hook-receipt.json', receipt);
+    const connected = await connectHooks(root, config.integrationBranch);
     await requireHooks(root, directory);
-    await recordBaseline(root, config.integrationBranch, tip);
-    return { status: 'installed', hooks: target, preserved: true, ...(warnings.length ? { warnings } : {}) };
+    const shared = sharedDirectory(root);
+    const result = { status: 'installed', hooks: connected.target, preserved: true, worktrees: connected.worktrees, ...(connected.skipped.length ? { skipped: connected.skipped } : {}), ...(warnings.length ? { warnings } : {}) };
+    // The accepted-tip record moves only here: by a first install, or by a person naming the commit.
+    const record = await integrationRecord(root);
+    const known = Array.isArray(record?.tips) ? record.tips : null;
+    if (!known) {
+      await tipReceipt(shared, 'bootstrap', { branch: config.integrationBranch, previous: [], accepted: tip, commits: [], reason: 'first install' });
+      await acceptIntegrationTip(root, tip, undefined);
+    } else if (acceptTip !== undefined) {
+      if (acceptTip !== tip) throw new Error('--accept-tip의 커밋이 통합 브랜치의 지금 끝(' + tip + ')이 아닙니다.');
+      if (!known.includes(tip)) {
+        const range = command('git', ['log', '--format=%H%x09%s', '-n', '200', `${known.at(-1)}..${tip}`], root);
+        const commits = range.status === 0 ? range.stdout.toString().split('\n').filter(Boolean).map(row => ({ commit: row.split('\t')[0], subject: row.split('\t').slice(1).join('\t') })) : [];
+        const receipt = await tipReceipt(shared, 'accept', { branch: config.integrationBranch, previous: known, accepted: tip, commits, reason: reason.trim() });
+        await acceptIntegrationTip(root, tip, receipt);
+        result.tipAcceptance = { accepted: tip, receipt, reason: reason.trim() };
+      }
+    } else if (!known.includes(tip)) {
+      const message = '통합 브랜치가 검증 훅을 거치지 않고 갱신됐습니다 · 기록 ' + (known.at(-1) ?? '없음').slice(0, 12) + ' · 현재 ' + tip.slice(0, 12) +
+        '. 기준은 사람이 커밋을 지정해야 다시 등록됩니다. 변경 내용을 확인한 뒤 터미널에서 lubyanka install-hooks <Git 루트> --accept-tip ' + tip +
+        ' --reason "<확인한 내용>"을 실행하세요. 세션과 자동 연결은 이 기준을 옮기지 않습니다.';
+      if (strict) throw new Error(message);
+      return { ...result, status: 'pending', reason: message };
+    }
+    await recordRest(root, config.integrationBranch, tip);
+    return result;
   });
 }
 
-// What the guards compare against from now on: the tips of both protected branches and the remote addresses.
+// H-4: before any other command, repair what 0.14.7 left and connect working trees it did not reach.
+// It writes hook files and Git settings only. It never writes the accepted-tip record, remote addresses or task state.
+export async function ensureConnected(root, { strict = false } = {}) {
+  try {
+    const shared = sharedDirectory(root);
+    if (!existsSync(join(shared, 'integration-tip.json'))) return;
+    const target = join(shared, 'hooks');
+    const configured = command('git', ['config', '--path', '--get', 'core.hooksPath'], root);
+    const value = configured.status === 0 ? configured.stdout.toString().trim() : '';
+    const directory = stateDir(root);
+    for (const folder of new Set([value === join(directory, 'hooks') ? value : null, target].filter(Boolean))) await repairWrappers(root, folder);
+    const local = configValue(root, '--local');
+    const complete = existsSync(join(shared, 'hook-receipt.json')) && existsSync(join(target, 'pre-commit'));
+    if ((local ? resolve(mainRootOf(root), local) : null) !== target || !complete) {
+      const { config } = await readProject(root);
+      await withProjectLock(root, directory, () => connectHooks(root, config.integrationBranch));
+    }
+  } catch (error) {
+    if (strict) throw error;
+    console.error('lubyanka: 훅 자동 연결을 건너뜁니다 · 원인: ' + error.message.split('\n')[0]);
+  }
+}
+
+// Rewrites a format 1 wrapper, or a format 2 wrapper whose recorded Node is gone, with the Node and entry running now.
+// A file that no longer matches its receipt was edited by hand: only install-hooks rewrites it.
+async function repairWrappers(root, folder) {
+  const receiptPath = join(folder, '..', 'hook-receipt.json');
+  let receipt;
+  try { receipt = readFormat('hook-receipt', json(await readFile(receiptPath), 'Git 훅'), receiptPath).value; }
+  catch (error) { if (error.code === 'ENOENT') return; throw error; }
+  const where = entryPaths(root);
+  let changed = false;
+  for (const name of guarded) {
+    if (!receipt[name]) continue;
+    let text;
+    try { text = (await readRegularFile(join(folder, name), name)).content.toString(); }
+    catch (error) { if (['ENOENT', 'ENOTDIR'].includes(error.code)) continue; throw error; }
+    if (hash(text) !== receipt[name]) continue;
+    const found = parseWrapper(text);
+    if (!found || found.name !== name || (found.format === 2 && await executable(found.node))) continue;
+    const next = renderWrapper({ name, branch: found.branch, prior: found.prior, node: process.execPath, ...where });
+    await atomicWrite(join(folder, name), next, 0o755);
+    receipt[name] = hash(next);
+    changed = true;
+  }
+  if (changed) await save(dirname(receiptPath), 'hook-receipt.json', { ...receipt, format: 2 });
+}
+
+// A session reconnects what it finds and reports a tip it does not recognise. It writes no record.
+export async function sessionHooks(root) {
+  const directory = stateDir(root);
+  const { config } = await readProject(root);
+  if (!existsSync(join(sharedDirectory(root), 'integration-tip.json'))) await installHooks(root, { strict: true });
+  else {
+    await ensureConnected(root, { strict: true });
+    await checkIntegrationTip(root, gitText(root, ['rev-parse', '--verify', `refs/heads/${config.integrationBranch}^{commit}`]));
+  }
+  await requireHooks(root, directory);
+}
+
+// What the guards compare against from now on. The release tip and the remote addresses are written here;
+// the integration tip is not: only a first install or --accept-tip moves it (5-19).
 // The release branch is the one the guards use, named by the configuration committed on the integration branch.
-async function recordBaseline(root, integrationBranch, tip) {
-  await recordIntegrationTips(root, [tip]);
+async function recordRest(root, integrationBranch, tip) {
   const release = releaseBranchOf(root, tip);
   if (release !== integrationBranch) {
     const tip = command('git', ['show-ref', '--verify', '--hash', `refs/heads/${release}`], root);

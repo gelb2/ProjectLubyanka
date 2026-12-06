@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { actionChoices, behaviorFolder, validateGost, validateScope, validateVerdict, offersDocumentsOnly, openingApproval } from './pipeline-contract.mjs';
+import { actionChoices, behaviorFolder, validateGost, validateScope, validateVerdict, offersDocumentsOnly, emptyAnswerBasis, emptyAnswerOffer, openingApproval } from './pipeline-contract.mjs';
 import { ssotVerificationFiles } from './ssot.mjs';
 import { amendmentKind } from './worker-space.mjs';
 
@@ -38,6 +38,8 @@ test('공통 계약은 상위 보호 규칙을 완화하거나 판정 근거를 
     assert.throws(() => validateScope({ ...scope, write: [path] }, gost));
   }
   assert.throws(() => validateScope({ ...scope, protected_paths: [] }, gost));
+  assert.equal(validateScope({ ...scope, documents_only: true }, gost).documents_only, true);
+  assert.throws(() => validateScope({ ...scope, documents_only: 'yes' }, gost), /documents_only/u);
   assert.throws(() => validateGost({ ...gost, version: 2 }));
   const pass = { verdict: 'PASS', category: 'NONE', evidence: 'src/a.js:1' };
   assert.equal(validateVerdict(pass), pass);
@@ -116,6 +118,29 @@ test('빈 변경은 승인 문서가 바뀐 초회 후보에서만 후보가 된
   assert.equal(offersDocumentsOnly([{ path: 'src/a.js', text: 'x' }], changed, false), false);
   assert.equal(offersDocumentsOnly(undefined, changed, false), false);
   assert.equal(offersDocumentsOnly({}, changed, false), false);
+});
+
+test('빈 답은 쓰기 파일이 없거나 문서 전용으로 선언된 과업에서만 바로 후보가 된다', () => {
+  const none = emptyAnswerBasis({ writable: [], declared: undefined, fixture: false });
+  const declared = emptyAnswerBasis({ writable: ['src/a.js'], declared: true, fixture: false });
+  const open = emptyAnswerBasis({ writable: ['src/a.js'], declared: undefined, fixture: false });
+  assert.deepEqual([none, declared, open], ['NO_WRITABLE', 'DECLARED', undefined]);
+  assert.equal(emptyAnswerBasis({ writable: ['src/a.js'], declared: false, fixture: false }), undefined);
+  assert.equal(emptyAnswerBasis({ writable: ['src/a.js'], declared: true, fixture: true }), 'FIXTURE');
+  const base = { documentsChanged: true, correcting: false };
+  // Documents-only and no-writable tasks offer the documents on one empty answer.
+  assert.deepEqual(emptyAnswerOffer({ ...base, basis: declared, providers: ['codex'] }), { basis: 'DECLARED', providers: ['codex'] });
+  assert.deepEqual(emptyAnswerOffer({ ...base, basis: none, providers: ['claude'] }), { basis: 'NO_WRITABLE', providers: ['claude'] });
+  // A task with a writable product file asks the other provider: one empty answer offers nothing.
+  assert.equal(emptyAnswerOffer({ ...base, basis: open, providers: ['codex'] }), undefined);
+  // Two providers that both changed nothing, with an approved document changed, agree.
+  assert.deepEqual(emptyAnswerOffer({ ...base, basis: open, providers: ['codex', 'claude'] }), { basis: 'AGREED', providers: ['codex', 'claude'] });
+  // The same provider twice is one answer.
+  assert.equal(emptyAnswerOffer({ ...base, basis: open, providers: ['codex', 'codex'] }), undefined);
+  // Without a changed document, or while correcting, nothing is offered whatever the basis.
+  assert.equal(emptyAnswerOffer({ ...base, documentsChanged: false, basis: declared, providers: ['codex'] }), undefined);
+  assert.equal(emptyAnswerOffer({ ...base, correcting: true, basis: declared, providers: ['codex'] }), undefined);
+  assert.equal(emptyAnswerOffer({ ...base, documentsChanged: false, basis: open, providers: ['codex', 'claude'] }), undefined);
 });
 
 test('경로를 여는 승인은 승인 낱말 뒤에 여는 경로를 빠짐없이 한 번씩 적은 것이다', () => {

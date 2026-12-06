@@ -10,18 +10,50 @@ import { baseFile, latest, observe, publish } from '../gosplan/gosplan.mjs';
 import { git, gitText, hostLimitsOf, runLab } from '../shared/lab.mjs';
 import { hash, hasText, json } from '../shared/project.mjs';
 import { lockedPacket } from '../sharashka/worker.mjs';
+import { additions, blobBytes, changedEntries, nonTextAt, treeEntries } from '../shared/tree-delta.mjs';
 
 function changes(root, base, tree) {
-  const entries = git(root, ['diff','--no-ext-diff','--no-renames','--raw','-z',base,tree,'--']).toString().split('\0');
-  const rows = [];
-  for (let i = 0; i < entries.length - 1; i += 2) {
-    const [before, after] = entries[i].slice(1).split(' ');
-    rows.push({ path:entries[i+1], before, after });
-  }
-  return rows;
+  return changedEntries(root, base, tree).map(({path,before,after}) => ({ path, before:before?.mode ?? '000000', after:after?.mode ?? '000000' }));
 }
 
-function checkTamper(root, task, candidate, locked) {
+const nonText = found => found.kind + ' 첫 위치 ' + found.offset;
+
+// A text file does not turn into a binary one, and a new binary file is let in only where the repository
+// keeps such files. What is let in is still read for forbidden patterns, byte for byte.
+export function checkContent(root, head, entries, exempt = () => false) {
+  let textExtensions;
+  const isTextExtension = extension => {
+    textExtensions ??= new Map();
+    if (!textExtensions.has(extension)) {
+      const tracked = [...treeEntries(root, head)].filter(([path, entry]) => entry.type === 'blob' && extensionOf(path) === extension)
+        .sort(([x], [y]) => x < y ? -1 : x > y ? 1 : 0).slice(0, 64);
+      textExtensions.set(extension, tracked.length > 0 && tracked.every(([, entry]) => !nonTextAt(blobBytes(root, entry.oid))));
+    }
+    return textExtensions.get(extension);
+  };
+  for (const { path, before, after } of entries) {
+    if (!after || after.type !== 'blob' || exempt(path)) continue;
+    const bytes = blobBytes(root, after.oid);
+    const found = nonTextAt(bytes);
+    if (!found) continue;
+    if (before?.type === 'blob') {
+      if (!nonTextAt(blobBytes(root, before.oid))) throw new Error(path + ':1 텍스트 파일이 이진 내용으로 바뀌었습니다 · ' + nonText(found));
+      continue;
+    }
+    if (bytes.subarray(0, 2).toString('latin1') === '#!') throw new Error(path + ':1 실행 스크립트가 이진 내용입니다');
+    const extension = extensionOf(path);
+    if (extension && isTextExtension(extension))
+      throw new Error(path + ':1 이 저장소에서 .' + extension + ' 파일은 모두 텍스트인데 후보는 이진 내용입니다 · ' + nonText(found));
+  }
+}
+
+function extensionOf(path) {
+  const name = path.slice(path.lastIndexOf('/') + 1);
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
+}
+
+export function checkTamper(root, task, candidate, locked) {
   if (candidate.head !== task.head || candidate.attempt !== task.attempt || candidate.lockHash !== task.lockHash ||
       gitText(root, ['rev-parse','refs/lubyanka/candidates/' + candidate.id]) !== candidate.tree) throw new Error('후보·잠금·시도 결합이 다릅니다.');
   for (const [path, expected] of Object.entries({...locked['protected_hashes.json'], ...locked['baseline.json'].fixtures})) {
@@ -38,6 +70,18 @@ function checkTamper(root, task, candidate, locked) {
     if (hash(doc.text)!==doc.sha256 || !baseFile(root,candidate.tree,doc.path).equals(Buffer.from(doc.text)))
       throw Error(doc.path+':1 · 봉인한 지침·계약 본문과 후보가 다릅니다.');
   }
+  // A candidate registered with no change from the worker is accepted only for the reason it recorded, and
+  // only where the sealed task bears that reason out.
+  if (candidate.rules>=1) {
+    const writable=locked['scope.json'].write.filter(path=>!amended.some(doc=>doc.path===path) && !docs.some(doc=>doc.path===path && doc.changed));
+    if (!rows.some(row=>writable.includes(row.path))) {
+      const {basis,providers}=candidate.noChange ?? {};
+      const bears=basis==='NO_WRITABLE' ? !writable.length : basis==='DECLARED' ? locked['scope.json'].documents_only===true :
+        basis==='AGREED' ? Array.isArray(providers) && new Set(providers).size===2 && providers.every(name=>['codex','claude'].includes(name)) :
+        basis==='FIXTURE' ? candidate.provider==='fixture' : false;
+      if (!bears) throw Error('쓰기 범위의 파일이 하나도 바뀌지 않았습니다 · 문서만 고치는 과업으로 봉인되지 않았고 두 제공자의 빈 답 기록도 없습니다');
+    }
+  }
   for (const row of rows) {
     if (amended.some(doc=>doc.path===row.path)) {
       if (row.after==='100644' && row.before==='000000' || row.before===row.after && ['100644','100755'].includes(row.after)) continue;
@@ -47,32 +91,35 @@ function checkTamper(root, task, candidate, locked) {
     if (!locked['scope.json'].write.includes(row.path) || ![row.before,row.after].every(m => ['000000','100644','100755'].includes(m)) ||
         (row.before !== '000000' && row.after !== '000000' && row.before !== row.after)) throw new Error(row.path + ':1 허용 경로·모드 이탈');
   }
+  checkContent(root, task.head, changedEntries(root, task.head, candidate.tree),
+    path => docs.some(doc=>doc.path===path) || amended.some(doc=>doc.path===path));
   return rows;
 }
 
-function checkPatterns(root, head, tree, rows, policy, gates) {
+export function checkPatterns(root, head, tree, rows, policy, gates) {
+  const entries = new Map(changedEntries(root, head, tree).map(entry => [entry.path, entry]));
   for (const {path} of rows) {
-    const diff = git(root,['--literal-pathspecs','diff','--no-ext-diff','--no-textconv','--no-renames','-U0',head,tree,'--',path]).toString('utf8');
-    let line = 0, inHunk = false, added = '';
-    const flush = () => {
+    const entry = entries.get(path);
+    if (!entry) continue;
+    for (const {line, text} of additions(root, entry)) {
       for (const rule of policy.forbidden_patterns ?? []) {
-        if (added && pathMatches(rule.scope_glob,path) && patternMatches(rule.regex,added)) throw Error(path+':'+Math.max(1,line)+' '+rule.id+' · '+rule.reason);
+        if (pathMatches(rule.scope_glob,path) && patternMatches(rule.regex,text)) throw Error(path+':'+Math.max(1,line)+' '+rule.id+' · '+rule.reason);
       }
-      if (added && ((policy.forbidden_shortcuts ?? []).some(shortcut => added.includes(shortcut)) || gates.some(rule=>matchesRule(rule,added)))) throw new Error(path + ':' + Math.max(1,line) + ' 금지 패턴');
-      added = '';
-    };
-    for (const row of diff.split('\n')) {
-      if (row.startsWith('@@ ')) {
-        flush();
-        line = Number(/\+(\d+)/u.exec(row)[1]) - 1;
-        inHunk = true;
-      } else if (inHunk && row.startsWith('+')) {
-        line++;
-        added += row.slice(1) + '\n';
-
-      }
+      if ((policy.forbidden_shortcuts ?? []).some(shortcut => text.includes(shortcut)) || gates.some(rule=>matchesRule(rule,text))) throw new Error(path + ':' + Math.max(1,line) + ' 금지 패턴');
     }
-    flush();
+  }
+}
+
+// Tripwire: the measuring channel's names belong to the host. Judged code that names them is refused.
+// Hosts whose product handles these names list those paths in policy.channel_reference_paths.
+function checkChannelReference(root, head, tree, rows, policy, exempt) {
+  const entries = new Map(changedEntries(root, head, tree).map(entry => [entry.path, entry]));
+  for (const {path} of rows) {
+    const entry = entries.get(path);
+    if (!entry || exempt.includes(path) || (policy.channel_reference_paths ?? []).some(glob=>pathMatches(glob,path))) continue;
+    for (const {line, text} of additions(root, entry)) {
+      if (/LUBYANKA_[A-Z0-9_]+/u.test(text)) throw Error(path+':'+Math.max(1,line)+' LUBYANKA_CHANNEL · 검측이 쓰는 통로의 이름을 후보가 참조합니다');
+    }
   }
 }
 
@@ -136,6 +183,8 @@ export function inspect(root, task, candidate, locked) {
     observations.paths = rows.map(row=>row.path);
     stage = 'ANTI_CHEAT';
     checkPatterns(root,task.head,candidate.tree,rows,locked['gost.json'],locked['gate-rules.json'] ?? []);
+    checkChannelReference(root,task.head,candidate.tree,rows,locked['gost.json'],
+      [...(locked['product-documents.json'] ?? []),...(locked['amended.json'] ?? [])].map(doc=>doc.path));
     const policy=locked['gost.json'];
     stage='VERIFY';
     validateCheckOwnership(policy,checks ?? {});
@@ -145,7 +194,9 @@ export function inspect(root, task, candidate, locked) {
       stage='VERIFY';
       observations.commands=[];
       try {
-        verifyCommands(policy.verify_commands,(rule,args)=>runVerification(root,candidate.tree,checks,args,rule.timeout_ms),observations.commands);
+        // Locks sealed by 0.14.7 and earlier carry no channel and keep the file channel.
+        const channel=checks.measurementChannel==='descriptor' ? 'descriptor' : 'file';
+        verifyCommands(policy.verify_commands,(rule,args,options)=>runVerification(root,candidate.tree,checks,args,rule.timeout_ms,options),observations.commands,{channel});
       } catch (error) {
         const doc=documents.find(item=>item.verified_by.includes(error.ruleId));
         if (doc) {
