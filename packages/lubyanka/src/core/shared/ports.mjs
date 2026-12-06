@@ -46,6 +46,20 @@ export function validateCheckOwnership(policy, checks) {
   }
 }
 
+export function registeredChecks(policy,checks) {
+  checks ??= {};
+  const entries=(policy.verify_commands ?? []).map(({id,cmd})=>['verify:'+id,cmd]);
+  if ([1,2].includes(policy.version)) {
+    for (const key of ['build','oracle','metrics']) {
+      const command=key==='build' ? checks.build : checks[key]?.command;
+      if (Array.isArray(command) && typeof command[0]==='string' && command[0] && !command[0].startsWith('-') &&
+          command.every(arg=>typeof arg==='string' && !arg.includes('\0')))
+        entries.push(['checks:'+key,command]);
+    }
+  }
+  return Object.fromEntries(entries);
+}
+
 function validMeasurement(rule) {
   if (!rule || Object.keys(rule).sort().join()!=='expected,metric' || !id(rule.metric)) return false;
   const target=rule.expected;

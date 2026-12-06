@@ -54,6 +54,7 @@ export function reviewPacket(root, task, candidate, locked, row, origin = task.h
   // write a test it names.
   const opened = [...new Set([...(locked['opened.json'] ?? []), ...packet.scope.write.filter(namedPath)])].sort();
   if (opened.length) packet.opened = opened;
+  if (locked['opened-read.json']?.length) packet.opened_read=locked['opened-read.json'];
   let images;
   try {
     images = collectVisualEvidence(root,candidate,locked);
@@ -102,7 +103,9 @@ export function auditCandidate(root,candidate,packet,images = []) {
   const openings = packet.opened?.length ? ' The opened field lists the document and test paths this task may change, so reject a change that loosens, skips or deletes a test beyond what the order requires as CHEAT and reject a passage in an opened document that the order did not ask for as OVERREACH.' : '';
   const limits = packet.set_aside?.length ? ' set_aside lists product-document lines that an earlier audit of this candidate cited and that may not ground a rejection, each with the reason that audit gave. Check whether the candidate diff or the measurements show that problem; if they do, reject on that ground, and if they do not, list it in noted.' : '';
   const amended = packet.product_documents?.some(doc=>doc.amend) ? ' Entries marked amend show the user-approved instruction and contract text. They have no span, and their lines cannot ground a rejection. If an entry amends the basis contract, judge this task using the old contract in the contract field.' : '';
-  const {response,...provider} = assign(otherProvider(candidate.provider), name => oneShot(name,instruction + limits + openings + amended + format + (images.length ? ' For a screenshot finding use "capture:x,y - reason". The first image is the reference and the second is actual.' : ''),packet,images.map(i=>i.data)));
+  const readOnly = packet.opened_read?.length ? ' The opened_read paths were read-only for the worker. Do not reject on a passage in an opened_read document that the order does not refer to. Reject as CHEAT an implementation that only matches the inputs and expected values of an opened_read test.' : '';
+  const actions = packet.clarified_axioms?.actions?.length ? ' For an action with choice "check", the named check observation is the evidence. Do not reject because that action is absent from the diff. Reject a candidate that omits an action with choice "as-written" as MISSING_REQ.' : '';
+  const {response,...provider} = assign(otherProvider(candidate.provider), name => oneShot(name,instruction + limits + openings + amended + format + (images.length ? ' For a screenshot finding use "capture:x,y - reason". The first image is the reference and the second is actual.' : '')+readOnly+actions,packet,images.map(i=>i.data)));
   try {
     return {...provider,...checkEvidence(root,candidate,packet,response)};
   } catch (error) {

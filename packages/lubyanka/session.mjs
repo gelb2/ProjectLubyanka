@@ -9,8 +9,9 @@ import { randomUUID } from 'node:crypto';
 import { command, git, gitText,runLab } from './src/core/shared/lab.mjs';
 import {taskExecution,controlLease,admission,cancelled,drainedCancellation,recordCancellation} from './src/core/control/halt.mjs';
 import { baseFile,latest } from './gosplan.mjs';
-import { amendmentTokens, openingPaths } from './src/core/gosplan/intake.mjs';
-import { openingApproval } from './src/core/shared/pipeline-contract.mjs';
+import { amendmentTokens, forgetCarry, openingPaths, readOpeningPaths } from './src/core/gosplan/intake.mjs';
+import { noticeFor } from './src/core/gosplan/carry.mjs';
+import { actionChoices, openingApproval } from './src/core/shared/pipeline-contract.mjs';
 import {completedReport,mayCorrectFinish,rejectOverlappingRequest,finish as finishRecovered, verify as verifyCandidate} from './gate.mjs';
 import {scenarioContract} from './src/core/sharashka/sharashka.mjs';
 import {current,receiptFor} from './plan-authority.mjs';
@@ -116,16 +117,45 @@ async function cancelSession(root,session,task,submission,reason) {
   if (row?.offer && gitText(root,['rev-parse',campaign.ref])===row.offer.merge || campaign?.tasks.every(t=>t.state==='DONE'))
     throw Error('이미 반영된 과업의 정산이 진행 중입니다.');
   const interrupted=await jsonFile(join(dir,'prompt.json'));
-  return recordCancellation(root,{status:'cancelled',task,session,submission,reason,originalHash:hash(state.instruction),
+  const receipt=await recordCancellation(root,{status:'cancelled',task,session,submission,reason,originalHash:hash(state.instruction),
     interruptedSubmission:interrupted.submission,interruptedHash:hash(interrupted.prompt),
     campaign:campaign?.campaign ?? null,revision:campaign?.revision ?? null,id:row?.id ?? null,attempt:row?.attempt ?? null});
+  // An order the user gave up is not carried into a later begin.
+  await forgetCarry(root,state.instruction);
+  return receipt;
 }
 
 const noAssumptions='정찰이 지시에서 정할 것을 찾지 못했습니다. 지시 원문대로 진행하려면 승인이라고 답하세요.';
 const rescanned='사용자 응답을 기다리던 예심을 다시 정찰해 물을 것이 없어졌습니다. 바뀐 예심대로 진행하려면 승인이라고 답하세요.';
 const intakeQuestions=record=>record?.amendmentDecision ? [] : record?.draft?.questions;
+const approvalActions=record=>record?.amendmentActions ? [] : record?.actions ?? [];
+const readTokens=record=>readOpeningPaths(record).map(path=>'read:'+path);
 export function awaited(record,owner) {
   const open=openingPaths(record), amend=amendmentTokens(record), draft=record?.draft;
+  const reads=readTokens(record), actions=approvalActions(record);
+  if (reads.length || actions.length) {
+    const entries=Object.values(record.readOpenings ?? {}).flat();
+    const readList=[...new Set(entries.map(({path,kind,protected:guarded})=>
+      path+' ('+(kind==='document' ? '문서' : '시험')+(guarded ? ', 보호 경로' : '')+')'))].join(', ');
+    const naming=['승인',...open,...reads,...amend].join(' ');
+    const examples=[...(intakeQuestions(record) ?? []).map(({id})=>id+' A'),
+      ...actions.map(({id})=>id+' 원문대로'),naming].join(', ');
+    const details=actions.map(({id,quote,act,checks,proposed})=>id+' '+JSON.stringify(quote)+' · '+act+
+      ' · 묶을 수 있는 검사 '+(checks.join(', ') || '없음')+' · 정찰 제안 '+(proposed ?? '없음'));
+    const questions=intakeQuestions(record) ?? [];
+    const guarded=Object.values(record.amendments ?? {}).some(rows=>rows.some(row=>row.protected===true))
+      ? '변경 대상에 보호 경로의 문서가 있으며 이 과업의 워커가 승인된 본문을 읽습니다. ' : '';
+    const defaults=questions.length ? ' · 기본값을 모두 받으려면 '+[...actions.map(({id})=>id+' 원문대로'),'기본값 승인',naming].join(', ') : '';
+    const unsettled=actions.length ? '정찰이 행위 선택 외에 확정할 가정을 찾지 못했습니다. ' : '정찰이 지시에서 정할 것을 찾지 못했습니다. ';
+    return (reads.length ? '이 지시는 닫혀 있는 문서·시험 경로를 읽기 전용으로 엽니다 · '+readList+' · ' : '')+
+      (open.length ? '이 지시는 닫혀 있는 문서·시험 경로를 엽니다 · '+open.join(', ')+' · ' : '')+
+      (amend.length ? (record.amendmentDecision ? '답변을 반영해 지침·계약 변경안을 다시 작성했습니다. ' : '')+
+        guarded+'지침·계약의 최종 본문마다 승인이 필요합니다. ' : '')+
+      (draft?.unassumed ? unsettled : '')+
+      (details.length ? '파일 편집으로 이룰 수 없는 행위마다 선택하세요. '+details.join(' / ')+
+        ' · id 검사 이름 또는 id 원문대로를 적으세요. 멈추려면 승인하지 말고, 지시를 고쳐 새 원문으로 착수하거나 검사를 등록하는 변경을 통합 브랜치에 먼저 반영한 뒤 새로 착수하세요. ' : '')+
+      '다음과 같이 답하세요('+examples+defaults+').';
+  }
   if (amend.length) {
     const naming='승인 '+[...open,...amend].join(' ');
     const revised=record.amendmentDecision ? '답변을 반영해 지침·계약 변경안을 다시 작성했습니다. ' : '';
@@ -150,6 +180,46 @@ export function awaited(record,owner) {
   return draft?.unassumed ? noAssumptions : owner?.owed && !draft?.questions?.length ? rescanned : undefined;
 }
 const approval=/^(?:승인|approve)\.?$/iu;
+
+// The user's answer to the questions as an intake decision. Without a reading the answer is undefined.
+// With actions the free text arrives alone after the action choices were taken out.
+function questionDecision(response,questions,actions) {
+  if (actions && questions.length===1 && response.startsWith('직접 입력 '))
+    return {answers:{[questions[0].id]:{text:response.slice(6).trim()}}};
+  if (/^(?:승인|기본값 승인|approve)$/iu.test(response)) return {approveDefaults:true};
+  const answers = {};
+  for (const part of response.split(/[,\n]/u).map((s) => s.trim())) {
+    const matches = /^(\S+)\s+([AB])$/u.exec(part);
+    if (matches) answers[matches[1]] = matches[2];
+    else if (questions.length === 1 && /^[AB]$/u.test(part)) answers[questions[0].id] = part;
+    else if (questions.length === 1 && response.startsWith('직접 입력 '))
+      answers[questions[0].id] = { text: response.slice(6).trim() };
+    else return;
+  }
+  return { answers };
+}
+
+export function selectedApproval(response,record,questions) {
+  const open=[...openingPaths(record),...readTokens(record)], amend=amendmentTokens(record), actions=approvalActions(record);
+  let answers;
+  if (open.length || amend.length) answers=openingApproval(response,Boolean(questions.length || actions.length),open,amend);
+  else if (actions.length) {
+    const end=/(?:^|[,\r\n\u2028\u2029])[^\S\r\n\u2028\u2029]*(?:승인|approve)\.?[\s,]*$/iu.exec(response);
+    if (end) answers=response.slice(0,end.index);
+  } else if (approval.test(response)) answers='';
+  if (answers===undefined) return;
+  const parsed=actionChoices(answers,actions);
+  if (actions.length && parsed) {
+    // The message is an approval only if the approve step can then use it.
+    if (questions.length) {
+      const decision=questionDecision(parsed.answers,questions,true);
+      // Every question is answered once, or the defaults are taken: the approve step throws on anything else.
+      if (!decision || !decision.approveDefaults && (Object.keys(decision.answers).length!==questions.length ||
+          !questions.every(({id})=>Object.hasOwn(decision.answers,id)))) return;
+    } else if (parsed.answers) return;
+  }
+  return parsed;
+}
 
 // Only package-owned state may cross a reporting boundary. Model prose is never a receipt.
 export async function sessionOutcome(root,session) {
@@ -187,9 +257,7 @@ export async function sessionOutcome(root,session) {
     const waiting=draft.status==='pending' && owner.scan.digest===draft.digest && awaited(draft.record,owner);
     if (waiting) {
       const response=prompt.prompt.trim();
-      const open=openingPaths(draft.record);
-      const amend=amendmentTokens(draft.record);
-      const approved=open.length || amend.length ? openingApproval(response,questions.length>0,open,amend)!==undefined : approval.test(response);
+      const approved=selectedApproval(response,draft.record,questions);
       if (scanned || !approved) return {status:'input_required',task:state.task,questions,reason:waiting};
     }
     if (scanned && draft.status==='pending' && questions.length) return {status:'input_required',task:state.task,questions};
@@ -396,6 +464,21 @@ export async function submitCancellation(root,session,prompt) {
   return drainedCancellation(root,receipt);
 }
 
+// Host tools the session may use besides its own: names listed in `sessionTools` of lubyanka.json on the
+// local integration branch. The list is read from git, never from the working copy or the current branch,
+// and any failure means no extra tools. The session's own workflow tool cannot be opened by the list.
+function registeredSessionTool(root, name) {
+  if (typeof name !== 'string' || !name || name.startsWith('mcp__lubyanka__')) return false;
+  try {
+    const head = JSON.parse(gitText(root, ['show', 'HEAD:lubyanka.json']));
+    if (typeof head.integrationBranch !== 'string' || !head.integrationBranch) return false;
+    const host = JSON.parse(gitText(root, ['show', 'refs/heads/' + head.integrationBranch + ':lubyanka.json']));
+    return Array.isArray(host.sessionTools) && host.sessionTools.includes(name);
+  } catch {
+    return false;
+  }
+}
+
 export async function hook(event, root) {
   if (!event.session_id) throw Error('세션 식별자가 없습니다.');
   const session = hash(event.session_id);
@@ -486,12 +569,15 @@ export async function hook(event, root) {
     )
   )
     return {};
+  if (registeredSessionTool(root, event.tool_name)) return {};
   return {
     hookSpecificOutput: {
       hookEventName: 'PreToolUse',
       permissionDecision: 'deny',
       permissionDecisionReason:
-        '제품 변경은 승인된 샤라시카 워커가 수행합니다. Use the lubyanka workflow and inspect tools.',
+        '이 세션은 루비얀카의 workflow와 inspect 도구로만 일합니다 · ' +
+        (typeof event.tool_name === 'string' ? event.tool_name + ' · ' : '') +
+        '제품 변경은 승인된 샤라시카 워커가 수행합니다. 작업 트리를 읽거나 쓰지 않는 도구는 통합 브랜치 lubyanka.json의 sessionTools에 이름을 등록하면 이 세션에서 쓸 수 있습니다. Use the lubyanka workflow and inspect tools.',
     },
   };
 }
@@ -622,7 +708,7 @@ async function workflow(root, args) {
     // A draft that an earlier version left waiting for the user counts as one that waited.
     const earlier = state.intake?.record;
     if (state.intake?.status === 'fail' || state.intake?.status === 'pending' &&
-        (openingPaths(earlier).length || amendmentTokens(earlier).length || earlier?.draft?.questions?.length || earlier?.draft?.unassumed || earlier?.draft?.lazy)) current.owed = true;
+        (awaited(earlier) || earlier?.draft?.questions?.length || earlier?.draft?.lazy)) current.owed = true;
     delete current.scan;
     await atomic(owner, JSON.stringify(current));
     if (!Object.hasOwn(data, 'intake')) await rm(join(control, 'intake.json'), { force: true });
@@ -636,7 +722,8 @@ async function workflow(root, args) {
     // Once a draft of this task has waited for the user, a later draft is not sealed without a word from them.
     if (awaited(draft.record,current) || intakeQuestions(draft.record)?.length) current.owed = true;
     await atomic(owner, JSON.stringify(current));
-    return draft;
+    // An approval that is taken over asks the user for nothing. The result says so.
+    return draft.status==='approved' && draft.carried?.status==='approved' ? {...draft,notice:noticeFor(draft)} : draft;
   }
   if (action === 'approve') {
     // The approval is what the user wrote, never something the caller hands in.
@@ -652,34 +739,28 @@ async function workflow(root, args) {
     let response = prompt.prompt.trim();
     const waiting = awaited(draft.record, current);
     const open = openingPaths(draft.record);
+    const openRead = readOpeningPaths(draft.record);
     const amend = amendmentTokens(draft.record);
+    let actions;
     if (waiting) {
       // The agent cannot approve this for the user: the approval is a message the user sends after the scan.
-      const approvedResponse=open.length || amend.length ? openingApproval(response,questions.length>0,open,amend) : approval.test(response) ? '' : undefined;
-      if (current.scan.submission === prompt.submission || approvedResponse===undefined) throw Error(waiting);
-      response=approvedResponse;
+      const approved=selectedApproval(response,draft.record,questions);
+      if (current.scan.submission === prompt.submission || !approved) throw Error(waiting);
+      ({answers:response,actions}=approved);
       if (draft.record.draft.unassumed) decision = { approveUnassumed: true };
     }
     if (questions.length) {
       if (current.scan.submission === prompt.submission)
         throw Error('예심 질문에 대한 사용자 응답이 필요합니다.');
       if (!/^(?:승인|기본값 승인|approve)$/iu.test(response)) {
-        const answers = {};
-        const parts = response.split(/[,\n]/u).map((s) => s.trim());
-        for (const part of parts) {
-          const matches = /^(\S+)\s+([AB])$/u.exec(part);
-          if (matches) answers[matches[1]] = matches[2];
-          else if (questions.length === 1 && /^[AB]$/u.test(part)) answers[questions[0].id] = part;
-          else if (questions.length === 1 && response.startsWith('직접 입력 '))
-            answers[questions[0].id] = { text: response.slice(6).trim() };
-          else throw Error('질문 ID와 A/B 또는 기본값 승인으로 답하세요.');
-        }
-        decision = { answers };
+        decision=questionDecision(response,questions,Boolean(actions));
+        if (!decision) throw Error('질문 ID와 A/B 또는 기본값 승인으로 답하세요.');
       }
     }
     const path = join(control, 'reply.json');
     await atomic(path, JSON.stringify({ digest: draft.digest, ...(!draft.record.amendmentDecision ? {decision} : {}),
-      ...(open.length ? {open} : {}), ...(amend.length ? {amend} : {}) }));
+      ...(open.length ? {open} : {}), ...(amend.length ? {amend} : {}), ...(openRead.length ? {openRead} : {}), ...(actions ? {actions} : {}),
+      viaSession: { session, submission: prompt.submission } }));
     const result=managed(root, 'intake', 'approve', path);
     if (result.reason==='AMENDMENT_RESCOUTED') {
       current.scan={digest:result.digest,submission:prompt.submission};

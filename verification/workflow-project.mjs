@@ -14,6 +14,12 @@ console.log(JSON.stringify({axes,...(p.documentTargets?{documents}:{}),questions
 
 export function approveIntakeFixture(root, bin, env, control, open) {
   const result=spawnSync(process.execPath,[bin,'intake',root,'scan',control],{env,encoding:'utf8'});
+  if (result.status===0) {
+    // The same order begun again with nothing read by the draft changed: the earlier approval is carried over.
+    const carried=JSON.parse(result.stdout);
+    assert.ok(carried.status==='approved' && carried.carried?.status==='approved',result.stderr + result.stdout);
+    return carried;
+  }
   assert.equal(result.status,2,result.stderr + result.stdout);
   const draft=JSON.parse(result.stdout);
   const path=join(control,'intake-reply.json');
@@ -63,12 +69,14 @@ switch (process.argv[2]) {
 export function approveWorkflow(root,bin,env,orders,planFile,open) {
   const cli = (...args) => JSON.parse(execFileSync(process.execPath,[bin,args[0],root,...args.slice(1)],{env,encoding:'utf8'}));
   const begin = cli('begin',orders);
-  if (existsSync(join(dirname(realpathSync(bin)),'intake.mjs'))) approveIntakeFixture(root,bin,env,dirname(orders),open);
+  let approval;
+  if (existsSync(join(dirname(realpathSync(bin)),'intake.mjs'))) approval=approveIntakeFixture(root,bin,env,dirname(orders),open);
   const quote = begin.selfCritique[0].content.trim().split('\n').find(line=>line.trim());
   const decisions = [{id:'CONTRACT',path:begin.selfCritique[0].path,quote,decision:'Read contract.md',
     reason:'The public contract must survive the task.',falsifier:'The contract file is empty.'}];
   writeFileSync(planFile,JSON.stringify({instruction:begin.instruction,decisions}));
   cli('plan',planFile);
   assert.equal(cli('verify','plan').status,'pass');
-  return begin;
+  // approvalCarried is true when intake scan returned an earlier approval instead of asking again.
+  return Object.defineProperty(begin,'approvalCarried',{value:approval?.carried?.status==='approved',enumerable:false});
 }
