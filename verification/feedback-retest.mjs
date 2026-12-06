@@ -2014,7 +2014,7 @@ function intakeFixture({mode,read=[],guarded=false,second=false,actions=[]}) {
     for (const file of ['NOTES.md','behavior.test.cjs','docs/guide.md','docs/other.md'])
       writeFileSync(join(root,file),file+' fixture body\n');
     for (const file of ['x.cjs','y.cjs']) writeFileSync(join(root,file),'exports.value=()=>0;\n');
-    writeFileSync(join(root,'accepted-orders.json'),JSON.stringify([order,next]));
+    writeFileSync(join(root,'accepted-orders.json'),JSON.stringify([order,next,first+'2. Set y.cjs to value 2.\n']));
     const expectedSources=read.filter(file=>file!=='AGENTS.md');
     const bindable=file=>({...(actions.length ? {'verify:smoke':['node','--check','x.cjs']} : {}),'checks:build':['node','--check',file],
       'checks:oracle':['node','-e','console.log(JSON.stringify({value:require("./'+file+'").value()}))'],
@@ -2037,6 +2037,7 @@ let r={status:'PROPOSED',changes:[{path:file,text:'exports.value=()=>1;\\n'}],di
 if (q.diff) r={verdict:'PASS',category:'NONE',evidence:file+':1 - Checked the candidate.'};
 else if (q.claim) r={verdict:'VALID_ABORT',coord:q.claim.blocking_coord,evidence:'The fixture confirms the obstacle.'};
 else if (mode==='fake' || mode==='abort') r={status:'ABORT',abort_reason:'AXIOM_CONFLICT',blocking_coord:'K1',minimal_proof:'The worker reports a conflict.'};
+else if (mode==='held' && file==='y.cjs' && !q.raw_order.includes('value 2')) r={status:'ABORT',abort_reason:'AXIOM_CONFLICT',blocking_coord:'K9',minimal_proof:'The fixture holds the second task.'};
 else if ((file==='y.cjs' || mode==='guarded') && !q.exchanges.length) r={status:'TOOLS',calls:[{tool:'read',path:mode==='guarded'?'docs/other.md':'NOTES.md'}]};
 if(path.basename(process.argv[1])==='claude')console.log(JSON.stringify({subtype:'success',result:JSON.stringify(r)}));
 else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(r));console.log('{"type":"turn.completed"}');}
@@ -2078,7 +2079,7 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     return {approved,ledger:value('gosplan','prepare',control)};
   };
   const record=(revision,...names)=>join(p.root,'.git','lubyanka','gosplan',String(revision).padStart(12,'0'),...names);
-  return {draft,approve,refused,stage,run,value,record,first,root:p.root,
+  return {draft,approve,refused,stage,run,value,record,first,root:p.root,put,control,begin,scope,validations,git:p.git,
     sealed:(task,name)=>readFileSync(record(task.lockRevision,'lock',task.id,name)),
     calls:()=>existsSync(log) ? readFileSync(log,'utf8').trim().split('\n').map(JSON.parse) : [],
     next:()=>{put('orders.md',next); put('scope.json',{'TASK-01':scope('x.cjs')}); put('checks.json',{'TASK-01':checks('x.cjs')}); begin(); return scan();}};
@@ -2228,11 +2229,61 @@ async function testIntake() {
 }
 
 // The intake of one order and the user's approval carry into a new begin when nothing the draft read has changed.
-function carryFixture({kind='amend',special=false}={}) {
+// A replacement keeps a finished task only when its approved read openings and action choices are the ones it was done with.
+async function testReplaceChanges() {
+  const action={id:'K1',quote:'실행 결과를 확인하세요.',act:'Run the smoke check',check:'verify:smoke'};
+  for (const variant of ['kept','read','actions']) {
+    const f=intakeFixture({mode:'held',second:true,actions:variant==='actions' ? [action] : []});
+    const old=f.stage(variant==='actions' ? {actions:{K1:'as-written'}} : {});
+    const held=f.run('execute');
+    assert.equal(held.code,2,held.out);
+    const before=f.value('gosplan','status');
+    assert.deepEqual(before.tasks.map(task=>task.state),['DONE','QUARANTINED'],variant);
+    const order=f.first+'2. Set y.cjs to value 2.\n';
+    f.put('orders.md',order);
+    f.put('scope.json',{'TASK-01':f.scope('x.cjs',variant==='read' ? ['NOTES.md'] : []),'TASK-02':f.scope('y.cjs')});
+    const begun=f.begin();
+    const scanned=f.run('intake','scan',f.control);
+    assert.equal(scanned.code,2,scanned.out);
+    const draft=JSON.parse(scanned.stdout);
+    const fields=variant==='read' ? {openRead:['NOTES.md']} : variant==='actions' ? {actions:{K1:{check:'verify:smoke'}}} : {};
+    f.put('reply.json',{digest:draft.digest,decision:{approveDefaults:true},...fields});
+    ok(f.run('intake','approve',join(f.control,'reply.json')),'approve the replacement');
+    const quote=begun.selfCritique[0].content.trim().split('\n').find(line=>line.trim());
+    f.put('plan.json',{instruction:begun.instruction,decisions:[{id:'CONTRACT',path:begun.selfCritique[0].path,quote,
+      decision:'Read contract.md',reason:'Preserve the contract.',falsifier:'The contract is empty.'}]});
+    f.value('plan',join(f.control,'plan.json')); f.value('verify','plan');
+    const replaced=f.value('gosplan','replace',f.control);
+    assert.equal(replaced.supersedes,before.campaign,variant);
+    if (variant==='kept') {
+      assert.equal(replaced.tasks[0].state,'DONE'); assert.deepEqual(replaced.carry.ids,['TASK-01']);
+      assert.equal(replaced.tasks[0].merged,before.tasks[0].merged);
+      continue;
+    }
+    // The finished task was done under other openings or another choice: it is issued again.
+    assert.equal(replaced.tasks[0].state,'PENDING',variant); assert.equal(replaced.carry,undefined,variant);
+    assert.equal(replaced.tasks[1].state,'PENDING',variant);
+    f.value('gosplan','dispatch');
+    const [task]=f.value('gosplan','status').tasks;
+    assert.equal(task.state,'IN_PROGRESS',variant);
+    if (variant==='read') {
+      assert.deepEqual(JSON.parse(readFileSync(f.record(replaced.inputRevision,'read-openings.json'))),
+        {'TASK-01':[{path:'NOTES.md',kind:'document'}]});
+      assert.deepEqual(JSON.parse(f.sealed(task,'opened-read.json')),['NOTES.md']);
+    } else {
+      const choice={id:'K1',quote:action.quote,act:action.act,choice:'check',check:'verify:smoke'};
+      assert.deepEqual(JSON.parse(readFileSync(f.record(replaced.inputRevision,'clarified_axioms.json'))).actions,[choice]);
+      assert.deepEqual(JSON.parse(f.sealed(task,'clarified_axioms.json')).actions,[choice]);
+    }
+  }
+  console.log('Replacement: a finished task is kept only under the same read openings and action choices.');
+}
+
+function carryFixture({kind='amend',special=false,acting=false}={}) {
   const read=kind==='amend' && !special ? ['x.cjs'] : [];
   const lead='Read the project guide before editing.\n# 프로젝트 지침';
   const order=kind==='plain' ? '1. Set x.cjs to value 1.\n' : special ? '1. Set x.cjs to value 1. 실행 결과를 확인하세요.\n' :
-    '1. Insert this block at the top of AGENTS.md.\n\n'+lead+'\n';
+    '1. Insert this block at the top of AGENTS.md.'+(acting ? ' 실행 결과를 확인하세요.' : '')+'\n\n'+lead+'\n';
   // The policy of the plain order stays beside the orders, as an older host kept it.
   const policy=kind==='plain' ? {version:1,method_locks:[],forbidden_shortcuts:[],visual_tokens:{},protected_paths:['contract.md']} :
     {version:3,method_locks:[],protected_paths:[],ssot_docs:[],forbidden_patterns:[],
@@ -2248,7 +2299,7 @@ function carryFixture({kind='amend',special=false}={}) {
     c.intakeScout=[...c.intakeScout.slice(0,2),c.intakeScout[2].replace("prompt:'Acceptance evidence?'","prompt:'Acceptance evidence? '+Date.now()+'-'+Math.random()")
       .replace("old_text:t.current,new_text:p.orders[i].trim()+'\\n'",
         "old_text:t.amend==='agents'?'# 프로젝트 지침':t.current,new_text:t.amend==='agents'?"+JSON.stringify(lead)+":p.orders[i].trim()+'\\n'")
-      .replace('console.log(JSON.stringify({axes,','console.log(JSON.stringify({axes,'+(special ? '...{actions:'+JSON.stringify([action])+'},' : '')),
+      .replace('console.log(JSON.stringify({axes,','console.log(JSON.stringify({axes,'+(special || acting ? '...{actions:'+JSON.stringify([action])+'},' : '')),
       ...(special ? ['no-questions'] : [])];
   }});
   const side=dirname(p.root), control=join(side,'control'), providers=join(side,'providers');
@@ -2431,9 +2482,30 @@ async function testCarry() {
     f.begin();
     const waiting=f.scan();
     assert.equal(waiting.code,2); assert.equal(waiting.status,'pending');
-    assert.deepEqual(waiting.carried,{task:first.task,head:draft.record.head,status:'approved'});
+    assert.deepEqual(waiting.carried,{task:first.task,head:draft.record.head,status:'pending'});
     assert.deepEqual(questions(waiting),questions(draft));
     assert.equal(waiting.seal,undefined);
+  }
+  // 8. A rescouted amendment keeps the action choices already given: another choice with the new token is refused.
+  {
+    const f=carryFixture({acting:true});
+    f.begin();
+    const draft=f.scan(), T=f.tokens(draft);
+    assert.equal(draft.record.actions.length,1);
+    const answers={answers:Object.fromEntries(draft.record.draft.questions.map(q=>[q.id,'B']))};
+    const reply=(digest,fields)=>{ f.put('reply.json',{digest,decision:answers,...fields}); return f.run('intake','approve',join(f.control,'reply.json')); };
+    const waiting=reply(draft.digest,{amend:T,actions:{K1:'as-written'}});
+    assert.equal(waiting.code,2,waiting.out);
+    const first=JSON.parse(waiting.stdout);
+    assert.equal(first.status,'pending'); assert.equal(first.reason,'AMENDMENT_RESCOUTED');
+    assert.deepEqual(first.record.amendmentActions,{K1:'as-written'});
+    const T2=f.tokens(first);
+    const other=reply(first.digest,{amend:T2,actions:{K1:{check:'verify:smoke'}}});
+    assert.notEqual(other.code,0,other.out);
+    assert.match(other.out,/다시 정찰한 변경안을 승인할 때는 확정한 행위 선택을 사용하세요\./u);
+    assert.equal(f.state().intake.status,'pending');
+    const second=JSON.parse(ok(reply(first.digest,{amend:T2,actions:{K1:'as-written'}}),'second approval').stdout);
+    assert.equal(second.status,'approved'); assert.deepEqual(second.actions,{K1:'as-written'}); assert.deepEqual(second.amend,T2);
   }
   console.log('Carry: approvals and drafts follow the same order across a begin until what the draft read changes.');
 }
@@ -2447,7 +2519,7 @@ try {
     replaceAmendmentCampaign('owed-reissue');
   }
   if (!part || part==='feedback') await feedback();
-  if (!part || part==='intake') await testIntake();
+  if (!part || part==='intake') { await testIntake(); await testReplaceChanges(); }
   if (!part || part==='carry') await testCarry();
   if (!part || part==='owed') {
     for (const mode of ['reissue','second-debt','document-overlap','integration-debt','damaged-original']) await owedOrders(mode);

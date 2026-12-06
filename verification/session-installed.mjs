@@ -452,6 +452,7 @@ try {
     assert.equal(scanned.carried.task,begun.task);
     if (amendmentReply==='session') {
       assert.equal(scanned.status,'approved');
+      assert.equal(scanned.carried.status,'approved');
       assert.equal(scanned.notice,'이전에 승인한 내용과 같아 승인을 이어받았습니다 · 과업 '+begun.task+' · '+token);
       assert.deepEqual(scanned.amend,[token]);
       assert.equal(await sessionOutcome(root,session),null);
@@ -459,6 +460,7 @@ try {
       console.log('Installed local session: an approval given in the session was carried into the next begin without a question.');
     } else {
       assert.equal(scanned.status,'pending');
+      assert.equal(scanned.carried.status,'pending');
       assert.equal(scanned.notice,undefined);
       assert.equal((await sessionOutcome(root,session)).status,'input_required');
       assert.throws(()=>workflow('approve'),/최종 본문마다 승인이 필요합니다/u);

@@ -450,12 +450,13 @@ export async function intake(root, action, path) {
       let archived=made.carry && archiveFor({state,record,status:'pending',basis:made.basis,via:made.carry.via});
       if (made.carry) {
         const {carry}=made;
-        result.carried={task:carry.task,head:carry.head,status:carry.status};
+        result.carried={task:carry.task,head:carry.head,status:'pending'};
         if (carry.status==='approved' && (carry.via==='session' || !await sessionOwns(directory,state))) {
           try {
             const checked=checkApproval(result,replyFor(record,result.digest,carry.approval));
             if (!isDeepStrictEqual(checked.decisions,carry.approval.decisions)) throw Error('확정한 예심 답변이 다릅니다.');
             result=approvedResult(result,{...checked,documents:carry.approval.documents});
+            result.carried.status='approved';
             archived=archiveFor({state,record,status:'approved',basis:made.basis,via:carry.via,approval:carry.approval});
           } catch { /* An approval that does not pass again is asked for again. */ }
         }
