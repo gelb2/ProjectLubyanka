@@ -30,22 +30,6 @@ const missing=()=>Object.assign(Error('해당 파일이 작업 공간에 없습�
 const localPath=path=>typeof path==='string' ? posix.normalize(path) : path;
 const pathKey=path=>path.normalize('NFC').toLowerCase();
 
-function shellWords(command) {
-  let script=command;
-  if (Array.isArray(command) && /(?:^|\/)(?:sh|bash|dash|zsh|ksh)$/u.test(command[0])) {
-    for (const [index,flag] of command.slice(1).entries()) {
-      if (!/^-[A-Za-z]+$/u.test(flag)) break;
-      if (flag.includes('c')) { script=command[index+2]; break; }
-    }
-  }
-  if (typeof script!=='string') return [];
-  // Recognize literal paths in shell commands without expanding variables or running the shell.
-  const tokens=script.match(/#[^\n]*|(?:'[^']*'|"(?:\\[^\n]|[^"\\])*"|\\[^\n]|[^\s'"\\;|&()<>`])+/gu) ?? [];
-  return tokens.filter(token=>!token.startsWith('#')).map(token=>token.replace(
-    /'([^']*)'|"((?:\\[^\n]|[^"\\])*)"|\\([^\n])/gu,(_,single,double,escaped)=>
-      single ?? double?.replace(/\\(["\\`$])/gu,'$1') ?? escaped));
-}
-
 // A large file is changed by exact replacements. Each old block must occur once in the current text.
 export function applyPatch(text, patch) {
   if (typeof text!=='string' || !Array.isArray(patch) || !patch.length) throw Error('부분 변경 형식 오류');
@@ -60,7 +44,7 @@ export function applyPatch(text, patch) {
   return result;
 }
 
-function spaceRules(root,tree,scope,locked,policy,allowsProtectedAmendment,campaignChecks=[]) {
+function spaceRules(root,tree,scope,locked,policy,allowsProtectedAmendment) {
   const rows=git(root,['ls-tree','-r','-z',tree]).toString().split('\0').filter(Boolean);
   const objects=new Map();
   for (const row of rows) {
@@ -117,24 +101,9 @@ function spaceRules(root,tree,scope,locked,policy,allowsProtectedAmendment,campa
   }
   function protectedCheckInput(path) {
     if (overlapsGoalReference(gost,path)) return true;
-    const documents=locked['ssot.json'] ?? [];
-    const boundRules=new Set(documents.flatMap(doc=>doc.verified_by ?? []));
-    const checks=[config,...campaignChecks];
-    const declared=checks.flatMap(check=>[check.gate_rules,check.visual?.reference]);
-    if (declared.map(localPath).filter(repoPath).some(file=>pathsOverlap(file,path))) return true;
-    // A protected file named by an independent check stays closed to amendments. A bound command's
-    // subjects are already distinguished from its verifier files by the SSOT rule above.
-    const commands=[locked['characterize.json']?.command,...Object.values(host.checks ?? {}).flat(),
-      ...checks.flatMap(check=>[check.build,check.oracle?.command,check.metrics?.command,check.visual?.command]),
-      ...(gost.verify_commands ?? []).flatMap(rule=>[boundRules.has(rule.id) ? undefined : rule.cmd,rule.goal?.capture])];
-    const bindingArgs=checks.flatMap(check=>ssotVerificationFiles(documents,{...check,verify_commands:gost.verify_commands}));
-    const bindingShells=[...(gost.verify_commands ?? []).filter(rule=>boundRules.has(rule.id)).map(rule=>rule.cmd),
-      ...checks.flatMap(check=>Object.values(check.bindings ?? {}))];
-    return [...bindingArgs,...commands.filter(Array.isArray).flat(),...[...commands,...bindingShells].flatMap(shellWords)].some(arg=>{
-      if (typeof arg!=='string') return false;
-      const value=/^(?:--?[^=]+|[A-Za-z_]\w*)=(.+)$/u.exec(arg)?.[1];
-      return [arg,value].map(localPath).filter(repoPath).some(file=>pathKey(file)===pathKey(path));
-    });
+    const checks={...config,verify_commands:gost.verify_commands};
+    return ssotVerificationFiles(locked['ssot.json'] ?? [],checks)
+      .map(localPath).filter(repoPath).some(file=>pathKey(file)===pathKey(path));
   }
   const required=['AGENTS.md',contract].filter(Boolean);
   function writeBlock(path) {
@@ -180,9 +149,9 @@ function spaceRules(root,tree,scope,locked,policy,allowsProtectedAmendment,campa
   return {objects,host,registered,bound,writable,writeBlock,validateWrites,readBlock};
 }
 
-export function askedWrites(root,tree,scope,locked,policy,campaignChecks) {
+export function askedWrites(root,tree,scope,locked,policy) {
   const openings=[], amendments=[];
-  spaceRules(root,tree,scope,locked,policy,()=>true,campaignChecks).validateWrites(
+  spaceRules(root,tree,scope,locked,policy,()=>true).validateWrites(
     (path,kind)=>openings.push({path,kind}), (path,amend)=>amendments.push({path,amend}));
   const sorted=rows=>rows.sort((a,b)=>a.path<b.path ? -1 : Number(a.path>b.path));
   return {openings:sorted(openings),amendments:sorted(amendments)};

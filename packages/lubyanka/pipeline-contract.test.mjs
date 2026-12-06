@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { behaviorFolder, validateGost, validateScope, validateVerdict, offersDocumentsOnly, openingApproval } from './pipeline-contract.mjs';
+import { ssotVerificationFiles } from './ssot.mjs';
 import { amendmentKind } from './worker-space.mjs';
 
 const gost = { version: 1, method_locks: ['기준 보존'], forbidden_shortcuts: [],
@@ -37,8 +38,22 @@ test('only an authorized amendment can overlap a protected path', () => {
   assert.throws(()=>validate({...targets,read:['docs']}),/docs\/host contract/u);
   assert.throws(()=>validate({...targets,snapshots:['AGENTS.md']}),/Agents\.MD/u);
   assert.throws(()=>validate({...targets,write:['Agents.MD','AGENTS.md']}),/AGENTS\.md/u);
-  const withGoal={...policy,verify_commands:[{goal:{reference:'./docs/host contract'}}]};
-  assert.throws(()=>validate(targets,classified,withGoal),/docs\/host contract/u);
+  const withGoal=reference=>({...policy,verify_commands:[{goal:{reference}}]});
+  for (const reference of ['./docs/host contract','DOCS/HOST CONTRACT']) {
+    assert.throws(()=>validate(targets,classified,withGoal(reference)),/docs\/host contract/u);
+  }
+  for (const reference of [undefined,null,42,{}]) {
+    assert.equal(validate(targets,classified,withGoal(reference)),targets);
+  }
+});
+
+test('SSOT verifier files come from argv and exclude the bound document and its subjects', () => {
+  const subject='docs/AGENTS.md', verifier='docs/CLAUDE.md', path='docs/rules.md';
+  const documents=[{path,governs:[subject],verified_by:['spec']}];
+  const files=cmd=>ssotVerificationFiles(documents,{verify_commands:[{id:'spec',cmd}]});
+  assert.deepEqual(files(['node',verifier,path,subject]),['node',verifier]);
+  assert.deepEqual(files(`node ${verifier} ${subject}`),[]);
+  assert.deepEqual(files(verifier),[]);
 });
 
 test('a verdict may note up to twenty real sealed document coordinates', () => {

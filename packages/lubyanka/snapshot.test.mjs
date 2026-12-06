@@ -445,7 +445,7 @@ test('protected amendments enter only their task workspace as read-only document
   const writeScope=path=>({...scope,write:[path]});
   mkdirSync(join(repo,'docs','private'),{recursive:true});
   writeFileSync(join(repo,'lubyanka.json'),JSON.stringify({contract,containment:{hidden_paths:['docs/private/**']},
-    checks:{feature:[['./'+phaseCheck]]}}));
+    reviewPlan:['node','./'+phaseCheck]}));
   for (const path of [agents,contract,guide,verifier,phaseCheck,hidden]) writeFileSync(join(repo,path),path+' baseline\n');
   git('add','.'); git('commit','-qm','base');
   const head=git('rev-parse','HEAD'), origin={origin:head};
@@ -477,35 +477,33 @@ test('protected amendments enter only their task workspace as read-only document
   const another=workerSpace(repo,head,{...scope,write:[],read:[agents]},locked,origin);
   assert.throws(()=>another.read(agents),{code:'ENOENT'});
 
-  const withGoal={...locked,'gost.json':{...policy,verify_commands:[{goal:{reference:'./'+agents}}]}};
-  const withVerifier={...locked,'gost.json':{...policy,verify_commands:[{id:'spec',cmd:['node','./'+verifier]}]},
-    'ssot.json':[{path:'spec.md',text:'Bound.',governs:[agents],verified_by:['spec']}]};
+  const withCommands=(verify_commands,rules=locked)=>({...rules,'gost.json':{...policy,verify_commands}});
+  const withGoal=reference=>withCommands([{goal:{reference}}]);
+  const bound={...locked,'ssot.json':[{path:'spec.md',text:'Bound.',governs:[agents],verified_by:['spec']}]};
+  const withBinding=cmd=>withCommands([{id:'spec',cmd}],bound);
   const withGate={...locked,'checks.json':{gate_rules:verifier}};
-  const withBoundOption={...withVerifier,'gost.json':{...policy,verify_commands:[{id:'spec',cmd:['node','--config=./'+verifier]}]}};
-  const withPort={...locked,'gost.json':withVerifier['gost.json']};
-  const withShell={...locked,'gost.json':{...policy,verify_commands:[{cmd:`check --input='./${contract}'`}]}};
-  const withBoundShell={...withVerifier,'gost.json':{...policy,
-    verify_commands:[{id:'spec',cmd:['/bin/sh','-e','-c',`check './${verifier}'`]}]}};
-  const withCapture={...locked,'gost.json':{...policy,verify_commands:[{cmd:['node'],goal:{reference:guide,capture:['./'+verifier]}}]}};
-  const withBuild={...locked,'checks.json':{build:['node','--config=./'+verifier]}};
-  const withBasis={...locked,'characterize.json':{command:['./'+verifier]}};
-  const withVisual={...locked,'checks.json':{visual:{command:['node',verifier]}}};
   for (const [path,rules,reason] of [
     [guide,locked,/protected_paths/u],[hidden,locked,/containment\.hidden_paths/u],
-    ['.private/AGENTS.md',locked,/숨김 경로/u],[agents,withGoal,/독립 검사/u],
-    [verifier,withVerifier,/독립 검사/u],[verifier,withBoundOption,/독립 검사/u],[verifier,withGate,/독립 검사/u],
-    [verifier,withPort,/독립 검사/u],[verifier,withCapture,/독립 검사/u],[verifier,withBuild,/독립 검사/u],
-    [contract,withShell,/독립 검사/u],[verifier,withBoundShell,/독립 검사/u],
-    [verifier,withBasis,/독립 검사/u],[verifier,withVisual,/독립 검사/u],[phaseCheck,locked,/독립 검사/u],
+    ['.private/AGENTS.md',locked,/숨김 경로/u],[agents,withGoal('./'+agents),/독립 검사/u],
+    [agents,withGoal('agents.MD'),/독립 검사/u],
+    [verifier,withBinding(['node',verifier]),/독립 검사/u],[verifier,withGate,/독립 검사/u],
+    [phaseCheck,locked,/독립 검사/u],
   ]) {
     assert.throws(()=>askedWrites(repo,head,writeScope(path),rules,origin),reason);
     assert.throws(()=>workerSpace(repo,head,writeScope(path),{...rules,'amended.json':[{path,text:'Approved.'}]},origin),/고칠 수 없는/u);
   }
-  const withSubject={...withVerifier,'gost.json':{...policy,verify_commands:[{id:'spec',cmd:['node',verifier,agents]}]}};
-  assert.deepEqual(askedWrites(repo,head,writeScope(agents),withSubject,origin).amendments,[{path:agents,amend:'agents'}]);
-  assert.throws(()=>askedWrites(repo,head,writeScope(verifier),locked,origin,[{gate_rules:verifier}]),/독립 검사/u);
-  const legacyBinding={...withVerifier,'gost.json':policy};
-  assert.throws(()=>askedWrites(repo,head,writeScope(verifier),legacyBinding,origin,[{bindings:{spec:['node',verifier]}}]),/독립 검사/u);
+  for (const [path,amend,rules] of [
+    ...[['node',verifier,agents],`cat ${agents}`,['/bin/sh','-c',`cat ${agents}`]]
+      .map(cmd=>[agents,'agents',withBinding(cmd)]),
+    [contract,'contract',withCommands([{cmd:`cat '${contract}'`}])],
+    [verifier,'instruction',withBinding(['bash','-c',`cat ${verifier}`])],
+    [verifier,'instruction',withCommands([{cmd:['node',verifier]}])],
+    [agents,'agents',withGoal(false)],
+  ]) {
+    assert.deepEqual(askedWrites(repo,head,writeScope(path),rules,origin).amendments,[{path,amend}]);
+    const approved={...rules,'amended.json':[{path,text:'Approved.'}]};
+    assert.equal(workerSpace(repo,head,writeScope(path),approved,origin).visible(path),true);
+  }
 });
 
 test('an amended contract stays pinned for judgment and a one-byte candidate alteration fails inspection',t=>{

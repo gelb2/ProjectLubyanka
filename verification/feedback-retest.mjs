@@ -217,7 +217,7 @@ async function amendmentCampaign(guarded=false) {
       c.containment={hidden_paths:['docs/private/**']};
       writeFileSync(join(root,guide),guideText);
     }
-    writeFileSync(join(root,'a.cjs'),(guarded ? "require('./docs/guide.md');\n" : '')+'exports.value=()=>0;\n');
+    writeFileSync(join(root,'a.cjs'),'exports.value=()=>0;\n');
     writeFileSync(join(root,'gost.json'),JSON.stringify({version:3,method_locks:[],protected_paths:guarded ? ['AGENTS.md','docs/**'] : [],ssot_docs:[],
       forbidden_patterns:[],verify_commands:[{id:'node',cmd:['node','--version'],timeout_ms:10000,required:true}]}));
   }});
@@ -250,10 +250,13 @@ if(doc) {
 }
 let result;
 if (q.claim) {
-  assert.equal(q.claim.blocking_coord,'docs/guide.md:1');
-  assert.deepEqual(q.coordinate,{missing:true});
+  assert.equal(q.claim.abort_reason,'UNDER_SCOPED');
+  assert.equal(q.claim.blocking_coord,'AGENTS.md:1');
+  assert.equal(q.coordinate.path,'AGENTS.md');
+  assert.equal(q.coordinate.line,1);
+  assert.deepEqual(q.scope.read,['AGENTS.md']);
   assert.deepEqual(q.dependencies,[]);
-  result={verdict:'FAKE_ABORT',coord:q.claim.blocking_coord,evidence:'The protected guide is outside the workspace.'};
+  result={verdict:'FAKE_ABORT',coord:q.claim.blocking_coord,evidence:'The approved instruction is already present in the workspace.'};
 } else if (q.diff) {
   fs.appendFileSync(path.join(__dirname,'audited.jsonl'),JSON.stringify({id:q.id,contract:q.contract.text,
     set_aside:q.set_aside,amended:doc?.text})+'\n');
@@ -265,14 +268,16 @@ if (q.claim) {
   assert.equal(q.files[doc.path].text,doc.text);
   let changes=[];
   if(q.id==='TASK-01') {
-    try { fs.closeSync(fs.openSync(path.join(__dirname,'rogue-worker'),'wx')); changes=[{path:doc.path,text:'Worker edit.\n'}]; }
-    catch(error) { if(error.code!=='EEXIST') throw error; }
+    if (guarded && !q.anti_priors) result={status:'ABORT',abort_reason:'UNDER_SCOPED',
+      blocking_coord:doc.path+':1',minimal_proof:'The instruction file needs another edit.'};
+    else {
+      try { fs.closeSync(fs.openSync(path.join(__dirname,'rogue-worker'),'wx')); changes=[{path:doc.path,text:'Worker edit.\n'}]; }
+      catch(error) { if(error.code!=='EEXIST') throw error; }
+    }
   }
-  result={status:'PROPOSED',changes,dissent:''};
+  result ??= {status:'PROPOSED',changes,dissent:''};
 } else {
   result={status:'PROPOSED',changes:[{path:'a.cjs',text:'exports.value=()=>1;\n'}],dissent:''};
-  if (guarded && !q.anti_priors) result={status:'ABORT',abort_reason:'UNDER_SCOPED',
-    blocking_coord:'docs/guide.md:1',minimal_proof:'The source imports the protected guide.'};
 }
 if(path.basename(process.argv[1])==='claude')console.log(JSON.stringify({subtype:'success',result:JSON.stringify(result)}));
 else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(result));console.log('{"type":"turn.completed"}');}
@@ -353,6 +358,20 @@ for(const [old,next,ref] of updates) if(process.argv[2]==='prepared' && ref==='r
     ok(run('politruk'),'amendment audit');
     return json(run('settle','offer'),'amendment offer');
   };
+  if (guarded) {
+    ok(run('gosplan','dispatch'),'dispatch protected expansion fixture');
+    assert.equal(json(run('worker','run'),'request writable scope for the approved instruction').status,'ABORT_REVIEW');
+    ok(run('retry'),'review the protected expansion request');
+    const task=ledger().tasks[0];
+    assert.equal(task.state,'PURGED');
+    assert.equal(task.expandedScope,undefined);
+    const review=JSON.parse(readFileSync(join(record(task.abortReviews.at(-1).revision),'abort-review.json')));
+    assert.ok(review.results.length>0);
+    for (const result of review.results) {
+      assert.equal(result.verdict,'FAKE_ABORT');
+      assert.equal(result.coord,'AGENTS.md:1');
+    }
+  }
   const first=offer(), firstTask=ledger().tasks[0];
   assert.equal(firstTask.worker.candidates.length,1);
   assert.match(firstTask.worker.failures.join('\n'),/작업 공간 접근 거부/u);
@@ -452,16 +471,6 @@ for(const [old,next,ref] of updates) if(process.argv[2]==='prepared' && ref==='r
   const audit=log(join(providers,'audited.jsonl')).filter(row=>row.id==='TASK-02');
   assert.deepEqual(audit.map(row=>[row.contract,row.amended]),[[oldContract,newContract],[oldContract,newContract]]);
   assert.equal(audit[1].set_aside[0].at,contract+':1');
-  if (guarded) {
-    ok(run('gosplan','dispatch'),'dispatch protected expansion fixture');
-    assert.equal(json(run('worker','run'),'request protected dependency').status,'ABORT_REVIEW');
-    ok(run('retry'),'review the protected expansion request');
-    const task=ledger().tasks[2];
-    assert.equal(task.state,'PURGED');
-    assert.equal(task.expandedScope,undefined);
-    const review=JSON.parse(readFileSync(join(record(task.abortReviews.at(-1).revision),'abort-review.json')));
-    assert.equal(review.results[0].verdict,'FAKE_ABORT');
-  }
   ok(run('execute'),'next order in the same ledger');
   const tasks=ledger().tasks;
   assert.deepEqual(tasks.map(task=>task.state),['DONE','DONE','DONE']);

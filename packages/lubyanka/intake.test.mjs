@@ -1,11 +1,23 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { amendmentTokens, approveAmendments, approvedIntake, auditAssumptions, deriveOrders, decide, openingPaths } from './intake.mjs';
+import { awaited } from './session.mjs';
 import { contractPendingMarker, hash, managedAgentLines, managedMarker } from './src/core/shared/project.mjs';
 import { documentEdits, validateAmendment } from './src/core/gosplan/product-documents.mjs';
 import { agentInstruction, amendmentKind, instructionAlias } from './worker-space.mjs';
 
 const axes = () => Object.fromEntries(['boundary','compatibility','ownership','method','acceptance'].map(key=>[key,[]]));
+
+test('the session waiting message identifies a protected amendment',()=>{
+  const amendment={path:'AGENTS.md',sha256:hash('Approved guidance.')};
+  const record=row=>({amendments:{'TASK-01':[row]}});
+  const note='변경 대상에 보호 경로의 문서가 있으며 이 과업의 워커가 승인된 본문을 읽습니다.';
+  const protectedMessage=awaited(record({...amendment,protected:true}));
+  const unprotectedMessage=awaited(record(amendment));
+  assert.ok(protectedMessage.includes(note));
+  assert.ok(!unprotectedMessage.includes(note));
+  assert.equal(protectedMessage.replace(note+' ',''),unprotectedMessage);
+});
 
 test('classify instruction names and extensionless host contracts',()=>{
   assert.equal(amendmentKind('AGENTS.md','contract'),'agents');

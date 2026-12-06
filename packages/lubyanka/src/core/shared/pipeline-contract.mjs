@@ -60,7 +60,7 @@ export function validateGost(policy) {
 }
 
 export function overlapsGoalReference(policy, path) {
-  return policy.verify_commands?.some(({goal})=>goal && pathsOverlap(path,posix.normalize(goal.reference)));
+  return policy.verify_commands?.some(({goal})=>typeof goal?.reference==='string' && pathsOverlap(path,posix.normalize(goal.reference)));
 }
 
 export function validateScope(scope, policy, originalOrder, isAmendment = () => false) {

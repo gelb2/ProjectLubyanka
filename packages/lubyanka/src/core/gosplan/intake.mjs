@@ -189,7 +189,6 @@ async function makeDraft(root,state,control) {
   const openings={};
   const amendmentTargets={};
   const checks=files['checks.json'] ? json(files['checks.json'],'checks.json') : {};
-  const campaignChecks=keys.map(key=>checks[key]).filter(Boolean);
   const basis=json(files['basis.json'],'basis.json');
   for (const key of keys) {
     const scope=scopes[key];
@@ -206,7 +205,7 @@ async function makeDraft(root,state,control) {
       ...(basis.command ? {'characterize.json':basis} : {}),
     };
     const policyRef={origin:state.baseline};
-    const asked=askedWrites(root,state.head,scope,locked,policyRef,campaignChecks);
+    const asked=askedWrites(root,state.head,scope,locked,policyRef);
     if (asked.openings.length) {
       openings[key]=asked.openings;
       locked['opened.json']=asked.openings.map(row=>row.path);

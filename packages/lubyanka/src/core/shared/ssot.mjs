@@ -27,7 +27,7 @@ export function governs(document, path) {
 
 function bindingCommand(checks, id) {
   const port=checks.verify_commands?.find(rule=>rule.id===id);
-  return {port,cmd:port ? commandArgs(port.cmd) : checks.bindings?.[id]};
+  return {port,cmd:port ? port.cmd : checks.bindings?.[id]};
 }
 
 const verifierFile=(doc,port,cmd,file)=>!port || file===cmd[0] || !(file===doc.path || governs(doc,file));
@@ -96,7 +96,8 @@ export function sealDocuments(root, head, policy, scope, checks) {
     const document = { ...row, governs:meta.governs, verified_by:meta.verified_by, section:meta.section, ...selected,
       digest:hash(text), blob:gitText(root,['rev-parse',head + ':' + row.path]) };
     for (const id of document.verified_by) {
-      const {port,cmd}=bindingCommand(checks,id);
+      const {port,cmd:declared}=bindingCommand(checks,id);
+      const cmd=port ? commandArgs(declared) : declared;
       if (row.verified_by && !port) throw Error('호스트 정책의 SSOT 검증 ID 누락 · '+id);
       if (!Array.isArray(cmd) || !cmd.every(a=>typeof a==='string')) throw Error('SSOT 검증 명령 누락 · '+id);
       for (const file of cmd.filter(a=>tracked.includes(a))) {

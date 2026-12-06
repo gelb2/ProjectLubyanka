@@ -124,7 +124,7 @@ async function cancelSession(root,session,task,submission,reason) {
 const noAssumptions='정찰이 지시에서 정할 것을 찾지 못했습니다. 지시 원문대로 진행하려면 승인이라고 답하세요.';
 const rescanned='사용자 응답을 기다리던 예심을 다시 정찰해 물을 것이 없어졌습니다. 바뀐 예심대로 진행하려면 승인이라고 답하세요.';
 const intakeQuestions=record=>record?.amendmentDecision ? [] : record?.draft?.questions;
-function awaited(record,owner) {
+export function awaited(record,owner) {
   const open=openingPaths(record), amend=amendmentTokens(record), draft=record?.draft;
   if (amend.length) {
     const naming='승인 '+[...open,...amend].join(' ');
