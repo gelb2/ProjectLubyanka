@@ -4,7 +4,8 @@ import { pathsOverlap } from '../shared/pipeline-contract.mjs';
 const reasonLine = /^(?=[^\p{L}\p{N}]*[\p{L}\p{N}])[^\s\p{Cc}](?:[^\p{Cc}\u2028\u2029]|\t){0,499}$/u;
 
 export function validateDefer(value, campaign) {
-  if (!value || Object.keys(value).sort().join(',') !== 'campaign,reason') {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Reflect.ownKeys(value).length !== 2 ||
+      !Object.hasOwn(value, 'campaign') || !Object.hasOwn(value, 'reason')) {
     throw Error('defer.json에 campaign과 reason만 지정하세요.');
   }
   if (typeof value.campaign !== 'string' || value.campaign !== campaign) {

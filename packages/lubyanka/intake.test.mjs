@@ -19,7 +19,7 @@ test('deferral requires the exact campaign and one reason of at most 500 charact
   for (const reason of [undefined,'','?!',42,' leading','\tleading','a\0b','a\rb','a\nb','a\n','a\u2028b','a\u2029b','𐐀'.repeat(501)]) {
     assert.throws(() => validateDefer({campaign,reason}, campaign), /reason/u);
   }
-  for (const value of [null, [], {campaign}, {campaign,reason:'later',extra:true}]) {
+  for (const value of [null, [], [{campaign,reason:'later'}], {'campaign,reason':'x'}, {campaign}, {campaign,reason:'later',extra:true}]) {
     assert.throws(() => validateDefer(value, campaign), /campaign과 reason만/u);
   }
 });

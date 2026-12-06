@@ -181,15 +181,18 @@ async function owedRecord(root, ledger, open, reason) {
   return {campaign, revision, inputRevision, ref, head, tasks, originalHash, reason};
 }
 
-export async function owedOrder(root, owed, onInvalidHalt) {
-  const prior = await readLedger(recordDir(root, owed.revision), owed.revision);
-  const open = prior.tasks.filter(task => task.state !== 'DONE');
-  if (!isDeepStrictEqual(await owedRecord(root, prior, open, owed.reason), owed)) {
-    throw Error('빚진 지시와 원장 판본이 다릅니다.');
+export async function owedOrder(root, owed, onInvalidOrder) {
+  try {
+    const prior = await readLedger(recordDir(root, owed.revision), owed.revision);
+    const open = prior.tasks.filter(task => task.state !== 'DONE');
+    if (!isDeepStrictEqual(await owedRecord(root, prior, open, owed.reason), owed)) {
+      throw Error('빚진 지시와 원장 판본이 다릅니다.');
+    }
+    await validateHalts(root, prior);
+    return prior;
+  } catch (error) {
+    throw onInvalidOrder ? onInvalidOrder(error) : error;
   }
-  try { await validateHalts(root, prior); }
-  catch (error) { throw onInvalidHalt ? onInvalidHalt(error) : error; }
-  return prior;
 }
 
 export async function owedOutput(root, ledger) {
@@ -339,12 +342,12 @@ async function settledElsewhere(root, previous, owner, tip) {
 
 export async function prepare(root, control, replace = false) {
   const unfinished = '미완료 원장이 있어 새 지시 묶음을 열 수 없습니다.';
-  const blockedBy = error => Error(unfinished + ' ' + error.message, {cause:error});
+  const blockedBy = error => replace ? error : Error(unfinished + ' ' + error.message, {cause:error});
   const readDefer = () => !replace && controlFile(control, 'defer.json').catch(error => {
     if (error.code !== 'ENOENT') return error;
   });
   const active = await latest(root,{onInvalidHalt:async (error, ledger) =>
-    ledger.owed || await readDefer() ? blockedBy(error) : error});
+    !replace && (ledger.owed || await readDefer()) ? blockedBy(error) : error});
   const owner=await loadState(stateDir(root));
   const files=await inputFiles(root,owner.head,control);
   if (!owner.intakeVersion && !replace && active && !active.intakeSeal &&
@@ -369,21 +372,26 @@ export async function prepare(root, control, replace = false) {
   validateBasis(basis);
   if (!scopes || Array.isArray(scopes) || Object.keys(scopes).length !== tasks.length) throw new Error('원문 항목과 작업 범위 수가 다릅니다.');
   const digests = digestsFor(files);
-  const deferInput = active && await readDefer();
-  const defer = Buffer.isBuffer(deferInput) ? deferInput : undefined;
-  const repeated = defer && active?.digests['defer.json'] ? {...digests, 'defer.json':hash(defer)} : digests;
   const campaign = hash(JSON.stringify(digests));
   const ref = gitText(root, ['symbolic-ref', 'HEAD']);
   const superseded=active?.plan?.task && active.plan.task!==owner.task && await cancelled(root,active.plan.task);
-  if (!replace && !superseded && active?.ref === ref && active.campaign === hash(JSON.stringify(repeated))) {
-    if (!active.plan || active.tasks.some(task=>task.state !== 'DONE')) return active;
-    const state = await loadState(stateDir(root));
-    if (state.task === active.plan.task) return active;
+  if (!replace && !superseded && active?.ref === ref) {
+    const {'defer.json': sealedDefer, ...activeInputs} = active.digests;
+    const repeated = sealedDefer ? isDeepStrictEqual(activeInputs, digests) : active.campaign === campaign;
+    if (repeated) {
+      if (!active.plan || active.tasks.some(task=>task.state !== 'DONE')) return active;
+      const state = await loadState(stateDir(root));
+      if (state.task === active.plan.task) return active;
+    }
   }
+  const deferInput = active && await readDefer();
+  const defer = Buffer.isBuffer(deferInput) ? deferInput : undefined;
   let owed = active?.owed;
   const activeHalted = Boolean(active?.plan?.task) && active.plan.task !== owner.task && !superseded &&
     (!replace || owed && active.ref !== ref) && await haltedWithProof(root, active);
   const owedReady = owed && (active.tasks.every(task => task.state === 'DONE') || superseded || activeHalted);
+  const unfinishedCarrier = owed && !owedReady ?
+    '미뤄 둔 지시를 진 원장이 끝나지 않았습니다 · ' + active.campaign.slice(0,12) : undefined;
   const previous = owedReady ? await owedOrder(root, owed, blockedBy) : active;
   const activeEnded = !owedReady && (superseded || activeHalted);
   const held = !activeEnded && previous?.tasks.find(t=>t.state !== 'DONE');
@@ -394,7 +402,8 @@ export async function prepare(root, control, replace = false) {
   if (replace) {
     if (!held || previous.ref !== ref || previous.head !== head ||
         (!previous.plan && !previous.tasks.some(t=>t.attempt > 0) && previous.campaign === campaign)) {
-      throw new Error('기존 작업과 같은 브랜치와 기준에서 재발령하세요.');
+      throw new Error('기존 작업과 같은 브랜치와 기준에서 재발령하세요.' +
+        (unfinishedCarrier && owed.ref === ref ? ' ' + unfinishedCarrier : ''));
     }
     const {binding} = approved;
     const {'defer.json': priorDefer, ...priorDigests} = previous.digests;
@@ -415,28 +424,28 @@ export async function prepare(root, control, replace = false) {
   if (owedReady && (replace || amended || settled || reissued)) {
     owed = undefined;
   } else if (!owedReady && blocked) {
-    if (!deferInput) throw Error(unfinished);
+    if (!deferInput) throw unfinishedCarrier ? blockedBy(Error(unfinishedCarrier)) : Error(unfinished);
     if (owed) throw Error(unfinished + ' 이미 미뤄 둔 지시가 있습니다 · ' + owed.campaign.slice(0,12));
-    if (!previous.intakeSeal) throw Error(unfinished);
+    if (await haltedWithProof(root, previous)) throw Error(unfinished);
+    if (!previous.intakeSeal) throw blockedBy(Error('예심 없이 발령한 원장은 미룰 수 없습니다.'));
     deferTasks = stalled(previous);
-    if (!deferTasks) throw Error(unfinished);
+    if (!deferTasks) throw blockedBy(Error('실행할 수 있는 과업이 남은 원장은 미룰 수 없습니다.'));
     try { await validateHalts(root, previous); }
     catch (error) { throw blockedBy(error); }
   }
   const deferring = deferTasks || owed && !replace && !amended && !reissued;
   if (deferring) {
-    if (!deferInput) throw Error('빚진 지시가 있습니다 · '+owed.campaign.slice(0,12)+
-      ' · 그 지시를 이어 가거나, 미루려면 지시 폴더에 defer.json 으로 그 campaign 과 이유를 적으세요');
+    if (!deferInput) throw blockedBy(Error('빚진 지시가 있습니다 · '+owed.campaign.slice(0,12)+
+      ' · 그 지시를 이어 가거나, 미루려면 지시 폴더에 defer.json 으로 그 campaign 과 이유를 적으세요'));
     const debt = owed ?? previous;
-    let reason;
     try {
       if (!defer) throw deferInput;
-      reason = validateDefer(json(defer, 'defer.json'), debt.campaign);
+      const reason = validateDefer(json(defer, 'defer.json'), debt.campaign);
+      // Keep the original reason when a later deferral seals its own reason.
+      owed ??= await owedRecord(root, previous, deferTasks, reason);
     } catch (error) {
       throw blockedBy(error);
     }
-    // A later deferral seals its own reason while carrying the original debt forward.
-    owed ??= await owedRecord(root, previous, deferTasks, reason);
     files['defer.json'] = defer;
     digests['defer.json'] = hash(defer);
   }
@@ -458,13 +467,13 @@ export async function prepare(root, control, replace = false) {
     Object.assign(task, { state: 'PENDING', attempt: 0, rawHash: hash(raw) });
   }
   if (owed) {
-    if (owed.ref === ref) throw Error(unfinished + ' 미루는 지시의 브랜치에서는 다른 지시를 열 수 없습니다.');
-    if (approved.releaseRef === ref) throw Error(unfinished + ' 배포 브랜치에서는 열 수 없습니다.');
+    if (owed.ref === ref) throw blockedBy(Error('미루는 지시의 브랜치에서는 다른 지시를 열 수 없습니다.'));
+    if (approved.releaseRef === ref) throw blockedBy(Error('배포 브랜치에서는 열 수 없습니다.'));
     if (deferring && !await cleanIntegrationBase(root, owner, ref, approved.integrationRef, integrationHead)) {
       throw Error(unfinished + ' 통합 브랜치의 끝에서 만든 깨끗한 브랜치에서 여세요.');
     }
     const conflict = overlappingOwedPath(owed, orderPaths(scopes, documents, amendments));
-    if (conflict) throw Error(unfinished + ' 빚진 과업의 쓰기 경로와 겹칩니다 · ' + conflict);
+    if (conflict) throw blockedBy(Error('빚진 과업의 쓰기 경로와 겹칩니다 · ' + conflict));
   }
   const dependencies=dependencyGraph(root,head,originHead,tasks,scopes,intake.record.mapped.parts,documents,amendments,basis.contract);
   let carry;

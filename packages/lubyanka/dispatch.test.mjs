@@ -5,8 +5,8 @@ import {overlappingOwedPath} from './src/core/gosplan/owed.mjs';
 
 test('owed writes and expansions reserve normalized paths and both directions of ancestry', () => {
   const owed = {tasks:[{id:'TASK-01',write:['Lib/café.cjs'],expanded:[]},
-    {id:'TASK-02',write:['code.cjs'],expanded:['More/rule.cjs']}]};
-  for (const path of ['Lib/cafe\u0301.cjs', 'LIB/CAFÉ.cjs', 'lib/CAFE\u0301.cjs', 'LIB', 'code.cjs/child', 'more/RULE.cjs', 'MORE']) {
+    {id:'TASK-02',write:['code.cjs','Docs/re\u0301sume\u0301.md'],expanded:['More/rule.cjs']}]};
+  for (const path of ['Lib/cafe\u0301.cjs', 'LIB/CAFÉ.cjs', 'lib/CAFE\u0301.cjs', 'LIB', 'code.cjs/child', 'docs/résumé.md', 'more/RULE.cjs', 'MORE']) {
     assert.equal(overlappingOwedPath(owed, ['unrelated.cjs',path]), path);
   }
   const distinct = ['libs/café.cjs', 'lib/café.cjsx', 'more/rules.cjs'];

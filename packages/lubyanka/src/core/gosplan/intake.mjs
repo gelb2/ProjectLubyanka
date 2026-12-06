@@ -156,7 +156,10 @@ async function markAppliedAmendments(root,targets) {
   if (!amended.length) return;
   const active=await latest(root);
   const tasks=active?.tasks.some(task=>task.state!=='DONE') ? [...active.tasks] : [];
-  if (active?.owed) tasks.push(...(await owedOrder(root, active.owed)).tasks);
+  if (active?.owed) {
+    const owed = await owedOrder(root, active.owed).catch(() => undefined);
+    if (owed) tasks.push(...owed.tasks);
+  }
   for (const task of tasks) {
     if (task.state!=='DONE' || !task.lockHashes?.['amended.json']) continue;
     const sealed=(await lockedPacket(root,task))['amended.json'];
