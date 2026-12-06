@@ -319,8 +319,10 @@ export async function intake(root, action, path) {
           return result;
         }
       }
-      // The reason of a draft that was written again belongs to the wait, not to the approval.
-      const {reason:waited,...kept}=previous;
+      // The reason of a draft that was written again belongs to the wait, not to the approval. Any other
+      // reason stays on the record as it did before.
+      const {reason:waited,...rest}=previous;
+      const kept=waited==='AMENDMENT_RESCOUTED' ? rest : previous;
       const result={...kept,status:'approved',decisions,documents,...(open.length ? {open} : {}),...(amend.length ? {amend} : {})};
       result.seal=sealFor(result);
       await save(directory,'task.json',{...state,intake:result,plan:undefined,receipts:{}});

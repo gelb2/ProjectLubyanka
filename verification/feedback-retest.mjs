@@ -197,7 +197,7 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
   return {task,before,verdict,audits,run,path,p,ref,record};
 }
 
-function amendmentCampaign() {
+async function amendmentCampaign() {
   const lead='Read the project guide before editing.\n# 프로젝트 지침';
   const order='1. Insert this block at the top of AGENTS.md.\n\n'+lead+'\n\n'+
     '2. Clarify the host contract.\n3. Return one from a.cjs.\n';
@@ -339,19 +339,34 @@ for(const [old,next,ref] of updates) if(process.argv[2]==='prepared' && ref==='r
   assert.deepEqual(state().hashes,initialHashes);
   ok(p.git('restore','--source=HEAD','--staged','--worktree','AGENTS.md'),'restore fixture instruction');
   // With the work tree as it was: a commit that carries other bytes at the amended path than the approved ones
-  // is refused for what the commit holds. The tree is built in a separate index.
+  // is not the sealed offer, and the hook refuses it. The tree is built in a separate index.
   const scratch={...env,GIT_INDEX_FILE:join(side,'scratch-index')};
-  const made=(args,input)=>spawnSync('git',args,{cwd:p.root,env:scratch,input,encoding:'utf8'}).stdout.trim();
+  const made=(args,input)=>{
+    const done=spawnSync('git',args,{cwd:p.root,env:scratch,input,encoding:'utf8'});
+    assert.equal(done.status,0,args.join(' ')+' · '+done.stderr);
+    return done.stdout.trim();
+  };
   made(['read-tree',first.merge+'^{tree}']);
   made(['update-index','--add','--cacheinfo','100644,'+made(['hash-object','-w','--stdin'],agents.text+'Appended after approval.\n')+',AGENTS.md']);
   const altered=ok(p.git('commit-tree',made(['write-tree']),'-p',initial,'-m','Altered offer'),'altered commit').out;
+  assert.equal(p.git('show',altered+':AGENTS.md').out,(agents.text+'Appended after approval.\n').trim());
+  assert.notEqual(p.git('diff','--name-only',first.merge,altered).out,'');
   assert.equal(p.git('status','--short').out,'');
-  assert.notEqual(p.git('update-ref',ref,altered,initial).code,0,'an offer whose amended file differs from the approved text');
+  const refused=p.git('update-ref',ref,altered,initial);
+  assert.notEqual(refused.code,0,'an offer whose amended file differs from the approved text');
+  assert.match(refused.out,/aborted by the reference-transaction hook/u,'refused by the hook, not by Git');
   assert.equal(p.git('rev-parse',ref).out,initial);
+  // The hook refuses that commit before it compares any bytes, because it is not the offered merge. The
+  // comparison itself is reached here: asked about the altered commit it names the file, and it accepts the offer.
+  const {amendmentPromotionPlan}=await import(join(dirname(realpathSync(bin)),'plan-authority.mjs'));
+  const sealed=lock(firstTask,'amended.json');
+  await assert.rejects(amendmentPromotionPlan(p.root,ledger(),firstTask,sealed,altered),/병합할 지침·계약의 봉인 지문이 다릅니다 · AGENTS\.md/u);
+  await assert.rejects(amendmentPromotionPlan(p.root,ledger(),firstTask,[{...sealed[0],text:sealed[0].text+'x'}],first.merge),/봉인 지문이 다릅니다/u);
   // Another required document changed beside the approved one: the allowance covers the amended path only.
   appendFileSync(join(p.root,contract),'Unapproved clause.\n');
   const beside=p.git('merge','--ff-only',first.merge);
   assert.notEqual(beside.code,0,beside.out);
+  assert.match(beside.out,/필수 문서가 바뀌었습니다/u,'refused for the other required document');
   assert.equal(p.git('rev-parse',ref).out,initial);
   assert.deepEqual(state().hashes,initialHashes);
   // Git has checked the offer out before the hook refused it, so both files are put back.
@@ -506,7 +521,7 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
 }
 
 try {
-  amendmentCampaign();
+  await amendmentCampaign();
   replaceAmendmentCampaign();
   { // F-01: the release branch takes integrated commits and refuses others.
     const p=project();
