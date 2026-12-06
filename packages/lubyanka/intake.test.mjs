@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { amendmentTokens, approveAmendments, approvedIntake, auditAssumptions, deriveOrders, decide, openingPaths } from './intake.mjs';
+import { awaited } from './session.mjs';
 import { contractPendingMarker, hash, managedAgentLines, managedMarker } from './src/core/shared/project.mjs';
 import { documentEdits, validateAmendment } from './src/core/gosplan/product-documents.mjs';
 import { validateDefer } from './src/core/gosplan/owed.mjs';
@@ -20,6 +21,17 @@ test('deferral requires the exact campaign and one reason of at most 500 charact
   for (const value of [null, [], {campaign}, {campaign,reason:'later',extra:true}]) {
     assert.throws(() => validateDefer(value, campaign), /campaign과 reason만/u);
   }
+});
+
+test('the session waiting message identifies a protected amendment',()=>{
+  const amendment={path:'AGENTS.md',sha256:hash('Approved guidance.')};
+  const record=row=>({amendments:{'TASK-01':[row]}});
+  const note='변경 대상에 보호 경로의 문서가 있으며 이 과업의 워커가 승인된 본문을 읽습니다.';
+  const protectedMessage=awaited(record({...amendment,protected:true}));
+  const unprotectedMessage=awaited(record(amendment));
+  assert.ok(protectedMessage.includes(note));
+  assert.ok(!unprotectedMessage.includes(note));
+  assert.equal(protectedMessage.replace(note+' ',''),unprotectedMessage);
 });
 
 test('classify instruction names and extensionless host contracts',()=>{
@@ -83,6 +95,21 @@ test('an already applied amendment seals the baseline text and still checks it',
   assert.throws(()=>validateAmendment(path,'agents',current,passage,passage,true),/파일을 바꾸지 않습니다/u);
   assert.throws(()=>validateAmendment(path,'agents',passage,passage,passage,true),/관리 표시/u);
   assert.throws(()=>validateAmendment('contract','contract','','','',true),/계약 본문/u);
+});
+
+test('the intake amendment record marks protected targets without changing their tokens',()=>{
+  const path='docs/CLAUDE.md', current='Old instruction.', text='Approved instruction.';
+  const proposal={'TASK-01':[{path,old_text:current,new_text:text}]};
+  const record=guarded=>{
+    const amendments={};
+    documentEdits({'TASK-01':[{path,current,amend:'instruction',...guarded}]},proposal,text,amendments);
+    return {amendments};
+  };
+  const open=record({}), protectedRecord=record({protected:true});
+  const expected={path,text,sha256:hash(text),verbatim:true};
+  assert.deepEqual(open.amendments['TASK-01'],[expected]);
+  assert.deepEqual(protectedRecord.amendments['TASK-01'],[{...expected,protected:true}]);
+  assert.deepEqual(amendmentTokens(protectedRecord),amendmentTokens(open));
 });
 
 test('amendment approval requires the unique sorted tokens and extends only the amended seal',()=>{
@@ -254,3 +281,13 @@ test('예심 봉인은 과업별 열린 경로와 사용자가 승인한 정렬 
     assert.throws(()=>approvedIntake({...state,intake}),/승인된 고스플란 예심/u);
   }
 });
+
+test('a quoted line that starts with a number is told to be fenced, and a fenced one is not read as a task',async()=>{
+  const {splitOrders}=await import('./gosplan.mjs');
+  const fence='\x60\x60\x60';
+  assert.throws(()=>splitOrders(Buffer.from('1. Put this line at the top of x.cjs:\n6. Use the amend route first.\n')),
+    /최상위 번호의 누락·중복 또는 빈 지시입니다.*코드 블록으로 감싸세요/u);
+  const tasks=splitOrders(Buffer.from('1. Put this line at the top of x.cjs:\n'+fence+'\n6. Use the amend route first.\n'+fence+'\n2. Return one.\n'));
+  assert.deepEqual(tasks.map(task=>task.id),['TASK-01','TASK-02']);
+});
+

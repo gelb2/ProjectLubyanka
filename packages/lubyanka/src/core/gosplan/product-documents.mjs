@@ -45,7 +45,8 @@ export function documentTargets(root,tree,config,policy,basis,scopes,opened={},a
     result[id]=[...selected,...amendmentsForTask].map(({path,governs,source,amend})=>{
       const shape=(!amend && !path.toLowerCase().endsWith('.md')) || path.split('/').some(p=>p.startsWith('.'));
       const scoped=!amend && reserved.some(p=>pathsOverlap(p,path));
-      const guarded=[...policy.protected_paths,...(config.containment?.hidden_paths ?? [])].some(p=>protectedPath(p,path));
+      const protectedDocument=policy.protected_paths.some(p=>protectedPath(p,path));
+      const guarded=(!amend && protectedDocument) || config.containment?.hidden_paths?.some(p=>protectedPath(p,path));
       if (shape || scoped || guarded) {
         const why=shape ? '제품 문서 경로는 숨김 폴더 밖의 .md 파일이어야 합니다'
           : guarded ? '보호 경로(protected_paths)나 숨김 경로(containment.hidden_paths)와 겹칩니다'
@@ -59,7 +60,7 @@ export function documentTargets(root,tree,config,policy,basis,scopes,opened={},a
         const entry=gitText(root,['--literal-pathspecs','ls-tree',tree,'--',parent]);
         if (entry && !entry.startsWith('040000 tree ')) throw Error('문서 상위 경로 충돌 · '+parent);
       }
-      return {path,...(amend ? {amend} : {governs}),current:readProductDocument(root,tree,path,amend)};
+      return {path,...(amend ? {amend,...(protectedDocument ? {protected:true} : {})} : {governs}),current:readProductDocument(root,tree,path,amend)};
     });
   }
   return result;
@@ -138,14 +139,14 @@ export function documentEdits(targets,proposal,raw,amendments={}) {
   for (const [id,expected] of Object.entries(targets)) {
     const rows=proposal[id];
     if (!Array.isArray(rows) || rows.length!==expected.length) throw Error(id+' · 제품 문서 누락 또는 추가');
-    result[id]=expected.flatMap(({path,current,governs,amend,alreadyApplied})=>{
+    result[id]=expected.flatMap(({path,current,governs,amend,alreadyApplied,protected:guarded})=>{
       const edit=rows.find(r=>r?.path===path);
       if (!edit || Object.keys(edit).sort().join()!=='new_text,old_text,path') throw Error('제품 문서 변경안 경로·형식 오류 · '+path);
       const before=projected.get(path) ?? current;
       const text=applyDocumentEdit(before,edit);
       if (amend) {
         validateAmendment(path,amend,current,text,before,alreadyApplied);
-        (amendments[id] ??= []).push({path,text,sha256:hash(text),verbatim:raw.includes(edit.new_text)});
+        (amendments[id] ??= []).push({path,text,sha256:hash(text),verbatim:raw.includes(edit.new_text),...(guarded ? {protected:true} : {})});
       }
       projected.set(path,text);
       return amend ? [] : [{...edit,governs}];

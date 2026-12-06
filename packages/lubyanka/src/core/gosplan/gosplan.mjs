@@ -39,7 +39,7 @@ export function splitOrders(bytes) {
       fence = marker[1];
     } else if (/^[0-9]+[.)]/u.test(line)) {
       const match = /^([1-9]\d*)\.[ \t]+(\S.*)$/u.exec(line);
-      if (!match || match[1] !== String(tasks.length + 1)) throw new Error('최상위 번호의 누락·중복 또는 빈 지시입니다.');
+      if (!match || match[1] !== String(tasks.length + 1)) throw new Error('최상위 번호의 누락·중복 또는 빈 지시입니다. 지시에 넣을 문구가 번호로 시작하는 줄을 담으면 그 문구를 코드 블록으로 감싸세요.');
       const id = 'TASK-' + match[1].padStart(2, '0');
       if (tasks.length) tasks.at(-1).end = offset;
       tasks.push({ id, start: tasks.length ? offset : 0 });
@@ -439,9 +439,9 @@ export async function prepare(root, control, replace = false) {
     rawOffset+=bytes.length;
     task.rawEnd=rawOffset;
     const raw = bytes;
-    const scope = validateScope(scopes[task.id], policy, raw.toString('utf8'));
-    if (basis.contract && scope.write.some(path=>pathsOverlap(path,basis.contract) &&
-        !(path===basis.contract && amendments?.[task.id]?.some(row=>row.path===path))))
+    const isAmendment=path=>amendments?.[task.id]?.some(row=>row.path===path);
+    const scope = validateScope(scopes[task.id], policy, raw.toString('utf8'), isAmendment);
+    if (basis.contract && scope.write.some(path=>pathsOverlap(path,basis.contract) && !(path===basis.contract && isAmendment(path))))
       throw new Error('태스크가 기준 정본을 변경할 수 없습니다.');
     if (taskChecks[task.id]?.visual && policy.verify_commands?.some(rule=>rule.goal?.capture))
       throw Error('기준 화면의 출처가 두 곳입니다.');
@@ -574,14 +574,16 @@ export async function dispatch(root) {
     originalScope.read=originalScope.read.filter(p=>p!==expansion.path);
     originalScope.write.push(expansion.path);
   }
-  const scope = validateScope(originalScope,policy);
+  const amendments=inputs['amendments.json'] && json(inputs['amendments.json'],'지침·계약 변경')[task.id];
+  const isAmendment=path=>amendments?.some(row=>row.path===path);
+  const scope = validateScope(originalScope,policy,undefined,isAmendment);
   const basis = json(inputs['basis.json'], 'basis.json');
   const protectedHashes = Object.create(null);
   const tracked=git(root,['ls-tree','-r','-z','--name-only',ledger.head]).toString().split('\0').filter(Boolean);
   for (const pattern of policy.protected_paths) {
     const selected=tracked.filter(path=>protectedPath(pattern,path));
-    if (!selected.length) throw Error('잠글 보호 파일이 없습니다 · '+pattern);
-    for (const path of selected) protectedHashes[path]=hash(baseFile(root,ledger.head,path));
+    if (!selected.length && !amendments?.some(({path})=>protectedPath(pattern,path))) throw Error('잠글 보호 파일이 없습니다 · '+pattern);
+    for (const path of selected) if (!isAmendment(path)) protectedHashes[path]=hash(baseFile(root,ledger.head,path));
   }
   for (const name of policyFiles.filter(path=>tracked.includes(path))) {
     protectedHashes[name]=hash(inputs['gost.json']);
@@ -592,7 +594,7 @@ export async function dispatch(root) {
   const baseline = observe(root, ledger.head, basis, scope,
     hostLimitsOf(json(baseFile(root, ledger.originHead ?? ledger.head, 'lubyanka.json'), '기준 설정')));
   const files = { 'raw_order.txt': raw, 'scope.json': JSON.stringify(scope), 'gost.json': JSON.stringify(policy),
-    'protected_hashes.json': JSON.stringify(protectedHashes), 'baseline.json': JSON.stringify({ baseline, fixtures }) };
+    'protected_hashes.json': undefined, 'baseline.json': JSON.stringify({ baseline, fixtures }) };
   if (ledger.intakeSeal) {
     const last=ledger.tasks.find(t=>t.state==='DONE' && t.merged===ledger.head);
     files['interface-handoff.json']=JSON.stringify(projectInterface(root,last,ledger.originHead));
@@ -645,25 +647,25 @@ export async function dispatch(root) {
     // An opened document is not code: the interface handoff of this task leaves it out, as it does the product documents.
     task.openedDocuments=(opened ?? []).filter(row=>row.kind==='document').map(row=>row.path);
   }
-  if (inputs['amendments.json']) {
-    const amendments=json(inputs['amendments.json'],'지침·계약 변경')[task.id];
-    if (amendments?.length) {
-      const {contract}=json(baseFile(root,ledger.originHead,'lubyanka.json'),'기준 설정');
-      const sealed=amendments.map(({path,text,sha256})=>{
-        const kind=amendmentKind(path,contract);
-        if (!kind || !scope.write.includes(path) || typeof text!=='string' || hash(text)!==sha256)
-          throw Error('승인한 지침·계약 경로 또는 본문 지문이 다릅니다 · '+path);
-        const current=readProductDocument(root,ledger.head,path,kind);
-        // Intake verified the prior seal. A match reached only after this ledger started is still a no-op.
-        const alreadyApplied=text===current && (ledger.head===ledger.originHead ||
-          text===readProductDocument(root,ledger.originHead,path,kind));
-        validateAmendment(path,kind,current,text,current,alreadyApplied);
-        return {path,sha256,text};
-      });
-      files['amended.json']=JSON.stringify(sealed);
-      task.documentPaths=[...(task.documentPaths ?? []),...sealed.map(row=>row.path)];
-    }
+  if (amendments?.length) {
+    const {contract}=json(baseFile(root,ledger.originHead,'lubyanka.json'),'기준 설정');
+    const sealed=amendments.map(({path,text,sha256})=>{
+      const kind=amendmentKind(path,contract);
+      if (!kind || !scope.write.includes(path) || typeof text!=='string' || hash(text)!==sha256)
+        throw Error('승인한 지침·계약 경로 또는 본문 지문이 다릅니다 · '+path);
+      const current=readProductDocument(root,ledger.head,path,kind);
+      // Intake verified the prior seal. A match reached only after this ledger started is still a no-op.
+      const alreadyApplied=text===current && (ledger.head===ledger.originHead ||
+        text===readProductDocument(root,ledger.originHead,path,kind));
+      validateAmendment(path,kind,current,text,current,alreadyApplied);
+      return {path,sha256,text};
+    });
+    for (const {path,sha256} of sealed)
+      if (policy.protected_paths.some(pattern=>protectedPath(pattern,path))) protectedHashes[path]=sha256;
+    files['amended.json']=JSON.stringify(sealed);
+    task.documentPaths=[...(task.documentPaths ?? []),...sealed.map(row=>row.path)];
   }
+  files['protected_hashes.json']=JSON.stringify(protectedHashes);
   if (!basis.contract) files['characterize.json'] = JSON.stringify({ ...basis, image:imageId(root, basis.image) });
   files['retry-budget.json']=JSON.stringify(retryBudget(ledger.retryVersion));
   const lockHashes = Object.fromEntries(Object.entries(files).map(([name, data]) => [name, hash(data)]));
