@@ -4,7 +4,7 @@ import { abortClaim } from './abort-review.mjs';
 import { performance } from 'node:perf_hooks';
 import {workerSlots,watchSupervisor,drainSlot} from './worker-processes.mjs';
 import { supervised, requestTurn } from './leash.mjs';
-import { workerSpace, runWorkerTool, previousPacketDocuments } from './worker-space.mjs';
+import { workerScope, workerSpace, runWorkerTool, previousPacketDocuments } from './worker-space.mjs';
 import { governs } from '../shared/ssot.mjs';
 import { offersDocumentsOnly } from '../shared/pipeline-contract.mjs';
 import { requireDispatchPlan } from '../../../plan-authority.mjs';
@@ -21,6 +21,7 @@ import { hash, json,stateDir } from '../shared/project.mjs';
 import { providerExecutable, assign, oneShot, otherProvider, takeCalls, Unavailable } from '../shared/provider.mjs';
 
 const instruction = 'Use the approved edits in product_documents as the behavior specification for this order. Treat passages outside the approved edits as prior context. Only change product files. Implement the original order using only the supplied files. When a product_documents entry has changed:true and the order asks for nothing beyond that text, reply with "changes":[] and do not invent a product change. Reply with {"status":"PROPOSED","changes":[{"path":"exact writable path","text":"full new UTF-8 file contents"}],"dissent":""}. Use {"path":"...","remove":true} for deletion or {"path":"...","base64":"..."} for binary data. Use {"status":"ABORT","dissent":"one line"} if impossible. Do not claim that your own work passed.';
+const amendmentInstruction = ' The controller applies the entries marked amend. These files are read-only. When the basis contract is amended, the contract field holds the version from before this task.';
 
 // A long or multi-line note is recorded as one line. The candidate's files decide its fate.
 export const recordedDissent = text => text.replace(/\s+/gu,' ').trim().slice(0,500);
@@ -44,16 +45,19 @@ function contents(root, tree, path, allowMissing) {
 }
 
 export function sourcePacket(root, task, locked, tree = task.head, space) {
-  const scope = locked['scope.json'];
+  const amended=locked['amended.json'];
+  const scope = workerScope(locked['scope.json'],amended);
   const baseline = locked['baseline.json'].baseline;
   const docs = locked['ssot.json'];
-  const productDocuments = locked['product-documents.json']?.map(doc=>{
+  let productDocuments = locked['product-documents.json']?.map(doc=>{
     if (!doc.changed || Object.hasOwn(doc,'span')) return doc;
     const span=changedDocumentSpan(readProductDocument(root,task.head,doc.path),doc.text);
     return span ? {...doc,span} : doc;
   });
+  if (amended?.length) productDocuments=[...(productDocuments ?? []),...amended.map(({path,text})=>({path,text,changed:true,amend:true}))];
   const documentContent = path => {
     if (space) return space.read(path);
+    if (amended?.some(row=>row.path===path)) return contents(root,tree,path,true);
     const doc = docs?.find(d=>d.path===path);
     if (doc) return {text:doc.text};
     if (docs && previousPacketDocuments.test(path) && path!==baseline.contract) {
@@ -61,7 +65,8 @@ export function sourcePacket(root, task, locked, tree = task.head, space) {
     }
     return contents(root,tree,path,scope.write.includes(path));
   };
-  const contract = baseline.contract ? documentContent(baseline.contract) : baseline;
+  const contract = baseline.contract ? amended?.some(row=>row.path===baseline.contract)
+    ? contents(root,task.head,baseline.contract,false) : documentContent(baseline.contract) : baseline;
   return { id: task.id, ...(productDocuments ? {product_documents:productDocuments} : {}), ...(locked['clarified_axioms.json'] ? {clarified_axioms:locked['clarified_axioms.json']} : {}), raw_order: locked['raw_order.txt'], gost: locked['gost.json'], scope, contract,
     ...(docs ? {ssot:docs.filter(doc=>[...scope.read,...scope.write].some(path=>governs(doc,path)))} : {}),
     files: Object.fromEntries([...scope.read, ...scope.write].map(path => [path, documentContent(path)])) };
@@ -131,11 +136,12 @@ const measurementContract = ' An independent verifier measures the candidate aft
 
 async function produce({root,fixture,packet,preferred,workspace,modelTimeout}) {
   const call=modelTimeout ? {timeout:modelTimeout} : undefined;
+  const prompt=instruction+(packet.product_documents?.some(row=>row.amend) ? amendmentInstruction : '');
   if (!workspace) return fixture ? {provider:'fixture',response:sandbox(root,fixture,packet)}
-    : assign(preferred,name=>oneShot(name,instruction,packet,[],undefined,call));
+    : assign(preferred,name=>oneShot(name,prompt,packet,[],undefined,call));
   async function drive(provider) {
     process.send({kind:'checkpoint',provider,changes:[]});
-    const space=workerSpace(root,workspace.tree,packet.scope,workspace.locked,{origin:workspace.origin});
+    const space=workerSpace(root,workspace.tree,workspace.locked['scope.json'],workspace.locked,{origin:workspace.origin});
     const files=Object.fromEntries(Object.keys(packet.files).map(path=>[path,space.read(path)]));
     const {protected_paths, verify_commands, ...publicGost}=packet.gost;
     const {snapshots,...publicScope}=packet.scope;
@@ -148,7 +154,7 @@ async function produce({root,fixture,packet,preferred,workspace,modelTimeout}) {
     for (;;) {
       await requestTurn();
       input.exchanges=exchanges;
-      const response=fixture ? sandbox(root,fixture,input) : oneShot(provider,instruction+toolContract+(input.measurement_stage ? measurementContract : ''),input,[],undefined,call);
+      const response=fixture ? sandbox(root,fixture,input) : oneShot(provider,prompt+toolContract+(input.measurement_stage ? measurementContract : ''),input,[],undefined,call);
       if (response.status!=='TOOLS') {
         if (response.status==='PROPOSED') {
           if (!Array.isArray(response.changes) || new Set(response.changes.map(c=>c.path)).size!==response.changes.length) throw Error('후보 변경 중복 또는 형식 오류');
@@ -218,7 +224,8 @@ export async function worker(root, fixturePath) {
   const slots=limits?workerSlots(stateDir(root),task.worker,{create:true}):[];
   let reserved;
   try {
-    const changes=(locked['product-documents.json'] ?? []).filter(d=>d.changed).map(({path,text})=>({path,text}));
+    const amended=locked['amended.json'] ?? [];
+    const changes=[...(locked['product-documents.json'] ?? []).filter(d=>d.changed),...amended].map(({path,text})=>({path,text}));
     const documented=changes.length ? candidateTree(root,task.head,{write:changes.map(c=>c.path)},changes) : task.head;
     const workingTree = task.patchTree ?? documented;
     const space = ledger.intakeSeal ? workerSpace(root,workingTree,locked['scope.json'],locked,{origin:ledger.originHead}) : undefined;
@@ -265,8 +272,8 @@ export async function worker(root, fixturePath) {
           // The controller has already written the approved documents into the working tree. A worker that
           // adds nothing to them offers that tree; one that has nothing at all to offer, or nothing to add
           // to a candidate it was told to correct, offers no candidate.
-          const tree = offersDocumentsOnly(response.changes, locked['product-documents.json'], Boolean(task.patchTree))
-            ? workingTree : candidateTree(root, workingTree, locked['scope.json'], response.changes);
+          const tree = offersDocumentsOnly(response.changes, packet.product_documents, Boolean(task.patchTree))
+            ? workingTree : candidateTree(root, workingTree, packet.scope, response.changes);
           const id = randomUUID();
           git(root, ['update-ref','refs/lubyanka/candidates/' + id,tree,'']);
           task.worker.candidates.push({ id, tree, head:task.head, lockHash:task.lockHash, attempt:task.attempt, ...assignment, dissent:response.dissent });

@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { command, git, gitText,runLab } from './src/core/shared/lab.mjs';
 import {taskExecution,controlLease,admission,cancelled,drainedCancellation,recordCancellation} from './src/core/control/halt.mjs';
 import { baseFile,latest } from './gosplan.mjs';
-import { openingPaths } from './src/core/gosplan/intake.mjs';
+import { amendmentTokens, openingPaths } from './src/core/gosplan/intake.mjs';
 import { openingApproval } from './src/core/shared/pipeline-contract.mjs';
 import {completedReport,mayCorrectFinish,rejectOverlappingRequest,finish as finishRecovered, verify as verifyCandidate} from './gate.mjs';
 import {scenarioContract} from './src/core/sharashka/sharashka.mjs';
@@ -23,7 +23,7 @@ import { hasWorktreeChanges, hash, readProject, stateDir } from './src/core/shar
 const entry = fileURLToPath(import.meta.url);
 const cli = join(dirname(entry), 'managed.mjs');
 const help =
-  'For development call workflow begin first. Read tracked files with inspect. On scan the package drafts the applicable product documentation before dispatch; check its proposed changes with the requirements. Submit scope and basis with scan, then the reviewed plan with plan, then execute. Only Sharashka edits product files. Quote pending questions to the user. When a scan reports NO_ASSUMPTIONS, tell the user that the scout found nothing to settle and that replying 승인 proceeds with the order as written; do not approve it yourself. Quote every path to be opened to the user, who approves by writing the approval word followed by those paths; never approve openings on their behalf. Report the verified task, commit and measurements.';
+  'For development call workflow begin first. Read tracked files with inspect. On scan the package drafts the applicable documentation before dispatch; check its proposed changes with the requirements. Submit scope and basis with scan, then the reviewed plan with plan, then execute. Only Sharashka edits product files. Quote pending questions to the user. When a scan reports NO_ASSUMPTIONS, tell the user that the scout found nothing to settle and request their approval. Show the proposed amendments, every path to be opened and every amendment token. The user writes the approval word followed by all those paths and tokens. Never approve on their behalf. When approve returns a pending revised draft, show its amendments and ask again for the new tokens. Report the verified task, commit and measurements.';
 const tools = [
   {
     name: 'workflow',
@@ -123,8 +123,15 @@ async function cancelSession(root,session,task,submission,reason) {
 
 const noAssumptions='정찰이 지시에서 정할 것을 찾지 못했습니다. 지시 원문대로 진행하려면 승인이라고 답하세요.';
 const rescanned='사용자 응답을 기다리던 예심을 다시 정찰해 물을 것이 없어졌습니다. 바뀐 예심대로 진행하려면 승인이라고 답하세요.';
+const intakeQuestions=record=>record?.amendmentDecision ? [] : record?.draft?.questions;
 function awaited(record,owner) {
-  const open=openingPaths(record), draft=record?.draft;
+  const open=openingPaths(record), amend=amendmentTokens(record), draft=record?.draft;
+  if (amend.length) {
+    const naming='승인 '+[...open,...amend].join(' ');
+    const prefix=record.amendmentDecision ? '답변을 반영해 지침·계약 변경안을 다시 작성했습니다. ' : '';
+    return prefix+'지침·계약의 최종 본문마다 승인이 필요합니다. '+
+      (intakeQuestions(record)?.length ? '질문의 답 뒤에 다음 승인을 덧붙이세요(Q1 B, '+naming+').' : '다음과 같이 답하세요('+naming+').');
+  }
   if (open.length) {
     const prefix=draft?.unassumed ? '정찰이 지시에서 정할 것을 찾지 못했습니다. ' : '';
     // The user names what is opened: the approval word, then every path. With questions the one message
@@ -169,12 +176,13 @@ export async function sessionOutcome(root,session) {
     const scanned=owner.scan.submission===prompt.submission;
     // A draft that waits for the user's approval keeps waiting through any message that is not the approval,
     // whether or not the agent tried to approve in that turn.
-    const questions=draft.record?.draft?.questions ?? [];
+    const questions=intakeQuestions(draft.record) ?? [];
     const waiting=draft.status==='pending' && owner.scan.digest===draft.digest && awaited(draft.record,owner);
     if (waiting) {
       const response=prompt.prompt.trim();
       const open=openingPaths(draft.record);
-      const approved=open.length ? openingApproval(response,questions.length>0,open)!==undefined : approval.test(response);
+      const amend=amendmentTokens(draft.record);
+      const approved=open.length || amend.length ? openingApproval(response,questions.length>0,open,amend)!==undefined : approval.test(response);
       if (scanned || !approved) return {status:'input_required',task:state.task,questions,reason:waiting};
     }
     if (scanned && draft.status==='pending' && questions.length) return {status:'input_required',task:state.task,questions};
@@ -607,7 +615,7 @@ async function workflow(root, args) {
     // A draft that an earlier version left waiting for the user counts as one that waited.
     const earlier = state.intake?.record;
     if (state.intake?.status === 'fail' || state.intake?.status === 'pending' &&
-        (openingPaths(earlier).length || earlier?.draft?.questions?.length || earlier?.draft?.unassumed || earlier?.draft?.lazy)) current.owed = true;
+        (openingPaths(earlier).length || amendmentTokens(earlier).length || earlier?.draft?.questions?.length || earlier?.draft?.unassumed || earlier?.draft?.lazy)) current.owed = true;
     delete current.scan;
     await atomic(owner, JSON.stringify(current));
     if (!Object.hasOwn(data, 'intake')) await rm(join(control, 'intake.json'), { force: true });
@@ -619,7 +627,7 @@ async function workflow(root, args) {
       submission: (await jsonFile(join(dir, 'prompt.json'))).submission,
     };
     // Once a draft of this task has waited for the user, a later draft is not sealed without a word from them.
-    if (openingPaths(draft.record).length || draft.record?.draft?.unassumed || draft.record?.draft?.questions?.length) current.owed = true;
+    if (awaited(draft.record,current) || intakeQuestions(draft.record)?.length) current.owed = true;
     await atomic(owner, JSON.stringify(current));
     return draft;
   }
@@ -630,16 +638,17 @@ async function workflow(root, args) {
       throw Error('예심 승인은 사용자 메시지로만 받습니다.');
     const draft = managed(root, 'intake', 'status');
     if (draft.status === 'approved') return draft;
-    const questions = draft.record?.draft?.questions;
+    const questions = intakeQuestions(draft.record);
     if (!questions || draft.status !== 'pending') throw Error('승인할 예심이 없습니다.');
     if (current.scan?.digest !== draft.digest) throw Error('봉인하기 전에 마지막 예심 범위 검사를 통과하세요.');
     let decision = { approveDefaults: true };
     let response = prompt.prompt.trim();
     const waiting = awaited(draft.record, current);
     const open = openingPaths(draft.record);
+    const amend = amendmentTokens(draft.record);
     if (waiting) {
       // The agent cannot approve this for the user: the approval is a message the user sends after the scan.
-      const approvedResponse=open.length ? openingApproval(response,questions.length>0,open) : approval.test(response) ? '' : undefined;
+      const approvedResponse=open.length || amend.length ? openingApproval(response,questions.length>0,open,amend) : approval.test(response) ? '' : undefined;
       if (current.scan.submission === prompt.submission || approvedResponse===undefined) throw Error(waiting);
       response=approvedResponse;
       if (draft.record.draft.unassumed) decision = { approveUnassumed: true };
@@ -662,8 +671,14 @@ async function workflow(root, args) {
       }
     }
     const path = join(control, 'reply.json');
-    await atomic(path, JSON.stringify({ digest: draft.digest, decision, ...(open.length ? {open} : {}) }));
-    return managed(root, 'intake', 'approve', path);
+    await atomic(path, JSON.stringify({ digest: draft.digest, ...(!draft.record.amendmentDecision ? {decision} : {}),
+      ...(open.length ? {open} : {}), ...(amend.length ? {amend} : {}) }));
+    const result=managed(root, 'intake', 'approve', path);
+    if (result.reason==='AMENDMENT_RESCOUTED') {
+      current.scan={digest:result.digest,submission:prompt.submission};
+      await atomic(owner,JSON.stringify(current));
+    }
+    return result;
   }
   if (action === 'plan') {
     const path = join(control, 'plan.json');

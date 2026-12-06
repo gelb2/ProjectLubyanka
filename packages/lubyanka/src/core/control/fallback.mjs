@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
 
 import { latest, publish, recordDir } from '../gosplan/gosplan.mjs';
-import { approvedPlan } from '../../../plan-authority.mjs';
+import { amendmentPromotionPlan, approvedPlan, rehashAmendments } from '../../../plan-authority.mjs';
 import { git,gitText } from '../shared/lab.mjs';
 import { hasWorktreeChanges, hash,stateDir } from '../shared/project.mjs';
 import { lockedPacket } from '../sharashka/worker.mjs';
@@ -239,8 +239,10 @@ export async function settle(root,action,approvalFile) {
     }
   }
   if (task?.state !== 'POLITRUK_PASS') throw new Error('양쪽 판정이 필요한 작업입니다.');
-  const {integrationRef,releaseRef} = await approvedPlan(root,ledger);
-  if (currentRef(root) !== ledger.ref || ledger.ref === releaseRef) throw new Error('배차된 작업 브랜치에서 실행하세요. 배포 브랜치는 배포 승격 절차를 사용합니다.');
+  const applyingAmendment = action!=='approve' && task.lockHashes?.['amended.json'] && task.offer?.merge &&
+    gitText(root,['rev-parse',ledger.ref])===task.offer.merge;
+  const plan = applyingAmendment ? undefined : await approvedPlan(root,ledger);
+  if (currentRef(root) !== ledger.ref || ledger.ref === plan?.releaseRef) throw new Error('배차된 작업 브랜치에서 실행하세요. 배포 브랜치는 배포 승격 절차를 사용합니다.');
   if (!ledger.plan) throw new Error('승인된 계획으로 새로 배차하세요.');
   const locked = await lockedPacket(root,task);
   const candidate = task.worker.candidates.find(c=>c.id === task.winner);
@@ -258,22 +260,32 @@ export async function settle(root,action,approvalFile) {
   }
   if (high && task.approval?.tree !== candidate.tree) return {status:'pending',reason:'고위험 사용자 승인 대기',...permit};
   const head = gitText(root,['rev-parse',ledger.ref]);
+  if (applyingAmendment && head!==task.offer.merge) throw Error('기준 브랜치가 이동했습니다.');
   if (task.offer && head === task.offer.merge) {
-    if (!offerParents(root,task,head,ledger.ref === integrationRef) ||
-        gitText(root,['rev-parse',head + '^{tree}']) !== candidate.tree) throw new Error('병합 부모 또는 트리 불일치');
-    ledger.invariants ??= [];
-    for (const item of config.promote ?? []) {
-      if (!ledger.invariants.some(prior=>prior.quote === item.quote)) ledger.invariants.push({...item,task:task.id,tree:candidate.tree});
-    }
-    ledger.head = head;
-    task.state = 'DONE';
-    task.merged = head;
-    if (ledger.settlements) ledger.settlements.push(task.id);
-    await publish(root,ledger);
-    for (const c of task.worker.candidates) git(root,['update-ref','-d','refs/lubyanka/candidates/'+c.id]);
-    for (const id of task.retained ?? []) git(root,['update-ref','-d','refs/lubyanka/candidates/'+id]);
-    git(root,['update-ref','-d','refs/lubyanka/offers/'+task.token]);
-    return {status:'done',id:task.id,head};
+    const checkOffer=({integrationRef,releaseRef})=>{
+      if (ledger.ref===releaseRef || !offerParents(root,task,head,ledger.ref===integrationRef) ||
+          gitText(root,['rev-parse',head+'^{tree}'])!==candidate.tree) throw Error('병합 부모 또는 트리 불일치');
+    };
+    const recordSettlement=async()=>{
+      if (applyingAmendment) {
+        await checkedCandidate(root,task,true);
+        await rehashAmendments(root,ledger,task,locked['amended.json'],head,checkOffer);
+      } else checkOffer(plan);
+      ledger.invariants ??= [];
+      for (const item of config.promote ?? []) {
+        if (!ledger.invariants.some(prior=>prior.quote === item.quote)) ledger.invariants.push({...item,task:task.id,tree:candidate.tree});
+      }
+      ledger.head = head;
+      task.state = 'DONE';
+      task.merged = head;
+      if (ledger.settlements) ledger.settlements.push(task.id);
+      await publish(root,ledger);
+      for (const c of task.worker.candidates) git(root,['update-ref','-d','refs/lubyanka/candidates/'+c.id]);
+      for (const id of task.retained ?? []) git(root,['update-ref','-d','refs/lubyanka/candidates/'+id]);
+      git(root,['update-ref','-d','refs/lubyanka/offers/'+task.token]);
+      return {status:'done',id:task.id,head};
+    };
+    return applyingAmendment ? admission(root,ledger.plan.task,recordSettlement) : recordSettlement();
   }
   if (head !== task.head) throw new Error('기준 브랜치가 이동했습니다.');
   if (!task.offer) {
@@ -289,7 +301,7 @@ export async function settle(root,action,approvalFile) {
       return rejectCandidates(root,measured,task,[final]);
     }
     const proposal = gitText(root,['commit-tree',candidate.tree,'-p',head,'-m','Verified proposal ' + task.id]);
-    const merge = ledger.ref === integrationRef
+    const merge = ledger.ref === plan.integrationRef
       ? gitText(root,['commit-tree',candidate.tree,'-p',head,'-p',proposal,'-m','Integrate verified ' + task.id])
       : proposal;
     task.offer = {proposal,merge};
@@ -342,10 +354,13 @@ export async function sealedPromotion(root,ref,old,next) {
   const task = selectTask(ledger);
   if (!ledger?.plan || ledger.ref !== ref ||
       task?.state !== 'POLITRUK_PASS' || task.head !== old || task.offer?.merge !== next) return false;
-  const {integrationRef,releaseRef} = await approvedPlan(root,ledger);
-  if (ref === releaseRef) return false;
-  const candidate = await checkedCandidate(root,task,true);
-  return offerParents(root,task,next,ref === integrationRef) &&
+  const amendments=task.lockHashes?.['amended.json'] && (await lockedPacket(root,task))['amended.json'];
+  const plan=amendments?.length
+    ? await amendmentPromotionPlan(root,ledger,task,amendments,next)
+    : await approvedPlan(root,ledger);
+  if (ref === plan.releaseRef) return false;
+  const candidate=await checkedCandidate(root,task,true);
+  return offerParents(root,task,next,ref === plan.integrationRef) &&
     gitText(root,['rev-parse',next + '^{tree}']) === candidate.tree;
 }
 

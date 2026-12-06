@@ -79,6 +79,9 @@ try {
   // In the modes that ask a question, the same scout names nothing when the task reads the contract.
   if (!live && !calibration) config.intakeScout[config.intakeScout.length-1]=config.intakeScout.at(-1).replace(
     "const ask = process.argv[1] !== 'no-questions';","const ask = !Object.values(p.scopes ?? {}).some(s=>s.read.includes('contract.md'));");
+  if (mode==='amendments') config.intakeScout[2]=config.intakeScout[2].replace(
+    "new_text:t.path===",
+    "new_text:t.amend?t.current+(p.phase==='documents'?'Resolved guidance.\\n':'Draft guidance.\\n'):t.path===");
   if (mode === 'live-scout') delete config.intakeScout;
   if ((live && mode !== 'live-scout' || calibration)) config.intakeScout.push('no-questions');
   if (mode==='live') {
@@ -332,6 +335,36 @@ try {
   scope['TASK-01'].intentional_constraints = ['Preserve contract.md.'];
   const {sessionOutcome}=await import(moduleFor(candidateBin));
   const openingScope={'TASK-01':{...scope['TASK-01'],write:['greeting.txt','NOTES.md']}};
+  if (mode==='amendments') {
+    const amendedScope={'TASK-01':{...openingScope['TASK-01'],write:['greeting.txt','NOTES.md','AGENTS.md']}};
+    const draft=workflow('scan',{scope:amendedScope,basis:{contract:'contract.md'}});
+    const token=receipt=>'AGENTS.md@'+receipt.record.amendments['TASK-01'][0].sha256.slice(0,16);
+    const waiting=await sessionOutcome(root,session);
+    assert.equal(waiting.status,'input_required');
+    assert.ok(waiting.reason.includes('NOTES.md '+token(draft)));
+    for (const prompt of ['승인','Q1 B, 승인 NOTES.md','Q1 B, 승인 '+token(draft)]) {
+      event('UserPromptSubmit',{prompt});
+      assert.deepEqual(await sessionOutcome(root,session),waiting);
+      assert.throws(()=>workflow('approve'),/최종 본문마다 승인이 필요합니다/u);
+    }
+    event('UserPromptSubmit',{prompt:'Q1 B, 승인 NOTES.md '+token(draft)});
+    const revised=workflow('approve');
+    assert.equal(revised.status,'pending');
+    assert.equal(revised.reason,'AMENDMENT_RESCOUTED');
+    assert.notEqual(token(revised),token(draft));
+    assert.deepEqual((await sessionOutcome(root,session)).questions,[]);
+    assert.throws(()=>workflow('approve'),/다시 작성했습니다/u);
+    event('UserPromptSubmit',{prompt:'승인 NOTES.md '+token(draft)});
+    assert.throws(()=>workflow('approve'),/다시 작성했습니다/u);
+    event('UserPromptSubmit',{prompt:'승인 NOTES.md '+token(revised)});
+    const approved=workflow('approve');
+    assert.equal(approved.status,'approved');
+    assert.deepEqual(approved.amend,[token(revised)]);
+    assert.deepEqual(approved.open,['NOTES.md']);
+    assert.equal(approved.decisions[0].selection,'B');
+    console.log('Installed local session: rejected bare and stale amendment approvals and sealed the revised text.');
+    return;
+  }
   if (mode==='openings') {
     // The workflow takes the opening and the answer only from a later user submission.
     const draft=workflow('scan',{scope:openingScope,basis:{contract:'contract.md'}});

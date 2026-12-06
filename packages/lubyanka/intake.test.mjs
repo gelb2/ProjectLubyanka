@@ -1,9 +1,61 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { approvedIntake, auditAssumptions, deriveOrders, decide, openingPaths } from './intake.mjs';
-import { hash } from './src/core/shared/project.mjs';
+import { amendmentTokens, approveAmendments, approvedIntake, auditAssumptions, deriveOrders, decide, openingPaths } from './intake.mjs';
+import { contractPendingMarker, hash, managedAgentLines, managedMarker } from './src/core/shared/project.mjs';
+import { documentEdits, validateAmendment } from './src/core/gosplan/product-documents.mjs';
+import { amendmentKind } from './worker-space.mjs';
 
 const axes = () => Object.fromEntries(['boundary','compatibility','ownership','method','acceptance'].map(key=>[key,[]]));
+
+test('classify instruction names and extensionless host contracts',()=>{
+  assert.equal(amendmentKind('AGENTS.md','contract'),'agents');
+  assert.equal(amendmentKind('docs/AGENTS.md','contract'),'agents');
+  assert.equal(amendmentKind('docs/AGENTS.override.md','contract'),'instruction');
+  assert.equal(amendmentKind('docs/CLAUDE.md','contract'),'instruction');
+  assert.equal(amendmentKind('contract','./contract'),'contract');
+  assert.equal(amendmentKind('docs/AGENTS.md','docs/AGENTS.md'),'agents-contract');
+  assert.equal(amendmentKind('CONTRIBUTING.md','contract'),undefined);
+});
+
+test('amendments preserve managed lines and seal the final text with its provenance',()=>{
+  const current='First\r\n'+managedAgentLines.join('\r\n')+'\r\n';
+  const path='AGENTS.md', new_text='Read the supplied guide.\r\nFirst';
+  const targets={'TASK-01':[{path,current,amend:'agents'}]};
+  const amendments={};
+  assert.deepEqual(documentEdits(targets,{'TASK-01':[{path,old_text:'First',new_text}]},'Insert:\n'+new_text,amendments),
+    {'TASK-01':[]});
+  const text=current.replace('First',new_text);
+  assert.deepEqual(amendments,{'TASK-01':[{path,text,sha256:hash(text),verbatim:true}]});
+  for (const bad of [current.replace(managedMarker,''),current+managedMarker,current.replaceAll('\r\n','\n'),
+    current.replace(managedAgentLines[3],''),current,current+'\ud800'])
+    assert.throws(()=>validateAmendment(path,'agents',current,bad));
+  assert.doesNotThrow(()=>validateAmendment(path,'agents',managedMarker,text));
+  for (const bad of ['', ' \n', 'Fixed.\n'+contractPendingMarker, 'Same.'])
+    assert.throws(()=>validateAmendment('contract','contract','Same.',bad));
+  assert.doesNotThrow(()=>validateAmendment('contract','contract',contractPendingMarker,'Fixed.'));
+  const drafted={};
+  documentEdits({'TASK-01':[{path:'contract',current:'Same.',amend:'contract'}]},
+    {'TASK-01':[{path:'contract',old_text:'Same.',new_text:'Fixed.'}]},'Clarify the contract.',drafted);
+  assert.equal(drafted['TASK-01'][0].verbatim,false);
+});
+
+test('amendment approval requires the unique sorted tokens and extends only the amended seal',()=>{
+  const agent={path:'AGENTS.md',sha256:hash('agent')}, contract={path:'docs/host contract',sha256:hash('contract')};
+  const state={task:'task',head:'head',instruction:'원문'};
+  const record={task:state.task,head:state.head,rawHash:hash(state.instruction),
+    amendments:{'TASK-01':[contract,agent],'TASK-02':[agent]}};
+  const amend=[agent,contract].map(row=>row.path+'@'+row.sha256.slice(0,16));
+  assert.deepEqual(amendmentTokens(record),amend);
+  assert.deepEqual(approveAmendments(record,{amend}),amend);
+  for (const list of [undefined,[],amend.slice(1),[...amend].reverse(),[...amend,amend[0]],[amend[0],amend[1]+'0']])
+    assert.throws(()=>approveAmendments(record,{amend:list}),/사용자 승인/u);
+  assert.throws(()=>approveAmendments({}, {amend:[]}),/변경이 없는/u);
+  const digest=hash(JSON.stringify(record)), decisions=[], documents={};
+  const parts=[digest,decisions,documents];
+  const intake={status:'approved',record,digest,decisions,documents,amend,seal:hash(JSON.stringify([...parts,amend]))};
+  assert.equal(approvedIntake({...state,intake}),intake);
+  assert.throws(()=>approvedIntake({...state,intake:{...intake,seal:hash(JSON.stringify(parts))}}));
+});
 test('다섯 축의 검토와 변경 규모를 각각 판정한다', () => {
   assert.equal(auditAssumptions({axes:axes(),questions:[]},false,'원문').unassumed,false);
   assert.equal(auditAssumptions({axes:axes(),questions:[]},true,'원문').unassumed,true);

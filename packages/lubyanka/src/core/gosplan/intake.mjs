@@ -1,5 +1,5 @@
 import {withProjectLock} from '../control/halt.mjs';
-import {documentEdits,documentInstruction,documentTargets,readProductDocument} from './product-documents.mjs';
+import {amendmentInstruction,documentEdits,documentInstruction,documentTargets,readProductDocument} from './product-documents.mjs';
 import {policyFiles,validateCheckOwnership,verifyGoalReferences} from '../shared/ports.mjs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -10,7 +10,7 @@ import { readRegularFile } from '../shared/lifecycle.mjs';
 import { current } from '../../../plan-authority.mjs';
 import { hash, hasText, json, save, stateDir } from '../shared/project.mjs';
 import { sealDocuments } from '../shared/ssot.mjs';
-import { askedOpenings, workerSpace } from '../sharashka/worker-space.mjs';
+import { amendmentKind, askedWrites, workerSpace } from '../sharashka/worker-space.mjs';
 import { validateGost, validateScope } from '../shared/pipeline-contract.mjs';
 import { assign, oneShot } from '../shared/provider.mjs';
 
@@ -125,9 +125,19 @@ export function taskAxioms(record, task, raw) {
 
 export const digestsFor = files => Object.fromEntries(Object.entries(files).map(([name,bytes])=>[name,hash(bytes)]));
 export const openingPaths = record => [...new Set(Object.values(record?.openings ?? {}).flatMap(rows=>rows.map(row=>row.path)))].sort();
+export const amendmentTokens = record => [...new Set(Object.values(record?.amendments ?? {})
+  .flatMap(rows=>rows.map(({path,sha256})=>path+'@'+sha256.slice(0,16))))].sort();
 
-const sealFor = ({digest,decisions,documents,open}) =>
-  hash(JSON.stringify([digest,decisions,...(documents ? [documents] : []),...(open ? [open] : [])]));
+export function approveAmendments(record,reply) {
+  const amend=amendmentTokens(record);
+  if (amend.length) {
+    if (!isDeepStrictEqual(reply.amend,amend)) throw Error('지침·계약 변경마다 최종 본문의 사용자 승인이 필요합니다 · '+JSON.stringify({amend}));
+  } else if (Object.hasOwn(reply,'amend')) throw Error('지침·계약 변경이 없는 예심입니다.');
+  return amend;
+}
+
+const sealFor = ({digest,decisions,documents,open,amend}) =>
+  hash(JSON.stringify([digest,decisions,...(documents ? [documents] : []),...(open ? [open] : []),...(amend?.length ? [amend] : [])]));
 
 function scout(root,config,prompt,packet) {
   if (config.intakeScout) {
@@ -161,6 +171,7 @@ async function makeDraft(root,state,control) {
   const refs=[];
   const sections=new Map();
   const openings={};
+  const amendmentTargets={};
   const ownerConfig=json(baseFile(root,state.baseline,'lubyanka.json'),'기준 설정');
   const checks=files['checks.json'] ? json(files['checks.json'],'checks.json') : {};
   const basis=json(files['basis.json'],'basis.json');
@@ -178,10 +189,14 @@ async function makeDraft(root,state,control) {
       'gost.json':policy,'ssot.json':bound,'baseline.json':{baseline:basis},'checks.json':validation,
     };
     const policyRef={origin:state.baseline};
-    const asked=askedOpenings(root,state.head,scope,locked,policyRef);
-    if (asked.length) {
-      openings[key]=asked;
-      locked['opened.json']=asked.map(row=>row.path);
+    const asked=askedWrites(root,state.head,scope,locked,policyRef);
+    if (asked.openings.length) {
+      openings[key]=asked.openings;
+      locked['opened.json']=asked.openings.map(row=>row.path);
+    }
+    if (asked.amendments.length) {
+      amendmentTargets[key]=asked.amendments;
+      locked['amended.json']=asked.amendments;
     }
     const space=workerSpace(root,state.head,scope,locked,policyRef);
     for (const path of [...scope.read,...(basis.contract ? [basis.contract] : [])]) {
@@ -199,11 +214,12 @@ async function makeDraft(root,state,control) {
   }
   const large = options.kind!=='change' || writes.size>=2 || creates;
   const targets=documentTargets(root,state.head,ownerConfig,policy,basis,scopes,
-    Object.fromEntries(Object.entries(openings).map(([id,rows])=>[id,rows.filter(row=>row.kind==='document').map(row=>row.path)])));
+    Object.fromEntries(Object.entries(openings).map(([id,rows])=>[id,rows.filter(row=>row.kind==='document').map(row=>row.path)])),amendmentTargets);
+  const documentPrompt=documentInstruction+(Object.keys(amendmentTargets).length ? amendmentInstruction : '');
   const packet={documentTargets:targets,instruction:state.instruction,orders:mapped.parts,gost:policy,scopes,sources};
   const config=json(baseFile(root,state.baseline,'lubyanka.json'),'기준 설정');
   for (let extraction=1; extraction<=2; extraction++) {
-    const response=scout(root,config,instruction+' '+documentInstruction,{...packet,extraction});
+    const response=scout(root,config,instruction+' '+documentPrompt,{...packet,extraction});
     const {documents,...assumptions}=response;
     let draft;
     try {
@@ -216,12 +232,13 @@ async function makeDraft(root,state,control) {
     // The scout looks once more before the draft says that nothing is left to settle.
     if (draft.unassumed && extraction===1) continue;
     // Existing host scouts can keep their original five-axis protocol.
-    const proposed=documents ?? (Object.values(targets).every(rows=>!rows.length) ? targets : assign('codex',provider=>oneShot(provider,documentInstruction,{
-      orders:mapped.parts,documentTargets:targets
+    const proposed=documents ?? (Object.values(targets).every(rows=>!rows.length) ? targets : assign('codex',provider=>oneShot(provider,documentPrompt,{
+      orders:mapped.parts,documentTargets:targets,...(Object.keys(amendmentTargets).length ? {instruction:state.instruction} : {})
     })).response.documents);
-    const edits=documentEdits(targets,proposed);
+    const amendments={};
+    const edits=documentEdits(targets,proposed,state.instruction,amendments);
     return {task:state.task,head:state.head,rawHash:hash(state.instruction),inputs:digestsFor(files),mapped,draft,documents:edits,extraction,scopeValidation:2,
-      ...(Object.keys(openings).length ? {openings} : {})};
+      ...(Object.keys(openings).length ? {openings} : {}),...(Object.keys(amendments).length ? {amendments} : {})};
   }
 }
 
@@ -250,24 +267,42 @@ export async function intake(root, action, path) {
       if (open.length) {
         if (!isDeepStrictEqual(reply.open,open)) throw Error('닫힌 경로를 여는 사용자 승인이 필요합니다 · '+JSON.stringify({open}));
       } else if (Object.hasOwn(reply,'open')) throw Error('열 경로가 없는 예심입니다.');
-      const decisions=decide(previous.record.draft,reply.decision);
+      const amend=approveAmendments(previous.record,reply);
+      const priorDecision=previous.record.amendmentDecision;
+      const answer=priorDecision && !Object.hasOwn(reply,'decision') ? priorDecision : reply.decision;
+      const decisions=decide(previous.record.draft,answer);
       if (previous.status==='approved') {
         if (!isDeepStrictEqual(previous.decisions,decisions)) throw Error('확정한 예심 답변이 다릅니다.');
         return approvedIntake(state);
       }
       let documents=previous.record.documents;
-      if (documents && Object.values(documents).some(rows=>rows.length) && decisions.some(choice=>choice.selection!=='A')) {
-        const targets=Object.fromEntries(Object.entries(documents).map(([id,rows])=>[id,rows.map(({path,governs})=>({
-          path,governs,current:readProductDocument(root,state.head,path)
-        }))]));
+      if (priorDecision && !isDeepStrictEqual(decisions,decide(previous.record.draft,priorDecision)))
+        throw Error('다시 정찰한 변경안을 승인할 때는 확정한 질문 답변을 사용하세요.');
+      if (!priorDecision && documents && (amend.length || Object.values(documents).some(rows=>rows.length)) &&
+          decisions.some(choice=>choice.selection!=='A')) {
+        const config=json(baseFile(root,state.baseline,'lubyanka.json'),'기준 설정');
+        const targets=Object.fromEntries(Object.entries(documents).map(([id,rows])=>[id,[
+          ...rows.map(({path,governs})=>({path,governs,current:readProductDocument(root,state.head,path)})),
+          ...(previous.record.amendments?.[id] ?? []).map(({path})=>{
+            const kind=amendmentKind(path,config.contract);
+            return {path,amend:kind,current:readProductDocument(root,state.head,path,kind)};
+          })
+        ]]));
         const packet={phase:'documents',instruction:state.instruction,orders:previous.record.mapped.parts,
           documentTargets:targets,confirmedDecisions:decisions,axes:previous.record.draft.axes};
-        const config=json(baseFile(root,state.baseline,'lubyanka.json'),'기준 설정');
-        const proposal=scout(root,config,documentInstruction,packet);
-        const edits=proposal.documents ?? assign('codex',provider=>oneShot(provider,documentInstruction,packet)).response.documents;
-        documents=documentEdits(targets,edits);
+        const documentPrompt=documentInstruction+(amend.length ? amendmentInstruction : '');
+        const proposal=scout(root,config,documentPrompt,packet);
+        const edits=proposal.documents ?? assign('codex',provider=>oneShot(provider,documentPrompt,packet)).response.documents;
+        const amendments={};
+        documents=documentEdits(targets,edits,state.instruction,amendments);
+        if (amend.length) {
+          const record={...previous.record,documents,amendments,amendmentDecision:reply.decision};
+          const result={status:'pending',record,digest:hash(JSON.stringify(record)),reason:'AMENDMENT_RESCOUTED'};
+          await save(directory,'task.json',{...state,intake:result,plan:undefined,receipts:{}});
+          return result;
+        }
       }
-      const result={...previous,status:'approved',decisions,documents,...(open.length ? {open} : {})};
+      const result={...previous,status:'approved',decisions,documents,...(open.length ? {open} : {}),...(amend.length ? {amend} : {})};
       result.seal=sealFor(result);
       await save(directory,'task.json',{...state,intake:result,plan:undefined,receipts:{}});
       return result;
@@ -281,6 +316,7 @@ export function approvedIntake(state) {
   if (row?.status!=='approved' || row.record.task!==state.task || row.record.head!==state.head ||
       row.record.rawHash!==hash(state.instruction) || row.digest!==hash(JSON.stringify(row.record)) ||
       !isDeepStrictEqual(row.open,openingPaths(row.record).length ? openingPaths(row.record) : undefined) ||
+      !isDeepStrictEqual(row.amend,amendmentTokens(row.record).length ? amendmentTokens(row.record) : undefined) ||
       row.seal!==sealFor(row)) throw Error('현재 원문·범위에 승인된 고스플란 예심이 필요합니다.');
   return row;
 }

@@ -1,6 +1,7 @@
 import {controllerDir,recordDir,revision,taskLock} from '../shared/ledger-paths.mjs';
 export {controllerDir,recordDir,taskLock} from '../shared/ledger-paths.mjs';
-import {applyDocumentEdit,editedDocument,readProductDocument} from './product-documents.mjs';
+import {applyDocumentEdit,editedDocument,readProductDocument,validateAmendment} from './product-documents.mjs';
+import {amendmentKind} from '../sharashka/worker-space.mjs';
 import {verifyGoalReferences} from '../shared/ports.mjs';
 import {admission,limits,retryBudget,validateHalts,cancelled} from '../control/halt.mjs';
 import {policyFiles,portProtocol,protectedPath,requiresApproval} from '../shared/ports.mjs';
@@ -292,9 +293,11 @@ export async function prepare(root, control, replace = false) {
   files['clarified_axioms.json']=Buffer.from(JSON.stringify({seal:intake.seal, axes:intake.record.draft.axes, decisions:intake.decisions}));
   const documents=intake.documents ?? intake.record.documents;
   const openings=intake.record.openings;
+  const amendments=intake.record.amendments;
   if (!documents || intake.record.scopeValidation!==2) throw Error('제품 문서가 포함된 새 예심과 계획이 필요합니다.');
   files['product-documents.json']=Buffer.from(JSON.stringify(documents));
   if (openings) files['openings.json']=Buffer.from(JSON.stringify(openings));
+  if (amendments) files['amendments.json']=Buffer.from(JSON.stringify(amendments));
   const orders = files['orders.md'];
   const tasks = splitOrders(orders);
   const policy = validateGost(json(files['gost.json'], 'gost.json'));
@@ -344,13 +347,15 @@ export async function prepare(root, control, replace = false) {
     task.rawEnd=rawOffset;
     const raw = bytes;
     const scope = validateScope(scopes[task.id], policy, raw.toString('utf8'));
-    if (basis.contract && scope.write.some(path => pathsOverlap(path, basis.contract))) throw new Error('태스크가 기준 정본을 변경할 수 없습니다.');
+    if (basis.contract && scope.write.some(path=>pathsOverlap(path,basis.contract) &&
+        !(path===basis.contract && amendments?.[task.id]?.some(row=>row.path===path))))
+      throw new Error('태스크가 기준 정본을 변경할 수 없습니다.');
     if (taskChecks[task.id]?.visual && policy.verify_commands?.some(rule=>rule.goal?.capture))
       throw Error('기준 화면의 출처가 두 곳입니다.');
     task.requiresApproval=requiresApproval(taskChecks[task.id],policy,scope);
     Object.assign(task, { state: 'PENDING', attempt: 0, rawHash: hash(raw) });
   }
-  const dependencies=dependencyGraph(root,head,originHead,tasks,scopes,intake.record.mapped.parts,intake.documents ?? intake.record.documents);
+  const dependencies=dependencyGraph(root,head,originHead,tasks,scopes,intake.record.mapped.parts,documents,amendments,basis.contract);
   let carry;
   if (replace) {
     if (tasks.length !== previous.tasks.length) throw new Error('격리 작업 재발령의 전체 태스크 수를 확인하세요.');
@@ -361,6 +366,10 @@ export async function prepare(root, control, replace = false) {
     const oldOpeningBytes=oldOpeningDigest && await controlFile(priorInput,'openings.json');
     if (oldOpeningBytes && hash(oldOpeningBytes)!==oldOpeningDigest) throw Error('봉인한 입력이 변경되었습니다 · openings.json');
     const oldOpenings=oldOpeningBytes ? json(oldOpeningBytes,'이전 열린 경로') : {};
+    const oldAmendmentDigest=previous.digests['amendments.json'];
+    const oldAmendmentBytes=oldAmendmentDigest && await controlFile(priorInput,'amendments.json');
+    if (oldAmendmentBytes && hash(oldAmendmentBytes)!==oldAmendmentDigest) throw Error('봉인한 입력이 변경되었습니다 · amendments.json');
+    const oldAmendments=oldAmendmentBytes ? json(oldAmendmentBytes,'이전 지침·계약 변경') : {};
     const oldDocs=previous.digests['product-documents.json'] ? json(await controlFile(priorInput,'product-documents.json'),'이전 제품 문서') : {};
     const newDocs=files['product-documents.json'] ? json(files['product-documents.json'],'제품 문서') : {};
     const oldChecks=previous.digests['checks.json'] ? json(await controlFile(priorInput,'checks.json'),'이전 검사') : {};
@@ -383,6 +392,7 @@ export async function prepare(root, control, replace = false) {
           !isDeepStrictEqual(semantics(oldAxioms,prior,oldRaw),semantics(newAxioms,task,files['original.txt'])) ||
           !isDeepStrictEqual(oldScopes[task.id],scopes[task.id]) ||
           !isDeepStrictEqual(oldOpenings[task.id],openings?.[task.id]) ||
+          !isDeepStrictEqual(oldAmendments[task.id],amendments?.[task.id]) ||
           !isDeepStrictEqual(oldChecks[task.id],checks[task.id]) ||
           !isDeepStrictEqual(docIntent(oldDocs[task.id],previous.originHead),docIntent(newDocs[task.id],originHead)) ||
           ['basis.json','gost.json'].some(k=>previous.digests[k]!==digests[k])) changed.add(task.id);
@@ -531,6 +541,22 @@ export async function dispatch(root) {
     if (opened?.length) files['opened.json']=JSON.stringify(opened.map(row=>row.path));
     // An opened document is not code: the interface handoff of this task leaves it out, as it does the product documents.
     task.openedDocuments=(opened ?? []).filter(row=>row.kind==='document').map(row=>row.path);
+  }
+  if (inputs['amendments.json']) {
+    const amendments=json(inputs['amendments.json'],'지침·계약 변경')[task.id];
+    if (amendments?.length) {
+      const {contract}=json(baseFile(root,ledger.originHead,'lubyanka.json'),'기준 설정');
+      const sealed=amendments.map(({path,text,sha256})=>{
+        const kind=amendmentKind(path,contract);
+        if (!kind || !scope.write.includes(path) || typeof text!=='string' || hash(text)!==sha256)
+          throw Error('승인한 지침·계약 경로 또는 본문 지문이 다릅니다 · '+path);
+        const current=readProductDocument(root,ledger.head,path,kind);
+        validateAmendment(path,kind,current,text);
+        return {path,sha256,text};
+      });
+      files['amended.json']=JSON.stringify(sealed);
+      task.documentPaths=[...(task.documentPaths ?? []),...sealed.map(row=>row.path)];
+    }
   }
   if (!basis.contract) files['characterize.json'] = JSON.stringify({ ...basis, image:imageId(root, basis.image) });
   files['retry-budget.json']=JSON.stringify(retryBudget(ledger.retryVersion));

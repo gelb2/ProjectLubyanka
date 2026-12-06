@@ -8,7 +8,10 @@ import {tmpdir} from 'node:os';
 import {join,relative} from 'node:path';
 import {prepareSnapshot} from './src/core/shared/snapshot.mjs';
 import {executionContext,imageId,runLab,runPacket} from './src/core/shared/lab.mjs';
-import {askedOpenings,workerSpace} from './src/core/sharashka/worker-space.mjs';
+import {askedOpenings,askedWrites,workerScope,workerSpace} from './src/core/sharashka/worker-space.mjs';
+import {candidateTree,sourcePacket} from './worker.mjs';
+import {inspect} from './voenpred.mjs';
+import {hash} from './src/core/shared/project.mjs';
 
 function fixture(t) {
   const dir=mkdtempSync(join(tmpdir(),'lubyanka-snapshot-test-'));
@@ -388,9 +391,8 @@ test('워커는 이름으로 닫힌 현재 과업의 쓰기 경로만 연다', t
   assert.throws(()=>workerSpace(root,head,next,opened,host),{message:'열 수 없는 경로입니다 · NOTES.md'});
   assert.throws(()=>workerSpace(root,head,next,locked,host).write({path:'NOTES.md',text:'Other notes.'}),{code:'EACCES'});
   const portable={...locked,'gost.json':{...locked['gost.json'],version:3,verify_commands:[]}};
-  // An argument of a check command that names a document is a check file before it exists. Instruction
-  // files for agents stay closed at any depth.
-  for (const path of ['a.cjs','outside.cjs','lubyanka.json','.env.md','CHECK.md','check.test.cjs','FUTURE-CHECK.md','docs/review-rules.md','HIDDEN.md','PROTECTED.md','bound.md','AGENTS.md','HOST.md','src/AGENTS.md','AGENTS.override.md','docs/CLAUDE.md']) {
+  // An argument of a check command that names a document is a check file before it exists.
+  for (const path of ['a.cjs','outside.cjs','lubyanka.json','.env.md','CHECK.md','check.test.cjs','FUTURE-CHECK.md','docs/review-rules.md','HIDDEN.md','PROTECTED.md','bound.md']) {
     const target={...scope,write:[path]};
     assert.throws(()=>workerSpace(root,head,target,{...portable,'opened.json':[path]},host),{message:'열 수 없는 경로입니다 · '+path});
     // The one source path of this host is written without an opening; every other path here is refused outright.
@@ -405,7 +407,43 @@ test('워커는 이름으로 닫힌 현재 과업의 쓰기 경로만 연다', t
   assert.doesNotThrow(()=>workerSpace(root,head,{...scope,write:['report/y.mjs']},locked,host));
   // A refusal says what closes the path.
   assert.throws(()=>askedOpenings(root,head,{...scope,write:['HIDDEN.md']},locked,host),/HIDDEN\.md · lubyanka\.json의 containment\.hidden_paths에 든 경로입니다/u);
-  assert.throws(()=>askedOpenings(root,head,{...scope,write:['src/AGENTS.md']},locked,host),/src\/AGENTS\.md · 에이전트 지침 파일은 과업으로 바꾸지 않습니다/u);
+  for (const [path,amend] of [['AGENTS.md','agents'],['HOST.md','contract'],['src/AGENTS.md','agents'],
+    ['AGENTS.override.md','instruction'],['docs/CLAUDE.md','instruction']]) {
+    const target={...scope,write:[path]};
+    assert.deepEqual(askedWrites(root,head,target,portable,host),{openings:[],amendments:[{path,amend}]});
+    assert.throws(()=>workerSpace(root,head,target,{...portable,'opened.json':[path]},host),/열 수 없는 경로/u);
+    const amended=[{path,text:'controller text'}];
+    const readOnly=workerSpace(root,head,target,{...portable,'amended.json':amended},host);
+    assert.equal(readOnly.read(path),null);
+    assert.throws(()=>readOnly.write({path,text:'worker text'}),{code:'EACCES'});
+    assert.deepEqual(workerScope(target,amended),{...scope,read:[path],write:[]});
+  }
+  assert.throws(()=>askedWrites(root,head,{...scope,write:['.tools/AGENTS.md']},portable,host),/숨김 경로/u);
+  assert.throws(()=>askedWrites(root,head,{...scope,write:['HOST.md']},{...portable,
+    'baseline.json':{baseline:{contract:'HOST.md'}},'ssot.json':[{path:'HOST.md',text:'bound'}]},host),/바인딩/u);
+});
+
+test('an amended contract stays pinned for judgment and a one-byte candidate alteration fails inspection',t=>{
+  const {repo,git}=fixture(t);
+  const path='host contract', old='Prior contract.\n', text='Approved contract.\n';
+  writeFileSync(join(repo,path),old);
+  git('add','.'); git('commit','-qm','base');
+  const head=git('rev-parse','HEAD');
+  const scope={read:[],write:[path],snapshots:[],intentional_constraints:[]};
+  const task={id:'TASK-01',head,attempt:1,lockHash:'lock',token:'token'};
+  const locked={'scope.json':scope,'baseline.json':{baseline:{contract:path,sha256:hash(old)},fixtures:{}},
+    'amended.json':[{path,sha256:hash(text),text}]};
+  const approved=candidateTree(repo,head,scope,[{path,text}]);
+  const observed=sourcePacket(repo,task,locked,approved);
+  assert.deepEqual(observed.contract,{text:old});
+  assert.deepEqual(observed.files[path],{text});
+  assert.deepEqual(observed.scope.write,[]);
+  const tampered=candidateTree(repo,head,scope,[{path,text:text+' '}]);
+  const candidate={id:'test',tree:tampered,head,attempt:task.attempt,lockHash:task.lockHash};
+  git('update-ref','refs/lubyanka/candidates/test',tampered);
+  const verdict=inspect(repo,task,candidate,locked);
+  assert.equal(verdict.stage,'TAMPER');
+  assert.match(verdict.evidence,/봉인한 지침·계약 본문과 후보가 다릅니다/u);
 });
 
 test('등록한 제품 문서는 관할하는 쓰기 파일마다 선택되고, 과업이 문서로 여는 경로에만 동작 문서를 배정하지 않는다', async t=>{

@@ -115,7 +115,8 @@ export function offersDocumentsOnly(changes, sealedDocuments, correcting) {
 // comma can be named; white space separates the paths, and commas or white space may follow the last.
 // Without questions (asked false) the approval is the whole reply; with questions what comes before it is
 // the answers, which are returned. Undefined when the reply does not approve.
-export function openingApproval(response,asked,open) {
+export function openingApproval(response,asked,open,amend=[]) {
+  const namesToApprove=[...open,...amend];
   // Every kind of line break is a line break.
   response=response.replace(/\r\n?|[\u2028\u2029]/gu,'\n').trimEnd();
   const blank=/[^\S\n]/u, tail=/^[,\s]*$/u;
@@ -131,12 +132,12 @@ export function openingApproval(response,asked,open) {
       if (reached.size>100000) return false;
       let [offset,read]=pending.pop();
       while (offset<text.length && blank.test(text[offset])) offset++;
-      if (read.length===open.length) { if (tail.test(text.slice(offset))) return true; continue; }
+      if (read.length===namesToApprove.length) { if (tail.test(text.slice(offset))) return true; continue; }
       const key=offset+'|'+[...read].sort((a,b)=>a-b).join(',');
       if (reached.has(key)) continue;
       reached.add(key);
-      const taken=new Set(read), last=read.length+1===open.length;
-      open.forEach((path,index)=>{
+      const taken=new Set(read), last=read.length+1===namesToApprove.length;
+      namesToApprove.forEach((path,index)=>{
         if (taken.has(index) || !text.startsWith(path,offset)) return;
         const end=offset+path.length;
         // Another path follows only after white space; after the last one only commas and white space may come.

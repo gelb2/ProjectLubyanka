@@ -118,3 +118,13 @@ test('경로를 여는 승인은 승인 낱말 뒤에 여는 경로를 빠짐없
   assert.ok(Date.now()-long<1000,'earlier lines are not searched');
   assert.equal(openingApproval('Q1 B\n승인 NOTES.md\n\n',true,one),'Q1 B');
 });
+
+test('session approval names both openings and the displayed amendment tokens',()=>{
+  const open=['notes.md'], amend=['AGENTS.md@0123456789abcdef','docs/host contract@0123456789abcdef'];
+  const names=[...open,...amend].join(' ');
+  assert.equal(openingApproval('승인 '+names,false,open,amend),'');
+  assert.equal(openingApproval('Q1 B, 승인 '+names,true,open,amend),'Q1 B');
+  for (const reply of ['승인','승인 notes.md','승인 '+amend.join(' '),'승인 '+names.replace('abcdef','abcdee'),
+    '승인 '+names+' '+amend[0],'승인 '+names.replace('@0123456789abcdef','')])
+    assert.equal(openingApproval(reply,false,open,amend),undefined,reply);
+});

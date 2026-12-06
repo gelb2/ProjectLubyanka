@@ -5,7 +5,7 @@ import { repoPath } from '../shared/pipeline-contract.mjs';
 import { hasText } from '../shared/project.mjs';
 import { hostAnalysis, sourceImports } from '../../../source-analysis.mjs';
 import { assign, oneShot, otherProvider } from '../shared/provider.mjs';
-import { workerSpace } from './worker-space.mjs';
+import { workerScope, workerSpace } from './worker-space.mjs';
 
 const reasons = new Set(['TYPE_IMPOSSIBLE','MISSING_DEPENDENCY','AXIOM_CONFLICT','UNDER_SCOPED']);
 const line = value => hasText(value) && value.length<=500 && !/[\r\n\u2028\u2029]/u.test(value);
@@ -31,8 +31,9 @@ function coordinate(root,task,locked,claim,space) {
 }
 
 export function assessAbort(root,ledger,task,locked,claim,provider) {
-  const scope=locked['scope.json'];
-  const space=workerSpace(root,task.head,scope,locked,{origin:ledger.originHead});
+  const sealedScope=locked['scope.json'];
+  const scope=workerScope(sealedScope,locked['amended.json']);
+  const space=workerSpace(root,task.head,sealedScope,locked,{origin:ledger.originHead});
   const coord=coordinate(root,task,locked,claim,space);
   const packet={order:locked['raw_order.txt'],claim,coordinate:coord,scope,contract:locked['baseline.json'].baseline,
     axioms:locked['clarified_axioms.json'],constraints:locked['gost.json'].method_locks,dependencies:[]};
