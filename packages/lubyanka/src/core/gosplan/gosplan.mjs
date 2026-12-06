@@ -21,7 +21,7 @@ import { command, git, gitText, hostLimitsOf, imageId, runLab } from '../shared/
 import { readRegularFile } from '../shared/lifecycle.mjs';
 import { hasWorktreeChanges, hash, hasText, integrationTipRecorded, json, loadState, stateDir } from '../shared/project.mjs';
 import { pathsOverlap, repoPath, validateGost, validateScope } from '../shared/pipeline-contract.mjs';
-import { overlappingOwedPath, validateDefer } from './owed.mjs';
+import { orderPaths, overlappingOwedPath, validateDefer } from './owed.mjs';
 
 export function splitOrders(bytes) {
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
@@ -74,7 +74,7 @@ async function readLatestLedger(root) {
   if (name) return readLedger(join(directory, name), Number(name));
 }
 
-export async function latest(root,{repairInvalidStop=false}={}) {
+export async function latest(root,{repairInvalidStop=false, onInvalidHalt}={}) {
   const ledger = await readLatestLedger(root);
   if (!ledger) return undefined;
   if (ledger.portProtocol===portProtocol) {
@@ -82,6 +82,7 @@ export async function latest(root,{repairInvalidStop=false}={}) {
     if (origin.campaign!==ledger.campaign || origin.retryVersion!==ledger.retryVersion) throw Error('발령 당시 재시도 예산 판본이 다릅니다.');
     try { await validateHalts(root,ledger); }
     catch (error) {
+      if (onInvalidHalt) throw await onInvalidHalt(error, ledger);
       if (!repairInvalidStop || !error.message.startsWith('ILLEGAL_HALT') || ledger.revision<2) throw error;
       const prior=JSON.parse(await readFile(join(recordDir(root,ledger.revision-1),'ledger.json')));
       const changed=ledger.tasks.filter((task,i)=>!isDeepStrictEqual(task,prior.tasks[i]));
@@ -180,28 +181,31 @@ async function owedRecord(root, ledger, open, reason) {
   return {campaign, revision, inputRevision, ref, head, tasks, originalHash, reason};
 }
 
-export async function owedOrder(root, owed) {
+export async function owedOrder(root, owed, onInvalidHalt) {
   const prior = await readLedger(recordDir(root, owed.revision), owed.revision);
   const open = prior.tasks.filter(task => task.state !== 'DONE');
   if (!isDeepStrictEqual(await owedRecord(root, prior, open, owed.reason), owed)) {
     throw Error('빚진 지시와 원장 판본이 다릅니다.');
   }
-  await validateHalts(root, prior);
+  try { await validateHalts(root, prior); }
+  catch (error) { throw onInvalidHalt ? onInvalidHalt(error) : error; }
   return prior;
 }
 
 export async function owedOutput(root, ledger) {
   if (!ledger?.owed) return {};
   const {campaign, ref, reason, inputRevision, originalHash} = ledger.owed;
-  const original = await controlFile(recordDir(root, inputRevision), 'original.txt');
-  if (hash(original) !== originalHash) throw Error('격리된 원문의 지문이 다릅니다.');
+  const summary = {campaign, branch:ref.slice('refs/heads/'.length), reason};
+  const original = await controlFile(recordDir(root, inputRevision), 'original.txt').catch(() => undefined);
+  if (!original || hash(original) !== originalHash) return {owed:{...summary, unreadable:true}};
   const line = original.toString('utf8').split(/[\r\n\u2028\u2029]/u, 1)[0];
-  return {owed:{campaign, firstLine:[...line].slice(0,120).join(''), branch:ref.slice('refs/heads/'.length), reason}};
+  return {owed:{campaign, firstLine:[...line].slice(0,120).join(''), branch:summary.branch, reason}};
 }
 
 export async function latestOwedOutput(root) {
   // Starting a task does not adjudicate the active ledger or require a readable halt proof.
-  return owedOutput(root, await readLatestLedger(root).catch(() => undefined));
+  try { return await owedOutput(root, await readLatestLedger(root)); }
+  catch { return {}; }
 }
 
 function validateBasis(basis) {
@@ -334,7 +338,13 @@ async function settledElsewhere(root, previous, owner, tip) {
 }
 
 export async function prepare(root, control, replace = false) {
-  const active = await latest(root);
+  const unfinished = '미완료 원장이 있어 새 지시 묶음을 열 수 없습니다.';
+  const blockedBy = error => Error(unfinished + ' ' + error.message, {cause:error});
+  const readDefer = () => !replace && controlFile(control, 'defer.json').catch(error => {
+    if (error.code !== 'ENOENT') return error;
+  });
+  const active = await latest(root,{onInvalidHalt:async (error, ledger) =>
+    ledger.owed || await readDefer() ? blockedBy(error) : error});
   const owner=await loadState(stateDir(root));
   const files=await inputFiles(root,owner.head,control);
   if (!owner.intakeVersion && !replace && active && !active.intakeSeal &&
@@ -359,9 +369,7 @@ export async function prepare(root, control, replace = false) {
   validateBasis(basis);
   if (!scopes || Array.isArray(scopes) || Object.keys(scopes).length !== tasks.length) throw new Error('원문 항목과 작업 범위 수가 다릅니다.');
   const digests = digestsFor(files);
-  const deferInput = !replace && active && await controlFile(control, 'defer.json').catch(error => {
-    if (error.code !== 'ENOENT') return error;
-  });
+  const deferInput = active && await readDefer();
   const defer = Buffer.isBuffer(deferInput) ? deferInput : undefined;
   const repeated = defer && active?.digests['defer.json'] ? {...digests, 'defer.json':hash(defer)} : digests;
   const campaign = hash(JSON.stringify(digests));
@@ -373,11 +381,12 @@ export async function prepare(root, control, replace = false) {
     if (state.task === active.plan.task) return active;
   }
   let owed = active?.owed;
-  const owedReady = owed && active.tasks.every(task => task.state === 'DONE');
-  const previous = owedReady ? await owedOrder(root, owed) : active;
-  const cancelledPrevious = superseded && !owedReady;
-  const halted = !replace && !cancelledPrevious && Boolean(previous?.plan?.task) && previous.plan.task !== owner.task && await haltedWithProof(root, previous);
-  const held = !cancelledPrevious && !halted && previous?.tasks.find(t=>t.state !== 'DONE');
+  const activeHalted = Boolean(active?.plan?.task) && active.plan.task !== owner.task && !superseded &&
+    (!replace || owed && active.ref !== ref) && await haltedWithProof(root, active);
+  const owedReady = owed && (active.tasks.every(task => task.state === 'DONE') || superseded || activeHalted);
+  const previous = owedReady ? await owedOrder(root, owed, blockedBy) : active;
+  const activeEnded = !owedReady && (superseded || activeHalted);
+  const held = !activeEnded && previous?.tasks.find(t=>t.state !== 'DONE');
   const head = gitText(root, ['rev-parse', ref]);
   const originHead=owner.head;
   const approved = await approvedPlan(root,{head,originHead,ref,digests,tasks,intakeSeal:intake.seal});
@@ -402,17 +411,20 @@ export async function prepare(root, control, replace = false) {
   // An order issued again may also find its targets changed since: the ledger then records both.
   const reissued = !replace && held && !amended && await reissuedAfterLoss(root,previous,owner,ref,approved.integrationRef,integrationHead);
   const blocked = !replace && held && !amended && !settled && !reissued;
-  const unfinished = '미완료 원장이 있어 새 지시 묶음을 열 수 없습니다.';
   let deferTasks;
-  if (owedReady && (replace || amended || settled || reissued || halted)) {
+  if (owedReady && (replace || amended || settled || reissued)) {
     owed = undefined;
   } else if (!owedReady && blocked) {
-    if (owed || !deferInput || !previous.intakeSeal) throw Error(unfinished);
+    if (!deferInput) throw Error(unfinished);
+    if (owed) throw Error(unfinished + ' 이미 미뤄 둔 지시가 있습니다 · ' + owed.campaign.slice(0,12));
+    if (!previous.intakeSeal) throw Error(unfinished);
     deferTasks = stalled(previous);
     if (!deferTasks) throw Error(unfinished);
-    await validateHalts(root, previous);
+    try { await validateHalts(root, previous); }
+    catch (error) { throw blockedBy(error); }
   }
-  if (deferTasks || owed && !replace && !amended && !reissued) {
+  const deferring = deferTasks || owed && !replace && !amended && !reissued;
+  if (deferring) {
     if (!deferInput) throw Error('빚진 지시가 있습니다 · '+owed.campaign.slice(0,12)+
       ' · 그 지시를 이어 가거나, 미루려면 지시 폴더에 defer.json 으로 그 campaign 과 이유를 적으세요');
     const debt = owed ?? previous;
@@ -421,10 +433,7 @@ export async function prepare(root, control, replace = false) {
       if (!defer) throw deferInput;
       reason = validateDefer(json(defer, 'defer.json'), debt.campaign);
     } catch (error) {
-      throw Error(unfinished + ' ' + error.message, {cause:error});
-    }
-    if (debt.ref === ref || approved.releaseRef === ref || !await cleanIntegrationBase(root, owner, ref, approved.integrationRef, integrationHead)) {
-      throw Error(unfinished);
+      throw blockedBy(error);
     }
     // A later deferral seals its own reason while carrying the original debt forward.
     owed ??= await owedRecord(root, previous, deferTasks, reason);
@@ -449,10 +458,12 @@ export async function prepare(root, control, replace = false) {
     Object.assign(task, { state: 'PENDING', attempt: 0, rawHash: hash(raw) });
   }
   if (owed) {
-    const writes = [...Object.values(scopes).flatMap(scope => scope.write),
-      ...Object.values(documents).flatMap(rows => rows.map(row => row.path)),
-      ...Object.values(amendments ?? {}).flatMap(rows => rows.map(row => row.path))];
-    const conflict = overlappingOwedPath(owed, writes);
+    if (owed.ref === ref) throw Error(unfinished + ' 미루는 지시의 브랜치에서는 다른 지시를 열 수 없습니다.');
+    if (approved.releaseRef === ref) throw Error(unfinished + ' 배포 브랜치에서는 열 수 없습니다.');
+    if (deferring && !await cleanIntegrationBase(root, owner, ref, approved.integrationRef, integrationHead)) {
+      throw Error(unfinished + ' 통합 브랜치의 끝에서 만든 깨끗한 브랜치에서 여세요.');
+    }
+    const conflict = overlappingOwedPath(owed, orderPaths(scopes, documents, amendments));
     if (conflict) throw Error(unfinished + ' 빚진 과업의 쓰기 경로와 겹칩니다 · ' + conflict);
   }
   const dependencies=dependencyGraph(root,head,originHead,tasks,scopes,intake.record.mapped.parts,documents,amendments,basis.contract);
@@ -518,7 +529,7 @@ export async function prepare(root, control, replace = false) {
   const revision = active?.revision ?? 0;
   return publish(root, { version: 1, portProtocol, retryVersion:replace ? retryBudget(previous.retryVersion).version : limits.version, revision, inputRevision: revision + 1,
     campaign:files['defer.json'] ? hash(JSON.stringify(digests)) : campaign, ref, head, originHead, integrationHead, dependencies,settlements:[],carry,plan:approved.binding, intakeSeal:intake.seal, digests, tasks,
-    invariants:active?.invariants ?? [], supersedes:replace || amended || halted || settled || reissued ? previous.campaign : undefined,
+    invariants:active?.invariants ?? [], supersedes:replace || amended || settled || reissued ? previous.campaign : activeHalted ? active.campaign : undefined,
     settledElsewhere:settled || undefined, reissued:reissued || undefined, ...(owed ? {owed} : {}) }, files);
 }
 

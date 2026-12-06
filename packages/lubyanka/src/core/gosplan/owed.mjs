@@ -4,14 +4,24 @@ import { pathsOverlap } from '../shared/pipeline-contract.mjs';
 const reasonLine = /^(?=[^\p{L}\p{N}]*[\p{L}\p{N}])[^\s\p{Cc}](?:[^\p{Cc}\u2028\u2029]|\t){0,499}$/u;
 
 export function validateDefer(value, campaign) {
-  if (!value || Object.keys(value).sort().join(',') !== 'campaign,reason' || typeof value.campaign !== 'string') {
+  if (!value || Object.keys(value).sort().join(',') !== 'campaign,reason') {
     throw Error('defer.json에 campaign과 reason만 지정하세요.');
   }
-  if (value.campaign !== campaign) throw Error('defer.json의 campaign이 빚진 원장과 다릅니다.');
+  if (typeof value.campaign !== 'string' || value.campaign !== campaign) {
+    throw Error('defer.json의 campaign이 빚진 원장과 다릅니다.');
+  }
   if (typeof value.reason !== 'string' || !reasonLine.test(value.reason)) {
     throw Error('defer.json의 reason에 글자나 숫자가 든 500자 이내의 한 줄을 적으세요.');
   }
   return value.reason;
+}
+
+export function orderPaths(scopes, documents, amendments) {
+  return [
+    ...Object.values(scopes).flatMap(scope => scope.write),
+    ...Object.values(documents).flatMap(rows => rows.map(row => row.path)),
+    ...Object.values(amendments ?? {}).flatMap(rows => rows.map(row => row.path)),
+  ];
 }
 
 export function overlappingOwedPath(owed, paths) {
