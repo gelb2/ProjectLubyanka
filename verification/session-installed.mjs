@@ -369,14 +369,14 @@ try {
     } else if (amendmentReply==='only') {
       assert.equal(draft.record.draft.unassumed,true);
       assert.match(waiting.reason,/행위 선택 외에 확정할 가정/u);
-      for (const prompt of ['승인','기본값 승인','K1 원문대로, K1 원문대로, 승인','K1 검사 verify:missing, 승인'])
+      for (const prompt of ['승인','기본값 승인','K1 원문대로, K1 원문대로, 승인','K1 검사 verify:missing, 승인','아무 말, K1 원문대로, 승인'])
         await rejected(prompt,/파일 편집으로 이룰 수 없는/u);
       const result=approve('K1 원문대로, 승인');
       assert.equal(result.status,'approved');
       assert.deepEqual(result.actions,{K1:'as-written'});
     } else if (amendmentReply==='mixed') {
       for (const prompt of ['Q1 A, 승인 read:NOTES.md','Q1 A, K1 검사 verify:greeting, 승인 NOTES.md',
-        'Q1 A, K1 검사 verify:greeting, 승인 read:NOTES.md read:NOTES.md'])
+        'Q1 A, K1 검사 verify:greeting, 승인 read:NOTES.md read:NOTES.md','K1 검사 verify:greeting, 승인 read:NOTES.md'])
         await rejected(prompt,/파일 편집으로 이룰 수 없는/u);
       const result=approve('Q1 A, K1 검사 verify:greeting, 승인 read:NOTES.md');
       assert.equal(result.status,'approved');
@@ -387,7 +387,8 @@ try {
       const text='first,second\n  Keep K1 원문대로, including this comma,';
       const result=approve('K1 원문대로, 직접 입력 '+text+'\n승인 read:NOTES.md');
       assert.equal(result.status,'approved');
-      assert.deepEqual(result.decisions,[{id:'Q1',value:text,selection:'text'}]);
+      // The approval step returns the answers with their parts joined by commas, as the opening-only path does.
+      assert.deepEqual(result.decisions,[{id:'Q1',value:'first, second, Keep K1 원문대로, including this comma',selection:'text'}]);
       assert.deepEqual(result.actions,{K1:'as-written'});
     } else if (revised) {
       const token=receipt=>'AGENTS.md@'+receipt.record.amendments['TASK-01'][0].sha256.slice(0,16);

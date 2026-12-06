@@ -39,9 +39,14 @@ const namedReadReasons={
 
 export function readOpeningKind(path,reason,protectedCheckInput) {
   const kind=namedKind(path);
-  if (kind && reason===namedReadReasons[kind]) return {kind};
+  if (kind && reason===namedReadReasons[kind]) {
+    if (protectedCheckInput(path)) return {reason:checkReason};
+    return {kind};
+  }
   if (kind==='document' && reason===protectedReason) {
     if (protectedCheckInput(path)) return {reason:checkReason};
+    // A path that also bears a test name is a protected test: it stays closed.
+    if (previousSuites.test(path)) return {reason};
     return {kind,protected:true};
   }
   return {reason:reason ?? '이미 읽을 수 있는 경로입니다'};

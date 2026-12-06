@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { actionChoices, behaviorFolder, validateGost, validateScope, validateVerdict, offersDocumentsOnly, openingApproval, originalApprovalAnswers } from './pipeline-contract.mjs';
+import { actionChoices, behaviorFolder, validateGost, validateScope, validateVerdict, offersDocumentsOnly, openingApproval } from './pipeline-contract.mjs';
 import { ssotVerificationFiles } from './ssot.mjs';
 import { amendmentKind } from './worker-space.mjs';
 
@@ -20,19 +20,15 @@ test('action choices are explicit, unique and come before direct input',()=>{
     assert.equal(actionChoices(invalid,actions),undefined,invalid);
   const direct='직접 입력 keep, K1 원문대로\n그리고 K2 검사 verify:build';
   assert.deepEqual(actionChoices('K1 검사 verify:build, K2 원문대로, '+direct,actions),{answers:direct,actions:selection});
+  // Only one ASCII space after 직접 입력 makes free text, as the approve step reads it. A tab or a line
+  // break leaves ordinary answer parts, which the question-answer reading then refuses.
+  const choices='K1 검사 verify:build, K2 원문대로, ';
+  assert.deepEqual(actionChoices(choices+'직접 입력\tkeep, K1 원문대로',actions),undefined);
+  assert.deepEqual(actionChoices(choices+'직접 입력\tkeep',actions),{answers:'직접 입력\tkeep',actions:selection});
+  assert.deepEqual(actionChoices(choices+'직접 입력\nkeep',actions),{answers:'직접 입력, keep',actions:selection});
+  assert.deepEqual(actionChoices(choices+'직접 입력  keep',actions),{answers:'직접 입력  keep',actions:selection});
   const legacy=' Q1 A,\n  직접 입력 K2 원문대로 ';
   assert.deepEqual(actionChoices(legacy,[]),{answers:legacy});
-});
-
-test('action approval with named openings preserves punctuation and line breaks in direct input',()=>{
-  const action={id:'K1',checks:[]};
-  const direct='직접 입력 first,second\r\n  승인 vague,, K1 원문대로,';
-  const prefix='K1 원문대로, '+direct;
-  const response=prefix+'\r\n승인 read:NOTES.md';
-  const approved=openingApproval(response,true,['read:NOTES.md']);
-  assert.notEqual(approved,prefix);
-  assert.deepEqual(actionChoices(originalApprovalAnswers(response,approved),[action]),
-    {answers:direct,actions:{K1:'as-written'}});
 });
 
 test('공통 계약은 상위 보호 규칙을 완화하거나 판정 근거를 생략할 수 없다', () => {

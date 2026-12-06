@@ -1893,6 +1893,8 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
         writeFileSync(join(root,'a.cjs'),'exports.value=()=>0;\n');
         mkdirSync(join(root,'docs')); writeFileSync(join(root,'docs','guide.md'),'Guide.\n');
         writeFileSync(join(root,'docs','data.json'),'{}\n');
+        writeFileSync(join(root,'docs','tool.cjs'),'exports.value=()=>0;\n');
+        writeFileSync(join(root,'docs','tool.test.cjs'),'exports.value=()=>0;\n');
         writeFileSync(join(root,'gost.json'),JSON.stringify(policy));
       }});
       const control=join(p.root,'..','control'); mkdirSync(control);
@@ -1926,8 +1928,11 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
       }
       // Protected code stays closed to reading. A protected document in the read scope is offered to the user as a
       // read-only opening, and the scan goes on to the checks that follow.
-      const unread=scan(['docs/data.json']);
-      assert.equal(unread.code,1); assert.match(unread.out,/워커가 읽을 수 없는 경로입니다 · docs\/data\.json · 정책의 protected_paths에 든 보호 경로입니다/u);
+      for (const file of ['docs/data.json','docs/tool.cjs','docs/tool.test.cjs']) {
+        const unread=scan([file]);
+        assert.equal(unread.code,1,unread.out);
+        assert.ok(unread.out.includes('워커가 읽을 수 없는 경로입니다 · '+file+' · 정책의 protected_paths에 든 보호 경로입니다'),unread.out);
+      }
       const offered=scan(['docs/guide.md']);
       if (open) {
         assert.equal(offered.code,2,offered.out);
@@ -2011,10 +2016,14 @@ function intakeFixture({mode,read=[],guarded=false,second=false,actions=[]}) {
     for (const file of ['x.cjs','y.cjs']) writeFileSync(join(root,file),'exports.value=()=>0;\n');
     writeFileSync(join(root,'accepted-orders.json'),JSON.stringify([order,next]));
     const expectedSources=read.filter(file=>file!=='AGENTS.md');
+    const bindable=file=>({...(actions.length ? {'verify:smoke':['node','--check','x.cjs']} : {}),'checks:build':['node','--check',file],
+      'checks:oracle':['node','-e','console.log(JSON.stringify({value:require("./'+file+'").value()}))'],
+      ...(mode==='intersection' && file==='x.cjs' ? {'checks:metrics':['node','--version']} : {})});
+    const expectedChecks={'TASK-01':bindable('x.cjs'),...(second ? {'TASK-02':bindable('y.cjs')} : {})};
     c.intakeScout[2]=c.intakeScout[2].replace('console.log(JSON.stringify({axes,',
       'console.log(JSON.stringify({axes,...('+actions.length+' ? {actions:'+JSON.stringify(actions)+'} : {}),').replace('const axes =',
       'if (p.instruction==='+JSON.stringify(order)+') { const assert=require("node:assert/strict"); for (const file of '+
-      JSON.stringify(expectedSources)+') assert.equal(p.sources[file],file+" fixture body\\n"); assert.ok(p.registeredChecks["TASK-01"]); } const axes =');
+      JSON.stringify(expectedSources)+') assert.equal(p.sources[file],file+" fixture body\\n"); assert.deepEqual(p.registeredChecks,'+JSON.stringify(expectedChecks)+'); } const axes =');
   }});
   const control=join(p.root,'..','control'), providers=join(p.root,'..','providers'), log=join(p.root,'..','calls.jsonl');
   mkdirSync(control); mkdirSync(providers);
@@ -2085,8 +2094,10 @@ async function testIntake() {
     assert.deepEqual(f.draft.record.readOpenings,{'TASK-01':items});
     for (const fields of [{},{openRead:['other.md']},{open:read}])
       f.refused(fields,/닫힌 경로를 읽기 전용으로 여는 사용자 승인이 필요합니다/u);
+    assert.ok(f.approve({}).out.includes(JSON.stringify({openRead:read})));
     f.refused({openRead:read,open:read},/열 경로가 없는 예심입니다/u);
     f.refused({openRead:read,actions:{}},/선택할 행위가 없는 예심입니다/u);
+    f.refused({openRead:read,actions:{K1:'as-written'}},/선택할 행위가 없는 예심입니다/u);
     const {approved,ledger}=f.stage({openRead:read});
     assert.deepEqual(approved.openRead,read);
     assert.deepEqual(JSON.parse(readFileSync(f.record(ledger.inputRevision,'read-openings.json'))),{'TASK-01':items});
@@ -2133,11 +2144,15 @@ async function testIntake() {
     }
     assert.deepEqual(row.tasks,['TASK-01']);
     assert.equal(row.proposed,mode==='overclassified' ? undefined : 'verify:smoke');
-    if (mode==='check') for (const fields of [{},{actions:{}},{actions:{K1:{check:'verify:missing'}}}])
-      f.refused(fields,/파일 편집으로 이룰 수 없는 행위마다 사용자의 선택이 필요합니다.*verify:smoke.*다시 정찰하세요/u);
+    if (mode==='check') for (const fields of [{},{actions:{}},{actions:{K1:{check:'verify:missing'}}},{actions:{K1:'as-written',K2:'as-written'}},
+      {decision:{approveDefaults:true}},{decision:{approveUnassumed:true}}])
+      f.refused(fields,/파일 편집으로 이룰 수 없는 행위마다 사용자의 선택이 필요합니다.*verify:smoke.*통합 브랜치에 먼저 반영한 뒤 새로 착수하세요/u);
     const actions={K1:check ? {check:'verify:smoke'} : 'as-written'};
     const {approved,ledger}=f.stage({actions});
     assert.deepEqual(approved.actions,actions);
+    // The choice is part of the approval: another choice after it is refused.
+    const other=check ? {K1:'as-written'} : {K1:{check:'verify:smoke'}};
+    assert.equal(f.approve({actions:other}).code,1);
     const actionRecord={id:'K1',quote:scout.quote,act:scout.act,...(check ? {choice:'check',check:'verify:smoke'} : {choice:'as-written'})};
     const input=f.record(ledger.inputRevision,'clarified_axioms.json');
     const clarified=JSON.parse(readFileSync(input));
@@ -2162,7 +2177,12 @@ async function testIntake() {
     const worker=f.calls().find(({q})=>q.files);
     assert.deepEqual(worker.q.clarified_axioms.actions,[actionRecord]);
     assert.equal(worker.q.raw_order,f.first);
-    if (check) assert.match(worker.prompt,/Do not perform, simulate or ABORT because of those actions/u);
+    if (check) {
+      assert.match(worker.prompt,/Do not perform, simulate or ABORT because of those actions/u);
+      // Only an as-written action makes the action ID a coordinate.
+      assert.match(worker.prompt,/path:line or axiom ID/u);
+      assert.doesNotMatch(worker.prompt,/action ID/u);
+    }
     else {
       assert.match(worker.prompt,/path:line, axiom ID or action ID/u);
       assert.equal(hash(worker.prompt.replace('path:line, axiom ID or action ID','path:line or axiom ID')),oldWorker);
@@ -2190,7 +2210,7 @@ async function testIntake() {
         const {inspect}=await import(pathToFileURL(join(packageDir,'voenpred.mjs')));
         const [worked]=f.value('gosplan','status').tasks;
         const locked=await lockedPacket(f.root,worked);
-        const incomplete={...clarified,actions:[actionRecord,{...actionRecord,id:'K2',check:'checks:paths'}]};
+        const incomplete={...clarified,actions:[actionRecord,{...actionRecord,id:'K2',check:'checks:metrics'}]};
         const report=inspect(f.root,worked,worked.worker.candidates[0],{...locked,'clarified_axioms.json':incomplete});
         assert.equal(report.verdict,'REJECT',JSON.stringify(report));
         assert.equal(report.stage,'VERIFY');

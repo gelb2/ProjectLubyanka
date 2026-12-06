@@ -18,6 +18,8 @@ test('only candidate checks can be named as action evidence',()=>{
     assert.deepEqual(registeredChecks({version}, {metrics:{command:['measure','',' ']},oracle:{command:[]}}),{'checks:metrics':['measure','',' ']});
     assert.deepEqual(registeredChecks({version}, {build:['check','\0'],oracle:{command:['-bad']}}),{});
     assert.deepEqual(registeredChecks({version}),{});
+    assert.deepEqual(registeredChecks({version},null),{});
+    assert.deepEqual(registeredChecks({...policy,version},undefined),{'verify:owner':command.cmd});
   }
 });
 test('portable host contracts reject malformed patterns, duplicate checks and protected future files',()=>{

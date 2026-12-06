@@ -10,7 +10,7 @@ import { command, git, gitText,runLab } from './src/core/shared/lab.mjs';
 import {taskExecution,controlLease,admission,cancelled,drainedCancellation,recordCancellation} from './src/core/control/halt.mjs';
 import { baseFile,latest } from './gosplan.mjs';
 import { amendmentTokens, openingPaths, readOpeningPaths } from './src/core/gosplan/intake.mjs';
-import { actionChoices, openingApproval, originalApprovalAnswers } from './src/core/shared/pipeline-contract.mjs';
+import { actionChoices, openingApproval } from './src/core/shared/pipeline-contract.mjs';
 import {completedReport,mayCorrectFinish,rejectOverlappingRequest,finish as finishRecovered, verify as verifyCandidate} from './gate.mjs';
 import {scenarioContract} from './src/core/sharashka/sharashka.mjs';
 import {current,receiptFor} from './plan-authority.mjs';
@@ -138,15 +138,19 @@ export function awaited(record,owner) {
       ...actions.map(({id})=>id+' 원문대로'),naming].join(', ');
     const details=actions.map(({id,quote,act,checks,proposed})=>id+' '+JSON.stringify(quote)+' · '+act+
       ' · 묶을 수 있는 검사 '+(checks.join(', ') || '없음')+' · 정찰 제안 '+(proposed ?? '없음'));
+    const questions=intakeQuestions(record) ?? [];
+    const guarded=Object.values(record.amendments ?? {}).some(rows=>rows.some(row=>row.protected===true))
+      ? '변경 대상에 보호 경로의 문서가 있으며 이 과업의 워커가 승인된 본문을 읽습니다. ' : '';
+    const defaults=questions.length && !actions.length ? ' · 기본값을 모두 받으려면 기본값 승인, '+naming : '';
     const unsettled=actions.length ? '정찰이 행위 선택 외에 확정할 가정을 찾지 못했습니다. ' : '정찰이 지시에서 정할 것을 찾지 못했습니다. ';
     return (reads.length ? '이 지시는 닫혀 있는 문서·시험 경로를 읽기 전용으로 엽니다 · '+readList+' · ' : '')+
       (open.length ? '이 지시는 닫혀 있는 문서·시험 경로를 엽니다 · '+open.join(', ')+' · ' : '')+
       (amend.length ? (record.amendmentDecision ? '답변을 반영해 지침·계약 변경안을 다시 작성했습니다. ' : '')+
-        '지침·계약의 최종 본문마다 승인이 필요합니다. ' : '')+
+        guarded+'지침·계약의 최종 본문마다 승인이 필요합니다. ' : '')+
       (draft?.unassumed ? unsettled : '')+
       (details.length ? '파일 편집으로 이룰 수 없는 행위마다 선택하세요. '+details.join(' / ')+
-        ' · id 검사 이름 또는 id 원문대로를 적으세요. 멈추려면 승인하지 말고, 지시를 고쳐 새 원문으로 착수하거나 검사를 등록한 뒤 다시 정찰하세요. ' : '')+
-      '다음과 같이 답하세요('+examples+').';
+        ' · id 검사 이름 또는 id 원문대로를 적으세요. 멈추려면 승인하지 말고, 지시를 고쳐 새 원문으로 착수하거나 검사를 등록하는 변경을 통합 브랜치에 먼저 반영한 뒤 새로 착수하세요. ' : '')+
+      '다음과 같이 답하세요('+examples+defaults+').';
   }
   if (amend.length) {
     const naming='승인 '+[...open,...amend].join(' ');
@@ -173,7 +177,25 @@ export function awaited(record,owner) {
 }
 const approval=/^(?:승인|approve)\.?$/iu;
 
-function selectedApproval(response,record,questions) {
+// The user's answer to the questions as an intake decision. Without a reading the answer is undefined.
+// With actions the free text arrives alone after the action choices were taken out.
+function questionDecision(response,questions,actions) {
+  if (actions && questions.length===1 && response.startsWith('직접 입력 '))
+    return {answers:{[questions[0].id]:{text:response.slice(6).trim()}}};
+  if (/^(?:승인|기본값 승인|approve)$/iu.test(response)) return {approveDefaults:true};
+  const answers = {};
+  for (const part of response.split(/[,\n]/u).map((s) => s.trim())) {
+    const matches = /^(\S+)\s+([AB])$/u.exec(part);
+    if (matches) answers[matches[1]] = matches[2];
+    else if (questions.length === 1 && /^[AB]$/u.test(part)) answers[questions[0].id] = part;
+    else if (questions.length === 1 && response.startsWith('직접 입력 '))
+      answers[questions[0].id] = { text: response.slice(6).trim() };
+    else return;
+  }
+  return { answers };
+}
+
+export function selectedApproval(response,record,questions) {
   const open=[...openingPaths(record),...readTokens(record)], amend=amendmentTokens(record), actions=approvalActions(record);
   let answers;
   if (open.length || amend.length) answers=openingApproval(response,Boolean(questions.length || actions.length),open,amend);
@@ -182,10 +204,11 @@ function selectedApproval(response,record,questions) {
     if (end) answers=response.slice(0,end.index);
   } else if (approval.test(response)) answers='';
   if (answers===undefined) return;
-  if (actions.length && (open.length || amend.length) && answers.includes('직접 입력'))
-    answers=originalApprovalAnswers(response,answers);
   const parsed=actionChoices(answers,actions);
-  if (actions.length && !questions.length && parsed?.answers) return;
+  if (actions.length && parsed) {
+    // The message is an approval only if the approve step can then use it.
+    if (questions.length ? !questionDecision(parsed.answers,questions,true) : parsed.answers) return;
+  }
   return parsed;
 }
 
@@ -701,20 +724,9 @@ async function workflow(root, args) {
     if (questions.length) {
       if (current.scan.submission === prompt.submission)
         throw Error('예심 질문에 대한 사용자 응답이 필요합니다.');
-      if (actions && questions.length===1 && response.startsWith('직접 입력 ')) {
-        decision={answers:{[questions[0].id]:{text:response.slice(6).trim()}}};
-      } else if (!/^(?:승인|기본값 승인|approve)$/iu.test(response)) {
-        const answers = {};
-        const parts = response.split(/[,\n]/u).map((s) => s.trim());
-        for (const part of parts) {
-          const matches = /^(\S+)\s+([AB])$/u.exec(part);
-          if (matches) answers[matches[1]] = matches[2];
-          else if (questions.length === 1 && /^[AB]$/u.test(part)) answers[questions[0].id] = part;
-          else if (questions.length === 1 && response.startsWith('직접 입력 '))
-            answers[questions[0].id] = { text: response.slice(6).trim() };
-          else throw Error('질문 ID와 A/B 또는 기본값 승인으로 답하세요.');
-        }
-        decision = { answers };
+      if (!/^(?:승인|기본값 승인|approve)$/iu.test(response)) {
+        decision=questionDecision(response,questions,Boolean(actions));
+        if (!decision) throw Error('질문 ID와 A/B 또는 기본값 승인으로 답하세요.');
       }
     }
     const path = join(control, 'reply.json');

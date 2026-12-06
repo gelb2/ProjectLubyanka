@@ -170,27 +170,11 @@ export function openingApproval(response,asked,open,amend=[]) {
   }
 }
 
-// The validated answer count identifies the same approval boundary in the original message.
-// An earlier approval word would add another nonempty answer before a later boundary.
-export function originalApprovalAnswers(response,answers) {
-  const count=answers.split(', ').length;
-  const marker=/[^\S\r\n\u2028\u2029]*(?:승인|approve)(?=[^\S\r\n\u2028\u2029])/iuy;
-  let offset=0, parts=0;
-  for (const separator of response.matchAll(/\r\n|[,\r\n\u2028\u2029]/gu)) {
-    if (response.slice(offset,separator.index).trim()) parts++;
-    if (parts>count) break;
-    offset=separator.index+separator[0].length;
-    marker.lastIndex=offset;
-    if (parts===count && marker.test(response)) return response.slice(0,separator.index);
-  }
-  return answers;
-}
-
 export function actionChoices(answers,actions) {
   if (!actions?.length) return {answers};
   const choices=new Map(actions.map(action=>[action.id,action]));
   const selected={};
-  const direct=/(?:^|[,\r\n\u2028\u2029])\s*(직접 입력\s+[\s\S]*)$/u.exec(answers);
+  const direct=/(?:^|[,\r\n\u2028\u2029])\s*(직접 입력 [\s\S]*)$/u.exec(answers);
   const parts=(direct ? answers.slice(0,direct.index) : answers).split(/[,\r\n\u2028\u2029]/u);
   const remaining=[];
   for (const part of parts.map(value=>value.trim()).filter(Boolean)) {

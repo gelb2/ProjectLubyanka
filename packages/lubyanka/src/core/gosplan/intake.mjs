@@ -129,6 +129,7 @@ export function recordActions(actions,raw,keys,parts,checks) {
   const ranges=parts.map(part=>{ const start=offset; offset+=part.length; return {start,end:offset}; });
   return actions.map(({id,quote,act,check})=>{
     const tasks=keys.filter((key,index)=>quoteTouches(raw,quote,ranges[index].start,ranges[index].end));
+    if (!tasks.length) throw Error(id+' · 행위의 인용이 어느 과업의 범위에도 걸리지 않습니다. 인용은 지시 원문의 부분이어야 합니다.');
     const names=Object.keys(checks[tasks[0]]).filter(name=>tasks.every(task=>Object.hasOwn(checks[task],name))).sort();
     return {id,quote,act,tasks,checks:names,...(names.includes(check) ? {proposed:check} : {})};
   });
@@ -186,7 +187,7 @@ export function approvedActions(record,reply) {
     return Object.fromEntries(actions.map(({id})=>[id,selection[id]]));
   throw Error('파일 편집으로 이룰 수 없는 행위마다 사용자의 선택이 필요합니다 · '+
     JSON.stringify({actions:Object.fromEntries(actions.map(({id,quote,checks})=>[id,{quote,checks}]))})+
-    ' · 지시를 고치려면 새 원문으로 착수하고, 검사를 등록하려면 정책에 등록한 뒤 다시 정찰하세요.');
+    ' · 지시를 고치려면 새 원문으로 착수하고, 검사를 등록하려면 정책에 등록하는 변경을 통합 브랜치에 먼저 반영한 뒤 새로 착수하세요.');
 }
 
 export function clarifiedActions(record,selection) {

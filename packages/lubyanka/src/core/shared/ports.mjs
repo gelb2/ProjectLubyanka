@@ -46,7 +46,8 @@ export function validateCheckOwnership(policy, checks) {
   }
 }
 
-export function registeredChecks(policy,checks={}) {
+export function registeredChecks(policy,checks) {
+  checks ??= {};
   const entries=(policy.verify_commands ?? []).map(({id,cmd})=>['verify:'+id,cmd]);
   if ([1,2].includes(policy.version)) {
     for (const key of ['build','oracle','metrics']) {

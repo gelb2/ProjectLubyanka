@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { amendmentTokens, approveAmendments, approvedIntake, auditAssumptions, deriveOrders, decide, openingPaths, sealFor, recordActions, taskAxioms } from './intake.mjs';
-import { awaited } from './session.mjs';
+import { awaited, selectedApproval } from './session.mjs';
 import { contractPendingMarker, hash, managedAgentLines, managedMarker } from './src/core/shared/project.mjs';
 import { documentEdits, validateAmendment } from './src/core/gosplan/product-documents.mjs';
 import { orderPaths, validateDefer } from './src/core/gosplan/owed.mjs';
@@ -20,6 +20,10 @@ test('a read opening only lifts the name or protected-document closure',()=>{
     ['spec/widget.test.js',protectedReason,{reason:protectedReason}],
     ['docs/code.cjs',protectedReason,{reason:protectedReason}],
     ['docs/reference.md',protectedReason,{reason:independent},true],
+    ['NOTES.md','문서 경로이고 제품 소스로 열려 있지 않습니다',{reason:independent},true],
+    ['spec/widget.test.js','시험 경로이고 제품 소스로 열려 있지 않습니다',{reason:independent},true],
+    ['tests/golden.txt',protectedReason,{reason:protectedReason}],
+    ['tests/README.md',protectedReason,{reason:protectedReason}],
     ['docs/hidden.md','lubyanka.json의 containment.hidden_paths에 든 경로입니다'],
     ['.env.md','자격 증명이나 내부 기록 경로입니다'],
     ['lubyanka.json','설정·정책 파일입니다'],
@@ -65,11 +69,16 @@ test('an action spanning two orders retains its quote and only checks shared by 
   }
 });
 
+test('an action whose quote touches no task names the action',()=>{
+  assert.throws(()=>recordActions([{id:'K1',quote:'absent',act:'Build',check:null}],'Order.',['TASK-01'],['Order.'],{'TASK-01':{}}),/K1.*인용/u);
+});
+
 test('no read openings or action choices preserve the 0.14.6 seal',()=>{
   const plain={digest:'draft',decisions:[],documents:{'TASK-01':[]}};
   const previous='265b88814b971b2210d3f984022a0360f6edee25d03bae4dacab20018cb498e4';
   assert.equal(sealFor(plain),previous);
   assert.equal(sealFor({...plain,openRead:[],actions:[]}),previous);
+  assert.equal(sealFor({...plain,actions:{}}),previous);
   assert.notEqual(sealFor({...plain,openRead:['NOTES.md']}),previous);
   assert.notEqual(sealFor({...plain,actions:{K1:'as-written'}}),previous);
 });
@@ -107,6 +116,43 @@ test('the session waiting message identifies a protected amendment',()=>{
   assert.ok(protectedMessage.includes(note));
   assert.ok(!unprotectedMessage.includes(note));
   assert.equal(protectedMessage.replace(note+' ',''),unprotectedMessage);
+});
+
+test('the combined waiting message keeps the older notices',()=>{
+  const amendment={path:'AGENTS.md',sha256:hash('Approved guidance.')};
+  const note='변경 대상에 보호 경로의 문서가 있으며 이 과업의 워커가 승인된 본문을 읽습니다.';
+  const reads={'TASK-01':[{path:'NOTES.md',kind:'document'}]};
+  const base={readOpenings:reads,draft:{questions:[{id:'Q1'}]}};
+  assert.ok(awaited({...base,amendments:{'TASK-01':[{...amendment,protected:true}]}}).includes(note));
+  assert.ok(!awaited({...base,amendments:{'TASK-01':[amendment]}}).includes(note));
+  assert.ok(awaited(base).includes('기본값 승인'));
+  const action={id:'K1',quote:'Build.',act:'Run the build',checks:[]};
+  const message=awaited({...base,actions:[action]});
+  assert.ok(!message.includes('기본값 승인'));
+  assert.ok(message.includes('통합 브랜치에 먼저 반영한 뒤 새로 착수하세요'));
+  assert.ok(!message.includes('다시 정찰하세요'));
+});
+
+test('a message is an approval only when the approve step can use it',()=>{
+  const action={id:'K1',quote:'Build.',act:'Run the build',checks:['verify:build']};
+  const asked=[{id:'Q1'}];
+  const record={actions:[action],draft:{questions:asked}};
+  const select=(response,questions,rec=record)=>selectedApproval(response,rec,questions);
+  // questions pending
+  assert.deepEqual(select('Q1 A, K1 원문대로, 승인',asked),{answers:'Q1 A',actions:{K1:'as-written'}});
+  assert.deepEqual(select('K1 원문대로, 직접 입력 keep, 승인',asked),{answers:'직접 입력 keep',actions:{K1:'as-written'}});
+  for (const response of ['K1 원문대로, 승인','K1 원문대로, 기본값 승인','Q1 C, K1 원문대로, 승인','Q1 A, 쓰레기, K1 원문대로, 승인','승인'])
+    assert.equal(select(response,asked),undefined,response);
+  // no questions: leftover text other than the action choices waits
+  assert.deepEqual(select('K1 검사 verify:build, 승인',[]),{answers:'',actions:{K1:{check:'verify:build'}}});
+  assert.equal(select('아무 말, K1 원문대로, 승인',[]),undefined);
+  // read openings with actions
+  const reading={...record,readOpenings:{'TASK-01':[{path:'NOTES.md',kind:'document'}]}};
+  assert.equal(select('K1 원문대로, 승인 read:NOTES.md',asked,reading),undefined);
+  assert.deepEqual(select('Q1 A, K1 원문대로, 승인 read:NOTES.md',asked,reading),{answers:'Q1 A',actions:{K1:'as-written'}});
+  // no actions: unchanged
+  assert.deepEqual(select('승인',[],{}),{answers:''});
+  assert.equal(select('아무 말',[],{}),undefined);
 });
 
 test('classify instruction names and extensionless host contracts',()=>{
