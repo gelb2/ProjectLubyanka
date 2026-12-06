@@ -413,12 +413,17 @@ export async function prepare(root, control, replace = false) {
     }
     if (await hasWorktreeChanges(root)) throw new Error('기존 변경을 보존하고 깨끗한 작업 트리에서 재발령하세요.');
   }
-  const amended = !replace && held && await followsQuarantinedOrder(root,previous,owner,ref,approved.integrationRef,scopes);
+  // A record of the earlier order that cannot be read is the reason given to an order that defers or carries a debt.
+  const judged = async check => {
+    try { return await check(); }
+    catch (error) { throw owed || deferInput ? blockedBy(error) : error; }
+  };
+  const amended = !replace && held && await judged(() => followsQuarantinedOrder(root,previous,owner,ref,approved.integrationRef,scopes));
   // The integration tip is read once: the settlement is judged against it and the ledger records it.
   const integrationHead = branchHead(root, approved.integrationRef);
-  const settled = !replace && held && !amended && await settledElsewhere(root,previous,owner,integrationHead);
+  const settled = !replace && held && !amended && await judged(() => settledElsewhere(root,previous,owner,integrationHead));
   // An order issued again may also find its targets changed since: the ledger then records both.
-  const reissued = !replace && held && !amended && await reissuedAfterLoss(root,previous,owner,ref,approved.integrationRef,integrationHead);
+  const reissued = !replace && held && !amended && await judged(() => reissuedAfterLoss(root,previous,owner,ref,approved.integrationRef,integrationHead));
   const blocked = !replace && held && !amended && !settled && !reissued;
   let deferTasks;
   if (owedReady && (replace || amended || settled || reissued)) {
@@ -426,7 +431,11 @@ export async function prepare(root, control, replace = false) {
   } else if (!owedReady && blocked) {
     if (!deferInput) throw unfinishedCarrier ? blockedBy(Error(unfinishedCarrier)) : Error(unfinished);
     if (owed) throw Error(unfinished + ' 이미 미뤄 둔 지시가 있습니다 · ' + owed.campaign.slice(0,12));
-    if (await haltedWithProof(root, previous)) throw Error(unfinished);
+    if (await haltedWithProof(root, previous)) throw blockedBy(Error('실행 불가 판정으로 끝난 원장은 미룰 수 없습니다.'));
+    // The integration and release branches move on under such an order, and no place is left to continue it.
+    if ([approved.integrationRef, approved.releaseRef].includes(previous.ref)) {
+      throw blockedBy(Error('통합 브랜치나 배포 브랜치에서 발령한 원장은 미룰 수 없습니다.'));
+    }
     if (!previous.intakeSeal) throw blockedBy(Error('예심 없이 발령한 원장은 미룰 수 없습니다.'));
     deferTasks = stalled(previous);
     if (!deferTasks) throw blockedBy(Error('실행할 수 있는 과업이 남은 원장은 미룰 수 없습니다.'));

@@ -633,8 +633,10 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
       const damaged = structuredClone(before);
       delete damaged.tasks[1].halt_proof;
       const original = join(record(before.inputRevision),'original.txt');
+      const applied = before.tasks[0];
+      assert.equal(applied.state,'DONE');
       for (const [path,bytes] of [[join(record(before.revision),'ledger.json'),JSON.stringify(damaged)],
-        [original,'Tampered.\n']]) {
+        [original,'Tampered.\n'],[join(record(applied.lockRevision),'lock',applied.id,'amended.json'),'[]']]) {
         withChangedFile(path,bytes,()=>{
           const amendment = pending(scan(revised,scopes));
           assert.deepEqual(amendment.record.amendments['TASK-01'],[amend]);
@@ -750,14 +752,14 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
     if (reason) assert.match(result.out,reason);
   };
   const record = (rev,...parts) => join(p.root,'.git','lubyanka','gosplan',String(rev).padStart(12,'0'),...parts);
-  const orderA = 'feature/first';
+  const orderA = mode==='integration-debt' ? 'develop' : 'feature/first';
   const remote = ['settled','continue'].includes(mode) ? trackIntegration(p) : undefined;
   if (mode==='reissue') {
     ok(p.git('branch','feature/stale','develop'),'branch at the prior integration commit');
     commit(p,'README.md','Integration advanced.\n','advance integration before installing hooks');
     ok(p.git('branch','-f','main','develop'),'release at the integration tip');
   }
-  branch(orderA);
+  if (orderA==='develop') ok(p.git('switch','-q','develop'),'A is issued on the integration branch'); else branch(orderA);
   value('install-hooks');
   assert.equal(staged(first,a,{fails:true,open:mode==='document-overlap'?[a]:undefined}).owed,undefined);
   const pendingA = value('gosplan','prepare',control);
@@ -774,6 +776,14 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
   const mustContinue = new RegExp(legacy.source+' 빚진 지시가 있습니다 · '+defer.campaign.slice(0,12)+
     ' · 그 지시를 이어 가거나, 미루려면 지시 폴더에 defer\\.json 으로 그 campaign 과 이유를 적으세요$','u');
   const prepare = () => value('gosplan','prepare',control);
+  if (mode==='integration-debt') {
+    branch('feature/second');
+    staged(second,b);
+    put('defer.json',defer);
+    refused(new RegExp(legacy.source+' 통합 브랜치나 배포 브랜치에서 발령한 원장은 미룰 수 없습니다\\.$','u'));
+    assert.equal(value('gosplan','status').revision,stuck.revision);
+    return;
+  }
   if (mode==='document-overlap') {
     branch('feature/third');
     staged(third,c);
@@ -850,6 +860,7 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
     withChangedFile(deferPath,undefined,()=>assert.equal(prepare().revision,opened.revision));
     withChangedFile(deferPath,JSON.stringify({...defer,reason:'Updated reason.'}),()=>
       assert.equal(prepare().revision,opened.revision));
+    withChangedFile(deferPath,'{broken',()=>assert.equal(prepare().revision,opened.revision));
   }
   const summary = {...defer,firstLine:first.split('\n')[0].slice(0,120),branch:orderA};
   assert.deepEqual(value('gosplan','status').owed,summary);
@@ -858,6 +869,7 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
     assert.equal(run('execute').code,2,'B must exhaust its retries');
     const current = value('gosplan','status');
     assert.equal(current.tasks[0].halt_proof?.reason,'PURGES_EXHAUSTED');
+    refused(/^격리 작업에는 변경한 지시와 새 계획 승인이 필요합니다\.$/u,undefined,'replace');
     branch('feature/third');
     staged(third,c);
     put('defer.json',{campaign:current.campaign,reason:'A second deferral.'});
@@ -867,6 +879,7 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
     refused(new RegExp(legacy.source+' '+unfinishedCarrier+'$','u'));
     ok(p.git('switch','-q',orderA),'return to A while B is unfinished');
     staged(continued,a);
+    refused(new RegExp(legacy.source+' '+unfinishedCarrier+'$','u'));
     refused(new RegExp('^기존 작업과 같은 브랜치와 기준에서 재발령하세요\\. '+unfinishedCarrier+'$','u'),undefined,'replace');
     ok(p.git('branch','-D','feature/second'),'B lost its branch');
     for (const [name,reason] of [[orderA,debtBranch],['main',releaseBranch]]) {
@@ -875,6 +888,13 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
       refused(legacy,reason);
     }
     assert.equal(value('gosplan','status').revision,current.revision);
+    branch('feature/second-reissued');
+    staged(second,b);
+    const again = prepare();
+    assert.equal(again.reissued,true);
+    assert.deepEqual(again.owed,opened.owed);
+    assert.equal(again.supersedes,current.campaign);
+    assert.equal(again.digests['defer.json'],undefined);
     return;
   }
   if (['replace','halted','halted-carry'].includes(mode)) {
@@ -1944,7 +1964,7 @@ try {
   }
   if (!part || part==='feedback') await feedback();
   if (!part || part==='owed') {
-    for (const mode of ['reissue','second-debt','document-overlap']) await owedOrders(mode);
+    for (const mode of ['reissue','second-debt','document-overlap','integration-debt']) await owedOrders(mode);
     console.log('Owed orders: sealed deferrals, reserved paths and reissue.');
   }
   if (!part || part==='owed-ended') {

@@ -155,17 +155,17 @@ async function markAppliedAmendments(root,targets) {
   const amended=Object.values(targets).flat().filter(target=>target.amend);
   if (!amended.length) return;
   const active=await latest(root);
-  const tasks=active?.tasks.some(task=>task.state!=='DONE') ? [...active.tasks] : [];
-  if (active?.owed) {
-    const owed = await owedOrder(root, active.owed).catch(() => undefined);
-    if (owed) tasks.push(...owed.tasks);
-  }
-  for (const task of tasks) {
-    if (task.state!=='DONE' || !task.lockHashes?.['amended.json']) continue;
+  const mark=async task=>{
+    if (task.state!=='DONE' || !task.lockHashes?.['amended.json']) return;
     const sealed=(await lockedPacket(root,task))['amended.json'];
     for (const target of amended) {
       if (sealed.some(row=>row.path===target.path && row.sha256===hash(target.current))) target.alreadyApplied=true;
     }
+  };
+  if (active?.tasks.some(task=>task.state!=='DONE')) for (const task of active.tasks) await mark(task);
+  // The owed order's seals are compared when they can be read. Intake does not stop on them.
+  if (active?.owed) {
+    try { for (const task of (await owedOrder(root, active.owed)).tasks) await mark(task); } catch {}
   }
 }
 
