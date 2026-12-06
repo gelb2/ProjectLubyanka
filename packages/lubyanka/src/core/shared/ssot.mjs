@@ -25,6 +25,24 @@ export function governs(document, path) {
   return document.governs.some(rule => typeof rule === 'string' ? globPattern(rule).test(path) : rule.path === path);
 }
 
+function bindingCommand(checks, id) {
+  const port=checks.verify_commands?.find(rule=>rule.id===id);
+  return {port,cmd:port ? port.cmd : checks.bindings?.[id]};
+}
+
+const verifierFile=(doc,port,cmd,file)=>!port || file===cmd[0] || !(file===doc.path || governs(doc,file));
+
+// The files that the verify commands of bound documents name, other than the documents and what they govern.
+// `spelled` maps an argument to the repository path it names, so that a subject is one however the command writes it.
+export function ssotVerificationFiles(documents, checks, spelled = file => file) {
+  return documents.flatMap(doc=>(doc.verified_by ?? []).flatMap(id=>{
+    const {port,cmd}=bindingCommand(checks,id);
+    if (!Array.isArray(cmd)) return [];
+    const files=cmd.map(arg=>typeof arg==='string' ? spelled(arg) : arg);
+    return files.filter(file=>verifierFile(doc,port,files,file));
+  }));
+}
+
 export function section(text, title) {
   const lines = text.split('\n');
   const start = lines.findIndex(line => /^#{1,6} /u.test(line) && line.replace(/^#+ /u,'') === title);
@@ -82,13 +100,12 @@ export function sealDocuments(root, head, policy, scope, checks) {
     const document = { ...row, governs:meta.governs, verified_by:meta.verified_by, section:meta.section, ...selected,
       digest:hash(text), blob:gitText(root,['rev-parse',head + ':' + row.path]) };
     for (const id of document.verified_by) {
-      const port=checks.verify_commands?.find(r=>r.id===id);
+      const {port,cmd:declared}=bindingCommand(checks,id);
+      const cmd=port ? commandArgs(declared) : declared;
       if (row.verified_by && !port) throw Error('호스트 정책의 SSOT 검증 ID 누락 · '+id);
-      const cmd=port ? commandArgs(port.cmd) : checks.bindings?.[id];
       if (!Array.isArray(cmd) || !cmd.every(a=>typeof a==='string')) throw Error('SSOT 검증 명령 누락 · '+id);
       for (const file of cmd.filter(a=>tracked.includes(a))) {
-        const subject = port && file !== cmd[0] && (file === row.path || governs(document,file));
-        if (!subject && !policy.protected_paths.some(path=>protectedPath(path,file))) throw Error('SSOT 검증 파일을 보호하세요 · '+file);
+        if (verifierFile(document,port,cmd,file) && !policy.protected_paths.some(path=>protectedPath(path,file))) throw Error('SSOT 검증 파일을 보호하세요 · '+file);
       }
     }
     runBinding(root,head,document,checks);

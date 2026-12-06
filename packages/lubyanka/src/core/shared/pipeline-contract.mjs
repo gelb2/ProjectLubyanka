@@ -1,6 +1,7 @@
 import {policyFiles,validatePorts,protectedPath} from './ports.mjs';
 import { registry } from './ssot.mjs';
 import { hasText } from './project.mjs';
+import { posix } from 'node:path';
 
 function requireFields(object, required, optional = []) {
   if (!object || typeof object !== 'object' || Array.isArray(object)) throw new Error('JSON 객체가 필요합니다.');
@@ -58,7 +59,11 @@ export function validateGost(policy) {
   return policy;
 }
 
-export function validateScope(scope, policy, originalOrder) {
+export function overlapsGoalReference(policy, path) {
+  return policy.verify_commands?.some(({goal})=>typeof goal?.reference==='string' && pathsOverlap(path,posix.normalize(goal.reference)));
+}
+
+export function validateScope(scope, policy, originalOrder, isAmendment = () => false) {
   requireFields(scope, ['write', 'read', 'snapshots', 'intentional_constraints'], ['candidates', 'visual', 'difficulty', 'depends_on']);
   if ('depends_on' in scope) list(scope.depends_on,'depends_on',id=>typeof id==='string' && /^TASK-[0-9]+$/u.test(id));
   if ('difficulty' in scope && !['simple','standard','complex'].includes(scope.difficulty)) throw Error('워커 난이도가 올바르지 않습니다.');
@@ -69,9 +74,12 @@ export function validateScope(scope, policy, originalOrder) {
   if (originalOrder !== undefined && !scope.intentional_constraints.every(quote => originalOrder.includes(quote))) {
     throw new Error('원문에 없는 명시적 제약입니다. 해당 태스크의 원문을 그대로 인용하세요.');
   }
-  const immutable = [...policy.protected_paths, ...scope.read, ...scope.snapshots];
+  const immutable = [...scope.read, ...scope.snapshots];
   for (const [index, path] of scope.write.entries()) {
-    if (policyFiles.some(name=>pathsOverlap(path,name)) || policy.protected_paths.some(pattern=>protectedPath(pattern,path)) || immutable.some(other => pathsOverlap(path, other)) ||
+    const protectedOverlap = policy.protected_paths.some(pattern=>protectedPath(pattern,path) || pathsOverlap(path,pattern));
+    if (policyFiles.some(name=>pathsOverlap(path,name)) ||
+        protectedOverlap && (!isAmendment(path) || overlapsGoalReference(policy,path)) ||
+        immutable.some(other => pathsOverlap(path, other)) ||
         scope.write.slice(0, index).some(other => pathsOverlap(path, other))) {
       throw new Error(`쓰기 경로가 보호 경로 또는 다른 쓰기 경로와 겹칩니다 · ${path}`);
     }

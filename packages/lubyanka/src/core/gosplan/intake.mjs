@@ -177,9 +177,10 @@ async function makeDraft(root,state,control) {
   const scopes=json(files['scope.json'],'scope.json');
   const keys=splitOrders(Buffer.from(mapped.orders)).map(row=>row.id);
   if (!shape(scopes,keys)) throw Error('태스크와 예심 범위가 다릅니다.');
+  const ownerConfig=json(baseFile(root,state.baseline,'lubyanka.json'),'기준 설정');
   const paths=new Set(), writes=new Set();
   for (const [index,key] of keys.entries()) {
-    const scope = validateScope(scopes[key],policy,mapped.parts[index]);
+    const scope = validateScope(scopes[key],policy,mapped.parts[index],path=>amendmentKind(path,ownerConfig.contract));
     for (const path of [...scope.read,...scope.write]) paths.add(path);
     for (const path of scope.write) writes.add(path);
   }
@@ -187,7 +188,6 @@ async function makeDraft(root,state,control) {
   const sections=new Map();
   const openings={};
   const amendmentTargets={};
-  const ownerConfig=json(baseFile(root,state.baseline,'lubyanka.json'),'기준 설정');
   const checks=files['checks.json'] ? json(files['checks.json'],'checks.json') : {};
   const basis=json(files['basis.json'],'basis.json');
   for (const key of keys) {
@@ -202,6 +202,7 @@ async function makeDraft(root,state,control) {
     for (const document of bound) sections.set(document.path,document.text);
     const locked={
       'gost.json':policy,'ssot.json':bound,'baseline.json':{baseline:basis},'checks.json':validation,
+      ...(basis.command ? {'characterize.json':basis} : {}),
     };
     const policyRef={origin:state.baseline};
     const asked=askedWrites(root,state.head,scope,locked,policyRef);
@@ -299,9 +300,9 @@ export async function intake(root, action, path) {
         const config=json(baseFile(root,state.baseline,'lubyanka.json'),'기준 설정');
         const targets=Object.fromEntries(Object.entries(documents).map(([id,rows])=>[id,[
           ...rows.map(({path,governs})=>({path,governs,current:readProductDocument(root,state.head,path)})),
-          ...(previous.record.amendments?.[id] ?? []).map(({path})=>{
+          ...(previous.record.amendments?.[id] ?? []).map(({path,protected:guarded})=>{
             const kind=amendmentKind(path,config.contract);
-            return {path,amend:kind,current:readProductDocument(root,state.head,path,kind)};
+            return {path,amend:kind,current:readProductDocument(root,state.head,path,kind),...(guarded ? {protected:true} : {})};
           })
         ]]));
         await markAppliedAmendments(root,targets);
