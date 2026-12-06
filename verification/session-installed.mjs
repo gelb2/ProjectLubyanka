@@ -602,7 +602,8 @@ try {
     git('remote','add','origin',remote);
     git('fetch','-q');
     git('branch','--set-upstream-to=origin/develop','develop');
-    run(process.execPath,[bin,'install-hooks',root]);
+    // A remote added after installation is a new place to trust: only a person accepts it (rule 5-19).
+    run(process.execPath,[bin,'install-hooks',root,'--accept-remotes','--reason','the fixture host added its remote']);
     git('clone','-q','-b','develop',remote,clone);
     run('git',['-C',clone,'config','user.email','fixture@example.invalid']);
     run('git',['-C',clone,'config','user.name','Fixture']);

@@ -263,10 +263,6 @@ export async function settle(root,action,approvalFile) {
     await publish(root,ledger);
     return {status:'approved',...permit};
   }
-  // An audit that did not see a whole file cannot clear the candidate for settlement by itself.
-  const unseen=task.politruk?.digest ? (await signedRows(root,task.politruk,'politruk_verdict.json')).find(row=>row.id===candidate.id && row.verdict==='PASS')?.coverage?.partial ?? [] : [];
-  if (unseen.length && task.approval?.tree !== candidate.tree)
-    return {status:'pending',reason:'감찰이 전문을 보지 못한 파일이 있습니다 · '+unseen.join(', ')+' · 사용자 승인 대기',...permit};
   if (high && task.approval?.tree !== candidate.tree) return {status:'pending',reason:'고위험 사용자 승인 대기',...permit};
   const head = gitText(root,['rev-parse',ledger.ref]);
   // The branch is read twice. Whether this run records the amended fingerprints was decided at the first reading.

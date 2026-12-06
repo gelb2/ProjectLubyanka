@@ -8,10 +8,12 @@ const SEALED = ['cat-file','check-ref-format','diff','diff-tree','for-each-ref',
   'read-tree','rev-list','rev-parse','show','show-ref','symbolic-ref','update-index','update-ref','write-tree'];
 const USER = ['commit-tree','config','ls-remote','merge','merge-tree','remote','status','switch','worktree'];
 
-const USER_KEEP = ['GIT_CONFIG_GLOBAL','GIT_CONFIG_SYSTEM','GIT_CONFIG_NOSYSTEM','GIT_ASKPASS','GIT_SSH','GIT_SSH_COMMAND','GIT_TERMINAL_PROMPT'];
+const USER_KEEP = ['GIT_CONFIG_GLOBAL','GIT_CONFIG_SYSTEM','GIT_CONFIG_NOSYSTEM','GIT_ASKPASS','GIT_SSH','GIT_SSH_COMMAND','GIT_TERMINAL_PROMPT',
+  // The identity a host supplies through the environment is what a package-made commit carries.
+  'GIT_AUTHOR_NAME','GIT_AUTHOR_EMAIL','GIT_AUTHOR_DATE','GIT_COMMITTER_NAME','GIT_COMMITTER_EMAIL','GIT_COMMITTER_DATE'];
 const HOOK_KEEP = ['GIT_DIR','GIT_WORK_TREE','GIT_INDEX_FILE','GIT_PREFIX','GIT_COMMON_DIR','GIT_OBJECT_DIRECTORY',
   'GIT_ALTERNATE_OBJECT_DIRECTORIES','GIT_QUARANTINE_PATH'];
-const FIXED_CONFIG = ['color.ui=false','core.quotePath=true','core.pager=cat','log.showSignature=false','diff.renames=false',
+const FIXED_CONFIG = ['color.ui=false','color.diff=false','core.quotePath=true','core.pager=cat','log.showSignature=false','diff.renames=false',
   'diff.ignoreSubmodules=none','diff.relative=false','diff.noprefix=false','diff.mnemonicPrefix=false','i18n.logOutputEncoding=UTF-8'];
 const maxBuffer = 64 * 1024 * 1024;
 

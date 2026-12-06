@@ -65,7 +65,7 @@ export function selectTask(ledger) {
   if (!ledger) return undefined;
   if (ledger.plan && !acceptsProtocol(ledger.portProtocol) && ledger.tasks.some(t=>t.state!=='DONE')) {
     const before=floorProblem({...ledger,version:1});
-    if (before) throw floorRefusal(before);
+    if (before) throw floorRefusal(before, '원장 판본 ' + ledger.revision);
     throw Error('이전 배차의 판정 정책이 다릅니다. 발령 당시 버전에서 마치거나 새 예심·계획으로 gosplan replace를 실행하세요.');
   }
   if (!ledger.dependencies) return ledger.tasks.find(task=>task.state!=='DONE');

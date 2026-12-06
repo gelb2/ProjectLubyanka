@@ -28,6 +28,8 @@ import { hookContext } from './src/core/shared/git.mjs';
 const usage = [
     'lubyanka <adopt|audit|install-hooks|session-install> <Git 루트>',
     'lubyanka install-hooks <Git 루트> --accept-tip <전체 커밋> --reason <확인한 내용>',
+    'lubyanka install-hooks <Git 루트> --accept-release-tip <전체 커밋> --reason <확인한 내용>',
+    'lubyanka install-hooks <Git 루트> --accept-remotes --reason <확인한 내용>',
     'lubyanka session-run <Git 루트> <지시 파일> [승인 대기 중인 세션 ID]',
     'lubyanka session-install <Git 루트> [--workspace 세션폴더] [--allow-workflow]',
     'lubyanka contract <gost.json> [scope.json]',
@@ -102,13 +104,13 @@ async function main() {
       workspace: { type: 'string' }, 'allow-workflow': { type: 'boolean' },
       resume: { type: 'boolean' }, kind: { type: 'string' },
       'manual-file': { type: 'string' }, 'scenario-file': { type: 'string' },
-      'accept-tip': { type: 'string' }, reason: { type: 'string' },
+      'accept-tip': { type: 'string' }, 'accept-release-tip': { type: 'string' }, 'accept-remotes': { type: 'boolean' }, reason: { type: 'string' },
     },
   });
   const [action, path, arg, source, ...extra] = positionals;
   if (!path || extra.length || (action !== 'session-install' && (values.workspace || values['allow-workflow'])) || (action !== 'begin' && (values.resume || values.kind)) ||
       (action !== 'verify' && (values['manual-file'] !== undefined || values['scenario-file'] !== undefined)) ||
-      (action !== 'install-hooks' && (values['accept-tip'] !== undefined || values.reason !== undefined))) {
+      (action !== 'install-hooks' && (values['accept-tip'] !== undefined || values['accept-release-tip'] !== undefined || values['accept-remotes'] !== undefined || values.reason !== undefined))) {
     throw new Error('lubyanka 사용법을 확인하세요.\n' + usage.join('\n'));
   }
   if (action === 'judge' && arg && source) {
@@ -170,7 +172,7 @@ async function main() {
   if (action === 'session-install' && !arg) return report(await installSession(root,values.workspace,values['allow-workflow']));
   if (action === 'audit' && !arg) return report(await audit(root));
   if (action === 'install-hooks' && !arg) {
-    const installed = await installHooks(root, { acceptTip: values['accept-tip'], reason: values.reason });
+    const installed = await installHooks(root, { acceptTip: values['accept-tip'], acceptReleaseTip: values['accept-release-tip'], acceptRemotes: values['accept-remotes'], reason: values.reason });
     if (installed.status === 'pending') console.error(installed.reason);
     return report(installed);
   }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { actionChoices, behaviorFolder, validateGost, validateScope, validateVerdict, offersDocumentsOnly, emptyAnswerBasis, emptyAnswerOffer, openingApproval } from './pipeline-contract.mjs';
+import { actionChoices, behaviorFolder, declaredDocumentsOnly, validateGost, validateScope, validateVerdict, offersDocumentsOnly, emptyAnswerBasis, emptyAnswerOffer, openingApproval } from './pipeline-contract.mjs';
 import { ssotVerificationFiles } from './ssot.mjs';
 import { amendmentKind } from './worker-space.mjs';
 
@@ -218,4 +218,32 @@ test('session approval names both openings and the displayed amendment tokens',(
   for (const reply of ['승인','승인 notes.md','승인 '+amend.join(' '),'승인 '+names.replace('abcdef','abcdee'),
     '승인 '+names+' '+amend[0],'승인 '+names.replace('@0123456789abcdef','')])
     assert.equal(openingApproval(reply,false,open,amend),undefined,reply);
+});
+
+test('channel_reference_paths is a list of repository-relative paths, in both policy versions; anything else is refused by its name',() => {
+  const v3 = { version: 3, method_locks: [], protected_paths: [], ssot_docs: [], forbidden_patterns: [],
+    verify_commands: [{ id: 'smoke', cmd: ['node', '--check', 'x.cjs'], timeout_ms: 10000, required: true }] };
+  for (const policy of [v3, gost]) {
+    assert.deepEqual(validateGost({ ...policy, channel_reference_paths: ['src/**', 'scripts/measure.mjs'] }).channel_reference_paths, ['src/**', 'scripts/measure.mjs']);
+    assert.deepEqual(validateGost({ ...policy, channel_reference_paths: [] }).channel_reference_paths, []);
+    for (const bad of ['src/**', [1], ['/abs'], ['../up'], ['a\\b'], ['x', 'x'], [''], [['nested']], null])
+      assert.throws(() => validateGost({ ...policy, channel_reference_paths: bad }), /channel_reference_paths/u, JSON.stringify(bad));
+  }
+  assert.throws(() => validateGost({ ...gost, channel_reference_path: ['x'] }), /미등록 필드 · channel_reference_path/u);
+});
+
+test('documents_only in the scope file is honoured only when the approved intake result lists the task',() => {
+  const scopeFile = { ...scope, documents_only: true };
+  const listed = { documentsOnly: ['TASK-01'] };
+  assert.equal(declaredDocumentsOnly(scopeFile, listed, 'TASK-01'), true);
+  // The agent's word alone changes nothing; neither does a record for another task or a record without the flag.
+  assert.equal(declaredDocumentsOnly(scopeFile, undefined, 'TASK-01'), false);
+  assert.equal(declaredDocumentsOnly(scopeFile, {}, 'TASK-01'), false);
+  assert.equal(declaredDocumentsOnly(scopeFile, listed, 'TASK-02'), false);
+  assert.equal(declaredDocumentsOnly(scope, listed, 'TASK-01'), false);
+  assert.equal(declaredDocumentsOnly({ ...scope, documents_only: false }, listed, 'TASK-01'), false);
+  // A task with no writable product file keeps the NO_WRITABLE basis without any record.
+  assert.equal(emptyAnswerBasis({ writable: [], declared: declaredDocumentsOnly(scopeFile, undefined, 'TASK-01'), fixture: false }), 'NO_WRITABLE');
+  assert.equal(emptyAnswerBasis({ writable: ['src/a.js'], declared: declaredDocumentsOnly(scopeFile, undefined, 'TASK-01'), fixture: false }), undefined);
+  assert.equal(emptyAnswerBasis({ writable: ['src/a.js'], declared: declaredDocumentsOnly(scopeFile, listed, 'TASK-01'), fixture: false }), 'DECLARED');
 });

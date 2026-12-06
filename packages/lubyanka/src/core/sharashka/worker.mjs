@@ -6,7 +6,7 @@ import {workerSlots,watchSupervisor,drainSlot} from './worker-processes.mjs';
 import { supervised, requestTurn } from './leash.mjs';
 import { workerScope, workerSpace, runWorkerTool, previousPacketDocuments } from './worker-space.mjs';
 import { governs } from '../shared/ssot.mjs';
-import { emptyAnswerBasis, emptyAnswerOffer } from '../shared/pipeline-contract.mjs';
+import { declaredDocumentsOnly, emptyAnswerBasis, emptyAnswerOffer } from '../shared/pipeline-contract.mjs';
 import { requireDispatchPlan } from '../../../plan-authority.mjs';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -164,10 +164,13 @@ async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emp
     if (second) {
       const other=otherProvider(first.provider);
       takeAnswers(); takeCalls();
+      // The second opinion has its own turns and its own wall-clock time, not what the first provider left.
+      process.send?.({kind:'second'});
       try { final=await ask(other); }
       catch (error) {
         if (!(error instanceof Unavailable)) throw error;
-        throw Error('다른 제공자의 둘째 의견을 받지 못했습니다 · '+other+' · '+error.message);
+        // A provider that cannot answer is a provider failure whichever call it was: the class and the code stay.
+        throw Object.assign(new Unavailable('다른 제공자의 둘째 의견을 받지 못했습니다 · '+other+' · '+error.message),{code:error.code});
       }
       if (emptyReply(final.response)) keep(final); else takeAnswers();
       final={...final,preferred:first.preferred,calls:[...(first.calls ?? []),...(final.calls ?? [])]};
@@ -214,13 +217,15 @@ async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emp
   takeCalls(); takeAnswers();
   const run=async (provider,extra)=>({preferred,provider,...extra,response:await drive(provider),executable:providerExecutable(provider),calls:takeCalls()});
   const ask=provider=>run(provider);
-  try { return await afterEmpty(await run(preferred),ask); }
+  let first;
+  try { first=await run(preferred); }
   catch (error) {
     if (!(error instanceof Unavailable)) throw error;
-    const alternate=otherProvider(preferred);
     takeAnswers();
-    return afterEmpty(await run(alternate,{fallback:error.message}),ask);
+    first=await run(otherProvider(preferred),{fallback:error.message});
   }
+  // Outside the fallback above: a second opinion that cannot be had is not a reason to ask the same provider again.
+  return afterEmpty(first,ask);
 }
 
 function isolatedCall(input) {
@@ -284,7 +289,7 @@ export async function worker(root, fixturePath) {
     // not a candidate: the other provider is asked as well.
     const documentsChanged=packet.product_documents?.some(row=>row?.changed===true) ?? false;
     const writable=packet.scope.write.filter(path=>!changes.some(row=>row.path===path));
-    const emptyBasis=emptyAnswerBasis({writable,declared:locked['scope.json'].documents_only,fixture:Boolean(fixture)});
+    const emptyBasis=emptyAnswerBasis({writable,declared:declaredDocumentsOnly(locked['scope.json'],locked['clarified_axioms.json'],task.id),fixture:Boolean(fixture)});
     const correcting=Boolean(task.patchTree);
     const input = { kind:'sharashka', root, fixture, packet, workspace, preferred:task.preferred ?? 'codex', modelTimeout:limits?.model_timeout,
       emptyBasis, second:!fixture && (!emptyBasis || correcting) };

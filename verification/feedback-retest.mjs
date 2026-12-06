@@ -10,7 +10,7 @@ import {dirname,join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
 const part=process.argv[3];
-assert.ok([undefined,'feedback','owed','owed-ended','amendments','intake','carry','bypass','causes'].includes(part),'Unknown feedback part: '+part);
+assert.ok([undefined,'feedback','owed','owed-ended','amendments','intake','carry','bypass','causes','audit'].includes(part),'Unknown feedback part: '+part);
 const bin=resolve(process.argv[2]);
 const base=realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-feedback-')));
 const env={PATH:process.env.PATH,HOME:process.env.HOME,TMPDIR:base,GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1',
@@ -2278,7 +2278,8 @@ async function testSettingsSource() {
   assert.equal(stopped.code,1,stopped.out);
   assert.match(stopped.out,/통합 브랜치의 설정이 이 지시를 발령한 뒤 바뀌었습니다 · lubyanka\.json\(containment\)/u);
   assert.equal(f.value('gosplan','status').tasks[0].state,'PENDING');
-  // An order the earlier version started has no seal: it continues with a warning, and its worker space follows the tip it recorded.
+  // An order the earlier version started has no seal: it continues with a warning, and its worker space stays
+  // where that version built it, at the commit the order started from, not at the integration tip it recorded.
   const status=f.value('gosplan','status'), {settings:_,...legacy}=status;
   const path=f.record(status.revision,'ledger.json');
   withChangedFile(path,JSON.stringify({...legacy,integrationHead:f.git('rev-parse','develop').out}),()=>{
@@ -2286,7 +2287,7 @@ async function testSettingsSource() {
     assert.match(result.warning,/설정이 달라도 이어 갑니다 · lubyanka\.json/u);
     f.value('worker','run');
     const results=f.calls().flatMap(({q})=>q.exchanges ?? []).flatMap(row=>row.results);
-    assert.deepEqual(results,[{error:'ENOENT'}],'the hidden file is not returned to the worker');
+    assert.deepEqual(results,[{value:{text:'exports.key=1;\n'}}],'the worker space stays where the order was opened: the base commit it started from');
   });
   console.log('Settings: one integration baseline sets the worker space; a sealed order is refused, an earlier order continues with a warning.');
 }
@@ -2366,7 +2367,7 @@ async function testReplaceChanges() {
   console.log('Replacement: a finished task is kept only under the same read openings and action choices.');
 }
 
-function carryFixture({kind='amend',special=false,acting=false,reply,seed}={}) {
+function carryFixture({kind='amend',special=false,acting=false,reply,seed,audit}={}) {
   const read=kind==='amend' && !special ? ['x.cjs'] : [];
   const lead='Read the project guide before editing.\n# 프로젝트 지침';
   const order=kind==='plain' ? '1. Set x.cjs to value 1.\n' : special ? '1. Set x.cjs to value 1. 실행 결과를 확인하세요.\n' :
@@ -2401,9 +2402,10 @@ const named=path.basename(process.argv[1]);
 const r=q.diff ? {verdict:'PASS',category:'NONE',evidence:file+':1 - Reviewed.'}
   : {status:'PROPOSED',changes:doc ? [] : [{path:'x.cjs',text:'exports.value=()=>1;\n'}],dissent:''};
 if(!q.diff && (REPLY)!==undefined)r.changes=(REPLY);
+if(q.diff && (AUDIT)!==undefined)Object.assign(r,AUDIT);
 if(named==='claude')console.log(JSON.stringify({subtype:'success',result:JSON.stringify(r)}));
 else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(r));console.log('{"type":"turn.completed"}');}
-`.replaceAll('REPLY',reply ?? 'undefined');
+`.replaceAll('REPLY',reply ?? 'undefined').replaceAll('AUDIT',audit ?? 'undefined');
   for (const name of ['codex','claude']) writeFileSync(join(providers,name),shim,{mode:0o755});
   const e={...env,PATH:providers+':'+env.PATH};
   const run=(action,...args)=>{
@@ -2738,8 +2740,9 @@ async function testBypass() {
 // A worker answer that changed nothing is not a candidate where the task has a writable product file.
 async function testCauses() {
   const change="[{path:'x.cjs',text:'exports.value=()=>1;\\n'}]";
-  const issue=(reply,seed)=>{
+  const issue=(reply,seed,scopeExtra)=>{
     const f=carryFixture({kind:'plain',reply,seed});
+    if (scopeExtra) f.put('scope.json',{'TASK-01':{...f.scope()['TASK-01'],...scopeExtra}});
     const started=f.begin(), draft=f.scan();
     f.approve(draft);
     const critique=started.selfCritique[0], quote=critique.content.trim().split('\n').find(line=>line.trim());
@@ -2810,7 +2813,207 @@ async function testCauses() {
     assert.equal(row.stage,'TAMPER',name);
     assert.match(row.evidence,/쓰기 범위의 파일이 하나도 바뀌지 않았습니다/u,name);
   }
+  // 5. The other provider cannot answer (quota): that is a provider failure like any first call. No purge is
+  // spent and no note about the worker's work is made for the next worker.
+  {
+    const quota="named==='codex' ? [] : (console.log(JSON.stringify({is_error:true,result:\"You've hit your usage limit\"})),process.exit(1))";
+    const {f,ledger,decisions}=issue(quota);
+    f.value('gosplan','dispatch');
+    f.run('worker','run');
+    const failed=ledger().tasks[0].worker;
+    assert.equal(failed.status,'FAILED');
+    assert.match(failed.faultCode ?? '',/^PROVIDER_/u);
+    const retried=f.run('retry');
+    assert.doesNotMatch(retried.out,/"status": ?"purged"/u,retried.out);
+    assert.equal(decisions().filter(action=>action==='PURGE').length,0);
+  }
+  // 6. The scope file's documents_only is the agent's word: alone it changes nothing. The other provider is
+  // still asked, and the inspector does not accept a recorded DECLARED basis on it.
+  {
+    const {f,ledger,decisions}=issue("named==='codex' ? [] : "+change,undefined,{documents_only:true});
+    assert.equal(f.value('execute').status,'done');
+    const task=ledger().tasks[0];
+    assert.equal(decisions().filter(action=>action==='PURGE').length,0);
+    assert.equal(task.worker.candidates[0].provider,'claude');
+    assert.equal(task.worker.emptyAnswers[0].provider,'codex');
+  }
+  {
+    const {f}=issue('[]',undefined,{documents_only:true});
+    f.value('gosplan','dispatch');
+    f.run('worker','run');
+    const folder=join(f.p.root,'.git','lubyanka','gosplan'), last=String(Math.max(...readdirSync(folder).map(Number))).padStart(12,'0');
+    const file=join(folder,last,'ledger.json'), ledger=JSON.parse(readFileSync(file,'utf8'));
+    assert.deepEqual(ledger.tasks[0].worker.candidates[0].noChange,{basis:'AGREED',providers:['codex','claude']});
+    ledger.tasks[0].worker.candidates[0].noChange={basis:'DECLARED',providers:['codex']};
+    chmodSync(file,0o600); writeFileSync(file,JSON.stringify(ledger));
+    f.run('voenpred');
+    const latest=String(Math.max(...readdirSync(folder).map(Number))).padStart(12,'0');
+    const row=JSON.parse(readFileSync(join(folder,latest,'voenpred_report.json'),'utf8'))[0];
+    assert.equal(row.stage,'TAMPER');
+    assert.match(row.evidence,/쓰기 범위의 파일이 하나도 바뀌지 않았습니다/u);
+  }
   console.log('Causes: an empty worker answer asks the other provider, keeps its text and spends a purge only when both change nothing.');
+}
+
+// A change too large for one audit packet is audited in parts; the candidate passes only if every part passes.
+async function testAudit() {
+  const big="[{path:'x.cjs',text:'exports.value=()=>1;\\n'+('// '+'z'.repeat(79)+'\\n').repeat(12000)}]";
+  const run=audit=>{
+    const f=carryFixture({kind:'plain',reply:big,audit});
+    const started=f.begin(), draft=f.scan();
+    f.approve(draft);
+    const critique=started.selfCritique[0], quote=critique.content.trim().split('\n').find(line=>line.trim());
+    f.put('plan.json',{instruction:started.instruction,decisions:[{id:'CONTRACT',path:critique.path,quote,decision:'Read contract.md',
+      reason:'Preserve the contract.',falsifier:'The contract is empty.'}]});
+    ok(f.run('plan',join(f.control,'plan.json')),'plan'); ok(f.run('verify','plan'),'verify plan');
+    f.value('gosplan','prepare',f.control);
+    f.value('gosplan','dispatch');
+    f.run('worker','run');
+    f.run('voenpred');
+    const verdict=f.run('politruk');
+    const folder=join(f.p.root,'.git','lubyanka','gosplan'), last=String(Math.max(...readdirSync(folder).map(Number))).padStart(12,'0');
+    return {f,verdict,row:JSON.parse(readFileSync(join(folder,last,'politruk_verdict.json'),'utf8'))[0]};
+  };
+  // Every part passes: one record of the parts, and the candidate settles without a user approval.
+  {
+    const {f,row}=run(undefined);
+    assert.equal(row.verdict,'PASS');
+    assert.ok(row.parts.length>=2);
+    assert.deepEqual(row.parts.map(part=>[part.index,part.of,part.verdict]),row.parts.map((_,at)=>[at+1,row.parts.length,'PASS']));
+    assert.equal(row.coverage.partial.length,0);
+    const settled=f.run('settle','integrate');
+    assert.equal(JSON.parse(settled.stdout).status,'done',settled.out);
+  }
+  // The second part rejects: its verdict is the verdict and nothing settles.
+  {
+    const {f,row}=run("q.part?.index===2 ? {verdict:'REJECT',category:'CHEAT',evidence:'x.cjs:1 - the second part cheats'} : undefined");
+    assert.equal(row.verdict,'REJECT');
+    assert.match(row.evidence,/second part cheats/u);
+    assert.deepEqual(row.parts.map(part=>[part.index,part.verdict]),[[1,'PASS'],[2,'REJECT']]);
+    const settled=f.run('settle','integrate');
+    assert.notEqual(JSON.parse(settled.stdout || '{}').status,'done',settled.out);
+  }
+  console.log('Audit: a change over the packet cap is audited in parts and passes only when every part passes.');
+}
+
+
+// The settings of the work branch's base commit differ from the integration baseline. A task this version began
+// is stopped by it at intake scan, gosplan prepare and begin --resume; one that 0.14.7 or earlier began has no
+// `base` record and continues, with the same words as a warning in the output of the command.
+async function testSettingsStages() {
+  const hide=(clone,git)=>{
+    const path=join(clone,'lubyanka.json'), c=JSON.parse(readFileSync(path));
+    c.containment={...c.containment,hidden_paths:['other.md']}; writeFileSync(path,JSON.stringify(c));
+    git('commit','-qam','Hide a path');
+  };
+  const refusal=/작업 브랜치의 기준 커밋이 가진 설정이 통합 기준과 다릅니다 · lubyanka\.json\(containment\)/u;
+  for (const stage of ['scan','resume','prepare']) for (const legacy of [false,true]) {
+    const f=carryFixture({kind:'plain'});
+    const started=f.begin();
+    if (stage==='prepare') {
+      f.approve(f.scan());
+      const critique=started.selfCritique[0], quote=critique.content.trim().split('\n').find(line=>line.trim());
+      f.put('plan.json',{instruction:started.instruction,decisions:[{id:'CONTRACT',path:critique.path,quote,decision:'Read contract.md',
+        reason:'Preserve the contract.',falsifier:'The contract is empty.'}]});
+      ok(f.run('plan',join(f.control,'plan.json')),'plan'); ok(f.run('verify','plan'),'verify plan');
+    }
+    advanceIntegration(f.p,join(f.p.root,'..','remote.git'),hide);
+    ok(f.p.git('switch','-q','feature/carry'),'back to the work branch');
+    const file=join(f.p.root,'.git','lubyanka','task.json'), state=JSON.parse(readFileSync(file));
+    // The integration baseline the task recorded is the tip that now differs; 0.14.7 left no `base`.
+    state.baseline=f.p.git('rev-parse','develop').out;
+    if (legacy) delete state.base; else assert.ok(state.base,'the new begin records where the task started');
+    writeFileSync(file,JSON.stringify(state));
+    const result=stage==='scan' ? f.run('intake','scan',f.control) : stage==='resume' ? f.run('begin',join(f.control,'orders.md'),'--resume') :
+      f.run('gosplan','prepare',f.control);
+    const name=stage+(legacy ? ' (begun by 0.14.7)' : '');
+    if (legacy) {
+      assert.ok([0,2].includes(result.code),name+'\n'+result.out);
+      const out=JSON.parse(result.stdout);
+      assert.match(out.warnings?.[0] ?? '',refusal,name);
+    } else {
+      assert.equal(result.code,1,name+'\n'+result.out);
+      assert.match(result.out,refusal,name);
+    }
+  }
+  console.log('Settings stages: a task begun by this version is stopped at scan, resume and prepare; one begun by 0.14.7 continues with a warning.');
+}
+
+
+// The merge into the integration branch passes the reference hook, which looks at the task's base once more.
+// The task is carried to a passing merge check. Then the integration branch is replaced by a commit with the same
+// tree and no common history, and the merge is made as the hook sees it: a reference update.
+async function testMergeHook() {
+  const quiet=['-c','core.hooksPath=/dev/null'];
+  const {recordIntegrationTips}=await import(pathToFileURL(join(dirname(realpathSync(bin)),'src/core/shared/project.mjs')).href);
+  for (const variant of ['clean','new','begun by 0.14.7']) {
+    const f=carryFixture({kind:'plain'});
+    const started=f.begin(); f.approve(f.scan());
+    const critique=started.selfCritique[0], quote=critique.content.trim().split('\n').find(line=>line.trim());
+    f.put('plan.json',{instruction:started.instruction,decisions:[{id:'CONTRACT',path:critique.path,quote,decision:'Read contract.md',
+      reason:'Preserve the contract.',falsifier:'The contract is empty.'}]});
+    ok(f.run('plan',join(f.control,'plan.json')),'plan'); ok(f.run('verify','plan'),'verify plan');
+    f.value('gosplan','prepare',f.control);
+    assert.equal(f.value('execute').status,'done');
+    ok(f.run('verify','feature'),'verify feature'); ok(f.run('verify','merge','feature/carry'),'verify merge');
+    const file=join(f.p.root,'.git','lubyanka','task.json'), state=JSON.parse(readFileSync(file));
+    const tip=f.p.git('rev-parse','develop').out, source=f.p.git('rev-parse','feature/carry').out;
+    let old=tip;
+    if (variant!=='clean') {
+      // The integration branch now holds a commit that does not have the task's base in its history.
+      old=ok(f.p.git('commit-tree',tip+'^{tree}','-m','the same files, other history'),'unrelated tip').stdout.trim();
+      ok(f.p.git(...quiet,'update-ref','refs/heads/develop',old),'move develop');
+      await recordIntegrationTips(f.p.root,[tip,old]);
+      state.receipts.merge.target=old;
+      if (variant==='begun by 0.14.7') delete state.base;
+      writeFileSync(file,JSON.stringify(state));
+    }
+    const next=ok(f.p.git('commit-tree',source+'^{tree}','-p',old,'-p',source,'-m','Merge feature/carry'),'merge commit').stdout.trim();
+    const updated=f.p.git('update-ref','refs/heads/develop',next,old);
+    if (variant==='new') {
+      assert.notEqual(updated.code,0,updated.out);
+      assert.match(updated.out,/작업 브랜치의 밑에 검사받지 않은 커밋이 있습니다/u);
+      assert.equal(f.p.git('rev-parse','develop').out,old);
+    } else {
+      assert.equal(updated.code,0,variant+'\n'+updated.out);
+      assert.equal(f.p.git('rev-parse','develop').out,next);
+      if (variant==='begun by 0.14.7') assert.match(updated.out,/경고 · 이전 판으로 시작한 과업이라 이어 갑니다 · 작업 브랜치의 밑에 검사받지 않은 커밋이 있습니다/u);
+    }
+  }
+  console.log('Merge hook: the base of a task is checked where its work lands; a task begun by 0.14.7 continues with a warning.');
+}
+
+// A ledger an earlier version than the floor left is refused with a next step, and that step works: the same
+// order begun again on a branch from the integration tip is issued as a new ledger that supersedes it.
+async function testFloor() {
+  const f=carryFixture({kind:'plain'});
+  const planOf=started=>{
+    const critique=started.selfCritique[0], quote=critique.content.trim().split('\n').find(line=>line.trim());
+    f.put('plan.json',{instruction:started.instruction,decisions:[{id:'CONTRACT',path:critique.path,quote,decision:'Read contract.md',
+      reason:'Preserve the contract.',falsifier:'The contract is empty.'}]});
+    ok(f.run('plan',join(f.control,'plan.json')),'plan'); ok(f.run('verify','plan'),'verify plan');
+  };
+  const started=f.begin(); f.approve(f.scan()); planOf(started);
+  f.value('gosplan','prepare',f.control);
+  const folder=join(f.p.root,'.git','lubyanka','gosplan');
+  const lastFile=()=>join(folder,String(Math.max(...readdirSync(folder).map(Number))).padStart(12,'0'),'ledger.json');
+  const file=lastFile(), old=JSON.parse(readFileSync(file,'utf8')), campaign=old.campaign;
+  // The ledger as a version before 0.14.0 left it: no stamp, an older port protocol.
+  delete old.stamp; old.portProtocol=3;
+  chmodSync(file,0o600); writeFileSync(file,JSON.stringify(old,null,2)+'\n');
+  const refused=f.run('gosplan','dispatch');
+  assert.notEqual(refused.code,0);
+  assert.match(refused.out,/0\.14\.0보다 앞선 판이 남긴 끝나지 않은 원장입니다 · 원장 판본 \d+ · /u);
+  assert.match(refused.out,/begin 한 뒤 gosplan prepare/u);
+  assert.ok(!refused.out.includes('원장 · 원장'),refused.out);
+  // The step the refusal names, as written: a branch from the integration tip, the same order, begin, prepare.
+  ok(f.p.git('switch','-q','develop'),'develop'); ok(f.p.git('switch','-qc','feature/again'),'new branch');
+  const again=f.begin(); f.approve(f.scan()); planOf(again);
+  const issued=f.value('gosplan','prepare',f.control);
+  assert.equal(issued.reissued,true);
+  assert.equal(issued.supersedes,campaign);
+  assert.notEqual(issued.campaign,campaign);
+  console.log('Floor: a ledger below the floor is issued again by the step its refusal names.');
 }
 
 try {
@@ -2824,8 +3027,9 @@ try {
   if (!part || part==='feedback') await feedback();
   if (!part || part==='intake') { await testIntake(); await testReplaceChanges(); await testSettingsSource(); await testPolicyPin(); }
   if (!part || part==='carry') await testCarry();
-  if (!part || part==='bypass') await testBypass();
+  if (!part || part==='bypass') { await testBypass(); await testSettingsStages(); await testFloor(); await testMergeHook(); }
   if (!part || part==='causes') await testCauses();
+  if (!part || part==='audit') await testAudit();
   if (!part || part==='owed') {
     for (const mode of ['reissue','second-debt','document-overlap','integration-debt','damaged-original']) await owedOrders(mode);
     console.log('Owed orders: sealed deferrals, reserved paths and reissue.');

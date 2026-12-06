@@ -55,7 +55,7 @@ export function hostLimitsOf(config) {
   return limits;
 }
 
-export function runLab(root, revision, runtime, args, planInput, {reportInput, timeout=120000,verifyTools}={}) {
+export function runLab(root, revision, runtime, args, planInput, {reportInput, timeout=120000,verifyTools,measure=false}={}) {
   checkCancellation();
   identify(runtime);
   if (!Array.isArray(args) || typeof args[0]!=='string' || !args[0] || args[0].startsWith('-') ||
@@ -70,7 +70,7 @@ export function runLab(root, revision, runtime, args, planInput, {reportInput, t
   const report=reportInput===undefined?undefined:JSON.stringify(reportInput);
   if (report!==undefined && Buffer.byteLength(report)>20*1024*1024) throw Error('종료 검토 입력이 20 MiB를 넘습니다.');
   return executeWhileActive({root,tree:resolved.stdout.toString().trim(),args,timeout,report,
-    plan:planInput===undefined?undefined:JSON.stringify(planInput),writable:true,verifyTools,
+    plan:planInput===undefined?undefined:JSON.stringify(planInput),writable:true,verifyTools,measure,
     cancelFile:executionContext.getStore()?.marker ?? process.env.LUBYANKA_ACTIVE_CANCEL_FILE});
 }
 

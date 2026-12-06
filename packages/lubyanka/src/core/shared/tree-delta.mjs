@@ -194,6 +194,9 @@ function stringsOf(bytes) {
   return found;
 }
 
+const hunkHeader = (oldStart, oldCount, newStart, newCount) =>
+  '@@ -' + (oldCount ? oldStart : oldStart - 1) + ',' + oldCount + ' +' + (newCount ? newStart : newStart - 1) + ',' + newCount + ' @@';
+
 function hunks(ops) {
   const marks = [];
   let a = 1, b = 1;
@@ -209,7 +212,7 @@ function hunks(ops) {
     const rows = ops.slice(from, to);
     const oldCount = rows.filter(r => r[0] !== '+').length, newCount = rows.filter(r => r[0] !== '-').length;
     const oldStart = marks[from].a, newStart = marks[from].b;
-    return { header: '@@ -' + (oldCount ? oldStart : oldStart - 1) + ',' + oldCount + ' +' + (newCount ? newStart : newStart - 1) + ',' + newCount + ' @@', rows };
+    return { header: hunkHeader(oldStart, oldCount, newStart, newCount), rows, oldStart, newStart };
   });
 }
 
@@ -222,10 +225,9 @@ function head(entry) {
   return rows;
 }
 
-// The diff the auditor reads is made here, from the stored contents. A file too large to show whole is
-// shown in part and named in coverage.partial; nothing is cut without saying so.
-export function renderChanges(root, base, tree, entries = changedEntries(root, base, tree)) {
-  const parts = [], binary = [], partial = [];
+// What is known of each changed entry before it is rendered: its head rows and, for text, its line changes.
+function prepared(root, entries) {
+  const parts = [], binary = [];
   const shown = entries.map(entry => {
     const { path, before, after } = entry;
     const item = { entry, head: head(entry) };
@@ -247,7 +249,7 @@ export function renderChanges(root, base, tree, entries = changedEntries(root, b
     if (!next) {
       const lines = splitLines(old, loose).lines;
       item.rows = [...item.head, '--- a/' + path, '+++ /dev/null', '@@ -' + (lines.length ? 1 : 0) + ',' + lines.length + ' +0,0 @@', ...lines.map(l => '-' + l)];
-      item.changed = lines.length;
+      item.changed = lines.length; item.deletedLines = lines;
       return item;
     }
     const result = lineChanges(old, next);
@@ -257,6 +259,22 @@ export function renderChanges(root, base, tree, entries = changedEntries(root, b
     item.changed = item.added + item.removedCount;
     return item;
   });
+  return { shown, parts, binary };
+}
+
+function coverageOf(root, base, tree, entries, partial, binary) {
+  return {
+    base: sealed(root, ['rev-parse', '--verify', base + '^{tree}']).toString().trim(), tree, entries: entries.length,
+    digest: sha(JSON.stringify(entries.map(e => [e.path, e.before?.mode ?? null, e.before?.oid ?? null, e.after?.mode ?? null, e.after?.oid ?? null]))),
+    partial: partial.sort(), binary: [...binary]
+  };
+}
+
+// The diff the razbor reads is made here, from the stored contents. A file too large to show whole is
+// shown in part and named in coverage.partial; nothing is cut without saying so.
+export function renderChanges(root, base, tree, entries = changedEntries(root, base, tree)) {
+  const { shown, parts, binary } = prepared(root, entries);
+  const partial = [];
   const render = item => {
     if (item.rows) return item.rows;
     const { path, before } = item.entry;
@@ -294,10 +312,81 @@ export function renderChanges(root, base, tree, entries = changedEntries(root, b
   }
   for (const item of shown) if (item.partial) partial.push(item.entry.path);
   const diff = text();
-  const coverage = {
-    base: sealed(root, ['rev-parse', '--verify', base + '^{tree}']).toString().trim(), tree, entries: entries.length,
-    digest: sha(JSON.stringify(entries.map(e => [e.path, e.before?.mode ?? null, e.before?.oid ?? null, e.after?.mode ?? null, e.after?.oid ?? null]))),
-    partial: partial.sort(), binary: [...binary]
-  };
+  const coverage = coverageOf(root, base, tree, entries, partial, binary);
   return { diff: diff ? diff + '\n' : '', coverage, binary: parts };
+}
+
+// Slices of one hunk, each at most `budget` characters with its own header, so that the file's lines reach
+// the auditor whole and in order however long the hunk is. A row longer than the budget is cut into pieces.
+function hunkSlices(hunk, budget, noNewline) {
+  const slices = [];
+  let rows = [], size = 0, a = hunk.oldStart, b = hunk.newStart, startA = a, startB = b, oldCount = 0, newCount = 0;
+  const close = () => {
+    if (!rows.length) return;
+    const lines = [hunkHeader(startA, oldCount, startB, newCount), ...rows];
+    slices.push(lines);
+    rows = []; size = 0; oldCount = 0; newCount = 0; startA = a; startB = b;
+  };
+  const limit = Math.max(budget - 200, 1000);
+  const push = (kind, text) => {
+    for (let at = 0; at < Math.max(text.length, 1); at += limit) {
+      const piece = text.slice(at, at + limit), more = at + limit < text.length;
+      if (size + piece.length + 2 > limit && rows.length) close();
+      rows.push(kind + piece); size += piece.length + 2;
+      if (more) { rows.push('\\ line continues in the next row'); size += 40; }
+    }
+  };
+  hunk.rows.forEach(([kind, text], i) => {
+    push(kind, text);
+    if (kind !== '+') { a++; oldCount++; }
+    if (kind !== '-') { b++; newCount++; }
+    if (i === hunk.rows.length - 1 && noNewline && kind === '+') { rows.push('\\ No newline at end of file'); size += 30; }
+  });
+  close();
+  return slices;
+}
+
+// The change a candidate makes, in parts that each fit `limit` characters. Nothing is left out: every row of
+// every file is in some part, in order, and a part that starts inside a file repeats that file's head. The
+// coverage describes the whole change and is the same for every part.
+export function renderParts(root, base, tree, entries = changedEntries(root, base, tree), { limit = DIFF_CHAR_LIMIT } = {}) {
+  const { shown, parts: binary, binary: names } = prepared(root, entries);
+  const out = [];
+  let rows = [], size = 0, files = new Set();
+  const weigh = lines => lines.reduce((sum, line) => sum + line.length + 1, 0);
+  const flush = () => {
+    if (!rows.length) return;
+    out.push({ diff: rows.join('\n') + '\n', paths: [...files] });
+    rows = []; size = 0; files = new Set();
+  };
+  const add = (lines, path) => { rows.push(...lines); size += weigh(lines); files.add(path); };
+  for (const item of shown) {
+    const path = item.entry.path;
+    let head, hunk, noNewline = false;
+    if (item.deletedLines) {
+      head = [...item.head, '--- a/' + path, '+++ /dev/null'];
+      hunk = { rows: item.deletedLines.map(line => ['-', line]), oldStart: 1, newStart: 1 };
+    } else if (item.result && !item.result.ops.every(op => op[0] === ' ')) {
+      head = [...item.head, item.entry.before ? '--- a/' + path : '--- /dev/null', '+++ b/' + path];
+      noNewline = !item.result.finalNewline;
+    } else {
+      // Binary, submodule and mode-only entries are short rows.
+      const lines = (item.rows ?? item.head).map(row => row.slice(0, limit - 2));
+      if (size + weigh(lines) > limit) flush();
+      add(lines, path);
+      continue;
+    }
+    const budget = limit - weigh(head) - 1;
+    let open = false;
+    const slices = hunk ? hunkSlices(hunk, budget, false) : hunks(item.result.ops).flatMap(each => hunkSlices(each, budget, noNewline));
+    for (const slice of slices) {
+      if (size + weigh(slice) + (open ? 0 : weigh(head)) > limit) { flush(); open = false; }
+      if (!open) { add(head, path); open = true; }
+      add(slice, path);
+    }
+  }
+  flush();
+  const coverage = coverageOf(root, base, tree, entries, [], names);
+  const total = out.length;
+  return { parts: out.map((part, index) => ({ ...part, index: index + 1, total })), coverage, binary };
 }

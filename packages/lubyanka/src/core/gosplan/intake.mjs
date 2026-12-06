@@ -9,7 +9,7 @@ import { command, git, runPacket, gitText, imageId } from '../shared/lab.mjs';
 import { readRegularFile } from '../shared/lifecycle.mjs';
 import { current } from '../../../plan-authority.mjs';
 import { hash, hasText, json, save, stateDir } from '../shared/project.mjs';
-import { kindOfFile, read as readFormat } from '../shared/formats.mjs';
+import { begunUnderNewCode, kindOfFile, read as readFormat } from '../shared/formats.mjs';
 import { governs, sealDocuments, ssotVerificationFiles } from '../shared/ssot.mjs';
 import { approvalOf, archiveFor, basisOf, carriedRecord, carryVersion, eligible, replyFor, treeRows } from './carry.mjs';
 import { amendmentKind, askedReads, askedWrites, workerSpace } from '../sharashka/worker-space.mjs';
@@ -156,7 +156,8 @@ export function taskAxioms(record, task, raw) {
   })]));
   const actions=record.actions?.filter(action=>quoteTouches(text,action.quote,start,end));
   return {seal:record.seal,axes:selected,decisions:record.decisions.filter(item=>needed.has(item.id)),
-    ...(actions?.length ? {actions} : {})};
+    ...(actions?.length ? {actions} : {}),
+    ...(Array.isArray(record.documentsOnly) && record.documentsOnly.includes(task.id) ? {documentsOnly:[task.id]} : {})};
 }
 
 export const digestsFor = files => Object.fromEntries(Object.entries(files).map(([name,bytes])=>[name,hash(bytes)]));
@@ -513,7 +514,9 @@ export async function intake(root, action, path) {
     if (action==='status' && !path) return previous ?? {status:'pending',task:state.task};
     if (action==='scan' && path) {
       const refusal=settingsRefusal(root,state.head,state.baseline);
-      if (refusal) throw Error(refusal);
+      // A task begun by 0.14.7 or earlier continues, and the output says what differs.
+      if (refusal && begunUnderNewCode(state)) throw Error(refusal);
+      const scanned=await (async()=>{
       const fingerprints=digestsFor(await inputFiles(root,state.head,path));
       // A draft that an earlier version failed for naming no assumptions is scouted again.
       if (previous?.status!=='fail' && previous?.record.scopeValidation===2 && isDeepStrictEqual(fingerprints,previous.record.inputs)) return previous;
@@ -545,6 +548,8 @@ export async function intake(root, action, path) {
       await save(directory,'task.json',{...state,intake:result,plan:undefined,receipts:{}});
       if (made.basis) await writeCarry(directory,record.rawHash,archived ?? archiveFor({state,record,status:'pending',basis:made.basis}));
       return result;
+      })();
+      return refusal && scanned && typeof scanned==='object' ? {...scanned,warnings:[...(scanned.warnings ?? []),refusal]} : scanned;
     }
     if (action==='approve' && path && previous && previous.status!=='fail') {
       if (previous.status==='pending' && previous.record.scopeValidation!==2) throw Error('봉인 전에 예심 범위를 다시 검사하세요.');

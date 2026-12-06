@@ -1,7 +1,7 @@
 import {withProjectLock} from '../control/halt.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { command, git, gitText } from './lab.mjs';
@@ -299,17 +299,37 @@ function seen(kind, tips, tip) {
       '. 기준은 사람이 커밋을 지정해야 다시 등록됩니다. 변경 내용을 확인한 뒤 터미널에서 lubyanka install-hooks <Git 루트> --accept-tip ' + tip +
       ' --reason "<확인한 내용>"을 실행하세요. 세션과 자동 연결은 이 기준을 옮기지 않습니다.');
     throw new Error(kind + ' 브랜치가 검증 훅을 거치지 않고 갱신됐습니다 · 기록 ' + (tips.at(-1) ?? '없음') + ' · 현재 ' + tip +
-      '. 변경 내용을 확인한 뒤 install-hooks로 기준을 다시 등록하세요.');
+      '. 변경 내용을 확인한 뒤 터미널에서 lubyanka install-hooks <Git 루트> --accept-release-tip ' + tip +
+      ' --reason "<확인한 내용>"을 실행하세요. 그냥 install-hooks는 이 기준을 옮기지 않습니다.');
   }
 }
+// Hooks were linked here before when any of these remain. An integration-tip record that is then missing or unreadable
+// is a lost record, not a first install: the current tip is not accepted for it.
+export async function hookEvidence(root) {
+  const dir = commonDir(root);
+  for (const name of ['hook-receipt.json', 'hook-origin.json']) {
+    try { await readFile(join(dir, name)); return true; } catch (error) { if (error.code !== 'ENOENT') return true; }
+  }
+  try { return (await readdir(join(dir, 'tip-acceptances'))).length > 0; } catch (error) { return error.code !== 'ENOENT' && error.code !== 'ENOTDIR'; }
+}
+export const lostTipRecord = (tip, why) => '통합 브랜치의 기준 기록(integration-tip.json)을 ' + why + ' · 훅을 연결한 흔적(훅 영수증)이 남아 있어 첫 설치로 보지 않습니다 · 현재 끝 ' + tip.slice(0, 12) +
+  '. 다음: 변경 내용을 확인한 뒤 터미널에서 lubyanka install-hooks <Git 루트> --accept-tip ' + tip + ' --reason "<확인한 내용>"을 실행하세요. 세션과 자동 연결은 이 기준을 옮기지 않습니다.';
 // True only when a record exists and holds this tip: the caller needs proof, not the absence of an objection.
 export async function integrationTipRecorded(root, tip) {
   const tips = (await recordedTips(root, 'integration-tip.json', '통합 브랜치 기록'))?.tips;
   return Boolean(tip) && Array.isArray(tips) && tips.includes(tip);
 }
 export async function checkIntegrationTip(root, tip) {
-  seen('통합', (await recordedTips(root, 'integration-tip.json', '통합 브랜치 기록'))?.tips, tip);
+  let record;
+  try { record = await recordedTips(root, 'integration-tip.json', '통합 브랜치 기록'); }
+  catch (error) {
+    if (error.code === 'FORMAT_NEWER' || !tip) throw error;
+    throw new Error(lostTipRecord(tip, '읽을 수 없습니다(' + error.message.split('\n')[0] + ')'));
+  }
+  if (record === null && tip && await hookEvidence(root)) throw new Error(lostTipRecord(tip, '찾을 수 없습니다'));
+  seen('통합', record?.tips, tip);
 }
+export const releaseRecord = root => recordedTips(root, 'release-tip.json', '배포 브랜치 기록');
 // The record names the branch it was taken for. After the release branch is renamed in the configuration,
 // the old record says nothing about the new branch.
 export async function checkReleaseTip(root, branch, tip) {
@@ -355,10 +375,14 @@ export async function archive(root, task, name, content) {
 }
 
 // install-hooks records where each remote pointed. A remote repointed later is not accepted as the same authority.
-export async function recordRemotes(root) {
+export function currentRemotes(root) {
   const remotes = {};
   // The address is kept byte for byte: a trailing space names another place.
   for (const name of gitText(root, ['remote']).split('\n').filter(Boolean)) remotes[name] = git(root, ['remote', 'get-url', name]).toString().replace(/\n$/u, '');
+  return remotes;
+}
+export async function recordRemotes(root) {
+  const remotes = currentRemotes(root);
   const dir = commonDir(root);
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const temp = join(dir, 'remotes.json.' + randomUUID());

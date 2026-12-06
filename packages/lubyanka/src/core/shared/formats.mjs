@@ -44,6 +44,10 @@ export function stamp(kind, value) {
   return {stamp: {kind, v: kinds[kind], by: packageVersion}, ...rest};
 }
 
+// A task counts as begun by this code only when its state carries the `base` record the new `begin` writes.
+// A stamp cannot tell: any save by this code stamps a task that an earlier version began.
+export const begunUnderNewCode = state => state?.base !== undefined && state?.base !== null;
+
 export function legacyShape(kind, value) {
   return legacyShapes[kind]?.(value);
 }
@@ -68,7 +72,7 @@ export function read(kind, value, where = kind) {
   const format = isObject(value) ? value.stamp : undefined;
   if (isStamp(format)) {
     if (format.kind !== kind) {
-      throw new FormatError('이 기록의 종류가 다릅니다 · ' + where + ' · 기대 ' + kind + ' · 기록 ' + format.kind + '. 기록은 바꾸지 않았습니다.',
+      throw new FormatError('이 기록의 종류가 다릅니다 · ' + where + ' · 기대 ' + kind + ' · 기록 ' + format.kind + '. 기록은 바꾸지 않았습니다. 다음: 기록 파일의 이름과 내용이 맞는지 확인하고, 다른 기록이 이 자리에 복사된 것이면 원래 기록을 되돌려 같은 명령을 다시 실행하세요.',
         'FORMAT_KIND', {path: where, kind: format.kind, v: format.v, by: format.by});
     }
     if (format.v > kinds[kind]) throw newerRefusal(where, kind, format);
@@ -180,6 +184,25 @@ export const runtimeSeals = Object.freeze([
       ['macos/razbor', '0055f3de1f4ae41d71005f94f9a124efb92cd39e9184bbe0a0915dd4a9366bfe'],
       ['native/verify', '2bbd9286fba2ac4bdb6b530b2e42a8d16f86f480ecf84411003b03c843b05385'],
       ['native/target', 'c9ec380ad6d42705c50e1817544732d824736ca161695de6a75edbcd9cc8e9c6'],
+    ]),
+  }),
+  Object.freeze({
+    since: '0.14.8', through: '0.14.8',
+    entry: Object.freeze({
+      macos: Object.freeze({path: 'macos/verify', sha256: '96b4485555f173ddd79b2872f29f39038ee464b3c8890151a48369445c67f470'}),
+      native: Object.freeze({path: 'native/harness', sha256: 'c63a86e94cd62ffb70d292781bdc7386b5888d6b0e4ba5f26e7b14040c7e6e53'}),
+    }),
+    files: Object.freeze([
+      ['native-runtime', 'a352dd06ab294002b0d7affc18c042b576004a2a56987ec53f1eb792db69ed2b'],
+      ['snapshot', '2c45876eb99b3bb9ca5498e17772a2c6632c2299c2e416115ecb77f459d59f51'],
+      ['lab', '8c10244c444d6813d9e3fe7b5b77a7663f7948ec46ded0d6cd840b6f309f16b2'],
+      ['razbor-sandbox', '2b65f4b8d554f1cbe9356bb736e71f157d7e2899e5bce3cf1a7d17cddeebdbfa'],
+      ['provider', '7117fb149b497a83d2e54fba8e98e53e46ecafd7354c4af54adf0b1ec45e13f1'],
+      ['verify-adapter', '556dea5efcce876d507bf7c55fbd10925ae15db18bb95ed0cf7239ee74ffc503'],
+      ['worker-processes', '044b58fc74e8d9fe8e14d835777d769c5d5f0daef21aa80f88f3f3ea06f696db'],
+      ['macos/razbor', '0055f3de1f4ae41d71005f94f9a124efb92cd39e9184bbe0a0915dd4a9366bfe'],
+      ['native/verify', '658d9660caa64f3f4dcfd4f73bf2397d168f25d4cad913cb61c7c1bf5cc52bb2'],
+      ['native/target', '7e0588e7a8a9d7f2a363fb81b405539f485253dd1b3716e94ebbc05c00811718'],
     ]),
   }),
 ]);

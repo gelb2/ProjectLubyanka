@@ -44,7 +44,7 @@ export function validateGost(policy) {
   const fields=portable ? ['method_locks','protected_paths','ssot_docs','forbidden_patterns','verify_commands']
     : ['version','method_locks','forbidden_shortcuts','protected_paths','visual_tokens'];
   if (policy?.version===2) fields.push('ssot_docs');
-  requireFields(policy,fields,['version','approval_paths','forbidden_patterns','verify_commands']);
+  requireFields(policy,fields,['version','approval_paths','forbidden_patterns','verify_commands','channel_reference_paths']);
   if (!portable && ![1,2].includes(policy.version)) throw Error('지원하지 않는 GOST 버전');
   if (Object.hasOwn(policy, 'ssot_docs')) registry(policy.ssot_docs,portable);
   list(policy.method_locks,'method_locks',hasText);
@@ -54,6 +54,8 @@ export function validateGost(policy) {
   }
   list(policy.protected_paths,'protected_paths',repoPath);
   if (policy.approval_paths!==undefined) list(policy.approval_paths,'approval_paths',repoPath);
+  // Paths whose files may name the measurement channel variables; the one exemption of the tripwire.
+  if (policy.channel_reference_paths!==undefined) list(policy.channel_reference_paths,'channel_reference_paths',repoPath);
   validatePorts(policy);
   if (portable && !policy.verify_commands.some(r=>r.required)) throw Error('필수 검증 명령이 필요합니다.');
   return policy;
@@ -128,6 +130,13 @@ export function emptyAnswerOffer({basis, documentsChanged, correcting, providers
   if (['NO_WRITABLE','DECLARED','FIXTURE'].includes(basis)) return {basis, providers:[...new Set(providers)]};
   const agreed = [...new Set(providers)];
   return agreed.length >= 2 ? {basis:'AGREED', providers:agreed} : undefined;
+}
+
+// The word of the scope file alone does not make a task documents-only: the agent writes that file. The
+// approved intake result must list the task in a documentsOnly record, which the controller seals with the
+// order. Nothing writes that record yet; until it exists the flag changes nothing.
+export function declaredDocumentsOnly(scope, clarified, taskId) {
+  return scope?.documents_only === true && Array.isArray(clarified?.documentsOnly) && clarified.documentsOnly.includes(taskId);
 }
 
 // Why a task's worker may answer with no change at once. Decided at dispatch, never by the model.

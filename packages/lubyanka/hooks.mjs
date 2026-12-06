@@ -7,7 +7,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { command, gitText } from './src/core/shared/lab.mjs';
 import { read as readFormat, stamp } from './src/core/shared/formats.mjs';
-import { acceptIntegrationTip, checkIntegrationTip, configName, hash, integrationRecord, json, readProject, recordReleaseTips, recordRemotes, releaseBranchOf, save, stateDir, toolFolderProblems } from './src/core/shared/project.mjs';
+import { acceptIntegrationTip, checkIntegrationTip, configName, currentRemotes, hash, hookEvidence, integrationRecord, json, lostTipRecord, readProject, recordedRemotes, recordReleaseTips, recordRemotes, releaseBranchOf, releaseRecord, save, stateDir, toolFolderProblems } from './src/core/shared/project.mjs';
 import { readRegularFile } from './src/core/shared/lifecycle.mjs';
 import { behaviorFolder } from './src/core/shared/pipeline-contract.mjs';
 import { policyFiles, protectedPath } from './src/core/shared/ports.mjs';
@@ -153,7 +153,7 @@ export async function requireHooks(root, directory) {
     }
   }
   throw new Error('install-hooks로 현재 복제본의 커밋·참조 검사를 연결하세요. · 원인: 이 작업 트리(' + root + ')의 훅 경로가 ' + (value || '없음') +
-    '입니다. 패키지의 훅 폴더는 ' + join(shared, 'hooks') + '입니다 · 다음: lubyanka install-hooks <Git 루트>를 실행하세요. 저장소의 모든 작업 트리가 함께 연결됩니다. 통합 브랜치의 기준 기록은 바뀌지 않습니다.');
+    '입니다. 패키지의 훅 폴더는 ' + join(shared, 'hooks') + '입니다 · 다음: lubyanka install-hooks <Git 루트>를 실행하세요. 저장소의 모든 작업 트리가 함께 연결됩니다. 처음 설치가 아니면 통합 끝·배포 끝·원격 주소의 기록은 바뀌지 않습니다.');
 }
 
 function configValue(root, scope) {
@@ -219,7 +219,7 @@ async function connectHooks(root, branch) {
     if (row.bare) continue;
     if (!existsSync(row.path)) { skipped.push({ path: row.path, reason: '작업 트리 폴더가 없습니다' }); continue; }
     const entry = { path: row.path, branch: row.branch, hooks: 'shared', changed: false };
-    if (scoped) {
+    if (scoped) try {
       const found = command('git', ['-C', row.path, 'config', '--worktree', '--path', '--get', 'core.hooksPath'], row.path);
       const value = found.status === 0 ? found.stdout.toString().trim() : null;
       if (value) {
@@ -244,6 +244,10 @@ async function connectHooks(root, branch) {
         }
         entry.changed = true;
       }
+    } catch (error) {
+      // One working tree that cannot be reconnected does not stop the others: it stays unguarded and is reported as such.
+      entry.hooks = 'unchanged';
+      entry.error = error.message.split('\n')[0];
     }
     worktrees.push(entry);
   }
@@ -254,48 +258,101 @@ async function tipReceipt(shared, kind, fields) {
   const dir = join(shared, 'tip-acceptances');
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const at = new Date().toISOString();
-  const name = `${at.replace(/[:.]/gu, '-')}-${kind === 'bootstrap' ? 'bootstrap' : fields.accepted.slice(0, 12)}.json`;
-  await atomicWrite(join(dir, name), JSON.stringify(stamp('tip-acceptance', { kind: 'integration', ...fields, entry: kind === 'bootstrap' ? 'bootstrap' : 'cli', user: userInfo().username, pid: process.pid, at }), null, 2) + '\n', 0o600);
+  const what = fields.record ?? 'integration';
+  const name = `${at.replace(/[:.]/gu, '-')}-${kind === 'bootstrap' ? 'bootstrap' : what === 'remotes' ? 'remotes' : fields.accepted.slice(0, 12)}.json`;
+  const { record, ...rest } = fields;
+  await atomicWrite(join(dir, name), JSON.stringify(stamp('tip-acceptance', { kind: what, ...rest, entry: kind === 'bootstrap' ? 'bootstrap' : 'cli', user: userInfo().username, pid: process.pid, at }), null, 2) + '\n', 0o600);
   return name;
 }
 
+const fullHash = /^[a-f0-9]{40,64}$/u;
 export async function installHooks(root, options = {}) {
   const directory = stateDir(root);
-  const { acceptTip, reason, strict } = options;
-  if (acceptTip !== undefined && !/^[a-f0-9]{40,64}$/u.test(acceptTip)) throw new Error('--accept-tip에는 전체 커밋 해시를 지정하세요.');
-  if (acceptTip !== undefined && !String(reason ?? '').trim()) throw new Error('--accept-tip에는 --reason으로 확인한 내용을 한 줄 적어야 합니다.');
-  if (acceptTip === undefined && reason !== undefined) throw new Error('--reason은 --accept-tip과 함께만 씁니다.');
+  const { acceptTip, acceptReleaseTip, acceptRemotes, reason, strict } = options;
+  const accepting = acceptTip !== undefined || acceptReleaseTip !== undefined || acceptRemotes === true;
+  if (acceptTip !== undefined && !fullHash.test(acceptTip)) throw new Error('--accept-tip에는 전체 커밋 해시를 지정하세요.');
+  if (acceptReleaseTip !== undefined && !fullHash.test(acceptReleaseTip)) throw new Error('--accept-release-tip에는 전체 커밋 해시를 지정하세요.');
+  if (accepting && !String(reason ?? '').trim()) throw new Error('--accept-tip, --accept-release-tip, --accept-remotes에는 --reason으로 확인한 내용을 한 줄 적어야 합니다.');
+  if (!accepting && reason !== undefined) throw new Error('--reason은 --accept-tip, --accept-release-tip, --accept-remotes와 함께만 씁니다.');
   return withProjectLock(root,directory, async () => {
     const { config } = await readProject(root);
     const tip=gitText(root, ['rev-parse', '--verify', `refs/heads/${config.integrationBranch}^{commit}`]);
     const warnings=baselineWarnings(root,tip);
+    // Read before connecting: connecting writes the receipt this test looks for.
+    const hadHooks = await hookEvidence(root);
     const connected = await connectHooks(root, config.integrationBranch);
     await requireHooks(root, directory);
     const shared = sharedDirectory(root);
-    const result = { status: 'installed', hooks: connected.target, preserved: true, worktrees: connected.worktrees, ...(connected.skipped.length ? { skipped: connected.skipped } : {}), ...(warnings.length ? { warnings } : {}) };
+    const unguarded = await unguardedWorktrees(root);
+    const result = { status: 'installed', hooks: connected.target, preserved: true, worktrees: connected.worktrees, ...(connected.skipped.length ? { skipped: connected.skipped } : {}), ...(unguarded.length ? { unguarded } : {}), ...(warnings.length ? { warnings } : {}) };
     // The accepted-tip record moves only here: by a first install, or by a person naming the commit.
-    const record = await integrationRecord(root);
+    let record = null, lost = null;
+    try { record = await integrationRecord(root); }
+    catch (error) { if (error.code === 'FORMAT_NEWER') throw error; lost = error.message.split('\n')[0]; }
     const known = Array.isArray(record?.tips) ? record.tips : null;
-    if (!known) {
+    const first = !known && !lost && !hadHooks;
+    const pending = [];
+    const refuse = message => { if (strict) throw new Error(message); return { ...result, status: 'pending', reason: message, ...(pending.length ? { pendingRecords: pending } : {}) }; };
+    // Check what a person named before anything is written.
+    const release = releaseBranchOf(root, tip);
+    const releaseNow = release === config.integrationBranch ? null : command('git', ['show-ref', '--verify', '--hash', `refs/heads/${release}`], root);
+    const releaseTip = releaseNow?.status === 0 ? releaseNow.stdout.toString().trim() : null;
+    if (acceptReleaseTip !== undefined && acceptReleaseTip !== releaseTip) throw new Error('--accept-release-tip의 커밋이 배포 브랜치(' + release + ')의 지금 끝(' + (releaseTip ?? '없음') + ')이 아닙니다.');
+    if (acceptTip !== undefined && acceptTip !== tip) throw new Error('--accept-tip의 커밋이 통합 브랜치의 지금 끝(' + tip + ')이 아닙니다.');
+    let tipMessage = null;
+    if (first) {
       await tipReceipt(shared, 'bootstrap', { branch: config.integrationBranch, previous: [], accepted: tip, commits: [], reason: 'first install' });
       await acceptIntegrationTip(root, tip, undefined);
     } else if (acceptTip !== undefined) {
-      if (acceptTip !== tip) throw new Error('--accept-tip의 커밋이 통합 브랜치의 지금 끝(' + tip + ')이 아닙니다.');
-      if (!known.includes(tip)) {
-        const range = command('git', ['log', '--format=%H%x09%s', '-n', '200', `${known.at(-1)}..${tip}`], root);
+      if (!known?.includes(tip)) {
+        const range = known ? command('git', ['log', '--format=%H%x09%s', '-n', '200', `${known.at(-1)}..${tip}`], root) : { status: 1 };
         const commits = range.status === 0 ? range.stdout.toString().split('\n').filter(Boolean).map(row => ({ commit: row.split('\t')[0], subject: row.split('\t').slice(1).join('\t') })) : [];
-        const receipt = await tipReceipt(shared, 'accept', { branch: config.integrationBranch, previous: known, accepted: tip, commits, reason: reason.trim() });
+        const receipt = await tipReceipt(shared, 'accept', { branch: config.integrationBranch, previous: known ?? [], accepted: tip, commits, reason: reason.trim() });
         await acceptIntegrationTip(root, tip, receipt);
         result.tipAcceptance = { accepted: tip, receipt, reason: reason.trim() };
       }
+    } else if (!known) {
+      tipMessage = lostTipRecord(tip, lost ? '읽을 수 없습니다(' + lost + ')' : '찾을 수 없습니다');
     } else if (!known.includes(tip)) {
-      const message = '통합 브랜치가 검증 훅을 거치지 않고 갱신됐습니다 · 기록 ' + (known.at(-1) ?? '없음').slice(0, 12) + ' · 현재 ' + tip.slice(0, 12) +
+      tipMessage = '통합 브랜치가 검증 훅을 거치지 않고 갱신됐습니다 · 기록 ' + (known.at(-1) ?? '없음').slice(0, 12) + ' · 현재 ' + tip.slice(0, 12) +
         '. 기준은 사람이 커밋을 지정해야 다시 등록됩니다. 변경 내용을 확인한 뒤 터미널에서 lubyanka install-hooks <Git 루트> --accept-tip ' + tip +
         ' --reason "<확인한 내용>"을 실행하세요. 세션과 자동 연결은 이 기준을 옮기지 않습니다.';
-      if (strict) throw new Error(message);
-      return { ...result, status: 'pending', reason: message };
     }
-    await recordRest(root, config.integrationBranch, tip);
+    if (tipMessage) pending.push({ record: 'integration-tip', recorded: known?.at(-1) ?? null, current: tip });
+    // The release tip and the remote addresses move only by a person naming them, like the integration tip (5-19).
+    // A record that is not there yet is written: that is the first record of an older install.
+    const messages = [];
+    if (release !== config.integrationBranch) {
+      const held = await releaseRecord(root);
+      if (first || !held || held.branch !== release) await recordReleaseTips(root, release, releaseTip ? [releaseTip] : []);
+      else if (releaseTip && !held.tips.includes(releaseTip)) {
+        if (acceptReleaseTip === releaseTip) {
+          const receipt = await tipReceipt(shared, 'accept', { record: 'release', branch: release, previous: held.tips, accepted: releaseTip, commits: [], reason: reason.trim() });
+          await recordReleaseTips(root, release, [releaseTip]);
+          result.releaseTipAcceptance = { accepted: releaseTip, receipt, reason: reason.trim() };
+        } else {
+          pending.push({ record: 'release-tip', branch: release, recorded: held.tips.at(-1) ?? null, current: releaseTip });
+          messages.push('배포 브랜치(' + release + ')가 검증 훅을 거치지 않고 갱신됐습니다 · 기록 ' + (held.tips.at(-1) ?? '없음').slice(0, 12) + ' · 현재 ' + releaseTip.slice(0, 12) +
+            '. 변경 내용을 확인한 뒤 터미널에서 lubyanka install-hooks <Git 루트> --accept-release-tip ' + releaseTip + ' --reason "<확인한 내용>"을 실행하세요.');
+        }
+      }
+    }
+    const remotesNow = currentRemotes(root);
+    const remotesHeld = await recordedRemotes(root);
+    const differs = remotesHeld && [...new Set([...Object.keys(remotesHeld), ...Object.keys(remotesNow)])].filter(name => remotesHeld[name] !== remotesNow[name]);
+    if (first || !remotesHeld) await recordRemotes(root);
+    else if (differs.length) {
+      if (acceptRemotes === true) {
+        const receipt = await tipReceipt(shared, 'accept', { record: 'remotes', previous: remotesHeld, accepted: remotesNow, commits: [], reason: reason.trim() });
+        await recordRemotes(root);
+        result.remotesAcceptance = { receipt, reason: reason.trim(), changed: differs };
+      } else {
+        pending.push({ record: 'remotes', changed: differs.map(name => ({ remote: name, recorded: remotesHeld[name] ?? null, current: remotesNow[name] ?? null })) });
+        messages.push('원격 주소가 설치 때의 기록과 다릅니다 · ' + differs.join(', ') + '. 원격이 가리키는 곳이 통합 브랜치의 신뢰 근거라서 사람이 확인해야 옮겨집니다. 주소를 확인한 뒤 터미널에서 lubyanka install-hooks <Git 루트> --accept-remotes --reason "<확인한 내용>"을 실행하세요.');
+      }
+    }
+    if (tipMessage) messages.unshift(tipMessage);
+    if (messages.length) return refuse(messages.join('\n'));
     return result;
   });
 }
@@ -305,7 +362,7 @@ export async function installHooks(root, options = {}) {
 export async function ensureConnected(root, { strict = false } = {}) {
   try {
     const shared = sharedDirectory(root);
-    if (!existsSync(join(shared, 'integration-tip.json'))) return;
+    if (!existsSync(join(shared, 'integration-tip.json'))) return [];
     const target = join(shared, 'hooks');
     const configured = command('git', ['config', '--path', '--get', 'core.hooksPath'], root);
     const value = configured.status === 0 ? configured.stdout.toString().trim() : '';
@@ -313,14 +370,38 @@ export async function ensureConnected(root, { strict = false } = {}) {
     for (const folder of new Set([value === join(directory, 'hooks') ? value : null, target].filter(Boolean))) await repairWrappers(root, folder);
     const local = configValue(root, '--local');
     const complete = existsSync(join(shared, 'hook-receipt.json')) && existsSync(join(target, 'pre-commit'));
-    if ((local ? resolve(mainRootOf(root), local) : null) !== target || !complete) {
+    // A host that sets a hook path for one working tree after installation takes that tree out of the guard.
+    const stray = (await unguardedWorktrees(root)).length > 0;
+    if ((local ? resolve(mainRootOf(root), local) : null) !== target || !complete || stray) {
       const { config } = await readProject(root);
       await withProjectLock(root, directory, () => connectHooks(root, config.integrationBranch));
     }
+    return await unguardedWorktrees(root);
   } catch (error) {
     if (strict) throw error;
     console.error('lubyanka: 훅 자동 연결을 건너뜁니다 · 원인: ' + error.message.split('\n')[0]);
+    return [];
   }
+}
+
+// Working trees whose effective hooks path is neither the shared wrapper folder nor the wrapper folder of that
+// working tree itself. A commit or a branch update made there reaches no judging hook.
+export async function unguardedWorktrees(root) {
+  const target = join(sharedDirectory(root), 'hooks');
+  const rows = [];
+  for (const row of worktreesOf(root)) {
+    if (row.bare || !existsSync(row.path)) continue;
+    const found = command('git', ['-C', row.path, 'config', '--path', '--get', 'core.hooksPath'], row.path);
+    const raw = found.status === 0 ? found.stdout.toString().trim() : '';
+    const value = raw ? (isAbsolute(raw) ? raw : resolve(row.path, raw)) : '';
+    if (value === target) continue;
+    const own = join(gitText(row.path, ['rev-parse', '--absolute-git-dir']), 'lubyanka', 'hooks');
+    if (value === own) {
+      try { await receiptMatches(own); continue; } catch { /* a wrapper that no longer matches its receipt guards nothing */ }
+    }
+    rows.push({ path: row.path, branch: row.branch, reason: value ? '훅 경로가 ' + value + '입니다. 패키지의 훅 폴더가 아닙니다' : '훅 경로가 설정되지 않았습니다' });
+  }
+  return rows;
 }
 
 // Rewrites a format 1 wrapper, or a format 2 wrapper whose recorded Node is gone, with the Node and entry running now.
@@ -358,18 +439,6 @@ export async function sessionHooks(root) {
     await checkIntegrationTip(root, gitText(root, ['rev-parse', '--verify', `refs/heads/${config.integrationBranch}^{commit}`]));
   }
   await requireHooks(root, directory);
-}
-
-// What the guards compare against from now on. The release tip and the remote addresses are written here;
-// the integration tip is not: only a first install or --accept-tip moves it (5-19).
-// The release branch is the one the guards use, named by the configuration committed on the integration branch.
-async function recordRest(root, integrationBranch, tip) {
-  const release = releaseBranchOf(root, tip);
-  if (release !== integrationBranch) {
-    const tip = command('git', ['show-ref', '--verify', '--hash', `refs/heads/${release}`], root);
-    await recordReleaseTips(root, release, tip.status === 0 ? [tip.stdout.toString().trim()] : []);
-  }
-  await recordRemotes(root);
 }
 
 // The warnings use the configuration and policies committed on the integration branch.

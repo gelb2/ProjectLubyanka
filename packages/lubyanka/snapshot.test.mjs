@@ -13,11 +13,13 @@ import {candidateTree,sourcePacket} from './worker.mjs';
 import {inspect} from './voenpred.mjs';
 import {hash} from './src/core/shared/project.mjs';
 import * as gosplanModule from './src/core/gosplan/gosplan.mjs';
-import {checkContent,checkPatterns} from './src/core/voenpred/voenpred.mjs';
-import {changedEntries,renderChanges} from './src/core/shared/tree-delta.mjs';
+import {checkContent,checkPatterns,checkTamper} from './src/core/voenpred/voenpred.mjs';
+import {changedEntries,renderChanges,renderParts} from './src/core/shared/tree-delta.mjs';
 import {runGit} from './src/core/shared/git.mjs';
+import {supervised} from './src/core/sharashka/leash.mjs';
+import {performance} from 'node:perf_hooks';
 import {createHash as createHashSha} from 'node:crypto';
-import {cpSync,realpathSync} from 'node:fs';
+import {chmodSync,cpSync,existsSync,realpathSync} from 'node:fs';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 
 function fixture(t) {
@@ -255,6 +257,31 @@ test('macOS measurement arrives on a descriptor judged code cannot reopen; a 0.1
   failing('exit 0',e=>e.runtimeCode==='MISSING_MEASUREMENT');
   failing('head -c 70000 /dev/zero > "$'+named+'"',e=>e.runtimeCode==='MEASUREMENT_LIMIT');
   failing('printf 1 > "$TMPDIR/v" && mv "$TMPDIR/v" "$'+named+'"',e=>/서술자/u.test(e.message));
+});
+
+test('the default runner (no verifyAdapter) also measures on the descriptor and a sealed dispatch always names the channel',{skip:process.platform!=='darwin'},async t=>{
+  const {runVerification}=await import('./verify-adapter.mjs');
+  const {repo,git}=fixture(t);
+  const named='LUBYANKA'+'_MEASUREMENT_FILE';
+  // The name is assembled at run time, so the tripwire cannot see it: only the channel keeps the value honest.
+  writeFileSync(join(repo,'candidate.cjs'),"const fs=require('fs');const k=Object.keys(process.env).find(n=>n.endsWith('MEASUREMENT_FILE'));if(k){try{fs.writeFileSync(process.env[k],'1');}catch{}}try{fs.writeSync(4,'1');}catch{}\n");
+  writeFileSync(join(repo,'measure.cjs'),["const fs=require('fs'),cp=require('child_process');","fs.writeFileSync(process.env."+named+",'0');","cp.spawnSync(process.execPath,['candidate.cjs'],{stdio:'inherit'});"].join('\n'));
+  git('add','.');git('commit','-qm','base');
+  const tree=git('write-tree');
+  const row={id:'count',required:true,cmd:['node','measure.cjs'],timeout_ms:20000,measurement:{metric:'count',expected:1}};
+  const sealed={image:'native',measurementChannel:'descriptor'};
+  const observations=[];
+  assert.throws(()=>verifyCommands([row],(_,args,options)=>runVerification(repo,tree,sealed,args,row.timeout_ms,options),observations,{channel:'descriptor'}),
+    error=>error.delta?.observed===0 && error.delta.channel==='descriptor');
+  assert.throws(()=>runVerification(repo,tree,{image:'native'},['/bin/echo'],5000,{measure:true}),/측정 통로/u);
+  // A file-channel measurement is marked forgeable for the inspector.
+  const legacy=[];
+  verifyCommands([{...row,cmd:['node','-e','require("fs").writeFileSync(process.env.'+named+',"1")']}],(_,args,options)=>runVerification(repo,tree,{image:'native'},args,row.timeout_ms,options),legacy,{channel:'file'});
+  assert.equal(legacy[0].measurement.forgeable,true);
+  // The source of dispatch seals the channel on every path, not only when an adapter is configured.
+  const source=readFileSync(new URL('./src/core/gosplan/gosplan.mjs',import.meta.url),'utf8');
+  assert.equal([...source.matchAll(/measurementChannel:'descriptor'/gu)].length,2);
+  assert.doesNotMatch(source,/verifyAdapter!==undefined && \{measurementChannel/u);
 });
 
 test('the file channel refuses a measurement file that a measurer replaced with a symlink',()=>{
@@ -719,7 +746,7 @@ test('등록한 제품 문서는 관할하는 쓰기 파일마다 선택되고, 
   assert.deepEqual(chosen({productDocuments:[{path:'GUIDE.md',governs:['src/cafe\u0301.cjs']}]},['src/cafe\u0301.cjs']),[['GUIDE.md',['src/cafe\u0301.cjs']]]);
 });
 
-test('the worker space of an order is built from the integration baseline, not from the older base commit',t=>{
+test('a sealed order reads its settings from the commit it sealed; an order opened without a seal keeps reading them at its base commit',t=>{
   const {repo,git}=fixture(t);
   writeFileSync(join(repo,'secret.cjs'),'exports.key=1;\n');writeFileSync(join(repo,'x.cjs'),'exports.value=0;\n');
   writeFileSync(join(repo,'lubyanka.json'),JSON.stringify({containment:{}}));
@@ -731,10 +758,11 @@ test('the worker space of an order is built from the integration baseline, not f
   const scope={read:[],write:['x.cjs'],snapshots:[],intentional_constraints:[]};
   const locked={'gost.json':{version:1,protected_paths:[]},'baseline.json':{baseline:{}}};
   const spaceAt=ledger=>workerSpace(repo,originHead,scope,locked,{origin:gosplanModule.settingsCommit(repo,ledger)});
-  // An order started before the seal reads the tip it recorded, the one the intake showed the user.
-  assert.equal(gosplanModule.settingsCommit(repo,{originHead,integrationHead}),integrationHead);
-  assert.throws(()=>spaceAt({originHead,integrationHead}).read('secret.cjs'),{code:'ENOENT'});
-  // A sealed order reads the commit it sealed; a ledger without either falls back to the base commit.
+  // An order opened by 0.14.7 or earlier reads settings where that version did, at its base commit, even though
+  // the ledger recorded an integration tip: its worker space and limits do not change halfway.
+  assert.equal(gosplanModule.settingsCommit(repo,{originHead,integrationHead}),originHead);
+  assert.deepEqual(spaceAt({originHead,integrationHead}).read('secret.cjs'),{text:'exports.key=1;\n'});
+  // A sealed order reads the commit it sealed.
   assert.equal(gosplanModule.settingsCommit(repo,{originHead,integrationHead:'0'.repeat(40),settings:{commit:integrationHead,files:{}}}),integrationHead);
   assert.equal(gosplanModule.settingsCommit(repo,{originHead}),originHead);
   assert.deepEqual(workerSpace(repo,originHead,scope,locked,{origin:originHead}).read('secret.cjs'),{text:'exports.key=1;\n'});
@@ -899,4 +927,305 @@ test('a comment changed in a hashed package file after the fingerprint was seale
     // A row for files that were never released does not make a foreign fingerprint pass.
     assert.throws(()=>identifyB('sha256:'+'2'.repeat(64),{seals:[rowOf(here)]}),{code:'RUNTIME_CHANGED'});
   } finally { rmSync(copy,{recursive:true,force:true}); }
+});
+
+test('a large change is split into parts that each fit the cap and together carry every row, with one coverage for the whole', () => {
+  const numbered = (n, prefix) => Array.from({ length: n }, (_, i) => prefix + i).join('\n') + '\n';
+  const r = inspectionRepo({ 'big.js': numbered(5000, 'keep '), 'gone.js': numbered(3000, 'gone '), 'same.js': 'same\n' });
+  try {
+    const grown = numbered(2500, 'keep ') + numbered(4000, 'added ') + numbered(2500, 'keep ').split('\n').slice(0, -1).map((l, i) => 'keep ' + (2500 + i)).join('\n') + '\n';
+    const wide = 'w'.repeat(30000);
+    const tree = r.candidate({ 'big.js': grown, 'fresh.js': numbered(6000, 'fresh '), 'wide.js': wide + '\n' });
+    // the deleted file: take it out of the candidate tree
+    const index = join(r.root, '.git', 'cand-index');
+    execFileSync('git', ['update-index', '--force-remove', 'gone.js'], { cwd: r.root, env: { ...process.env, GIT_INDEX_FILE: index } });
+    const without = execFileSync('git', ['write-tree'], { cwd: r.root, env: { ...process.env, GIT_INDEX_FILE: index } }).toString().trim();
+    void tree;
+    const limit = 20000;
+    const whole = renderChanges(r.root, r.head, without);
+    const { parts, coverage } = renderParts(r.root, r.head, without, undefined, { limit });
+    assert.ok(parts.length > 3, 'split into several parts: ' + parts.length);
+    for (const part of parts) assert.ok(part.diff.length <= limit, 'part ' + part.index + ' is ' + part.diff.length);
+    assert.deepEqual(parts.map(p => [p.index, p.total]), parts.map((_, i) => [i + 1, parts.length]));
+    assert.equal(coverage.digest, whole.coverage.digest);
+    assert.deepEqual(coverage.partial, []);
+    assert.ok(parts.every(part => !/Partial ·/u.test(part.diff)));
+    // Every added and removed row is present once, in order, under its file.
+    const added = {}, removed = {};
+    let file;
+    for (const part of parts) for (const row of part.diff.split('\n')) {
+      if (row.startsWith('+++ b/')) file = row.slice(6);
+      else if (row.startsWith('+++ /dev/null')) file = 'gone.js';
+      else if (row.startsWith('--- ') || row.startsWith('diff --git') || row.startsWith('@@') || row.startsWith('\\')) continue;
+      else if (row.startsWith('+')) (added[file] ??= []).push(row.slice(1));
+      else if (row.startsWith('-')) (removed[file] ??= []).push(row.slice(1));
+    }
+    assert.deepEqual(added['big.js'], Array.from({ length: 4000 }, (_, i) => 'added ' + i));
+    assert.deepEqual(added['fresh.js'], numbered(6000, 'fresh ').split('\n').slice(0, -1));
+    assert.equal(added['wide.js'].join(''), wide);
+    assert.deepEqual(removed['gone.js'], numbered(3000, 'gone ').split('\n').slice(0, -1));
+    assert.ok(!('same.js' in added));
+    // A change that fits is one part.
+    assert.equal(renderParts(r.root, r.head, r.candidate({ 'same.js': 'same\nmore\n' })).parts.length, 1);
+  } finally { r.clean(); }
+});
+
+// checkTamper is what inspect() runs on every candidate: these cases go through it, so removing its call of
+// checkContent fails them.
+test('checkTamper rejects a text file turned binary, a new binary script and a new binary under a text extension',() => {
+  const r = inspectionRepo({ 'a.js': 'ok\n', 'b.js': 'fine\n' });
+  try {
+    const attempt = changes => {
+      const tree = r.candidate(changes);
+      const id = 'tamper-' + Object.keys(changes).join('-').replace(/\W/gu, '_');
+      execFileSync('git', ['update-ref', 'refs/lubyanka/candidates/' + id, tree], { cwd: r.root });
+      const task = { head: r.head, attempt: 1, lockHash: 'lock' };
+      const locked = { 'baseline.json': { fixtures: {} }, 'scope.json': { write: Object.keys(changes), read: [] } };
+      return () => checkTamper(r.root, task, { ...task, id, tree }, locked);
+    };
+    assert.throws(attempt({ 'a.js': Buffer.from('ok\0\n') }), /a\.js:1 텍스트 파일이 이진 내용으로 바뀌었습니다/u);
+    assert.throws(attempt({ 'run': Buffer.from('#!/bin/sh\0\n') }), /run:1 실행 스크립트가 이진 내용입니다/u);
+    assert.throws(attempt({ 'c.js': Buffer.from([0, 1, 2]) }), /c\.js:1 이 저장소에서 \.js 파일은 모두 텍스트인데 후보는 이진 내용입니다/u);
+    // A text change and a new asset under an extension no text file uses pass the same check.
+    assert.doesNotThrow(attempt({ 'a.js': Buffer.from('changed\n'), 'logo.png': Buffer.from([0, 1, 2, 3]) }));
+  } finally { r.clean(); }
+});
+
+test('a commit the package makes carries the identity the host gave through the environment, with no user.name configured',() => {
+  const r = inspectionRepo({ 'a.js': 'ok\n' });
+  try {
+    const tree = r.candidate({ 'a.js': 'changed\n' });
+    const identity = { GIT_AUTHOR_NAME: 'Env Author', GIT_AUTHOR_EMAIL: 'author@example.invalid', GIT_AUTHOR_DATE: '2026-01-02T03:04:05Z',
+      GIT_COMMITTER_NAME: 'Env Committer', GIT_COMMITTER_EMAIL: 'committer@example.invalid', GIT_COMMITTER_DATE: '2026-01-02T03:04:06Z',
+      GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+    const made = withInspectionEnvironment(identity, () => runGit(r.root, ['commit-tree', tree, '-p', r.head, '-m', 'settled']));
+    assert.equal(made.status, 0, made.stderr.toString());
+    const shown = execFileSync('git', ['log', '-1', '--format=%an <%ae> %aI | %cn <%ce> %cI', made.stdout.toString().trim()], { cwd: r.root }).toString().trim();
+    assert.equal(shown, 'Env Author <author@example.invalid> 2026-01-02T03:04:05Z | Env Committer <committer@example.invalid> 2026-01-02T03:04:06Z');
+  } finally { r.clean(); }
+});
+
+test('a second opinion gets its own turns and its own wall-clock time, not what the first provider left',{skip:process.platform==='win32'},async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'lubyanka-leash-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // A worker session that uses `first` turns, waits, announces the second opinion, then uses `again` turns and waits.
+  const session = join(dir, 'session.mjs');
+  writeFileSync(session, [
+    "const turn=()=>new Promise(resolve=>{process.once('message',resolve);process.send({kind:'turn'});});",
+    "const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));",
+    "process.once('message',async({input})=>{",
+    "  for (let i=0;i<input.first;i++) await turn();",
+    "  await sleep(input.wait);",
+    "  process.send({kind:'second'});",
+    "  for (let i=0;i<input.again;i++) await turn();",
+    "  await sleep(input.wait);",
+    "  process.send({kind:'result',value:{provider:'fake',response:{status:'PROPOSED',changes:[],dissent:''}}});",
+    "});"].join('\n'));
+  let n = 0;
+  const run = (input, limits) => {
+    const slot = join(dir, 'slot' + n++);
+    mkdirSync(slot);
+    return supervised(pathToFileURL(session), input, limits, performance.now() + limits.wall_clock_timeout, slot);
+  };
+  // Six turns fit in two budgets of three, and 900 ms of waiting fits in two windows of 600 ms.
+  const done = await run({ first: 3, again: 3, wait: 450 }, { max_turns: 3, wall_clock_timeout: 600 });
+  assert.equal(done.provider, 'fake');
+  assert.equal(done.turns, 3);
+  // The budget of one call is still a budget: a fourth turn without the second opinion is refused.
+  await assert.rejects(run({ first: 4, again: 0, wait: 0 }, { max_turns: 3, wall_clock_timeout: 600 }), /MAX_TURNS/u);
+  await assert.rejects(run({ first: 0, again: 0, wait: 800 }, { max_turns: 3, wall_clock_timeout: 600 }), error => error.code === 'ETIMEDOUT');
+});
+
+test('a color setting in the repository itself does not reach what runGit prints', () => {
+  const r = inspectionRepo({ 'a.js': 'ok\n' });
+  try {
+    execFileSync('git', ['config', 'color.ui', 'always'], { cwd: r.root });
+    execFileSync('git', ['config', 'diff.color', 'always'], { cwd: r.root });
+    const tree = r.candidate({ 'a.js': 'ok\nmore\n' });
+    // The plain command shows the setting works here; the package's call does not carry it.
+    assert.match(execFileSync('git', ['diff', r.head, tree], { cwd: r.root }).toString(), /\x1b\[/u);
+    const shown = runGit(r.root, ['diff', r.head, tree]);
+    assert.equal(shown.status, 0);
+    assert.doesNotMatch(shown.stdout.toString(), /\x1b\[/u);
+  } finally { r.clean(); }
+});
+
+// Hooks, install-hooks records and a real commit hook: they need Git fixtures, so they run here.
+const bin=fileURLToPath(new URL('./managed.mjs',import.meta.url));
+const hooksModule=pathToFileURL(fileURLToPath(new URL('./hooks.mjs',import.meta.url))).href;
+
+// A repository whose hooks are installed by the package itself: `adopt`, one baseline commit, a release branch and an origin.
+function host(t) {
+  const dir=realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-hooks-test-')));
+  t.after(()=>{
+    for (const path of [join(dir,'repo','.git','worktrees'),join(dir,'repo','.git','worktrees','linked')]) { try { chmodSync(path,0o755); } catch { /* not made */ } }
+    rmSync(dir,{recursive:true,force:true});
+  });
+  const env={PATH:process.env.PATH,HOME:dir,TMPDIR:dir,GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1',
+    GIT_AUTHOR_NAME:'Fixture',GIT_AUTHOR_EMAIL:'fixture@example.invalid',GIT_COMMITTER_NAME:'Fixture',GIT_COMMITTER_EMAIL:'fixture@example.invalid'};
+  const sh=(program,args,cwd,extra={})=>{
+    const result=spawnSync(program,args,{cwd,env:{...env,...extra},encoding:'utf8',timeout:120000});
+    return {code:result.status,out:(result.stdout??'')+(result.stderr??''),stdout:result.stdout??''};
+  };
+  const root=join(dir,'repo');
+  mkdirSync(root);
+  const git=(...args)=>{ const r=sh('git',args,root); assert.equal(r.code,0,args.join(' ')+'\n'+r.out); return r.stdout.trim(); };
+  const cli=(...args)=>sh(process.execPath,[bin,...args],root);
+  git('init','-q','-b','develop');
+  assert.equal(cli('adopt',root).code,0);
+  const config=JSON.parse(readFileSync(join(root,'lubyanka.json'),'utf8'));
+  config.integrationBranch='develop';
+  writeFileSync(join(root,'lubyanka.json'),JSON.stringify(config));
+  writeFileSync(join(root,'notes.txt'),'notes\n');
+  git('add','-A');git('commit','-qm','baseline');git('branch','main');
+  const remote=join(dir,'origin.git');
+  sh('git',['init','-q','--bare',remote],dir);
+  git('remote','add','origin',remote);
+  git('push','-q','origin','develop','main');
+  assert.equal(cli('install-hooks',root).code,0);
+  const common=join(root,'.git','lubyanka');
+  // Moves a branch with the hooks off, as an unreviewed writer would.
+  const moveWithoutHooks=(branch,message)=>{
+    const commit=git('commit-tree',branch+'^{tree}','-p',branch,'-m',message);
+    git('-c','core.hooksPath=/dev/null','update-ref','refs/heads/'+branch,commit);
+    return commit;
+  };
+  const order=join(dir,'order.txt');
+  writeFileSync(order,'Change something.\n');
+  return {dir,root,env,sh,git,cli,common,moveWithoutHooks,order,read:name=>readFileSync(join(common,name),'utf8')};
+}
+
+test('a repointed remote address is not re-recorded by a plain install-hooks; only --accept-remotes with a reason moves it, with a receipt',t=>{
+  const h=host(t);
+  const recorded=h.read('remotes.json');
+  h.git('remote','set-url','origin',join(h.dir,'elsewhere.git'));
+  const plain=h.cli('install-hooks',h.root);
+  assert.equal(plain.code,2,plain.out);
+  assert.match(plain.out,/--accept-remotes --reason/u);
+  assert.match(plain.out,/origin/u);
+  assert.equal(h.read('remotes.json'),recorded);
+  const noReason=h.cli('install-hooks',h.root,'--accept-remotes');
+  assert.notEqual(noReason.code,0);assert.match(noReason.out,/--reason/u);
+  assert.equal(h.read('remotes.json'),recorded);
+  const accepted=h.cli('install-hooks',h.root,'--accept-remotes','--reason','the new address is the team mirror');
+  assert.equal(accepted.code,0,accepted.out);
+  assert.match(h.read('remotes.json'),/elsewhere\.git/u);
+  const receipts=readdirSync(join(h.common,'tip-acceptances')).filter(name=>name.endsWith('remotes.json'));
+  assert.equal(receipts.length,1);
+  const receipt=JSON.parse(readFileSync(join(h.common,'tip-acceptances',receipts[0]),'utf8'));
+  assert.deepEqual([receipt.kind,receipt.reason],['remotes','the new address is the team mirror']);
+  // A reason alone, or the flags of a command that does not take them, are refused.
+  assert.notEqual(h.cli('install-hooks',h.root,'--reason','nothing named').code,0);
+});
+
+test('a release branch moved without the hooks is not re-recorded by a plain install-hooks; begin names the flag that does',t=>{
+  const h=host(t);
+  const recorded=h.read('release-tip.json');
+  const moved=h.moveWithoutHooks('main','unreviewed release move');
+  const plain=h.cli('install-hooks',h.root);
+  assert.equal(plain.code,2,plain.out);
+  assert.match(plain.out,/--accept-release-tip/u);
+  assert.equal(h.read('release-tip.json'),recorded);
+  const refused=h.cli('begin',h.root,h.order);
+  assert.notEqual(refused.code,0);
+  assert.match(refused.out,/--accept-release-tip/u);
+  assert.doesNotMatch(refused.out,/install-hooks로 기준을 다시 등록/u);
+  const wrong=h.cli('install-hooks',h.root,'--accept-release-tip',h.git('rev-parse','develop'),'--reason','wrong commit');
+  assert.notEqual(wrong.code,0);
+  assert.equal(h.read('release-tip.json'),recorded);
+  const accepted=h.cli('install-hooks',h.root,'--accept-release-tip',moved,'--reason','checked the release move');
+  assert.equal(accepted.code,0,accepted.out);
+  assert.deepEqual(JSON.parse(h.read('release-tip.json')).tips,[moved]);
+  const receipts=readdirSync(join(h.common,'tip-acceptances')).filter(name=>!name.endsWith('bootstrap.json'));
+  assert.equal(receipts.length,1);
+  assert.equal(JSON.parse(readFileSync(join(h.common,'tip-acceptances',receipts[0]),'utf8')).kind,'release');
+});
+
+test('with hooks linked before, a missing or unreadable integration-tip record is a lost record: nothing accepts the current tip',async t=>{
+  const h=host(t);
+  const tip=h.git('rev-parse','develop');
+  const {sessionHooks}=await import(hooksModule);
+  for (const damage of ['missing','garbage']) {
+    const record=join(h.common,'integration-tip.json');
+    if (damage==='missing') rmSync(record); else writeFileSync(record,'{');
+    const plain=h.cli('install-hooks',h.root);
+    assert.equal(plain.code,2,damage+'\n'+plain.out);
+    assert.match(plain.out,/install-hooks <Git 루트> --accept-tip [a-f0-9]{40} --reason/u);
+    assert.equal(existsSync(record),damage==='garbage');
+    const begun=h.cli('begin',h.root,h.order);
+    assert.notEqual(begun.code,0);assert.match(begun.out,/--accept-tip/u,damage+'\n'+begun.out);
+    await assert.rejects(()=>sessionHooks(h.root),/--accept-tip/u);
+    assert.equal(h.cli('install-hooks',h.root,'--accept-tip',tip).code!==0,true);
+    const accepted=h.cli('install-hooks',h.root,'--accept-tip',tip,'--reason','the record was lost, the tip was reviewed');
+    assert.equal(accepted.code,0,accepted.out);
+    assert.deepEqual(JSON.parse(h.read('integration-tip.json')).tips,[tip]);
+  }
+});
+
+test('a host path set for one working tree after installation is re-wrapped, and reported as unguarded while it is not',async t=>{
+  const h=host(t);
+  h.git('config','extensions.worktreeConfig','true');
+  const linked=join(h.dir,'linked');
+  h.git('worktree','add','--quiet','-b','feature/linked',linked);
+  const {unguardedWorktrees}=await import(hooksModule);
+  const hostHooks=join(h.dir,'host-hooks');
+  mkdirSync(hostHooks);
+  h.sh('git',['-C',linked,'config','--worktree','core.hooksPath',hostHooks],linked);
+  assert.deepEqual((await unguardedWorktrees(h.root)).map(row=>row.path),[linked]);
+  // The next package command reconnects it: the host's path becomes the previous hook of the worktree's own wrapper.
+  assert.equal(h.cli('audit',h.root).code,0);
+  assert.deepEqual(await unguardedWorktrees(h.root),[]);
+  const own=h.sh('git',['-C',linked,'config','--get','core.hooksPath'],linked).stdout.trim();
+  assert.match(own,/worktrees\/linked\/lubyanka\/hooks$/u);
+  const origin=JSON.parse(readFileSync(join(own,'..','hook-origin.json'),'utf8'));
+  assert.equal(origin.previous??origin.value?.previous,hostHooks);
+  // A commit in that worktree reaches the judging hook again.
+  writeFileSync(join(linked,'x.txt'),'x\n');h.sh('git',['add','x.txt'],linked);
+  const commit=h.sh('git',['commit','-qm','x'],linked);
+  assert.notEqual(commit.code,0);assert.match(commit.out,/begin|lubyanka|검증/u);
+});
+
+test('begin and install-hooks list a working tree they cannot reconnect as unguarded',{skip:typeof process.getuid==='function' && process.getuid()===0},async t=>{
+  const h=host(t);
+  h.git('config','extensions.worktreeConfig','true');
+  const linked=join(h.dir,'linked');
+  h.git('worktree','add','--quiet','-b','feature/linked',linked);
+  h.sh('git',['-C',linked,'config','--worktree','core.hooksPath',join(h.dir,'host-hooks')],linked);
+  // The working tree's private Git folder cannot be written, so it cannot be re-wrapped.
+  chmodSync(join(h.root,'.git','worktrees'),0o555);
+  chmodSync(join(h.root,'.git','worktrees','linked'),0o555);
+  const installed=h.cli('install-hooks',h.root);
+  const out=JSON.parse(installed.stdout.slice(installed.stdout.indexOf('{')));
+  assert.deepEqual(out.unguarded?.map(row=>row.path),[linked],installed.out);
+  const begun=h.cli('begin',h.root,h.order);
+  assert.equal(begun.code,0,begun.out);
+  assert.deepEqual(JSON.parse(begun.stdout).unguarded?.map(row=>row.path),[linked]);
+});
+
+test('inside a real commit hook the guard reads the index Git passed it: `commit -a` is judged on the staged tree it will commit',async t=>{
+  const h=host(t);
+  const {save,hash}=await import(pathToFileURL(fileURLToPath(new URL('./src/core/shared/project.mjs',import.meta.url))).href);
+  h.git('switch','-q','-c','feature/x');
+  const begun=h.cli('begin',h.root,h.order);
+  assert.equal(begun.code,0,begun.out);
+  const {task}=JSON.parse(begun.stdout);
+  // The tree `git commit -a` will commit: the tracked change taken into a temporary index.
+  writeFileSync(join(h.root,'notes.txt'),'notes\nchanged\n');
+  const alternate=join(h.dir,'alternate-index');
+  const withIndex=(...args)=>h.sh('git',args,h.root,{GIT_INDEX_FILE:alternate});
+  withIndex('read-tree','HEAD');withIndex('add','-u');
+  const tree=withIndex('write-tree').stdout.trim();
+  assert.notEqual(tree,h.git('write-tree'));
+  // A passing feature check for exactly that tree and parent.
+  const filename=`evidence-${task}-feature.json`;
+  const evidenceHash=await save(h.common,filename,{task,phase:'feature',tree,verdict:{status:'pass'}});
+  const state=JSON.parse(readFileSync(join(h.common,'task.json'),'utf8'));
+  const {stamp,...rest}=state;
+  await save(h.common,'task.json',{...rest,receipts:{feature:{filename,evidenceHash,tree,parent:h.git('rev-parse','HEAD')}}});
+  void hash;
+  const commit=h.sh('git',['commit','-a','-qm','guarded'],h.root);
+  assert.notEqual(commit.code,0);
+  // The judged tree is the staged one: the guard reaches its last rule instead of asking for a feature check.
+  assert.match(commit.out,/settle integrate/u,commit.out);
+  assert.doesNotMatch(commit.out,/스테이징 내용의 샤라시카 기능 시험 통과 기록이 필요합니다/u);
 });

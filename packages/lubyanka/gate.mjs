@@ -9,10 +9,10 @@ import { basename, dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { evaluateOracle, findUnresolved, phases, rulesForPhase } from './engine.mjs';
 import { command, git, gitText, imageId, runLab } from './src/core/shared/lab.mjs';
-import { requireHooks } from './hooks.mjs';
+import { requireHooks, unguardedWorktrees } from './hooks.mjs';
 import { finish as documentReport, invalidReview, validateReview, readCodeReview, readRegularFile, resolveDocuments, start } from './src/core/shared/lifecycle.mjs';
 import { archive, checkIntegrationTip, checkReleaseTip, configName, hasText, hash, json, projectOracle, readProject, readState, recordedRemotes, recordIntegrationTips, recordReleaseTips, releaseBranchOf, save, stateDir } from './src/core/shared/project.mjs';
-import { read as readFormat } from './src/core/shared/formats.mjs';
+import { begunUnderNewCode, read as readFormat } from './src/core/shared/formats.mjs';
 import { checkFinishExtension, checkHarness, reportPolicy, verifyReport } from './report.mjs';
 import { auditMethod, methodAuditRegistered } from './method-audit.mjs';
 import { executeScenarioGate, scenarioContract } from './src/core/sharashka/sharashka.mjs';
@@ -107,12 +107,15 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
     }
     // A resumed task on the same commit keeps what its first start recorded; a task begun by 0.14.7 or
     // earlier has no record and continues.
+    const warnings = [];
     const base = kind !== 'development' || !baseline ? undefined
       : resume && prior?.head === head(root) ? prior.base : await startingPoint(root, docs, baseline);
     // A branch behind the tip is refused above first: its older settings are fixed by moving the branch.
     if (kind === 'development' && baseline) {
       const refusal = settingsRefusal(root, head(root), baseline, docs.config.integrationBranch);
-      if (refusal) throw new Error(refusal);
+      // A task begun by 0.14.7 or earlier continues, and the output says what differs.
+      if (refusal && resume && prior && !begunUnderNewCode(prior)) warnings.push(refusal);
+      else if (refusal) throw new Error(refusal);
     }
     if (resume) {
       if (prior?.instruction.trim() !== instruction.trim() || prior.kind !== kind || prior.root !== root) {
@@ -145,7 +148,8 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
       root, task, kind, intakeVersion:kind === 'development' ? 1 : undefined, resumed: resume, instruction, branch: gitText(root,['rev-parse','--abbrev-ref','HEAD']), head: head(root), baseline, base,
       hashes: docs.hashes, reconsiderPhrases:docs.config.reconsiderPhrases ?? [], reviewPath, receipts: {}, previousFailure, recoveryRequired,
     });
-    return { task, instruction, selfCritique: docs.critique, contract: docs.contract, oracle: docs.oracle, unresolved, reviewPath, ...owed };
+    const unguarded = await unguardedWorktrees(root);
+    return { task, instruction, selfCritique: docs.critique, contract: docs.contract, oracle: docs.oracle, unresolved, reviewPath, ...owed, ...(warnings.length ? { warnings } : {}), ...(unguarded.length ? { unguarded } : {}) };
   });
 }
 
@@ -585,6 +589,8 @@ async function unrecordedRemote(root) {
   const names = command('git', ['remote'], root).stdout.toString().split('\n').filter(Boolean);
   const current = name => command('git', ['remote', 'get-url', name], root).stdout.toString().replace(/\n$/u, '');
   if (names.every(name => recorded[name] === current(name))) return '';
+  const moved = names.filter(name => Object.hasOwn(recorded, name) && recorded[name] !== current(name));
+  if (moved.length) return ' 원격에서 병합한 커밋을 받는 중이라면 원격 주소(' + moved.join(', ') + ')가 설치 때의 기록과 다릅니다. 주소를 확인한 뒤 터미널에서 lubyanka install-hooks <Git 루트> --accept-remotes --reason "<확인한 내용>"을 실행하세요.';
   return ' 원격에서 병합한 커밋을 받는 중이라면 설치된 판의 install-hooks를 먼저 실행하세요. 연결된 훅에 지금의 원격 주소 기록이 없습니다.';
 }
 

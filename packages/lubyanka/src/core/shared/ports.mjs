@@ -154,7 +154,7 @@ export function verifyCommands(rows,invoke,observations,{channel='file'}={}) {
     observations.push(record);
     if (measured && result.exitCode===0 && !stdout)
       throw Object.assign(Error(row.id+' · 측정값이 없습니다'),{ruleId:row.id,runtimeCode:'MISSING_MEASUREMENT'});
-    if (result.exitCode!==0) throw Object.assign(Error(row.id+' · exit '+result.exitCode+' · '+summary+(measured && !result.runtimeCode ? channelHint : '')),{ruleId:row.id,runtimeCode:result.runtimeCode ?? (!measured && row.measurement && result.exitCode===120 && stdout==='LUBYANKA_MISSING_MEASUREMENT' ? 'MISSING_MEASUREMENT' : undefined),
+    if (result.exitCode!==0) throw Object.assign(Error(row.id+' · exit '+result.exitCode+' · '+summary+(measured && !result.runtimeCode && !stdout ? channelHint : '')),{ruleId:row.id,runtimeCode:result.runtimeCode ?? (!measured && row.measurement && result.exitCode===120 && stdout==='LUBYANKA_MISSING_MEASUREMENT' ? 'MISSING_MEASUREMENT' : undefined),
         localBuild:result.exitCode===1 && row.local_build_pattern!==undefined && patternMatches(row.local_build_pattern,stderr)});
     if (row.measurement) {
       let observed;
@@ -167,7 +167,7 @@ export function verifyCommands(rows,invoke,observations,{channel='file'}={}) {
       }
       if (!Number.isFinite(observed)) throw Object.assign(Error('유한한 수치 관측 파일이 필요합니다.'),{ruleId:row.id,runtimeCode:'INVALID_MEASUREMENT'});
       const {metric,expected}=row.measurement;
-      record.measurement={metric,expected,observed,measurementHash:createHash('sha256').update(measured ? String(result.measurement) : result.stdout).digest('hex'),channel};
+      record.measurement={metric,expected,observed,measurementHash:createHash('sha256').update(measured ? String(result.measurement) : result.stdout).digest('hex'),channel,...(measured ? {} : {forgeable:true})};
       const ok=typeof expected==='number' ? observed===expected : observed>=(expected.min ?? -Infinity) && observed<=(expected.max ?? Infinity);
       if (!ok) throw Object.assign(Error(row.id+' · '+metric+' 실측 '+observed),{ruleId:row.id,delta:record.measurement});
     }

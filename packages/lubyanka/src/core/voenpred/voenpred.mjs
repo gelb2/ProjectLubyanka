@@ -1,6 +1,7 @@
 import {admission,admittedCheck,cancelled} from '../control/halt.mjs';
 import {readProductDocument} from '../gosplan/product-documents.mjs';
 import {runVerification} from '../../../verify-adapter.mjs';
+import {declaredDocumentsOnly} from '../shared/pipeline-contract.mjs';
 import {pathMatches, patternMatches, validateCheckOwnership, verifyCommands} from '../shared/ports.mjs';
 import { selectTask } from '../gosplan/dispatch.mjs';
 import { matchesRule } from '../razbor/ecn.mjs';
@@ -76,7 +77,7 @@ export function checkTamper(root, task, candidate, locked) {
     const writable=locked['scope.json'].write.filter(path=>!amended.some(doc=>doc.path===path) && !docs.some(doc=>doc.path===path && doc.changed));
     if (!rows.some(row=>writable.includes(row.path))) {
       const {basis,providers}=candidate.noChange ?? {};
-      const bears=basis==='NO_WRITABLE' ? !writable.length : basis==='DECLARED' ? locked['scope.json'].documents_only===true :
+      const bears=basis==='NO_WRITABLE' ? !writable.length : basis==='DECLARED' ? declaredDocumentsOnly(locked['scope.json'],locked['clarified_axioms.json'],task.id) :
         basis==='AGREED' ? Array.isArray(providers) && new Set(providers).size===2 && providers.every(name=>['codex','claude'].includes(name)) :
         basis==='FIXTURE' ? candidate.provider==='fixture' : false;
       if (!bears) throw Error('쓰기 범위의 파일이 하나도 바뀌지 않았습니다 · 문서만 고치는 과업으로 봉인되지 않았고 두 제공자의 빈 답 기록도 없습니다');

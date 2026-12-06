@@ -27,7 +27,8 @@ export function workerLimits(config,scope) {
 export function supervised(module,input,limits,deadline,slot) {
   return new Promise((resolve,reject)=>{
     if (process.platform==='win32') return reject(Error('작업자 프로세스 그룹 종료를 지원하는 호스트가 필요합니다.'));
-    const remaining=deadline-performance.now();
+    let until=deadline;
+    const remaining=until-performance.now();
     if (remaining<=0) return reject(Object.assign(Error('WALL_CLOCK_TIMEOUT'),{code:'ETIMEDOUT'}));
     const scratch=join(slot,'scratch');
     mkdirSync(scratch,{mode:0o700});
@@ -35,7 +36,7 @@ export function supervised(module,input,limits,deadline,slot) {
     const child=fork(module,['--worker-session'],{detached:true,stdio:['ignore','ignore','ignore','ipc'],
       env:{...process.env,...(context?{LUBYANKA_ACTIVE_CANCEL_FILE:context.marker}:{}),TMPDIR:scratch,LUBYANKA_WORKER_SLOT:slot},execArgv:[]});
     let done=false,turns=0,checkpoint;
-    const timer=setTimeout(()=>finish(Object.assign(Error('WALL_CLOCK_TIMEOUT'),{code:'ETIMEDOUT'})),remaining);
+    let timer=setTimeout(()=>finish(Object.assign(Error('WALL_CLOCK_TIMEOUT'),{code:'ETIMEDOUT'})),remaining);
     const cancelTimer=setInterval(()=>{
       try { checkCancellation(); } catch (error) { finish(error); }
     },100);
@@ -63,7 +64,7 @@ export function supervised(module,input,limits,deadline,slot) {
     }
     child.on('message',event=>{
       if (done) return;
-      if (performance.now()>=deadline) return finish(Object.assign(Error('WALL_CLOCK_TIMEOUT'),{code:'ETIMEDOUT'}));
+      if (performance.now()>=until) return finish(Object.assign(Error('WALL_CLOCK_TIMEOUT'),{code:'ETIMEDOUT'}));
       try { checkCancellation(); } catch (error) { return finish(error); }
       if (event.kind==='turn') {
         if (turns>=limits.max_turns) {
@@ -73,6 +74,12 @@ export function supervised(module,input,limits,deadline,slot) {
         }
         turns++;
         child.send({kind:'go'});
+      } else if (event.kind==='second') {
+        // The second opinion starts afresh: its own turns and its own wall-clock time.
+        turns=0;checkpoint=undefined;
+        until=performance.now()+limits.wall_clock_timeout;
+        clearTimeout(timer);
+        timer=setTimeout(()=>finish(Object.assign(Error('WALL_CLOCK_TIMEOUT'),{code:'ETIMEDOUT'})),limits.wall_clock_timeout);
       } else if (event.kind==='checkpoint') checkpoint=event;
       else if (event.kind==='result') finish(null,event.value);
       else if (event.kind==='error') finish(Object.assign(Error(event.reason),{code:event.code}));

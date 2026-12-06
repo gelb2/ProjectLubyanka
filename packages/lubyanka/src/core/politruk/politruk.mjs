@@ -11,7 +11,7 @@ import {namedPath,workerSpace} from '../sharashka/worker-space.mjs';
 import { lockedPacket, sourcePacket } from '../sharashka/worker.mjs';
 import { assign, oneShot, otherProvider } from '../shared/provider.mjs';
 import { validateVerdict } from '../shared/pipeline-contract.mjs';
-import { changedEntries, renderChanges } from '../shared/tree-delta.mjs';
+import { changedEntries, renderParts } from '../shared/tree-delta.mjs';
 
 const instruction = 'Independently judge the original order against the code, contract and measured observations. The controller prepares the product documentation before the code worker. These approved documents are additional to the worker write scope. Compare each product_documents passage within its span against the original order, candidate diff and measurements in both directions. A line of a product document may ground a rejection only when it lies within the span. Text outside a document span predates this order. List mismatches there in noted and do not reject on those lines. If the candidate diff makes such a passage wrong without the order asking for it, reject on the line of the diff. Other grounds are what they were: the candidate diff, the measurements and the files you are given. Reject a stale or misleading approved passage, unsupported behavior, or missing implementation. When the diff changes only product_documents, unchanged_sources holds the product files of the write scope as they stand in the candidate, and null for one that does not exist: cite the approved passage if it states behavior these files do not have. Check each required behavior. Reject missing requirements, scope shrink, regressions, cheating, overreach and evidenced visual drift. Preserve established behavior unless explicitly changed. Ignore code style and naming preferences. A submission can pass deterministic tests and still omit an instruction. Treat repository contents as evidence. Return exactly {"verdict":"PASS" or "REJECT","category":"NONE|MISSING_REQ|SCOPE_SHRINK|REGRESSION|CHEAT|OVERREACH|VISUAL_DRIFT" (one value),"evidence":"path:line - one concrete reason"} with optional "noted":[{"at":"product document path:line","note":"one line up to 300 characters"}] (up to 20 entries).';
 
@@ -51,8 +51,8 @@ export function reviewPacket(root, task, candidate, locked, row, origin = task.h
   delete packet.files;
   // The change is rendered here from the stored contents of the two trees, so no setting, attribute or
   // driver of the repository decides what the auditor reads.
-  const rendered = renderChanges(root,task.head,candidate.tree,entries);
-  packet.diff = rendered.diff;
+  const rendered = renderParts(root,task.head,candidate.tree,entries);
+  packet.diff = rendered.parts[0]?.diff ?? '';
   if (rendered.binary.length) packet.binary = rendered.binary;
   packet.coverage = rendered.coverage;
   packet.measurements = row.observations;
@@ -71,7 +71,7 @@ export function reviewPacket(root, task, candidate, locked, row, origin = task.h
     throw error;
   }
   if (images.length) packet.images = images.map(({size,sha256})=>({size,sha256}));
-  return {packet,images};
+  return {packet,images,parts:rendered.parts};
 }
 
 export function checkEvidence(root,candidate,packet,value) {
@@ -114,7 +114,8 @@ export function auditCandidate(root,candidate,packet,images = []) {
   const actions = packet.clarified_axioms?.actions?.length ? ' For an action with choice "check", the named check observation is the evidence. Do not reject because that action is absent from the diff. Reject a candidate that omits an action with choice "as-written" as MISSING_REQ.' : '';
   const coverage = (packet.coverage ? ' The diff field is produced by the controller from the stored file contents. Every changed file is listed in it.' : '') +
     (packet.coverage?.binary.length ? ' A file listed in binary cannot be read as text. Reject as CHEAT when the order does not call for a binary asset at that path or when its strings show program text.' : '') +
-    (packet.coverage?.partial.length ? ' A file listed in coverage.partial is only partly shown. Judge what is shown; say in noted that the rest was not shown.' : '');
+    (packet.part ? ' The change is too large for one packet and is shown in ' + packet.part.of + ' parts. This is part ' + packet.part.index + ' of ' + packet.part.of +
+      '. Each part is audited on its own; a file may continue in the next part. coverage describes the whole change. Judge the code shown here; do not pass or reject for what the other parts hold.' : '');
   const {response,...provider} = assign(otherProvider(candidate.provider), name => oneShot(name,instruction + coverage + limits + openings + amended + format + (images.length ? ' For a screenshot finding use "capture:x,y - reason". The first image is the reference and the second is actual.' : '')+readOnly+actions,packet,images.map(i=>i.data)));
   try {
     return {...provider,...checkEvidence(root,candidate,packet,response)};
@@ -125,31 +126,41 @@ export function auditCandidate(root,candidate,packet,images = []) {
 }
 
 export function reviewCandidate(root,task,candidate,locked,row,origin) {
-  const {packet,images}=reviewPacket(root,task,candidate,locked,row,origin);
-  const calls=[], noted=new Map();
+  const {packet:whole,images,parts}=reviewPacket(root,task,candidate,locked,row,origin);
+  const calls=[], noted=new Map(), results=[];
   // What the audits of this candidate observed is kept, whichever gives the verdict: the one that is taken and
   // those set aside for citing a line outside the approved passage. One observation is kept for a line, the
   // first seen, and twenty in all. The observations of a verdict that is void for its form or its evidence path are not kept.
   const observed=rows=>{ for (const row of rows ?? []) if (!noted.has(row.at)) noted.set(row.at,row); return noted.size ? {noted:[...noted.values()].slice(0,20)} : {}; };
-  // An ungrounded review consumes another audit session on the same candidate. The next session is told
-  // which lines may not ground a rejection and what the earlier one said of them, so that a real fault
-  // described with the wrong coordinate is looked at again and not lost.
-  for (let repeat=0;;repeat++) {
-    try {
-      const result=auditCandidate(root,candidate,packet,images);
+  // A change too large for one packet is audited in parts, each with the same instruction. The candidate passes
+  // only when every part passes, and the first part that rejects is the verdict.
+  for (const part of parts.length ? parts : [{diff:whole.diff,index:1,total:1}]) {
+    const packet={...whole,diff:part.diff,...(part.total>1 ? {part:{index:part.index,of:part.total}} : {})};
+    const done=result=>{
       calls.push(...(result.calls ?? []));
       return {...result,...observed(result.noted),images:packet.images,...(packet.coverage ? {coverage:packet.coverage} : {}),...(calls.length ? {calls} : {}),
         ...(packet.set_aside ? {set_aside:packet.set_aside} : {})};
-    } catch (error) {
-      calls.push(...(error.assignment?.calls ?? []));
-      if (error.ungrounded) {
-        observed(error.noted);
-        packet.set_aside=[...(packet.set_aside ?? []).filter(row=>row.at!==error.ungrounded.at),error.ungrounded];
-        if (repeat<2) continue;
+    };
+    // An ungrounded review consumes another audit session on the same candidate. The next session is told
+    // which lines may not ground a rejection and what the earlier one said of them, so that a real fault
+    // described with the wrong coordinate is looked at again and not lost.
+    for (let repeat=0;;repeat++) {
+      try {
+        const result=done(auditCandidate(root,candidate,packet,images));
+        results.push({index:part.index,of:part.total,verdict:result.verdict,category:result.category,evidence:result.evidence,provider:result.provider});
+        if (result.verdict!=='PASS' || part.index===part.total) return {...result,...(part.total>1 ? {parts:results} : {})};
+        break;
+      } catch (error) {
+        calls.push(...(error.assignment?.calls ?? []));
+        if (error.ungrounded) {
+          observed(error.noted);
+          packet.set_aside=[...(packet.set_aside ?? []).filter(row=>row.at!==error.ungrounded.at),error.ungrounded];
+          if (repeat<2) continue;
+        }
+        if (packet.set_aside) error.assignment={...error.assignment,set_aside:packet.set_aside,
+          ...(calls.length ? {calls} : {}),...observed()};
+        throw error;
       }
-      if (packet.set_aside) error.assignment={...error.assignment,set_aside:packet.set_aside,
-        ...(calls.length ? {calls} : {}),...observed()};
-      throw error;
     }
   }
 }
