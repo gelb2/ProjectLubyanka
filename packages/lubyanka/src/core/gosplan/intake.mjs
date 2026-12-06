@@ -1,15 +1,16 @@
-import {withProjectLock} from '../control/halt.mjs';
+import {cancelled,withProjectLock} from '../control/halt.mjs';
 import {amendmentInstruction,documentEdits,documentInstruction,documentTargets,readProductDocument} from './product-documents.mjs';
 import {policyFiles,registeredChecks,validateCheckOwnership,verifyGoalReferences} from '../shared/ports.mjs';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { baseFile, latest, owedOrder, splitOrders } from './gosplan.mjs';
-import { runPacket, gitText, imageId } from '../shared/lab.mjs';
+import { command, git, runPacket, gitText, imageId } from '../shared/lab.mjs';
 import { readRegularFile } from '../shared/lifecycle.mjs';
 import { current } from '../../../plan-authority.mjs';
 import { hash, hasText, json, save, stateDir } from '../shared/project.mjs';
-import { sealDocuments } from '../shared/ssot.mjs';
+import { governs, sealDocuments, ssotVerificationFiles } from '../shared/ssot.mjs';
+import { approvalOf, archiveFor, basisOf, carriedRecord, carryVersion, eligible, replyFor, treeRows } from './carry.mjs';
 import { amendmentKind, askedReads, askedWrites, workerSpace } from '../sharashka/worker-space.mjs';
 import { lockedPacket } from '../sharashka/worker.mjs';
 import { validateGost, validateScope } from '../shared/pipeline-contract.mjs';
@@ -225,7 +226,7 @@ async function markAppliedAmendments(root,targets) {
   }
 }
 
-async function makeDraft(root,state,control) {
+async function makeDraft(root,state,control,attempt) {
   const files=await inputFiles(root,state.head,control);
   const options=files['intake.json'] ? json(files['intake.json'],'intake.json') : {};
   if (!['feature','change',undefined].includes(options.kind)) throw Error('예심 작업 종류를 확인하세요.');
@@ -251,6 +252,8 @@ async function makeDraft(root,state,control) {
   const amendmentTargets={};
   const checks=files['checks.json'] ? json(files['checks.json'],'checks.json') : {};
   const basis=json(files['basis.json'],'basis.json');
+  const rows=treeRows(git(root,['ls-tree','-r','-z',state.head]));
+  const drawn=new Set([...policyFiles,'lubyanka.json',...(policy.verify_commands ?? []).flatMap(rule=>rule.goal ? [rule.goal.reference] : [])]);
   for (const key of keys) {
     const scope=scopes[key];
     const validation=checks[key] ?? {};
@@ -262,12 +265,21 @@ async function makeDraft(root,state,control) {
       image:imageId(root,validation.image ?? ownerConfig.image),
     }) : [];
     for (const document of bound) sections.set(document.path,document.text);
+    for (const document of bound) {
+      drawn.add(document.path);
+      for (const rule of document.governs) for (const row of rows) if (governs({governs:[rule]},row.path)) drawn.add(row.path);
+    }
+    try { for (const file of ssotVerificationFiles(bound,{...validation,verify_commands:policy.verify_commands})) if (typeof file==='string') drawn.add(file); }
+    catch { drawn.add('\0bindings'); }
+    for (const path of [...scope.snapshots,validation.gate_rules,...(validation.oracle?.command ?? []),...(validation.metrics?.command ?? []),...Object.values(validation.bindings ?? {}).flat()])
+      if (typeof path==='string') drawn.add(path);
     const locked={
       'gost.json':policy,'ssot.json':bound,'baseline.json':{baseline:basis},'checks.json':validation,
       ...(basis.command ? {'characterize.json':basis} : {}),
     };
     const policyRef={origin:state.baseline};
     const asked=askedWrites(root,state.head,scope,locked,policyRef);
+    for (const row of [...asked.openings,...asked.amendments]) drawn.add(row.path);
     if (asked.openings.length) {
       openings[key]=asked.openings;
       locked['opened.json']=asked.openings.map(row=>row.path);
@@ -277,6 +289,7 @@ async function makeDraft(root,state,control) {
       locked['amended.json']=asked.amendments;
     }
     const requestedRead=askedReads(root,state.head,scope,locked,policyRef);
+    for (const row of requestedRead) drawn.add(row.path);
     if (requestedRead.length) {
       readOpenings[key]=requestedRead;
       locked['opened-read.json']=requestedRead.map(row=>row.path);
@@ -302,6 +315,16 @@ async function makeDraft(root,state,control) {
   const targets=documentTargets(root,state.head,ownerConfig,policy,basis,scopes,
     Object.fromEntries(Object.entries(openings).map(([id,rows])=>[id,rows.filter(row=>row.kind==='document').map(row=>row.path)])),amendmentTargets);
   await markAppliedAmendments(root,targets);
+  for (const path of [...paths,...refs,...Object.values(targets).flat().map(row=>row.path)]) drawn.add(path);
+  for (const name of ['contract','oracle','selfCritique','methodAudit','scenarioInventory']) drawn.add(ownerConfig[name]);
+  for (const name of ['checkSources','pathCritiques','reviewPlan','reportReview','scenarioReview'])
+    for (const path of Array.isArray(ownerConfig[name]) ? ownerConfig[name] : []) drawn.add(path);
+  for (const row of Array.isArray(ownerConfig.productDocuments) ? ownerConfig.productDocuments : []) drawn.add(row?.path);
+  const ledger=await latest(root).then(row=>row ?? null,()=>undefined);
+  const carryBasis=ledger===undefined || drawn.has('\0bindings') ? undefined : basisOf({rows,paths:[...drawn],ledger,
+    extras:{'baseline:lubyanka.json':gitText(root,['rev-parse','--verify',state.baseline+':lubyanka.json'])}});
+  const carry=carryBasis && await attempt?.(carryBasis);
+  if (carry) return {record:carriedRecord(carry,state),basis:carryBasis,carry};
   const documentPrompt=documentInstruction+(Object.keys(amendmentTargets).length ? amendmentInstruction : '');
   const packet={documentTargets:targets,instruction:state.instruction,orders:mapped.parts,gost:policy,scopes,sources,registeredChecks:taskChecks};
   const config=json(baseFile(root,state.baseline,'lubyanka.json'),'기준 설정');
@@ -325,11 +348,88 @@ async function makeDraft(root,state,control) {
     const amendments={};
     const edits=documentEdits(targets,proposed,state.instruction,amendments);
     const {actions,...ordinary}=draft;
-    return {task:state.task,head:state.head,rawHash:hash(state.instruction),inputs:digestsFor(files),mapped,draft:ordinary,documents:edits,extraction,scopeValidation:2,
+    return {basis:carryBasis,record:{task:state.task,head:state.head,rawHash:hash(state.instruction),inputs:digestsFor(files),mapped,draft:ordinary,documents:edits,extraction,scopeValidation:2,
       ...(actions ? {actions:recordActions(actions,state.instruction,keys,mapped.parts,taskChecks)} : {}),
       ...(Object.keys(readOpenings).length ? {readOpenings} : {}),
-      ...(Object.keys(openings).length ? {openings} : {}),...(Object.keys(amendments).length ? {amendments} : {})};
+      ...(Object.keys(openings).length ? {openings} : {}),...(Object.keys(amendments).length ? {amendments} : {})}};
   }
+}
+
+// What the approve step checks in a reply, for the user's answer and for an approval that is written again.
+function checkApproval(previous,reply) {
+  const openRead=readOpeningPaths(previous.record);
+  if (openRead.length) {
+    if (!isDeepStrictEqual(reply.openRead,openRead))
+      throw Error('닫힌 경로를 읽기 전용으로 여는 사용자 승인이 필요합니다 · '+JSON.stringify({openRead}));
+  } else if (Object.hasOwn(reply,'openRead')) throw Error('읽기로 열 경로가 없는 예심입니다.');
+  const open=openingPaths(previous.record);
+  if (open.length) {
+    if (!isDeepStrictEqual(reply.open,open)) throw Error('닫힌 경로를 여는 사용자 승인이 필요합니다 · '+JSON.stringify({open}));
+  } else if (Object.hasOwn(reply,'open')) throw Error('열 경로가 없는 예심입니다.');
+  const amend=approveAmendments(previous.record,reply);
+  const actions=approvedActions(previous.record,reply);
+  if (previous.record.amendmentActions && !isDeepStrictEqual(actions,previous.record.amendmentActions))
+    throw Error('다시 정찰한 변경안을 승인할 때는 확정한 행위 선택을 사용하세요.');
+  const priorDecision=previous.record.amendmentDecision;
+  const answer=priorDecision && !Object.hasOwn(reply,'decision') ? priorDecision : reply.decision;
+  const decisions=decide(previous.record.draft,answer);
+  return {openRead,open,amend,actions,priorDecision,decisions};
+}
+
+function approvedResult(previous,{decisions,documents,open,amend,openRead,actions}) {
+  // The reason of a draft that was written again belongs to the wait, not to the approval. Any other
+  // reason stays on the record as it did before.
+  const {reason:waited,...rest}=previous;
+  const kept=waited==='AMENDMENT_RESCOUTED' ? rest : previous;
+  const result={...kept,status:'approved',decisions,documents,...(open.length ? {open} : {}),...(amend.length ? {amend} : {}),
+    ...(openRead.length ? {openRead} : {}),...(actions ? {actions} : {})};
+  result.seal=sealFor(result);
+  return result;
+}
+
+const carryFile = (directory,rawHash) => join(directory,'intake-carry',rawHash+'.json');
+async function readCarry(directory,rawHash) {
+  try { return JSON.parse(await readFile(carryFile(directory,rawHash),'utf8')); }
+  catch { return undefined; }
+}
+// A copy that cannot be kept never stops the intake.
+async function writeCarry(directory,rawHash,value) {
+  try {
+    await mkdir(join(directory,'intake-carry'),{recursive:true,mode:0o700});
+    await save(join(directory,'intake-carry'),rawHash+'.json',value);
+  } catch { /* nothing to carry */ }
+}
+export const forgetCarry = (root,instruction) => rm(carryFile(stateDir(root),hash(instruction)),{force:true});
+
+// Whether a session holds this task. Only a session's own approval carries into a session.
+async function sessionOwns(directory,state) {
+  try { return JSON.parse(await readFile(join(directory,'session-owner.json'),'utf8')).task===state.task; }
+  catch { return false; }
+}
+// The approve call of the session names its session and its message. A reply that does not is the command line's.
+async function sessionApproval(directory,state,reply) {
+  try {
+    const via=reply.viaSession;
+    if (typeof via?.session!=='string' || typeof via.submission!=='string') return 'cli';
+    const owner=JSON.parse(await readFile(join(directory,'session-owner.json'),'utf8'));
+    const prompt=JSON.parse(await readFile(join(directory,'sessions',via.session,'prompt.json'),'utf8'));
+    return owner.task===state.task && owner.session===via.session && prompt.submission===via.submission ? 'session' : 'cli';
+  } catch { return 'cli'; }
+}
+async function archiveApproval(directory,state,result,via) {
+  const archive=await readCarry(directory,result.record.rawHash);
+  if (archive?.task!==state.task || archive.head!==state.head || !isDeepStrictEqual(archive.record?.inputs,result.record.inputs)) return;
+  await writeCarry(directory,result.record.rawHash,archiveFor({state,record:result.record,status:'approved',basis:archive.basis,via,approval:approvalOf(result)}));
+}
+function carryAttempt(root,directory,state,inputs) {
+  return async basis => {
+    const archived=await readCarry(directory,hash(state.instruction));
+    if (!archived || archived.task===state.task) return;
+    try {
+      const ancestor=command('git',['merge-base','--is-ancestor',archived.head,state.head],root).status===0;
+      return eligible(archived,{version:carryVersion,inputs,ancestor,basis,cancelled:Boolean(await cancelled(root,archived.task))}) ? archived : undefined;
+    } catch { return; }
+  };
 }
 
 export async function intake(root, action, path) {
@@ -344,31 +444,31 @@ export async function intake(root, action, path) {
       // A draft that an earlier version failed for naming no assumptions is scouted again.
       if (previous?.status!=='fail' && previous?.record.scopeValidation===2 && isDeepStrictEqual(fingerprints,previous.record.inputs)) return previous;
       if (previous?.status==='approved' && previous.record.scopeValidation===2) throw Error('확정된 입력을 변경하려면 새 원문 지시로 착수하세요.');
-      const record=await makeDraft(root,state,path);
-      const result={status:'pending',record,digest:hash(JSON.stringify(record)),...(record.draft.unassumed?{reason:'NO_ASSUMPTIONS'}:{})};
+      const made=await makeDraft(root,state,path,carryAttempt(root,directory,state,fingerprints));
+      const {record}=made;
+      let result={status:'pending',record,digest:hash(JSON.stringify(record)),...(record.draft.unassumed?{reason:'NO_ASSUMPTIONS'}:{})};
+      let archived=made.carry && archiveFor({state,record,status:'pending',basis:made.basis,via:made.carry.via});
+      if (made.carry) {
+        const {carry}=made;
+        result.carried={task:carry.task,head:carry.head,status:carry.status};
+        if (carry.status==='approved' && (carry.via==='session' || !await sessionOwns(directory,state))) {
+          try {
+            const checked=checkApproval(result,replyFor(record,result.digest,carry.approval));
+            if (!isDeepStrictEqual(checked.decisions,carry.approval.decisions)) throw Error('확정한 예심 답변이 다릅니다.');
+            result=approvedResult(result,{...checked,documents:carry.approval.documents});
+            archived=archiveFor({state,record,status:'approved',basis:made.basis,via:carry.via,approval:carry.approval});
+          } catch { /* An approval that does not pass again is asked for again. */ }
+        }
+      }
       await save(directory,'task.json',{...state,intake:result,plan:undefined,receipts:{}});
+      if (made.basis) await writeCarry(directory,record.rawHash,archived ?? archiveFor({state,record,status:'pending',basis:made.basis}));
       return result;
     }
     if (action==='approve' && path && previous && previous.status!=='fail') {
       if (previous.status==='pending' && previous.record.scopeValidation!==2) throw Error('봉인 전에 예심 범위를 다시 검사하세요.');
       const reply=json(await readFile(path),'예심 답변');
       if (reply.digest!==previous.digest || hash(JSON.stringify(previous.record))!==reply.digest) throw Error('승인 대상 예심이 다릅니다.');
-      const openRead=readOpeningPaths(previous.record);
-      if (openRead.length) {
-        if (!isDeepStrictEqual(reply.openRead,openRead))
-          throw Error('닫힌 경로를 읽기 전용으로 여는 사용자 승인이 필요합니다 · '+JSON.stringify({openRead}));
-      } else if (Object.hasOwn(reply,'openRead')) throw Error('읽기로 열 경로가 없는 예심입니다.');
-      const open=openingPaths(previous.record);
-      if (open.length) {
-        if (!isDeepStrictEqual(reply.open,open)) throw Error('닫힌 경로를 여는 사용자 승인이 필요합니다 · '+JSON.stringify({open}));
-      } else if (Object.hasOwn(reply,'open')) throw Error('열 경로가 없는 예심입니다.');
-      const amend=approveAmendments(previous.record,reply);
-      const actions=approvedActions(previous.record,reply);
-      if (previous.record.amendmentActions && !isDeepStrictEqual(actions,previous.record.amendmentActions))
-        throw Error('다시 정찰한 변경안을 승인할 때는 확정한 행위 선택을 사용하세요.');
-      const priorDecision=previous.record.amendmentDecision;
-      const answer=priorDecision && !Object.hasOwn(reply,'decision') ? priorDecision : reply.decision;
-      const decisions=decide(previous.record.draft,answer);
+      const {openRead,open,amend,actions,priorDecision,decisions}=checkApproval(previous,reply);
       if (previous.status==='approved') {
         if (!isDeepStrictEqual(previous.decisions,decisions)) throw Error('확정한 예심 답변이 다릅니다.');
         if (!isDeepStrictEqual(previous.actions,actions)) throw Error('확정한 행위 선택이 다릅니다. 선택을 바꾸려면 새 원문으로 착수하세요.');
@@ -404,14 +504,9 @@ export async function intake(root, action, path) {
           return result;
         }
       }
-      // The reason of a draft that was written again belongs to the wait, not to the approval. Any other
-      // reason stays on the record as it did before.
-      const {reason:waited,...rest}=previous;
-      const kept=waited==='AMENDMENT_RESCOUTED' ? rest : previous;
-      const result={...kept,status:'approved',decisions,documents,...(open.length ? {open} : {}),...(amend.length ? {amend} : {}),
-        ...(openRead.length ? {openRead} : {}),...(actions ? {actions} : {})};
-      result.seal=sealFor(result);
+      const result=approvedResult(previous,{decisions,documents,open,amend,openRead,actions});
       await save(directory,'task.json',{...state,intake:result,plan:undefined,receipts:{}});
+      await archiveApproval(directory,state,result,await sessionApproval(directory,state,reply));
       return result;
     }
     throw Error('예심 상태에 맞는 scan, status 또는 approve를 지정하세요.');

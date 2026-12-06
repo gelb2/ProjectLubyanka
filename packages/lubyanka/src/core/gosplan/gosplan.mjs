@@ -358,7 +358,7 @@ export async function prepare(root, control, replace = false) {
   files['original.txt']=Buffer.from(owner.instruction);
   const actions=clarifiedActions(intake.record,intake.actions);
   files['clarified_axioms.json']=Buffer.from(JSON.stringify({seal:intake.seal, axes:intake.record.draft.axes, decisions:intake.decisions,
-    ...(actions?.length ? {actions} : {})}));
+    ...(actions?.length ? {actions} : {}),...(intake.carried ? {carried:intake.carried} : {})}));
   const documents=intake.documents ?? intake.record.documents;
   const openings=intake.record.openings;
   const readOpenings=intake.record.readOpenings;

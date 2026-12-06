@@ -9,7 +9,8 @@ import { randomUUID } from 'node:crypto';
 import { command, git, gitText,runLab } from './src/core/shared/lab.mjs';
 import {taskExecution,controlLease,admission,cancelled,drainedCancellation,recordCancellation} from './src/core/control/halt.mjs';
 import { baseFile,latest } from './gosplan.mjs';
-import { amendmentTokens, openingPaths, readOpeningPaths } from './src/core/gosplan/intake.mjs';
+import { amendmentTokens, forgetCarry, openingPaths, readOpeningPaths } from './src/core/gosplan/intake.mjs';
+import { noticeFor } from './src/core/gosplan/carry.mjs';
 import { actionChoices, openingApproval } from './src/core/shared/pipeline-contract.mjs';
 import {completedReport,mayCorrectFinish,rejectOverlappingRequest,finish as finishRecovered, verify as verifyCandidate} from './gate.mjs';
 import {scenarioContract} from './src/core/sharashka/sharashka.mjs';
@@ -116,9 +117,12 @@ async function cancelSession(root,session,task,submission,reason) {
   if (row?.offer && gitText(root,['rev-parse',campaign.ref])===row.offer.merge || campaign?.tasks.every(t=>t.state==='DONE'))
     throw Error('이미 반영된 과업의 정산이 진행 중입니다.');
   const interrupted=await jsonFile(join(dir,'prompt.json'));
-  return recordCancellation(root,{status:'cancelled',task,session,submission,reason,originalHash:hash(state.instruction),
+  const receipt=await recordCancellation(root,{status:'cancelled',task,session,submission,reason,originalHash:hash(state.instruction),
     interruptedSubmission:interrupted.submission,interruptedHash:hash(interrupted.prompt),
     campaign:campaign?.campaign ?? null,revision:campaign?.revision ?? null,id:row?.id ?? null,attempt:row?.attempt ?? null});
+  // An order the user gave up is not carried into a later begin.
+  await forgetCarry(root,state.instruction);
+  return receipt;
 }
 
 const noAssumptions='정찰이 지시에서 정할 것을 찾지 못했습니다. 지시 원문대로 진행하려면 승인이라고 답하세요.';
@@ -695,7 +699,8 @@ async function workflow(root, args) {
     // Once a draft of this task has waited for the user, a later draft is not sealed without a word from them.
     if (awaited(draft.record,current) || intakeQuestions(draft.record)?.length) current.owed = true;
     await atomic(owner, JSON.stringify(current));
-    return draft;
+    // An approval that is taken over asks the user for nothing. The result says so.
+    return draft.status==='approved' && draft.carried?.status==='approved' ? {...draft,notice:noticeFor(draft)} : draft;
   }
   if (action === 'approve') {
     // The approval is what the user wrote, never something the caller hands in.
@@ -731,7 +736,8 @@ async function workflow(root, args) {
     }
     const path = join(control, 'reply.json');
     await atomic(path, JSON.stringify({ digest: draft.digest, ...(!draft.record.amendmentDecision ? {decision} : {}),
-      ...(open.length ? {open} : {}), ...(amend.length ? {amend} : {}), ...(openRead.length ? {openRead} : {}), ...(actions ? {actions} : {}) }));
+      ...(open.length ? {open} : {}), ...(amend.length ? {amend} : {}), ...(openRead.length ? {openRead} : {}), ...(actions ? {actions} : {}),
+      viaSession: { session, submission: prompt.submission } }));
     const result=managed(root, 'intake', 'approve', path);
     if (result.reason==='AMENDMENT_RESCOUTED') {
       current.scan={digest:result.digest,submission:prompt.submission};

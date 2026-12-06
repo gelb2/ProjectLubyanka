@@ -5,6 +5,7 @@ import { awaited, selectedApproval } from './session.mjs';
 import { contractPendingMarker, hash, managedAgentLines, managedMarker } from './src/core/shared/project.mjs';
 import { documentEdits, validateAmendment } from './src/core/gosplan/product-documents.mjs';
 import { orderPaths, validateDefer } from './src/core/gosplan/owed.mjs';
+import { approvalOf, archiveFor, basisOf, carriedRecord, carryVersion, eligible, noticeFor, replyFor, treeRows } from './src/core/gosplan/carry.mjs';
 import { agentInstruction, amendmentKind, instructionAlias, readOpeningKind } from './worker-space.mjs';
 
 const axes = () => Object.fromEntries(['boundary','compatibility','ownership','method','acceptance'].map(key=>[key,[]]));
@@ -412,3 +413,58 @@ test('a quoted line that starts with a number is told to be fenced, and a fenced
   assert.deepEqual(tasks.map(task=>task.id),['TASK-01','TASK-02']);
 });
 
+
+test('an intake carries over to a new begin only when nothing it read has changed',()=>{
+  const rows=[{mode:'100644',type:'blob',oid:'a1',path:'AGENTS.md'},{mode:'100644',type:'blob',oid:'b1',path:'src/x.js'},{mode:'100644',type:'blob',oid:'c1',path:'other.md'}];
+  const read=['AGENTS.md','src','gost.json'];
+  const basis=basisOf({rows,paths:read,extras:{'baseline:lubyanka.json':'k1'},ledger:{campaign:'c',revision:2}});
+  const inputs={'orders.md':'h'};
+  const record={task:'t1',head:'h1',rawHash:'r',inputs,scopeValidation:2,draft:{questions:[]},documents:{}};
+  const archived=archiveFor({state:{baseline:'b'},record,status:'approved',basis,via:'session',approval:{decisions:[],documents:{}}});
+  const now={version:carryVersion,inputs,ancestor:true,basis,cancelled:false};
+  assert.equal(eligible(archived,now),true);
+  // A file that the draft did not read may change, and so may a file next to the ones it read.
+  const edited=rows.map(row=>row.path==='other.md' ? {...row,oid:'c2'} : row);
+  assert.equal(eligible(archived,{...now,basis:basisOf({rows:edited,paths:read,extras:{'baseline:lubyanka.json':'k1'},ledger:{campaign:'c',revision:2}})}),true);
+  const again=extra=>basisOf({rows:extra.rows ?? rows,paths:extra.paths ?? read,extras:extra.extras ?? {'baseline:lubyanka.json':'k1'},ledger:'ledger' in extra ? extra.ledger : {campaign:'c',revision:2}});
+  const refused=[
+    {...now,inputs:{'orders.md':'other'}},
+    {...now,basis:again({rows:rows.map(row=>row.path==='AGENTS.md' ? {...row,oid:'a2'} : row)})},
+    {...now,basis:again({rows:rows.map(row=>row.path==='src/x.js' ? {...row,oid:'b2'} : row)})},
+    {...now,basis:again({rows:[...rows,{mode:'100644',type:'blob',oid:'d1',path:'new.md'}]})},
+    {...now,basis:again({rows:rows.slice(1)})},
+    {...now,basis:again({rows:rows.map(row=>row.path==='other.md' ? {...row,mode:'100755'} : row)})},
+    {...now,basis:again({extras:{'baseline:lubyanka.json':'k2'}})},
+    {...now,basis:again({ledger:{campaign:'c',revision:3}})},
+    {...now,basis:again({ledger:null})},
+    {...now,ancestor:false},
+    {...now,version:carryVersion+1},
+    {...now,cancelled:true},
+  ];
+  for (const [index,value] of refused.entries()) assert.equal(eligible(archived,value),false,'case '+index);
+  assert.equal(eligible({...archived,record:{...record,scopeValidation:1}},now),false);
+  assert.equal(eligible(undefined,now),false);
+  // The new draft is the old one with the new task and the new head.
+  const carried=carriedRecord(archived,{task:'t2',head:'h2'});
+  assert.deepEqual({...carried,task:'t1',head:'h1'},record);
+  assert.equal(carried.task,'t2');
+  assert.equal(carried.head,'h2');
+  assert.equal(treeRows(Buffer.from('100644 blob ab\tx y.md\0')).at(0).path,'x y.md');
+});
+
+test('the carried approval is the reply that the approve step takes and a notice names what was approved',()=>{
+  const record={draft:{questions:[{id:'Q1',prompt:'p',A:'a',B:'b'}]}};
+  const decisions=[{id:'Q1',value:'mine',selection:'text'}];
+  const approval=approvalOf({decisions,documents:{},open:['N.md'],amend:['AGENTS.md@1'],openRead:['R.md'],actions:{K1:'as-written'},seal:'ignored'});
+  assert.deepEqual(approval,{decisions,documents:{},open:['N.md'],amend:['AGENTS.md@1'],openRead:['R.md'],actions:{K1:'as-written'}});
+  assert.deepEqual(replyFor(record,'d',approval),{digest:'d',decision:{answers:{Q1:{text:'mine'}}},open:['N.md'],amend:['AGENTS.md@1'],openRead:['R.md'],actions:{K1:'as-written'}});
+  assert.deepEqual(replyFor({draft:{unassumed:true}},'d',{decisions:[]}).decision,{approveUnassumed:true});
+  assert.equal('decision' in replyFor({draft:{},amendmentDecision:{approveDefaults:true}},'d',{decisions:[]}),false);
+  assert.equal(noticeFor({carried:{task:'T0'},...approval}),'이전에 승인한 내용과 같아 승인을 이어받았습니다 · 과업 T0 · N.md, read:R.md, AGENTS.md@1, K1 원문대로');
+  assert.equal(noticeFor({carried:{task:'T0'}}),'이전에 승인한 내용과 같아 승인을 이어받았습니다 · 과업 T0');
+});
+
+test('the seal does not hold how an intake was carried',()=>{
+  const sealed={digest:'d',decisions:[{id:'Q1',value:'a',selection:'A'}],open:['N.md']};
+  assert.equal(sealFor({...sealed,carried:{task:'T0',head:'h',status:'approved'}}),sealFor(sealed));
+});

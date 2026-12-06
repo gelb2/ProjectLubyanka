@@ -80,7 +80,7 @@ try {
   // In the modes that ask a question, the same scout names nothing when the task reads the contract.
   if (!live && !calibration) config.intakeScout[config.intakeScout.length-1]=config.intakeScout.at(-1).replace(
     "const ask = process.argv[1] !== 'no-questions';","const ask = !Object.values(p.scopes ?? {}).some(s=>s.read.includes('contract.md'));");
-  if (mode==='amendments' || mode==='actions' && amendmentReply==='revised') config.intakeScout[2]=config.intakeScout[2].replace(
+  if (mode==='amendments' || mode==='carry' || mode==='actions' && amendmentReply==='revised') config.intakeScout[2]=config.intakeScout[2].replace(
     "new_text:t.path===",
     "new_text:t.amend?t.current+(p.phase==='documents'?'Resolved guidance.\\n':'Draft guidance.\\n'):t.path===");
   if (mode==='actions') {
@@ -409,6 +409,60 @@ try {
       assert.notEqual(second.digest,draft.digest);
       await rejected('Continue.',/사용자 응답을 기다리던/u);
       assert.equal(approve('승인').status,'approved');
+    }
+    return;
+  }
+  if (mode==='carry') {
+    // An approval is carried into a begin of the same order only when the user gave it in a session.
+    const carryScope={'TASK-01':{...scope['TASK-01'],write:['AGENTS.md'],read:['contract.md']}};
+    const scanData={scope:carryScope,basis:{contract:'contract.md'},intake:{kind:'change'}};
+    const draft=workflow('scan',scanData);
+    const token='AGENTS.md@'+draft.record.amendments['TASK-01'][0].sha256.slice(0,16);
+    assert.equal((await sessionOutcome(root,session)).status,'input_required');
+    if (amendmentReply==='session') {
+      event('UserPromptSubmit',{prompt:'승인 '+token});
+      assert.equal(workflow('approve').status,'approved');
+    } else {
+      const control=join(stateDir(root),'sessions',session,begun.task);
+      writeFileSync(join(control,'cli-reply.json'),JSON.stringify({digest:draft.digest,decision:{approveDefaults:true},amend:[token]}));
+      assert.equal(JSON.parse(run(process.execPath,[bin,'intake',root,'approve',join(control,'cli-reply.json')])).status,'approved');
+    }
+    // The task ends, the host moves the integration branch by an unrelated commit and makes the work branch again.
+    const taskFile=join(stateDir(root),'task.json');
+    writeFileSync(taskFile,JSON.stringify({...JSON.parse(readFileSync(taskFile)),finished:'feature'}));
+    const remote=join(temp,'remote.git'), clone=join(temp,'elsewhere');
+    git('clone','-q','--bare',root,remote);
+    git('remote','add','origin',remote);
+    git('fetch','-q');
+    git('branch','--set-upstream-to=origin/develop','develop');
+    run(process.execPath,[bin,'install-hooks',root]);
+    git('clone','-q','-b','develop',remote,clone);
+    run('git',['-C',clone,'config','user.email','fixture@example.invalid']);
+    run('git',['-C',clone,'config','user.name','Fixture']);
+    writeFileSync(join(clone,'greeting.txt'),'old, and unrelated\n');
+    run('git',['-C',clone,'commit','-qam','Change an unrelated file']);
+    run('git',['-C',clone,'push','-q','origin','develop']);
+    git('switch','-q','develop');
+    git('pull','-q','--ff-only');
+    git('switch','-qc','lubyanka/again','develop');
+    event('UserPromptSubmit',{prompt:order});
+    const again=workflow('begin');
+    assert.notEqual(again.task,begun.task);
+    const scanned=workflow('scan',scanData);
+    assert.equal(scanned.carried.task,begun.task);
+    if (amendmentReply==='session') {
+      assert.equal(scanned.status,'approved');
+      assert.equal(scanned.notice,'이전에 승인한 내용과 같아 승인을 이어받았습니다 · 과업 '+begun.task+' · '+token);
+      assert.deepEqual(scanned.amend,[token]);
+      assert.equal(await sessionOutcome(root,session),null);
+      assert.equal(workflow('approve').status,'approved');
+      console.log('Installed local session: an approval given in the session was carried into the next begin without a question.');
+    } else {
+      assert.equal(scanned.status,'pending');
+      assert.equal(scanned.notice,undefined);
+      assert.equal((await sessionOutcome(root,session)).status,'input_required');
+      assert.throws(()=>workflow('approve'),/최종 본문마다 승인이 필요합니다/u);
+      console.log('Installed local session: an approval given on the command line was not carried into a session.');
     }
     return;
   }
@@ -959,6 +1013,8 @@ try {
 if (mode==='amendments') {
   for (const reply of ['revised','explicit','defaults','only','unassumed']) await trial(reply);
   console.log('Installed local session: amendment prompts sealed explicit answers, defaults and token-only approvals.');
+} else if (mode==='carry') {
+  for (const reply of ['session','cli']) await trial(reply);
 } else if (mode==='actions') {
   for (const reply of ['read','only','mixed','direct','revised','rescanned']) await trial(reply);
   console.log('Installed local session: read tokens, explicit action choices and approval after rescanning.');

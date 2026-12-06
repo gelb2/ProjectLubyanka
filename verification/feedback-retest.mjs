@@ -3,14 +3,14 @@
 import {approveWorkflow,configureWorkflow} from './workflow-project.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {appendFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,renameSync,rmSync,writeFileSync} from 'node:fs';
+import {appendFileSync,existsSync,mkdirSync,mkdtempSync,readdirSync,readFileSync,realpathSync,renameSync,rmSync,writeFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {dirname,join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
 const part=process.argv[3];
-assert.ok([undefined,'feedback','owed','owed-ended','amendments','intake'].includes(part),'Unknown feedback part: '+part);
+assert.ok([undefined,'feedback','owed','owed-ended','amendments','intake','carry'].includes(part),'Unknown feedback part: '+part);
 const bin=resolve(process.argv[2]);
 const base=realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-feedback-')));
 const env={PATH:process.env.PATH,HOME:process.env.HOME,TMPDIR:base,GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1',
@@ -2227,6 +2227,217 @@ async function testIntake() {
   console.log('Intake: task-local read openings, sealed action choices, candidate observations and independent abort handling.');
 }
 
+// The intake of one order and the user's approval carry into a new begin when nothing the draft read has changed.
+function carryFixture({kind='amend',special=false}={}) {
+  const read=kind==='amend' && !special ? ['x.cjs'] : [];
+  const lead='Read the project guide before editing.\n# 프로젝트 지침';
+  const order=kind==='plain' ? '1. Set x.cjs to value 1.\n' : special ? '1. Set x.cjs to value 1. 실행 결과를 확인하세요.\n' :
+    '1. Insert this block at the top of AGENTS.md.\n\n'+lead+'\n';
+  // The policy of the plain order stays beside the orders, as an older host kept it.
+  const policy=kind==='plain' ? {version:1,method_locks:[],forbidden_shortcuts:[],visual_tokens:{},protected_paths:['contract.md']} :
+    {version:3,method_locks:[],protected_paths:[],ssot_docs:[],forbidden_patterns:[],
+      verify_commands:[{id:'smoke',cmd:['node','--check','x.cjs'],timeout_ms:10000,required:true}]};
+  const action={id:'K1',quote:'실행 결과를 확인하세요.',act:'Run the smoke check',check:null};
+  const p=project({order,config(c,root){
+    mkdirSync(join(root,'docs'));
+    for (const file of ['NOTES.md','docs/guide.md','other.md']) writeFileSync(join(root,file),file+' fixture body\n');
+    writeFileSync(join(root,'x.cjs'),'exports.value=()=>0;\n');
+    if (kind!=='plain') writeFileSync(join(root,'gost.json'),JSON.stringify(policy));
+    writeFileSync(join(root,'accepted-orders.json'),JSON.stringify([order]));
+    // The wording of the question changes on every call, so a draft that was not scouted again is the same draft.
+    c.intakeScout=[...c.intakeScout.slice(0,2),c.intakeScout[2].replace("prompt:'Acceptance evidence?'","prompt:'Acceptance evidence? '+Date.now()+'-'+Math.random()")
+      .replace("old_text:t.current,new_text:p.orders[i].trim()+'\\n'",
+        "old_text:t.amend==='agents'?'# 프로젝트 지침':t.current,new_text:t.amend==='agents'?"+JSON.stringify(lead)+":p.orders[i].trim()+'\\n'")
+      .replace('console.log(JSON.stringify({axes,','console.log(JSON.stringify({axes,'+(special ? '...{actions:'+JSON.stringify([action])+'},' : '')),
+      ...(special ? ['no-questions'] : [])];
+  }});
+  const side=dirname(p.root), control=join(side,'control'), providers=join(side,'providers');
+  mkdirSync(control); mkdirSync(providers);
+  const shim='#!'+process.execPath+String.raw`
+const fs=require('node:fs'),path=require('node:path');
+const raw=fs.readFileSync(0,'utf8'), m='without Markdown. Do not invoke tools.\n';
+const q=JSON.parse(raw.slice(raw.indexOf(m)+m.length)), doc=q.product_documents?.find(d=>d.amend);
+const file=doc?.path ?? q.scope.write[0];
+const r=q.diff ? {verdict:'PASS',category:'NONE',evidence:file+':1 - Reviewed.'}
+  : {status:'PROPOSED',changes:doc ? [] : [{path:'x.cjs',text:'exports.value=()=>1;\n'}],dissent:''};
+if(path.basename(process.argv[1])==='claude')console.log(JSON.stringify({subtype:'success',result:JSON.stringify(r)}));
+else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(r));console.log('{"type":"turn.completed"}');}
+`;
+  for (const name of ['codex','claude']) writeFileSync(join(providers,name),shim,{mode:0o755});
+  const e={...env,PATH:providers+':'+env.PATH};
+  const run=(action,...args)=>{
+    const r=spawnSync(process.execPath,[bin,action,p.root,...args],{cwd:p.root,env:e,encoding:'utf8'});
+    return {code:r.status,out:((r.stdout||'')+(r.stderr||'')).trim(),stdout:r.stdout||''};
+  };
+  const value=(action,...args)=>JSON.parse(ok(run(action,...args),action).stdout);
+  const put=(name,v)=>writeFileSync(join(control,name),typeof v==='string' ? v : JSON.stringify(v));
+  const scope=(extraRead=read,write=special ? ['x.cjs','NOTES.md'] : kind==='amend' ? ['AGENTS.md'] : ['x.cjs'])=>
+    ({'TASK-01':{read:extraRead,write,snapshots:[],intentional_constraints:[]}});
+  const file='x.cjs';
+  const checks={image:'native',build:['node','--check',file],oracle:{command:['node','-e','console.log(JSON.stringify({value:require("./'+file+'").value()}))'],expected:{value:1}}};
+  put('orders.md',order); put('gost.json',policy); put('basis.json',{contract:'contract.md'}); put('intake.json',{kind:'change'});
+  put('scope.json',scope(special ? ['docs/guide.md'] : read));
+  if (kind==='plain') put('checks.json',{'TASK-01':checks});
+  const remote=trackIntegration(p);
+  ok(p.git('switch','-qc','feature/carry'),'branch'); ok(run('install-hooks'),'hooks');
+  const begin=()=>value('begin',join(control,'orders.md'));
+  const scan=()=>{ const r=run('intake','scan',control); assert.ok([0,2].includes(r.code),r.out); return {code:r.code,...JSON.parse(r.stdout)}; };
+  const approve=(draft,fields={})=>{
+    put('reply.json',{digest:draft.digest,decision:{approveDefaults:true},...fields});
+    return JSON.parse(ok(run('intake','approve',join(control,'reply.json')),'approve').stdout);
+  };
+  const tokens=draft=>Object.values(draft.record.amendments ?? {}).flat().map(row=>row.path+'@'+row.sha256.slice(0,16));
+  const head=()=>p.git('rev-parse','HEAD').out;
+  // The host moves the integration branch and makes the work branch again at the new tip.
+  const restart=change=>{
+    advanceIntegration(p,remote,change);
+    ok(p.git('branch','-qD','feature/carry'),'delete the work branch');
+    ok(p.git('switch','-qc','feature/carry','develop'),'make the work branch again');
+  };
+  const archives=()=>{
+    const folder=join(p.root,'.git','lubyanka','intake-carry');
+    return existsSync(folder) ? readdirSync(folder) : [];
+  };
+  return {p,order,run,value,put,scope,begin,scan,approve,tokens,head,restart,archives,control,policy,action,
+    state:()=>JSON.parse(readFileSync(join(p.root,'.git','lubyanka','task.json'))),
+    record:(rev,...names)=>join(p.root,'.git','lubyanka','gosplan',String(rev).padStart(12,'0'),...names)};
+}
+
+async function testCarry() {
+  const unrelated=(clone,git)=>{ appendFileSync(join(clone,'other.md'),'Unrelated change.\n'); git('commit','-qam','Change an unrelated file'); };
+  const questions=draft=>draft.record.draft.questions.map(q=>q.prompt);
+  // 1. An approved amendment order is carried over a begin after an unrelated commit.
+  for (const kind of ['amend','plain']) {
+    const f=carryFixture({kind});
+    const first=f.begin(), headBefore=f.head(), draft=f.scan();
+    assert.equal(draft.code,2); assert.equal(draft.carried,undefined);
+    const T=f.tokens(draft);
+    assert.equal(T.length,kind==='amend' ? 1 : 0);
+    const approved=f.approve(draft,T.length ? {amend:T} : {});
+    assert.deepEqual(f.archives().length,1);
+    f.restart(unrelated);
+    const headAfter=f.head();
+    assert.notEqual(headAfter,headBefore);
+    const second=f.begin();
+    assert.notEqual(second.task,first.task);
+    const carried=f.scan();
+    assert.equal(carried.code,0); assert.equal(carried.status,'approved');
+    assert.deepEqual(carried.carried,{task:first.task,head:headBefore,status:'approved'});
+    assert.deepEqual(questions(carried),questions(draft));
+    assert.deepEqual(f.tokens(carried),T);
+    assert.deepEqual(carried.amend,approved.amend);
+    assert.equal(carried.record.task,second.task); assert.equal(carried.record.head,headAfter);
+    assert.deepEqual({...carried.record,task:first.task,head:headBefore},draft.record);
+    assert.notEqual(carried.digest,draft.digest);
+    assert.notEqual(carried.seal,approved.seal);
+    // The same scan again answers from the task state.
+    assert.deepEqual(f.scan(),carried);
+    const critique=second.selfCritique[0], quote=critique.content.trim().split('\n').find(line=>line.trim());
+    f.put('plan.json',{instruction:second.instruction,decisions:[{id:'CONTRACT',path:critique.path,quote,decision:'Read contract.md',
+      reason:'Preserve the contract.',falsifier:'The contract is empty.'}]});
+    ok(f.run('plan',join(f.control,'plan.json')),'plan'); ok(f.run('verify','plan'),'verify plan');
+    const ledger=f.value('gosplan','prepare',f.control);
+    const clarified=JSON.parse(readFileSync(f.record(ledger.inputRevision,'clarified_axioms.json')));
+    assert.deepEqual(clarified.carried,carried.carried);
+    assert.equal(clarified.seal,carried.seal);
+    if (kind==='plain') assert.equal(f.value('execute').status,'done');
+  }
+  // 2. A draft that only waited is carried as a draft. One approval seals it.
+  {
+    const f=carryFixture({});
+    const first=f.begin(), draft=f.scan(), T=f.tokens(draft);
+    f.restart(unrelated);
+    f.begin();
+    const again=f.scan();
+    assert.equal(again.code,2); assert.equal(again.status,'pending');
+    assert.deepEqual(again.carried,{task:first.task,head:draft.record.head,status:'pending'});
+    assert.deepEqual(questions(again),questions(draft));
+    assert.deepEqual(f.tokens(again),T);
+    const sealed=f.approve(again,{amend:T});
+    assert.equal(sealed.status,'approved'); assert.deepEqual(sealed.amend,T);
+    assert.deepEqual(sealed.carried,again.carried);
+  }
+  // 3. What the draft read, or what the user was shown, changed: the scout is called again and the user is asked again.
+  const refusals={
+    'a file is added':{change:(clone,git)=>{ writeFileSync(join(clone,'added.md'),'new\n'); git('add','added.md'); git('commit','-qm','Add a file'); }},
+    'a file in the read scope changes':{change:(clone,git)=>{ appendFileSync(join(clone,'x.cjs'),'// changed\n'); git('commit','-qam','Change a read file'); }},
+    'gost.json changes':{change:(clone,git)=>{ writeFileSync(join(clone,'gost.json'),JSON.stringify(carryFixture.policy,null,1)); git('commit','-qam','Change the policy'); },
+      after:f=>f.put('gost.json',JSON.stringify(f.policy,null,1))},
+    'lubyanka.json changes':{change:(clone,git)=>{ const path=join(clone,'lubyanka.json'); writeFileSync(path,JSON.stringify(JSON.parse(readFileSync(path)),null,1)); git('commit','-qam','Reformat the configuration'); }},
+    'the control scope changes':{after:f=>f.put('scope.json',f.scope([]))},
+    'the earlier task was cancelled':{cancel:true,change:unrelated},
+  };
+  for (const [name,{change,after,cancel}] of Object.entries(refusals)) {
+    const f=carryFixture({});
+    if (name==='gost.json changes') carryFixture.policy=f.policy;
+    const first=f.begin(), draft=f.scan(), T=f.tokens(draft);
+    f.approve(draft,{amend:T});
+    if (cancel) {
+      const {recordCancellation}=await import(join(dirname(realpathSync(bin)),'src','core','control','halt.mjs'));
+      await recordCancellation(f.p.root,{status:'cancelled',task:first.task,session:'a'.repeat(64),reason:'The order was withdrawn.'});
+    }
+    if (change) f.restart(change);
+    after?.(f);
+    f.begin();
+    const rescouted=f.scan();
+    assert.equal(rescouted.code,2,name); assert.equal(rescouted.status,'pending',name);
+    assert.equal(rescouted.carried,undefined,name);
+    assert.notDeepEqual(questions(rescouted),questions(draft),name);
+  }
+  // 4. The same head, a new begin: the approval is carried.
+  {
+    const f=carryFixture({});
+    const first=f.begin(), draft=f.scan(), T=f.tokens(draft);
+    f.approve(draft,{amend:T});
+    const head=f.head();
+    f.begin();
+    const carried=f.scan();
+    assert.equal(carried.code,0); assert.equal(carried.status,'approved');
+    assert.deepEqual(carried.carried,{task:first.task,head,status:'approved'});
+    assert.deepEqual(questions(carried),questions(draft));
+  }
+  // 5. Write and read openings, NO_ASSUMPTIONS and action choices are carried with the approval.
+  {
+    const f=carryFixture({special:true});
+    const first=f.begin(), draft=f.scan();
+    assert.equal(draft.reason,'NO_ASSUMPTIONS');
+    const fields={decision:{approveUnassumed:true},open:['NOTES.md'],openRead:['docs/guide.md'],actions:{K1:'as-written'}};
+    const approved=f.approve(draft,fields);
+    f.restart(unrelated);
+    f.begin();
+    const carried=f.scan();
+    assert.equal(carried.code,0); assert.equal(carried.status,'approved');
+    for (const key of ['open','openRead','actions','decisions','reason']) assert.deepEqual(carried[key],approved[key],key);
+    assert.equal(carried.carried.task,first.task);
+  }
+  // 6. Without an archive the draft record has no new key, and an archive is only a file next to the task state.
+  {
+    const f=carryFixture({kind:'plain'});
+    f.begin();
+    const draft=f.scan();
+    assert.deepEqual(Object.keys(draft.record).sort(),['documents','draft','extraction','head','inputs','mapped','rawHash','scopeValidation','task']);
+    assert.deepEqual(Object.keys(draft).filter(key=>key!=='code').sort(),['digest','record','status']);
+    assert.equal(createHash('sha256').update(JSON.stringify(draft.record)).digest('hex'),draft.digest);
+    assert.equal(f.archives().length,1);
+  }
+  // 7. An approval that does not pass the approve step again on the new record is not carried: the draft waits.
+  {
+    const f=carryFixture({});
+    const first=f.begin(), draft=f.scan(), T=f.tokens(draft);
+    f.approve(draft,{amend:T});
+    const folder=join(f.p.root,'.git','lubyanka','intake-carry'), [name]=readdirSync(folder);
+    const archive=JSON.parse(readFileSync(join(folder,name)));
+    writeFileSync(join(folder,name),JSON.stringify({...archive,approval:{...archive.approval,amend:['AGENTS.md@0000000000000000']}}));
+    f.begin();
+    const waiting=f.scan();
+    assert.equal(waiting.code,2); assert.equal(waiting.status,'pending');
+    assert.deepEqual(waiting.carried,{task:first.task,head:draft.record.head,status:'approved'});
+    assert.deepEqual(questions(waiting),questions(draft));
+    assert.equal(waiting.seal,undefined);
+  }
+  console.log('Carry: approvals and drafts follow the same order across a begin until what the draft read changes.');
+}
+
 try {
   if (!part || part==='amendments') {
     await amendmentCampaign();
@@ -2237,6 +2448,7 @@ try {
   }
   if (!part || part==='feedback') await feedback();
   if (!part || part==='intake') await testIntake();
+  if (!part || part==='carry') await testCarry();
   if (!part || part==='owed') {
     for (const mode of ['reissue','second-debt','document-overlap','integration-debt','damaged-original']) await owedOrders(mode);
     console.log('Owed orders: sealed deferrals, reserved paths and reissue.');
