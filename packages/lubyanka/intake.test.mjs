@@ -1,13 +1,89 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { amendmentTokens, approveAmendments, approvedIntake, auditAssumptions, deriveOrders, decide, openingPaths } from './intake.mjs';
-import { awaited } from './session.mjs';
+import { amendmentTokens, approveAmendments, approvedIntake, auditAssumptions, deriveOrders, decide, openingPaths, sealFor, recordActions, taskAxioms } from './intake.mjs';
+import { awaited, selectedApproval } from './session.mjs';
 import { contractPendingMarker, hash, managedAgentLines, managedMarker } from './src/core/shared/project.mjs';
 import { documentEdits, validateAmendment } from './src/core/gosplan/product-documents.mjs';
 import { orderPaths, validateDefer } from './src/core/gosplan/owed.mjs';
-import { agentInstruction, amendmentKind, instructionAlias } from './worker-space.mjs';
+import { approvalOf, archiveFor, basisOf, carriedRecord, carryVersion, eligible, noticeFor, replyFor, treeRows } from './src/core/gosplan/carry.mjs';
+import { abortInstruction } from './src/core/sharashka/abort-review.mjs';
+import { agentInstruction, amendmentKind, instructionAlias, readOpeningKind } from './worker-space.mjs';
 
 const axes = () => Object.fromEntries(['boundary','compatibility','ownership','method','acceptance'].map(key=>[key,[]]));
+
+test('a read opening only lifts the name or protected-document closure',()=>{
+  const protectedReason='정책의 protected_paths에 든 보호 경로입니다';
+  const independent='독립 검사에 쓰는 자료입니다';
+  const cases=[
+    ['NOTES.md','문서 경로이고 제품 소스로 열려 있지 않습니다',{kind:'document'}],
+    ['spec/widget.test.js','시험 경로이고 제품 소스로 열려 있지 않습니다',{kind:'test'}],
+    ['spec/widget.test.js',undefined,{reason:'이미 읽을 수 있는 경로입니다'}],
+    ['AGENTS.md',protectedReason,{kind:'document',protected:true}],
+    ['spec/widget.test.js',protectedReason,{reason:protectedReason}],
+    ['docs/code.cjs',protectedReason,{reason:protectedReason}],
+    ['docs/reference.md',protectedReason,{reason:independent},true],
+    ['NOTES.md','문서 경로이고 제품 소스로 열려 있지 않습니다',{reason:independent},true],
+    ['spec/widget.test.js','시험 경로이고 제품 소스로 열려 있지 않습니다',{reason:independent},true],
+    ['tests/golden.txt',protectedReason,{reason:protectedReason}],
+    ['tests/README.md',protectedReason,{reason:protectedReason}],
+    ['docs/hidden.md','lubyanka.json의 containment.hidden_paths에 든 경로입니다'],
+    ['.env.md','자격 증명이나 내부 기록 경로입니다'],
+    ['lubyanka.json','설정·정책 파일입니다'],
+    ['docs/measurement.md',independent],
+    ['x.cjs','과업 범위와 containment.readable_paths에 없는 경로입니다'],
+    ['x.cjs','제품 소스로 열려 있지 않은 경로입니다'],
+  ];
+  for (const [path,reason,result,reference] of cases)
+    assert.deepEqual(readOpeningKind(path,reason,()=>reference),result ?? {reason},path);
+});
+
+test('scout actions have unique coordinates and cite one intact original substring',()=>{
+  const raw='Build the tool.\nPublish the result.';
+  const base={axes:axes(),questions:[]};
+  const row={id:'K1',quote:'Build the tool.',act:'Run the build',check:null};
+  const audit=actions=>auditAssumptions({...base,actions},false,raw);
+  assert.deepEqual(audit([row]).actions,[row]);
+  assert.deepEqual(audit([]),auditAssumptions(base,false,raw));
+  for (const bad of [[{...row,quote:'Build a tool.'}],[{...row,quote:''}],[row,row],[{...row,id:'K01'}],
+    [{...row,id:'Q1'}],[{...row,act:'Run\nBuild'}],[{...row,act:'x'.repeat(301)}],[{...row,check:42}],
+    Array.from({length:6},(_,index)=>({...row,id:'K'+(index+1)}))])
+    assert.throws(()=>audit(bad),/예심 행위/u);
+  for (const [assumption,question] of [['K1','Q1'],['A1','K1']]) {
+    const axis={...axes(),acceptance:[{id:assumption,quote:row.quote,uncertainty:'Which?',question}]};
+    assert.throws(()=>auditAssumptions({axes:axis,questions:[{id:question,prompt:'Which?',A:'Build',B:'Publish'}],
+      actions:[row]},false,raw),/예심 행위/u);
+  }
+});
+
+test('an action spanning two orders retains its quote and only checks shared by both tasks',()=>{
+  const parts=['첫 과업. Build.\n','Publish. 둘째.', '끝.'];
+  const raw=parts.join(''), quote='Build.\nPublish.';
+  const keys=['TASK-01','TASK-02','TASK-03'];
+  const [action]=recordActions([{id:'K1',quote,act:'Build and publish',check:'checks:build'}],raw,keys,parts,
+    {'TASK-01':{'checks:build':['one'],'verify:shared':['shared']},'TASK-02':{'verify:shared':['shared'],'checks:oracle':['two']},'TASK-03':{}});
+  assert.deepEqual(action,{id:'K1',quote,act:'Build and publish',tasks:keys.slice(0,2),checks:['verify:shared']});
+  const sealed={id:'K1',quote,act:action.act,choice:'as-written'};
+  let end=0;
+  for (const [index,part] of parts.entries()) {
+    const rawStart=end, rawEnd=end+=Buffer.byteLength(part);
+    const packet=taskAxioms({seal:'seal',axes:axes(),decisions:[],actions:[sealed]},{rawStart,rawEnd},Buffer.from(raw));
+    assert.deepEqual(packet.actions,index<2 ? [sealed] : undefined);
+  }
+});
+
+test('an action whose quote touches no task names the action',()=>{
+  assert.throws(()=>recordActions([{id:'K1',quote:'absent',act:'Build',check:null}],'Order.',['TASK-01'],['Order.'],{'TASK-01':{}}),/K1.*인용/u);
+});
+
+test('no read openings or action choices preserve the 0.14.6 seal',()=>{
+  const plain={digest:'draft',decisions:[],documents:{'TASK-01':[]}};
+  const previous='265b88814b971b2210d3f984022a0360f6edee25d03bae4dacab20018cb498e4';
+  assert.equal(sealFor(plain),previous);
+  assert.equal(sealFor({...plain,openRead:[],actions:[]}),previous);
+  assert.equal(sealFor({...plain,actions:{}}),previous);
+  assert.notEqual(sealFor({...plain,openRead:['NOTES.md']}),previous);
+  assert.notEqual(sealFor({...plain,actions:{K1:'as-written'}}),previous);
+});
 
 test('deferral requires the exact campaign and one reason of at most 500 characters', () => {
   const campaign = 'ab'.repeat(32);
@@ -42,6 +118,53 @@ test('the session waiting message identifies a protected amendment',()=>{
   assert.ok(protectedMessage.includes(note));
   assert.ok(!unprotectedMessage.includes(note));
   assert.equal(protectedMessage.replace(note+' ',''),unprotectedMessage);
+});
+
+test('the combined waiting message keeps the older notices',()=>{
+  const amendment={path:'AGENTS.md',sha256:hash('Approved guidance.')};
+  const note='변경 대상에 보호 경로의 문서가 있으며 이 과업의 워커가 승인된 본문을 읽습니다.';
+  const reads={'TASK-01':[{path:'NOTES.md',kind:'document'}]};
+  const base={readOpenings:reads,draft:{questions:[{id:'Q1'}]}};
+  assert.ok(awaited({...base,amendments:{'TASK-01':[{...amendment,protected:true}]}}).includes(note));
+  assert.ok(!awaited({...base,amendments:{'TASK-01':[amendment]}}).includes(note));
+  assert.ok(awaited(base).includes('기본값 승인'));
+  const action={id:'K1',quote:'Build.',act:'Run the build',checks:[]};
+  const message=awaited({...base,actions:[action]});
+  const hint='K1 원문대로, 기본값 승인, 승인 read:NOTES.md';
+  assert.ok(message.includes('기본값을 모두 받으려면 '+hint+')'));
+  assert.deepEqual(selectedApproval(hint,{...base,actions:[action]},[{id:'Q1'}]),{answers:'기본값 승인',actions:{K1:'as-written'}});
+  assert.ok(message.includes('통합 브랜치에 먼저 반영한 뒤 새로 착수하세요'));
+  assert.ok(!message.includes('다시 정찰하세요'));
+});
+
+test('a message is an approval only when the approve step can use it',()=>{
+  const action={id:'K1',quote:'Build.',act:'Run the build',checks:['verify:build']};
+  const asked=[{id:'Q1'}];
+  const record={actions:[action],draft:{questions:asked}};
+  const select=(response,questions,rec=record)=>selectedApproval(response,rec,questions);
+  // questions pending
+  assert.deepEqual(select('Q1 A, K1 원문대로, 승인',asked),{answers:'Q1 A',actions:{K1:'as-written'}});
+  assert.deepEqual(select('K1 원문대로, 직접 입력 keep, 승인',asked),{answers:'직접 입력 keep',actions:{K1:'as-written'}});
+  for (const response of ['K1 원문대로, 승인','K1 원문대로, 기본값 승인','Q1 C, K1 원문대로, 승인','Q1 A, 쓰레기, K1 원문대로, 승인','승인'])
+    assert.equal(select(response,asked),undefined,response);
+  // no questions: leftover text other than the action choices waits
+  assert.deepEqual(select('K1 검사 verify:build, 승인',[]),{answers:'',actions:{K1:{check:'verify:build'}}});
+  assert.equal(select('아무 말, K1 원문대로, 승인',[]),undefined);
+  // read openings with actions
+  const reading={...record,readOpenings:{'TASK-01':[{path:'NOTES.md',kind:'document'}]}};
+  assert.equal(select('K1 원문대로, 승인 read:NOTES.md',asked,reading),undefined);
+  assert.deepEqual(select('Q1 A, K1 원문대로, 승인 read:NOTES.md',asked,reading),{answers:'Q1 A',actions:{K1:'as-written'}});
+  // several questions with actions: every question is answered once, or the defaults are taken
+  const two=[{id:'Q1'},{id:'Q2'}], pair={actions:[action],draft:{questions:two}};
+  assert.deepEqual(select('Q1 A, Q2 B, K1 원문대로, 승인',two,pair),{answers:'Q1 A, Q2 B',actions:{K1:'as-written'}});
+  assert.deepEqual(select('K1 원문대로, 기본값 승인, 승인',two,pair),{answers:'기본값 승인',actions:{K1:'as-written'}});
+  for (const response of ['Q1 A, K1 원문대로, 승인','Q9 A, K1 원문대로, 승인','Q1 A, Q9 B, K1 원문대로, 승인','Q1 A, Q2 B, Q9 A, K1 원문대로, 승인'])
+    assert.equal(select(response,two,pair),undefined,response);
+  // no actions: unchanged
+  assert.deepEqual(select('Q1 A, 승인',two,{draft:{questions:two}}),undefined);
+  assert.deepEqual(select('승인',two,{draft:{questions:two}}),{answers:''});
+  assert.deepEqual(select('승인',[],{}),{answers:''});
+  assert.equal(select('아무 말',[],{}),undefined);
 });
 
 test('classify instruction names and extensionless host contracts',()=>{
@@ -301,3 +424,67 @@ test('a quoted line that starts with a number is told to be fenced, and a fenced
   assert.deepEqual(tasks.map(task=>task.id),['TASK-01','TASK-02']);
 });
 
+
+test('an intake carries over to a new begin only when nothing it read has changed',()=>{
+  const rows=[{mode:'100644',type:'blob',oid:'a1',path:'AGENTS.md'},{mode:'100644',type:'blob',oid:'b1',path:'src/x.js'},{mode:'100644',type:'blob',oid:'c1',path:'other.md'}];
+  const read=['AGENTS.md','src','gost.json'];
+  const basis=basisOf({rows,paths:read,extras:{'baseline:lubyanka.json':'k1'},ledger:{campaign:'c',revision:2}});
+  const inputs={'orders.md':'h'};
+  const record={task:'t1',head:'h1',rawHash:'r',inputs,scopeValidation:2,draft:{questions:[]},documents:{}};
+  const archived=archiveFor({state:{baseline:'b'},record,status:'approved',basis,via:'session',approval:{decisions:[],documents:{}}});
+  const now={version:carryVersion,inputs,ancestor:true,basis,cancelled:false};
+  assert.equal(eligible(archived,now),true);
+  // A file that the draft did not read may change, and so may a file next to the ones it read.
+  const edited=rows.map(row=>row.path==='other.md' ? {...row,oid:'c2'} : row);
+  assert.equal(eligible(archived,{...now,basis:basisOf({rows:edited,paths:read,extras:{'baseline:lubyanka.json':'k1'},ledger:{campaign:'c',revision:2}})}),true);
+  const again=extra=>basisOf({rows:extra.rows ?? rows,paths:extra.paths ?? read,extras:extra.extras ?? {'baseline:lubyanka.json':'k1'},ledger:'ledger' in extra ? extra.ledger : {campaign:'c',revision:2}});
+  const refused=[
+    {...now,inputs:{'orders.md':'other'}},
+    {...now,basis:again({rows:rows.map(row=>row.path==='AGENTS.md' ? {...row,oid:'a2'} : row)})},
+    {...now,basis:again({rows:rows.map(row=>row.path==='src/x.js' ? {...row,oid:'b2'} : row)})},
+    {...now,basis:again({rows:[...rows,{mode:'100644',type:'blob',oid:'d1',path:'new.md'}]})},
+    {...now,basis:again({rows:rows.slice(1)})},
+    {...now,basis:again({rows:rows.map(row=>row.path==='other.md' ? {...row,mode:'100755'} : row)})},
+    {...now,basis:again({extras:{'baseline:lubyanka.json':'k2'}})},
+    {...now,basis:again({ledger:{campaign:'c',revision:3}})},
+    {...now,basis:again({ledger:null})},
+    {...now,ancestor:false},
+    {...now,version:carryVersion+1},
+    {...now,cancelled:true},
+  ];
+  for (const [index,value] of refused.entries()) assert.equal(eligible(archived,value),false,'case '+index);
+  assert.equal(eligible({...archived,record:{...record,scopeValidation:1}},now),false);
+  assert.equal(eligible(undefined,now),false);
+  // The new draft is the old one with the new task and the new head.
+  const carried=carriedRecord(archived,{task:'t2',head:'h2'});
+  assert.deepEqual({...carried,task:'t1',head:'h1'},record);
+  assert.equal(carried.task,'t2');
+  assert.equal(carried.head,'h2');
+  assert.equal(treeRows(Buffer.from('100644 blob ab\tx y.md\0')).at(0).path,'x y.md');
+});
+
+test('the carried approval is the reply that the approve step takes and a notice names what was approved',()=>{
+  const record={draft:{questions:[{id:'Q1',prompt:'p',A:'a',B:'b'}]}};
+  const decisions=[{id:'Q1',value:'mine',selection:'text'}];
+  const approval=approvalOf({decisions,documents:{},open:['N.md'],amend:['AGENTS.md@1'],openRead:['R.md'],actions:{K1:'as-written'},seal:'ignored'});
+  assert.deepEqual(approval,{decisions,documents:{},open:['N.md'],amend:['AGENTS.md@1'],openRead:['R.md'],actions:{K1:'as-written'}});
+  assert.deepEqual(replyFor(record,'d',approval),{digest:'d',decision:{answers:{Q1:{text:'mine'}}},open:['N.md'],amend:['AGENTS.md@1'],openRead:['R.md'],actions:{K1:'as-written'}});
+  assert.deepEqual(replyFor({draft:{unassumed:true}},'d',{decisions:[]}).decision,{approveUnassumed:true});
+  assert.equal('decision' in replyFor({draft:{},amendmentDecision:{approveDefaults:true}},'d',{decisions:[]}),false);
+  assert.equal(noticeFor({carried:{task:'T0'},...approval}),'이전에 승인한 내용과 같아 승인을 이어받았습니다 · 과업 T0 · N.md, read:R.md, AGENTS.md@1, K1 원문대로');
+  assert.equal(noticeFor({carried:{task:'T0'}}),'이전에 승인한 내용과 같아 승인을 이어받았습니다 · 과업 T0');
+});
+
+test('the seal does not hold how an intake was carried',()=>{
+  const sealed={digest:'d',decisions:[{id:'Q1',value:'a',selection:'A'}],open:['N.md']};
+  assert.equal(sealFor({...sealed,carried:{task:'T0',head:'h',status:'approved'}}),sealFor(sealed));
+});
+
+test('the abort review instruction adds the bound-check sentence only when an action is bound',()=>{
+  const plain=abortInstruction(undefined), bound=abortInstruction([{id:'K1',choice:'check',check:'verify:build'}]);
+  assert.equal(abortInstruction([]),plain);
+  assert.equal(abortInstruction([{id:'K1',choice:'as-written'}]),plain);
+  assert.ok(!plain.includes('bound to a check'));
+  assert.ok(plain.endsWith('This does not approve a code candidate.'));
+  assert.ok(bound.startsWith(plain) && bound.includes('an action bound to a check cannot be performed is FAKE_ABORT'));
+});

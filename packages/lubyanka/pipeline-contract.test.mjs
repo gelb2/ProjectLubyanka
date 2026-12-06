@@ -1,12 +1,35 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { behaviorFolder, validateGost, validateScope, validateVerdict, offersDocumentsOnly, openingApproval } from './pipeline-contract.mjs';
+import { actionChoices, behaviorFolder, validateGost, validateScope, validateVerdict, offersDocumentsOnly, openingApproval } from './pipeline-contract.mjs';
 import { ssotVerificationFiles } from './ssot.mjs';
 import { amendmentKind } from './worker-space.mjs';
 
 const gost = { version: 1, method_locks: ['기준 보존'], forbidden_shortcuts: [],
   protected_paths: ['tests/reference.json'], visual_tokens: {} };
 const scope = { write: ['src/a.js'], read: [], snapshots: [], intentional_constraints: [] };
+
+test('action choices are explicit, unique and come before direct input',()=>{
+  const actions=[{id:'K1',checks:['verify:build']},{id:'K2',checks:[]}];
+  const selection={K1:{check:'verify:build'},K2:'as-written'};
+  for (const answers of ['Q1 A, K1 검사 verify:build, K2 원문대로','K1 check verify:build, Q1 A, K2 as-written'])
+    assert.deepEqual(actionChoices(answers,actions),{answers:'Q1 A',actions:selection});
+  for (const invalid of ['', '기본값 승인','K1 검사 verify:build','K1 검사 verify:build, K2 원문대로, K2 as-written',
+    'K1 검사 verify:unknown, K2 원문대로','K1 검사 verify:build, K2 원문대로, K3 as-written',
+    'K1 검사 verify:build, K2 원문대로, UNKNOWN as-written',
+    '직접 입력 later, K1 검사 verify:build, K2 원문대로','K1 검사 verify:build, 직접 입력 keep, K2 원문대로'])
+    assert.equal(actionChoices(invalid,actions),undefined,invalid);
+  const direct='직접 입력 keep, K1 원문대로\n그리고 K2 검사 verify:build';
+  assert.deepEqual(actionChoices('K1 검사 verify:build, K2 원문대로, '+direct,actions),{answers:direct,actions:selection});
+  // Only one ASCII space after 직접 입력 makes free text, as the approve step reads it. A tab or a line
+  // break leaves ordinary answer parts, which the question-answer reading then refuses.
+  const choices='K1 검사 verify:build, K2 원문대로, ';
+  assert.deepEqual(actionChoices(choices+'직접 입력\tkeep, K1 원문대로',actions),undefined);
+  assert.deepEqual(actionChoices(choices+'직접 입력\tkeep',actions),{answers:'직접 입력\tkeep',actions:selection});
+  assert.deepEqual(actionChoices(choices+'직접 입력\nkeep',actions),{answers:'직접 입력, keep',actions:selection});
+  assert.deepEqual(actionChoices(choices+'직접 입력  keep',actions),{answers:'직접 입력  keep',actions:selection});
+  const legacy=' Q1 A,\n  직접 입력 K2 원문대로 ';
+  assert.deepEqual(actionChoices(legacy,[]),{answers:legacy});
+});
 
 test('공통 계약은 상위 보호 규칙을 완화하거나 판정 근거를 생략할 수 없다', () => {
   assert.equal(validateGost(gost), gost);

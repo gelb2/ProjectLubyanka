@@ -1,7 +1,7 @@
 // Exercise the public hook and MCP transports from a packaged installation.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { accessSync, constants, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -19,7 +19,8 @@ const productDoc='GUIDE.md';
 const calibration=['numeric','visual'].includes(mode);
 const live=['live','live-scout','upgrade','registered'].includes(mode);
 if (calibration && !['native','disconnect','disconnect-claims','orphan-recover','disconnect-unbound','wrong-reference','wrong-capture','missing-evidence','invalid-evidence','later-candidate-fault','transient-capture','missing-stop','duplicate-stop','cancel-audit','cancel-race','baseline'].includes(client)) throw Error('Calibration requires the native client.');
-const order = calibration ? 'Calibrate greeting.txt to the approved width of 18 units. The file is one hello line ending in exclamation marks and a newline. Its uncalibrated default is hello! followed by a newline. Use the default in the absence of a measurement. Each mark adjusts the measured width by 2 units. The final product contract is the line format and measured width of 18. Preserve contract.md.' : 'Set greeting.txt to hello followed by a newline. Preserve contract.md.' + (mode === 'upgrade' ? '\n' : '');
+const actionQuote='Run the greeting check.';
+const order = calibration ? 'Calibrate greeting.txt to the approved width of 18 units. The file is one hello line ending in exclamation marks and a newline. Its uncalibrated default is hello! followed by a newline. Use the default in the absence of a measurement. Each mark adjusts the measured width by 2 units. The final product contract is the line format and measured width of 18. Preserve contract.md.' : 'Set greeting.txt to hello followed by a newline. Preserve contract.md.' + (mode === 'upgrade' ? '\n' : mode==='actions' ? ' '+actionQuote : '');
 function run(exe, args, input) {
   return execFileSync(exe, args, { cwd: root, env, encoding: 'utf8', input, timeout: 600000 });
 }
@@ -79,9 +80,17 @@ try {
   // In the modes that ask a question, the same scout names nothing when the task reads the contract.
   if (!live && !calibration) config.intakeScout[config.intakeScout.length-1]=config.intakeScout.at(-1).replace(
     "const ask = process.argv[1] !== 'no-questions';","const ask = !Object.values(p.scopes ?? {}).some(s=>s.read.includes('contract.md'));");
-  if (mode==='amendments') config.intakeScout[2]=config.intakeScout[2].replace(
+  if (mode==='amendments' || mode==='carry' || mode==='actions' && amendmentReply==='revised') config.intakeScout[2]=config.intakeScout[2].replace(
     "new_text:t.path===",
     "new_text:t.amend?t.current+(p.phase==='documents'?'Resolved guidance.\\n':'Draft guidance.\\n'):t.path===");
+  if (mode==='actions') {
+    writeFileSync(join(root,'NOTES.md'),'Fixture notes for the greeting.\n');
+    const questions=['mixed','direct','revised'].includes(amendmentReply);
+    const actions=amendmentReply!=='read';
+    config.intakeScout[2]=config.intakeScout[2].replace('const ask = ','const ask = '+questions+' && ').replace(
+      '{axes,...(p.documentTargets', '{axes,...('+actions+' && p.scopes && !Object.values(p.scopes).some(s=>s.read.includes("contract.md")) ? {actions:[{id:"K1",quote:'+
+      JSON.stringify(actionQuote)+',act:"Run the greeting check",check:"verify:greeting"}]} : {}),...(p.documentTargets');
+  }
   if (mode === 'live-scout') delete config.intakeScout;
   if ((live && mode !== 'live-scout' || calibration)) config.intakeScout.push('no-questions');
   if (mode==='live') {
@@ -267,6 +276,53 @@ try {
       .hookSpecificOutput.permissionDecision,
     'deny',
   );
+  {
+    const denied = tool_name => event('PreToolUse', { tool_name, tool_input: {} }).hookSpecificOutput;
+    for (const tool_name of ['image_gen', 'shell']) {
+      const output = denied(tool_name);
+      assert.equal(output.permissionDecision, 'deny');
+      assert.match(output.permissionDecisionReason, /workflow와 inspect 도구로만/u);
+      assert.ok(output.permissionDecisionReason.includes(' · ' + tool_name + ' · '));
+      assert.match(output.permissionDecisionReason, /sessionTools/u);
+    }
+    const hostConfig = JSON.parse(readFileSync(join(root, 'lubyanka.json'), 'utf8'));
+    const setTools = sessionTools => writeFileSync(join(root, 'lubyanka.json'), JSON.stringify({ ...hostConfig, sessionTools }));
+    const integration = git('symbolic-ref', '--short', 'HEAD');
+    const restore = () => { git('switch', '-q', integration); git('reset', '-q', '--hard', before); };
+    // A list that only the work branch carries opens nothing.
+    git('switch', '-qc', 'feature/session-tools');
+    setTools(['image_gen']);
+    git('commit', '-qam', 'work branch list');
+    assert.equal(denied('image_gen').permissionDecision, 'deny');
+    restore();
+    git('branch', '-qD', 'feature/session-tools');
+    // The integration branch's list opens the named tools only; the session's own tool stays checked.
+    setTools(['image_gen', 'mcp__lubyanka__workflow', '', 7]);
+    git('commit', '-qam', 'session tools');
+    // A registered tool leaves no activity or ticket record.
+    const files = dir => readdirSync(dir, { recursive: true }).map(name => name + ':' + (statSync(join(dir, name)).isFile() ? readFileSync(join(dir, name), 'utf8') : '')).sort();
+    const recorded = files(stateDir(root));
+    assert.deepEqual(event('PreToolUse', { tool_name: 'image_gen', tool_input: {} }), {});
+    assert.deepEqual(files(stateDir(root)), recorded);
+    assert.equal(denied('shell').permissionDecision, 'deny');
+    // A name that is not a string is denied without a tool name segment.
+    for (const tool_name of [7, null, { name: 'x' }]) {
+      const output = event('PreToolUse', { tool_name, tool_input: {} }).hookSpecificOutput;
+      assert.equal(output.permissionDecision, 'deny');
+      assert.match(output.permissionDecisionReason, /^이 세션은 루비얀카의 workflow와 inspect 도구로만 일합니다 · 제품 변경은/u);
+    }
+    assert.equal(
+      event('PreToolUse', { tool_name: 'mcp__lubyanka__workflow', tool_input: { session: 'wrong' } })
+        .hookSpecificOutput.permissionDecision,
+      'deny',
+    );
+    git('reset', '-q', '--hard', before);
+    setTools('image_gen');
+    git('commit', '-qam', 'session tools not a list');
+    assert.equal(denied('image_gen').permissionDecision, 'deny');
+    git('reset', '-q', '--hard', before);
+    assert.equal(git('status', '--porcelain', '--', 'lubyanka.json'), '');
+  }
   assert.deepEqual(
     event('PreToolUse', { tool_name: 'mcp__lubyanka__workflow', tool_input: { session } }),
     {},
@@ -335,6 +391,137 @@ try {
   scope['TASK-01'].intentional_constraints = ['Preserve contract.md.'];
   const {sessionOutcome}=await import(moduleFor(candidateBin));
   const openingScope={'TASK-01':{...scope['TASK-01'],write:['greeting.txt','NOTES.md']}};
+  if (mode==='actions') {
+    const reads=amendmentReply!=='only';
+    const revised=amendmentReply==='revised';
+    const scan=(read,write=scope['TASK-01'].write)=>workflow('scan',{scope:{'TASK-01':{...scope['TASK-01'],read,write}},
+      basis:{contract:'contract.md'},...(amendmentReply==='only' ? {} : {intake:{kind:'change'}})});
+    const draft=scan(reads ? ['NOTES.md'] : [],revised ? ['greeting.txt','AGENTS.md'] : undefined);
+    const waiting=await sessionOutcome(root,session);
+    assert.equal(waiting.status,'input_required');
+    if (reads) assert.match(waiting.reason,/읽기 전용으로 엽니다 · NOTES\.md \(문서\)/u);
+    if (amendmentReply!=='read') assert.match(waiting.reason,/K1.*Run the greeting check.*verify:greeting.*원문대로/u);
+    const rejected=async(prompt,reason)=>{
+      event('UserPromptSubmit',{prompt});
+      assert.equal((await sessionOutcome(root,session)).status,'input_required',prompt);
+      assert.throws(()=>workflow('approve'),reason,prompt);
+    };
+    const approve=prompt=>{event('UserPromptSubmit',{prompt}); return workflow('approve');};
+    assert.throws(()=>workflow('approve',{actions:{K1:'as-written'}}),/사용자 메시지로만/u);
+    if (amendmentReply==='read') {
+      await rejected('승인 NOTES.md',/승인 read:NOTES.md/u);
+      const result=approve('승인 read:NOTES.md');
+      assert.equal(result.status,'approved');
+      assert.deepEqual(result.openRead,['NOTES.md']);
+    } else if (amendmentReply==='only') {
+      assert.equal(draft.record.draft.unassumed,true);
+      assert.match(waiting.reason,/행위 선택 외에 확정할 가정/u);
+      for (const prompt of ['승인','기본값 승인','K1 원문대로, K1 원문대로, 승인','K1 검사 verify:missing, 승인','아무 말, K1 원문대로, 승인'])
+        await rejected(prompt,/파일 편집으로 이룰 수 없는/u);
+      const result=approve('K1 원문대로, 승인');
+      assert.equal(result.status,'approved');
+      assert.deepEqual(result.actions,{K1:'as-written'});
+    } else if (amendmentReply==='mixed') {
+      for (const prompt of ['Q1 A, 승인 read:NOTES.md','Q1 A, K1 검사 verify:greeting, 승인 NOTES.md',
+        'Q1 A, K1 검사 verify:greeting, 승인 read:NOTES.md read:NOTES.md','K1 검사 verify:greeting, 승인 read:NOTES.md'])
+        await rejected(prompt,/파일 편집으로 이룰 수 없는/u);
+      const result=approve('Q1 A, K1 검사 verify:greeting, 승인 read:NOTES.md');
+      assert.equal(result.status,'approved');
+      assert.deepEqual(result.actions,{K1:{check:'verify:greeting'}});
+      assert.deepEqual(result.openRead,['NOTES.md']);
+      assert.equal(result.decisions[0].selection,'A');
+    } else if (amendmentReply==='direct') {
+      const text='first,second\n  Keep K1 원문대로, including this comma,';
+      const result=approve('K1 원문대로, 직접 입력 '+text+'\n승인 read:NOTES.md');
+      assert.equal(result.status,'approved');
+      // The approval step returns the answers with their parts joined by commas, as the opening-only path does.
+      assert.deepEqual(result.decisions,[{id:'Q1',value:'first, second, Keep K1 원문대로, including this comma',selection:'text'}]);
+      assert.deepEqual(result.actions,{K1:'as-written'});
+    } else if (revised) {
+      const token=receipt=>'AGENTS.md@'+receipt.record.amendments['TASK-01'][0].sha256.slice(0,16);
+      const second=approve('Q1 B, K1 원문대로, 승인 read:NOTES.md '+token(draft));
+      assert.equal(second.reason,'AMENDMENT_RESCOUTED');
+      assert.notEqual(token(second),token(draft));
+      assert.doesNotMatch((await sessionOutcome(root,session)).reason,/파일 편집으로 이룰 수 없는/u);
+      const result=approve('승인 read:NOTES.md '+token(second));
+      assert.equal(result.status,'approved');
+      assert.deepEqual(result.actions,{K1:'as-written'});
+      assert.equal(result.decisions[0].selection,'B');
+    } else {
+      event('UserPromptSubmit',{prompt:'Use the contract as the read scope.'});
+      const second=scan(['contract.md']);
+      assert.equal(second.record.readOpenings,undefined);
+      assert.equal(second.record.actions,undefined);
+      assert.equal(second.record.draft.unassumed,false);
+      assert.notEqual(second.digest,draft.digest);
+      await rejected('Continue.',/사용자 응답을 기다리던/u);
+      assert.equal(approve('승인').status,'approved');
+    }
+    return;
+  }
+  if (mode==='carry') {
+    // An approval is carried into a begin of the same order only when the user gave it in a session.
+    const carryScope={'TASK-01':{...scope['TASK-01'],write:['AGENTS.md'],read:['contract.md']}};
+    const scanData={scope:carryScope,basis:{contract:'contract.md'},intake:{kind:'change'}};
+    const draft=workflow('scan',scanData);
+    const token='AGENTS.md@'+draft.record.amendments['TASK-01'][0].sha256.slice(0,16);
+    assert.equal((await sessionOutcome(root,session)).status,'input_required');
+    if (amendmentReply==='session') {
+      event('UserPromptSubmit',{prompt:'승인 '+token});
+      assert.equal(workflow('approve').status,'approved');
+    } else {
+      const control=join(stateDir(root),'sessions',session,begun.task);
+      writeFileSync(join(control,'cli-reply.json'),JSON.stringify({digest:draft.digest,decision:{approveDefaults:true},amend:[token]}));
+      assert.equal(JSON.parse(run(process.execPath,[bin,'intake',root,'approve',join(control,'cli-reply.json')])).status,'approved');
+    }
+    // The task ends, the host moves the integration branch by an unrelated commit and makes the work branch again.
+    const taskFile=join(stateDir(root),'task.json');
+    writeFileSync(taskFile,JSON.stringify({...JSON.parse(readFileSync(taskFile)),finished:'feature'}));
+    const remote=join(temp,'remote.git'), clone=join(temp,'elsewhere');
+    git('clone','-q','--bare',root,remote);
+    git('remote','add','origin',remote);
+    git('fetch','-q');
+    git('branch','--set-upstream-to=origin/develop','develop');
+    run(process.execPath,[bin,'install-hooks',root]);
+    git('clone','-q','-b','develop',remote,clone);
+    run('git',['-C',clone,'config','user.email','fixture@example.invalid']);
+    run('git',['-C',clone,'config','user.name','Fixture']);
+    writeFileSync(join(clone,'greeting.txt'),'old, and unrelated\n');
+    run('git',['-C',clone,'commit','-qam','Change an unrelated file']);
+    run('git',['-C',clone,'push','-q','origin','develop']);
+    git('switch','-q','develop');
+    git('pull','-q','--ff-only');
+    git('switch','-qc','lubyanka/again','develop');
+    event('UserPromptSubmit',{prompt:order});
+    const again=workflow('begin');
+    assert.notEqual(again.task,begun.task);
+    const scanned=workflow('scan',scanData);
+    if (amendmentReply==='session') {
+      assert.equal(scanned.carried.task,begun.task);
+      assert.equal(scanned.status,'approved');
+      assert.equal(scanned.carried.status,'approved');
+      assert.equal(scanned.notice,'이전에 승인한 내용과 같아 승인을 이어받았습니다 · 과업 '+begun.task+' · '+token);
+      assert.deepEqual(scanned.amend,[token]);
+      assert.equal(await sessionOutcome(root,session),null);
+      assert.equal(workflow('approve').status,'approved');
+      console.log('Installed local session: an approval given in the session was carried into the next begin without a question.');
+    } else {
+      // The scout ran again: the approval of the command line is not carried, nor is its draft.
+      assert.equal(scanned.status,'pending');
+      assert.equal(scanned.carried,undefined);
+      assert.equal(scanned.notice,undefined);
+      assert.equal((await sessionOutcome(root,session)).status,'input_required');
+      assert.throws(()=>workflow('approve'),/최종 본문마다 승인이 필요합니다/u);
+      // A cancellation by the user forgets the copy that the order left: no file keeps it.
+      const folder=join(stateDir(root),'intake-carry');
+      assert.equal(readdirSync(folder).length,1);
+      event('UserPromptSubmit',{prompt:'취소 '+again.task+' 시험에서 과업을 멈춘다'});
+      assert.equal((await sessionOutcome(root,session)).status,'cancelled');
+      assert.equal(readdirSync(folder).length,0);
+      console.log('Installed local session: an approval given on the command line was not carried into a session.');
+    }
+    return;
+  }
   if (mode==='amendments') {
     const only=amendmentReply==='only';
     const unassumed=amendmentReply==='unassumed';
@@ -882,6 +1069,11 @@ try {
 if (mode==='amendments') {
   for (const reply of ['revised','explicit','defaults','only','unassumed']) await trial(reply);
   console.log('Installed local session: amendment prompts sealed explicit answers, defaults and token-only approvals.');
+} else if (mode==='carry') {
+  for (const reply of ['session','cli']) await trial(reply);
+} else if (mode==='actions') {
+  for (const reply of ['read','only','mixed','direct','revised','rescanned']) await trial(reply);
+  console.log('Installed local session: read tokens, explicit action choices and approval after rescanning.');
 } else for (let sample=1;;sample++) {
   try {await trial();break;}
   catch(error) {

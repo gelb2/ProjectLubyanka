@@ -2,14 +2,14 @@ import {controllerDir,recordDir,revision,taskLock} from '../shared/ledger-paths.
 export {controllerDir,recordDir,taskLock} from '../shared/ledger-paths.mjs';
 import {applyDocumentEdit,editedDocument,readProductDocument,validateAmendment} from './product-documents.mjs';
 import {amendmentKind} from '../sharashka/worker-space.mjs';
-import {verifyGoalReferences} from '../shared/ports.mjs';
+import {registeredChecks,verifyGoalReferences} from '../shared/ports.mjs';
 import {admission,limits,retryBudget,validateHalts,cancelled} from '../control/halt.mjs';
 import {policyFiles,portProtocol,protectedPath,requiresApproval} from '../shared/ports.mjs';
 import { dependencyGraph, selectTask } from './dispatch.mjs';
 import { projectInterface } from './interface-handoff.mjs';
 import { workerLimits } from '../sharashka/leash.mjs';
 import { isDeepStrictEqual } from 'node:util';
-import { inputFiles, approvedIntake, digestsFor, taskAxioms } from './intake.mjs';
+import { inputFiles, approvedIntake, clarifiedActions, digestsFor, taskAxioms } from './intake.mjs';
 import { ruleSet } from '../razbor/ecn.mjs';
 import { sealRevision, wakeDrain } from '../razbor/razbor-evidence.mjs';
 import { sealDocuments } from '../shared/ssot.mjs';
@@ -356,13 +356,17 @@ export async function prepare(root, control, replace = false) {
   if (!isDeepStrictEqual(digestsFor(files),intake.record.inputs)) throw Error('지시 폴더와 승인된 예심 입력이 다릅니다.');
   files['orders.md']=Buffer.from(intake.record.mapped.orders);
   files['original.txt']=Buffer.from(owner.instruction);
-  files['clarified_axioms.json']=Buffer.from(JSON.stringify({seal:intake.seal, axes:intake.record.draft.axes, decisions:intake.decisions}));
+  const actions=clarifiedActions(intake.record,intake.actions);
+  files['clarified_axioms.json']=Buffer.from(JSON.stringify({seal:intake.seal, axes:intake.record.draft.axes, decisions:intake.decisions,
+    ...(actions?.length ? {actions} : {}),...(intake.carried ? {carried:intake.carried} : {})}));
   const documents=intake.documents ?? intake.record.documents;
   const openings=intake.record.openings;
+  const readOpenings=intake.record.readOpenings;
   const amendments=intake.record.amendments;
   if (!documents || intake.record.scopeValidation!==2) throw Error('제품 문서가 포함된 새 예심과 계획이 필요합니다.');
   files['product-documents.json']=Buffer.from(JSON.stringify(documents));
   if (openings) files['openings.json']=Buffer.from(JSON.stringify(openings));
+  if (readOpenings) files['read-openings.json']=Buffer.from(JSON.stringify(readOpenings));
   if (amendments) files['amendments.json']=Buffer.from(JSON.stringify(amendments));
   const orders = files['orders.md'];
   const tasks = splitOrders(orders);
@@ -495,6 +499,10 @@ export async function prepare(root, control, replace = false) {
     const oldOpeningBytes=oldOpeningDigest && await controlFile(priorInput,'openings.json');
     if (oldOpeningBytes && hash(oldOpeningBytes)!==oldOpeningDigest) throw Error('봉인한 입력이 변경되었습니다 · openings.json');
     const oldOpenings=oldOpeningBytes ? json(oldOpeningBytes,'이전 열린 경로') : {};
+    const oldReadDigest=previous.digests['read-openings.json'];
+    const oldReadBytes=oldReadDigest && await controlFile(priorInput,'read-openings.json');
+    if (oldReadBytes && hash(oldReadBytes)!==oldReadDigest) throw Error('봉인한 입력이 변경되었습니다 · read-openings.json');
+    const oldReadOpenings=oldReadBytes ? json(oldReadBytes,'이전 읽기 열림 경로') : {};
     const oldAmendmentDigest=previous.digests['amendments.json'];
     const oldAmendmentBytes=oldAmendmentDigest && await controlFile(priorInput,'amendments.json');
     if (oldAmendmentBytes && hash(oldAmendmentBytes)!==oldAmendmentDigest) throw Error('봉인한 입력이 변경되었습니다 · amendments.json');
@@ -509,8 +517,8 @@ export async function prepare(root, control, replace = false) {
       path:edit.path,governs:edit.governs,text:applyDocumentEdit(readProductDocument(root,tree,edit.path),edit)
     }));
     const semantics=(record,task,raw)=>{
-      const {axes,decisions}=taskAxioms(record,task,raw);
-      return {axes,decisions};
+      const {seal,...meaning}=taskAxioms(record,task,raw);
+      return meaning;
     };
     const oldAxioms=previous.intakeSeal && json(await controlFile(priorInput,'clarified_axioms.json'),'이전 공리');
     const oldRaw=previous.intakeSeal && await controlFile(priorInput,'original.txt');
@@ -523,6 +531,7 @@ export async function prepare(root, control, replace = false) {
           !isDeepStrictEqual(semantics(oldAxioms,prior,oldRaw),semantics(newAxioms,task,files['original.txt'])) ||
           !isDeepStrictEqual(oldScopes[task.id],scopes[task.id]) ||
           !isDeepStrictEqual(oldOpenings[task.id],openings?.[task.id]) ||
+          !isDeepStrictEqual(oldReadOpenings[task.id],readOpenings?.[task.id]) ||
           !isDeepStrictEqual(amendmentIntent(oldAmendments[task.id]),amendmentIntent(amendments?.[task.id])) ||
           !isDeepStrictEqual(oldChecks[task.id],checks[task.id]) ||
           !isDeepStrictEqual(docIntent(oldDocs[task.id],previous.originHead),docIntent(newDocs[task.id],originHead)) ||
@@ -624,12 +633,14 @@ export async function dispatch(root) {
     hostLimitsOf(json(baseFile(root, ledger.originHead ?? ledger.head, 'lubyanka.json'), '기준 설정')));
   const files = { 'raw_order.txt': raw, 'scope.json': JSON.stringify(scope), 'gost.json': JSON.stringify(policy),
     'protected_hashes.json': undefined, 'baseline.json': JSON.stringify({ baseline, fixtures }) };
+  let axioms;
   if (ledger.intakeSeal) {
     const last=ledger.tasks.find(t=>t.state==='DONE' && t.merged===ledger.head);
     files['interface-handoff.json']=JSON.stringify(projectInterface(root,last,ledger.originHead));
     files['worker-limits.json']=JSON.stringify(workerLimits(json(baseFile(root,ledger.originHead,'lubyanka.json'),'기준 설정'),scope));
     files['orders.md']=inputs['orders.md'].subarray(task.start,task.end);
-    files['clarified_axioms.json']=JSON.stringify(taskAxioms(json(inputs['clarified_axioms.json'],'공리'),task,inputs['original.txt']));
+    axioms=taskAxioms(json(inputs['clarified_axioms.json'],'공리'),task,inputs['original.txt']);
+    files['clarified_axioms.json']=JSON.stringify(axioms);
   }
   if (task.priorRecord) {
     const bytes = await controlFile(recordDir(root,task.priorRecord.revision),'anti_priors.json');
@@ -655,6 +666,14 @@ export async function dispatch(root) {
     const checks=JSON.parse(files['checks.json'] ?? '{}');
     files['checks.json']=JSON.stringify({...checks,image:checks.image ?? imageId(root,config.image),verifyAdapter:config.verifyAdapter,verifyTools:config.verifyTools,checkTimeoutMs:config.checkTimeoutMs});
   }
+  if (axioms?.actions?.some(action=>action.choice==='check')) {
+    const registered=registeredChecks(policy,JSON.parse(files['checks.json'] ?? '{}'));
+    for (const action of axioms.actions) {
+      if (action.choice==='check' && !Object.hasOwn(registered,action.check))
+        throw Error('행위에 묶인 검사가 봉인한 정책·검사에 없습니다 · '+action.id+' · '+action.check+
+          ' · 정책에 검사를 등록하고 새 예심에서 선택하세요.');
+    }
+  }
   if (policy.ssot_docs) {
     const checks = {...JSON.parse(files['checks.json'] ?? '{}'),verify_commands:policy.verify_commands};
     files['ssot.json'] = JSON.stringify(sealDocuments(root,ledger.head,policy,scope,checks));
@@ -676,6 +695,8 @@ export async function dispatch(root) {
     // An opened document is not code: the interface handoff of this task leaves it out, as it does the product documents.
     task.openedDocuments=(opened ?? []).filter(row=>row.kind==='document').map(row=>row.path);
   }
+  const openedRead=inputs['read-openings.json'] && json(inputs['read-openings.json'],'읽기 열림 경로')[task.id];
+  if (openedRead?.length) files['opened-read.json']=JSON.stringify(openedRead.map(row=>row.path));
   if (amendments?.length) {
     const {contract}=json(baseFile(root,ledger.originHead,'lubyanka.json'),'기준 설정');
     const sealed=amendments.map(({path,text,sha256})=>{

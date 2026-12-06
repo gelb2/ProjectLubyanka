@@ -8,7 +8,7 @@ import {tmpdir} from 'node:os';
 import {join,relative} from 'node:path';
 import {prepareSnapshot} from './src/core/shared/snapshot.mjs';
 import {executionContext,imageId,runLab,runPacket} from './src/core/shared/lab.mjs';
-import {askedOpenings,askedWrites,workerScope,workerSpace} from './src/core/sharashka/worker-space.mjs';
+import {askedOpenings,askedReads,askedWrites,workerScope,workerSpace} from './src/core/sharashka/worker-space.mjs';
 import {candidateTree,sourcePacket} from './worker.mjs';
 import {inspect} from './voenpred.mjs';
 import {hash} from './src/core/shared/project.mjs';
@@ -22,6 +22,48 @@ function fixture(t) {
   git('init','--template=','-q');git('config','user.name','Fixture');git('config','user.email','test@example.invalid');
   return {dir,repo,out,git};
 }
+
+test('a read opening belongs only to the task, never grants a write or an expansion',t=>{
+  const {repo,out,git}=fixture(t);
+  mkdirSync(join(repo,'docs'));
+  const paths=['x.cjs','NOTES.md','sample.test.cjs','AGENTS.md','docs/hidden.md','docs/other.md','docs/reference.md',
+    'docs/spec.test.cjs','docs/source.cjs','docs/check.md','docs/standard.md'];
+  writeFileSync(join(repo,'lubyanka.json'),JSON.stringify({containment:{hidden_paths:['docs/hidden.md']}}));
+  for (const path of paths) writeFileSync(join(repo,path),path+'\n');
+  git('add','.'); git('commit','-qm','base');
+  const tree=git('rev-parse','HEAD'), host={origin:tree};
+  const policy={version:1,protected_paths:['AGENTS.md','docs/**'],verify_commands:[
+    {id:'bound',cmd:['node','./DOCS/CHECK.MD']},{id:'goal',goal:{reference:'./docs/reference.md'}}]};
+  const locked={'gost.json':policy,'baseline.json':{baseline:{}},
+    'ssot.json':[{path:'docs/standard.md',text:'Pinned.',verified_by:['bound'],governs:['x.cjs']}]};
+  const scope={read:['sample.test.cjs','NOTES.md','AGENTS.md'],write:['x.cjs'],snapshots:[],intentional_constraints:[]};
+  assert.deepEqual(askedReads(repo,tree,scope,locked,host),[
+    {path:'AGENTS.md',kind:'document',protected:true},{path:'NOTES.md',kind:'document'},{path:'sample.test.cjs',kind:'test'}]);
+  const opened={...locked,'opened-read.json':scope.read};
+  const space=workerSpace(repo,tree,scope,opened,host);
+  space.materialize(out);
+  const other=workerSpace(repo,tree,scope,locked,host);
+  for (const path of scope.read) {
+    assert.deepEqual(space.read(path),{text:path+'\n'});
+    assert.equal(readFileSync(join(out,path),'utf8'),path+'\n');
+    assert.throws(()=>space.write({path,text:'Changed'}),{code:'EACCES'});
+    assert.equal(space.expandable(path),false);
+    assert.throws(()=>other.read(path),{code:'ENOENT'});
+  }
+  assert.throws(()=>space.read('docs/other.md'),{code:'ENOENT'});
+  assert.throws(()=>workerSpace(repo,tree,{...scope,read:[]},opened,host),/과업의 읽기 범위에 없습니다/u);
+  assert.throws(()=>workerSpace(repo,tree,{...scope,write:['NOTES.md']},opened,host),/과업의 쓰기 범위와 겹칩니다/u);
+  const readableTest={...locked,'gost.json':{...policy,version:3}};
+  assert.deepEqual(askedReads(repo,tree,{...scope,read:['sample.test.cjs']},readableTest,host),[]);
+  assert.doesNotThrow(()=>workerSpace(repo,tree,scope,readableTest,host).read('sample.test.cjs'));
+  for (const [path,why] of [['docs/spec.test.cjs',/protected_paths/u],['docs/source.cjs',/protected_paths/u],
+    ['docs/reference.md',/독립 검사/u],['docs/check.md',/독립 검사/u],['docs/hidden.md',/hidden_paths/u],
+    ['lubyanka.json',/설정·정책/u],['docs/standard.md',/이미 읽을 수/u]]) {
+    const read={...scope,read:[path]};
+    assert.deepEqual(askedReads(repo,tree,read,locked,host),[]);
+    assert.throws(()=>workerSpace(repo,tree,read,{...locked,'opened-read.json':[path]},host),why);
+  }
+});
 
 test('snapshot uses the named tree, includes export-ignored bytes and preserves regular, executable and symlink entries',t=>{
   const {dir,repo,out,git}=fixture(t);
@@ -394,6 +436,19 @@ test('워커는 이름으로 닫힌 현재 과업의 쓰기 경로만 연다', t
   const next={...scope,write:['a.cjs']};
   assert.throws(()=>workerSpace(root,head,next,opened,host),{message:'열 수 없는 경로입니다 · NOTES.md'});
   assert.throws(()=>workerSpace(root,head,next,locked,host).write({path:'NOTES.md',text:'Other notes.'}),{code:'EACCES'});
+  // A check input in the read scope is named as one, whether its name or the policy closes it.
+  {
+    const checked={...locked,'gost.json':{...locked['gost.json'],version:3,protected_paths:['PROTECTED.md'],
+      verify_commands:[{id:'v',cmd:['node','run.cjs','CHECKED.md','PROTECTED.md','OTHER.md'],timeout_ms:1000,required:true}]},
+      'ssot.json':[{doc_id:'bound',path:'BOUND.md',governs:['a.cjs'],verified_by:['v']}]};
+    const closed=workerSpace(root,head,{...scope,write:['a.cjs'],read:['CHECKED.md','PROTECTED.md','OTHER.md']},checked,host).closedBy;
+    assert.equal(closed('CHECKED.md'),'독립 검사에 쓰는 자료입니다');
+    assert.equal(closed('PROTECTED.md'),'독립 검사에 쓰는 자료입니다');
+    assert.equal(closed('OTHER.md'),'독립 검사에 쓰는 자료입니다');
+    const plain=workerSpace(root,head,{...scope,write:['a.cjs'],read:['NOTES.md','PROTECTED.md']},{...checked,'ssot.json':[]},host).closedBy;
+    assert.equal(plain('NOTES.md'),'문서 경로이고 제품 소스로 열려 있지 않습니다');
+    assert.equal(plain('PROTECTED.md'),'정책의 protected_paths에 든 보호 경로입니다');
+  }
   const portable={...locked,'gost.json':{...locked['gost.json'],version:3,verify_commands:[]}};
   for (const path of ['AGENT\u017F.md',alias,'docs/\u212A/AGENTS.md','agents.md','Agents.MD']) {
     const target={...scope,write:[path]};

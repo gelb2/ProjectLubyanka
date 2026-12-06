@@ -48,9 +48,9 @@ try {
   const suites = [
     // Each feedback part has its own timeout.
     ['feedback-retest.mjs','feedback'], ['feedback-retest.mjs','owed'], ['feedback-retest.mjs','owed-ended'],
-    ['feedback-retest.mjs','amendments'],
+    ['feedback-retest.mjs','amendments'], ['feedback-retest.mjs','intake'], ['feedback-retest.mjs','carry'],
     ['session-installed.mjs',image], ['session-installed.mjs',image,'cancel'], ['session-installed.mjs',image,'openings'],
-    ['session-installed.mjs',image,'amendments'],
+    ['session-installed.mjs',image,'amendments'], ['session-installed.mjs',image,'actions'], ['session-installed.mjs',image,'carry'],
     ...['normal','turn','timeout','abort'].map(mode=>['amendment-v11-installed.mjs',image,mode]),
     ['interface-installed.mjs'], ['partial-installed.mjs',image], ['partial-installed.mjs',image,'portable'],
     ['portability-installed.mjs',image], ['producer-boundary.mjs',image], ['pipeline.mjs',image],
@@ -67,7 +67,7 @@ try {
     const count=Number(shard[2]),index=Number(shard[1]);
     assert.ok(count>0 && index<count,'LUBYANKA_SUITE_SHARD');
     // Estimated seconds in suite order. Keep the feedback parts on separate shares when possible.
-    const seconds=[505,426,453,405,24,24,25,25,56,1,81,100,85,5,28,20,128,64,15,18,64,15];
+    const seconds=[486,412,434,391,279,139,45,33,36,104,132,55,56,1,81,100,85,5,28,20,128,64,15,18,64,15];
     assert.equal(seconds.length,suites.length);
     const load=Array(count).fill(0),share=suites.map(()=>0);
     for (const i of seconds.map((_,i)=>i).sort((a,b)=>seconds[b]-seconds[a])) {
@@ -93,6 +93,9 @@ try {
   const worker=async()=>{ while(next<suites.length){ const index=next++; started[index]=await launch(index); } };
   const lanes=Math.max(1,Math.min(Number(process.env.LUBYANKA_SUITE_LANES)||Math.min(4,availableParallelism()),suites.length || 1));
   await Promise.all(Array.from({length:lanes},worker));
+  for (const result of started) {
+    if (result.error || result.status!==0) console.error(`FAILED suite ${result.name} ${result.options.join(' ')} · ${result.error ? result.error.message : (result.signal ?? 'exit '+result.status)}`);
+  }
   for (const result of started) {
     assert.ifError(result.error);
     assert.equal(result.status,0,`${result.name} ${result.options.join(' ')} · ${result.signal ?? result.status}\n${result.stdout}\n${result.stderr}`);
