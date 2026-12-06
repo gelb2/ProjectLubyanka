@@ -44,6 +44,8 @@ function contents(root, tree, path, allowMissing) {
   return Buffer.from(text).equals(bytes) ? { text } : { base64: bytes.toString('base64') };
 }
 
+const amendmentChanged=(root,task,{path,text})=>readProductDocument(root,task.head,path,true)!==text;
+
 export function sourcePacket(root, task, locked, tree = task.head, space) {
   const amended=locked['amended.json'];
   const scope = workerScope(locked['scope.json'],amended);
@@ -54,7 +56,9 @@ export function sourcePacket(root, task, locked, tree = task.head, space) {
     const span=changedDocumentSpan(readProductDocument(root,task.head,doc.path),doc.text);
     return span ? {...doc,span} : doc;
   });
-  if (amended?.length) productDocuments=[...(productDocuments ?? []),...amended.map(({path,text})=>({path,text,changed:true,amend:true}))];
+  if (amended?.length) productDocuments=[...(productDocuments ?? []),...amended.map(row=>({
+    path:row.path,text:row.text,changed:amendmentChanged(root,task,row),amend:true
+  }))];
   const documentContent = path => {
     if (space) return space.read(path);
     if (amended?.some(row=>row.path===path)) return contents(root,tree,path,true);
@@ -224,7 +228,7 @@ export async function worker(root, fixturePath) {
   const slots=limits?workerSlots(stateDir(root),task.worker,{create:true}):[];
   let reserved;
   try {
-    const amended=locked['amended.json'] ?? [];
+    const amended=(locked['amended.json'] ?? []).filter(row=>amendmentChanged(root,task,row));
     const changes=[...(locked['product-documents.json'] ?? []).filter(d=>d.changed),...amended].map(({path,text})=>({path,text}));
     const documented=changes.length ? candidateTree(root,task.head,{write:changes.map(c=>c.path)},changes) : task.head;
     const workingTree = task.patchTree ?? documented;

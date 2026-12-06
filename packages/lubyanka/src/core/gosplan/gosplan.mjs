@@ -370,6 +370,8 @@ export async function prepare(root, control, replace = false) {
     const oldAmendmentBytes=oldAmendmentDigest && await controlFile(priorInput,'amendments.json');
     if (oldAmendmentBytes && hash(oldAmendmentBytes)!==oldAmendmentDigest) throw Error('봉인한 입력이 변경되었습니다 · amendments.json');
     const oldAmendments=oldAmendmentBytes ? json(oldAmendmentBytes,'이전 지침·계약 변경') : {};
+    const amendmentIntent=rows=>rows?.map(({path,sha256})=>({path,sha256}))
+      .sort((a,b)=>a.path<b.path ? -1 : Number(a.path>b.path));
     const oldDocs=previous.digests['product-documents.json'] ? json(await controlFile(priorInput,'product-documents.json'),'이전 제품 문서') : {};
     const newDocs=files['product-documents.json'] ? json(files['product-documents.json'],'제품 문서') : {};
     const oldChecks=previous.digests['checks.json'] ? json(await controlFile(priorInput,'checks.json'),'이전 검사') : {};
@@ -392,7 +394,7 @@ export async function prepare(root, control, replace = false) {
           !isDeepStrictEqual(semantics(oldAxioms,prior,oldRaw),semantics(newAxioms,task,files['original.txt'])) ||
           !isDeepStrictEqual(oldScopes[task.id],scopes[task.id]) ||
           !isDeepStrictEqual(oldOpenings[task.id],openings?.[task.id]) ||
-          !isDeepStrictEqual(oldAmendments[task.id],amendments?.[task.id]) ||
+          !isDeepStrictEqual(amendmentIntent(oldAmendments[task.id]),amendmentIntent(amendments?.[task.id])) ||
           !isDeepStrictEqual(oldChecks[task.id],checks[task.id]) ||
           !isDeepStrictEqual(docIntent(oldDocs[task.id],previous.originHead),docIntent(newDocs[task.id],originHead)) ||
           ['basis.json','gost.json'].some(k=>previous.digests[k]!==digests[k])) changed.add(task.id);
@@ -551,7 +553,10 @@ export async function dispatch(root) {
         if (!kind || !scope.write.includes(path) || typeof text!=='string' || hash(text)!==sha256)
           throw Error('승인한 지침·계약 경로 또는 본문 지문이 다릅니다 · '+path);
         const current=readProductDocument(root,ledger.head,path,kind);
-        validateAmendment(path,kind,current,text);
+        // Intake verified the prior seal. A match reached only after this ledger started is still a no-op.
+        const alreadyApplied=text===current && (ledger.head===ledger.originHead ||
+          text===readProductDocument(root,ledger.originHead,path,kind));
+        validateAmendment(path,kind,current,text,current,alreadyApplied);
         return {path,sha256,text};
       });
       files['amended.json']=JSON.stringify(sealed);

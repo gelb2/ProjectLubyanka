@@ -34,6 +34,11 @@ export function documentTargets(root,tree,config,policy,basis,scopes,opened={},a
     const selected=configured.map(({path,governs})=>({path,governs:scope.write.filter(p=>governs.some(g=>pathMatches(g,p)))}))
       .filter(row=>row.governs.length);
     const amendmentsForTask=amendments[id] ?? [];
+    // A file the task amends is prepared once, as an amendment, also when the host registered it as a product document.
+    for (const row of amendmentsForTask) {
+      const index=selected.findIndex(other=>other.path===row.path);
+      if (index>=0) selected.splice(index,1);
+    }
     for (const source of scope.write.filter(p=>!opened[id]?.includes(p) && !amendmentsForTask.some(row=>row.path===p) &&
         !selected.some(row=>row.governs.includes(p))))
       selected.push({path:folder+'/'+hash(source).slice(0,20)+'.md',governs:[source],source});
@@ -61,10 +66,10 @@ export function documentTargets(root,tree,config,policy,basis,scopes,opened={},a
 }
 
 export const documentInstruction='For each task and every listed documentTargets path return documents:{TASK_ID:[{path,old_text,new_text}]}. Return an empty array for a task with no document targets. Write observable product behavior for readers, in the language of the project. Preserve unrelated statements. For an existing document replace a unique passage, or append a new paragraph with empty old_text. For a new file write a Markdown heading and concrete behavior. For behavior already accurately documented, old_text and new_text may be the same unique, nonempty passage. Do not copy private conversation or credentials.';
-export const amendmentInstruction=' For targets marked amend, write the requested instruction or contract text. Use the exact wording from the order when supplied. To insert it at the top, replace a unique leading passage with the new text followed by that passage. An AGENTS.md file must contain exactly one '+managedMarker+' marker. Preserve unrelated statements and the package-managed instruction lines byte for byte. Contract text must be nonempty and cannot add '+contractPendingMarker+'. Every amendment must change the file.';
+export const amendmentInstruction=' For targets marked amend, write the requested instruction or contract text. Use the exact wording from the order when supplied. To insert it at the top, replace a unique leading passage with the new text followed by that passage. An AGENTS.md file must contain exactly one '+managedMarker+' marker. Preserve unrelated statements and the package-managed instruction lines byte for byte. Contract text must be nonempty and cannot add '+contractPendingMarker+'. Every amendment must change the file unless the target is marked alreadyApplied and the current text fulfills the order. In that case, quote the same unique, nonempty passage as old_text and new_text.';
 
-export function validateAmendment(path,kind,current,text,before=current) {
-  if (text===before) throw Error('지침·계약 변경안이 파일을 바꾸지 않습니다 · '+path);
+export function validateAmendment(path,kind,current,text,before=current,alreadyApplied=false) {
+  if (text===before && !(alreadyApplied && text===current)) throw Error('지침·계약 변경안이 파일을 바꾸지 않습니다 · '+path);
   if (typeof text!=='string' || text.includes('\0') || Buffer.from(text).toString()!==text)
     throw Error('지침·계약 변경안의 최종 본문은 유효한 UTF-8이어야 합니다 · '+path);
   if (kind==='agents' || kind==='agents-contract') {
@@ -133,13 +138,13 @@ export function documentEdits(targets,proposal,raw,amendments={}) {
   for (const [id,expected] of Object.entries(targets)) {
     const rows=proposal[id];
     if (!Array.isArray(rows) || rows.length!==expected.length) throw Error(id+' · 제품 문서 누락 또는 추가');
-    result[id]=expected.flatMap(({path,current,governs,amend})=>{
+    result[id]=expected.flatMap(({path,current,governs,amend,alreadyApplied})=>{
       const edit=rows.find(r=>r?.path===path);
       if (!edit || Object.keys(edit).sort().join()!=='new_text,old_text,path') throw Error('제품 문서 변경안 경로·형식 오류 · '+path);
       const before=projected.get(path) ?? current;
       const text=applyDocumentEdit(before,edit);
       if (amend) {
-        validateAmendment(path,amend,current,text,before);
+        validateAmendment(path,amend,current,text,before,alreadyApplied);
         (amendments[id] ??= []).push({path,text,sha256:hash(text),verbatim:raw.includes(edit.new_text)});
       }
       projected.set(path,text);

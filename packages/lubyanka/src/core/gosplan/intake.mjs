@@ -4,13 +4,14 @@ import {policyFiles,validateCheckOwnership,verifyGoalReferences} from '../shared
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { baseFile, splitOrders } from './gosplan.mjs';
+import { baseFile, latest, splitOrders } from './gosplan.mjs';
 import { runPacket, gitText, imageId } from '../shared/lab.mjs';
 import { readRegularFile } from '../shared/lifecycle.mjs';
 import { current } from '../../../plan-authority.mjs';
 import { hash, hasText, json, save, stateDir } from '../shared/project.mjs';
 import { sealDocuments } from '../shared/ssot.mjs';
 import { amendmentKind, askedWrites, workerSpace } from '../sharashka/worker-space.mjs';
+import { lockedPacket } from '../sharashka/worker.mjs';
 import { validateGost, validateScope } from '../shared/pipeline-contract.mjs';
 import { assign, oneShot } from '../shared/provider.mjs';
 
@@ -150,6 +151,20 @@ function scout(root,config,prompt,packet) {
   return assign('codex',provider=>oneShot(provider,prompt,packet)).response;
 }
 
+async function markAppliedAmendments(root,targets) {
+  const amended=Object.values(targets).flat().filter(target=>target.amend);
+  if (!amended.length) return;
+  const ledger=await latest(root);
+  if (!ledger?.tasks.some(task=>task.state!=='DONE')) return;
+  for (const task of ledger.tasks) {
+    if (task.state!=='DONE' || !task.lockHashes?.['amended.json']) continue;
+    const sealed=(await lockedPacket(root,task))['amended.json'];
+    for (const target of amended) {
+      if (sealed.some(row=>row.path===target.path && row.sha256===hash(target.current))) target.alreadyApplied=true;
+    }
+  }
+}
+
 async function makeDraft(root,state,control) {
   const files=await inputFiles(root,state.head,control);
   const options=files['intake.json'] ? json(files['intake.json'],'intake.json') : {};
@@ -215,6 +230,7 @@ async function makeDraft(root,state,control) {
   const large = options.kind!=='change' || writes.size>=2 || creates;
   const targets=documentTargets(root,state.head,ownerConfig,policy,basis,scopes,
     Object.fromEntries(Object.entries(openings).map(([id,rows])=>[id,rows.filter(row=>row.kind==='document').map(row=>row.path)])),amendmentTargets);
+  await markAppliedAmendments(root,targets);
   const documentPrompt=documentInstruction+(Object.keys(amendmentTargets).length ? amendmentInstruction : '');
   const packet={documentTargets:targets,instruction:state.instruction,orders:mapped.parts,gost:policy,scopes,sources};
   const config=json(baseFile(root,state.baseline,'lubyanka.json'),'기준 설정');
@@ -288,6 +304,7 @@ export async function intake(root, action, path) {
             return {path,amend:kind,current:readProductDocument(root,state.head,path,kind)};
           })
         ]]));
+        await markAppliedAmendments(root,targets);
         const packet={phase:'documents',instruction:state.instruction,orders:previous.record.mapped.parts,
           documentTargets:targets,confirmedDecisions:decisions,axes:previous.record.draft.axes};
         const documentPrompt=documentInstruction+(amend.length ? amendmentInstruction : '');
@@ -302,7 +319,9 @@ export async function intake(root, action, path) {
           return result;
         }
       }
-      const result={...previous,status:'approved',decisions,documents,...(open.length ? {open} : {}),...(amend.length ? {amend} : {})};
+      // The reason of a draft that was written again belongs to the wait, not to the approval.
+      const {reason:waited,...kept}=previous;
+      const result={...kept,status:'approved',decisions,documents,...(open.length ? {open} : {}),...(amend.length ? {amend} : {})};
       result.seal=sealFor(result);
       await save(directory,'task.json',{...state,intake:result,plan:undefined,receipts:{}});
       return result;

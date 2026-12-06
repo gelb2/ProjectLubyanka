@@ -12,9 +12,15 @@ const previousSuites = new RegExp(previous.suites,'iu');
 export const previousPacketDocuments = new RegExp(previous.packetDocuments,'iu');
 // A path that the name classification takes for a document or for a test.
 export const namedPath = path => previousDocuments.test(path) || previousSuites.test(path);
-export const agentInstruction = path => /^(?:AGENTS(?:\.override)?|CLAUDE)\.md$/iu.test(posix.basename(path));
+const instructionName=/^(?:AGENTS(?:\.override)?|CLAUDE)\.md$/i;
+const foldedInstructionName=new RegExp(instructionName.source,'iu');
+export const agentInstruction = path => instructionName.test(posix.basename(path));
+export const instructionAlias = path => foldedInstructionName.test(posix.basename(path)) && !agentInstruction(path);
+// The root AGENTS.md is the one the package manages: it carries the managed marker and the default block.
+// An instruction file in another folder is the host's own and carries neither.
 export function amendmentKind(path,contract) {
-  const agents=/^AGENTS\.md$/iu.test(posix.basename(path));
+  if (instructionAlias(path)) return;
+  const agents=/^AGENTS\.md$/i.test(path);
   if (path===localPath(contract)) return agents ? 'agents-contract' : 'contract';
   return agents ? 'agents' : agentInstruction(path) ? 'instruction' : undefined;
 }
@@ -100,6 +106,7 @@ function spaceRules(root,tree,scope,locked,policy) {
     if ([...registered.keys()].some(name=>pathsOverlap(name,path)) ||
         baseline && pathsOverlap(baseline,path) && !(amend && baseline===path)) return {reason:'바인딩한 문서입니다'};
     if (required.some(name=>name!==path && pathsOverlap(name,path))) return {reason:'필수 문서 경로와 겹칩니다'};
+    if (instructionAlias(path)) return {reason:'에이전트 지침 파일 이름의 표기가 다릅니다'};
     if (amend) {
       if (path.split('/').some(part=>part.startsWith('.'))) return {reason:'숨김 경로입니다'};
       if (matches(locked['gost.json'].protected_paths,path)) return {reason:'정책의 protected_paths에 든 보호 경로입니다'};
@@ -223,7 +230,9 @@ export function workerSpace(root,tree,scope,locked,policy) {
     if (!objects.has(path) && !writable.has(path) && !amendments.has(path))
       return gitText(root,['--literal-pathspecs','ls-tree',tree,'--',path]) ? '일반 파일이 아닙니다' : '기준 커밋에 없는 파일입니다';
   }
-  return {read,write,visible,closedBy,materialize,tools,expandable:path=>objects.has(path) && !hidden(path) && !bound.has(path) && !writeBlock(path).amend,changes:()=>[...overlay.values()]};
+  return {read,write,visible,closedBy,materialize,tools,
+    expandable:path=>objects.has(path) && !hidden(path) && !bound.has(path) && !instructionAlias(path) && !writeBlock(path).amend,
+    changes:()=>[...overlay.values()]};
 }
 
 export function runWorkerTool(space, call, execute) {

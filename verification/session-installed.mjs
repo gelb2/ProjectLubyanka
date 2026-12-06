@@ -49,7 +49,7 @@ function headlessBrowser() {
   }
   throw Error('Set LUBYANKA_TEST_BROWSER to the installed headless Chromium executable.');
 }
-async function trial() {
+async function trial(amendmentReply) {
   temp=realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-session-')));
   root=join(temp,"host's files");
 try {
@@ -336,12 +336,54 @@ try {
   const {sessionOutcome}=await import(moduleFor(candidateBin));
   const openingScope={'TASK-01':{...scope['TASK-01'],write:['greeting.txt','NOTES.md']}};
   if (mode==='amendments') {
-    const amendedScope={'TASK-01':{...openingScope['TASK-01'],write:['greeting.txt','NOTES.md','AGENTS.md']}};
-    const draft=workflow('scan',{scope:amendedScope,basis:{contract:'contract.md'}});
+    const only=amendmentReply==='only';
+    const unassumed=amendmentReply==='unassumed';
+    const paths=only ? [] : ['NOTES.md'];
+    const amendedScope={'TASK-01':{...openingScope['TASK-01'],
+      write:only ? ['AGENTS.md'] : ['greeting.txt',...paths,'AGENTS.md'],read:only || unassumed ? ['contract.md'] : []}};
+    const draft=workflow('scan',{scope:amendedScope,basis:{contract:'contract.md'},...(only ? {intake:{kind:'change'}} : {})});
     const token=receipt=>'AGENTS.md@'+receipt.record.amendments['TASK-01'][0].sha256.slice(0,16);
+    const naming='승인 '+[...paths,token(draft)].join(' ');
     const waiting=await sessionOutcome(root,session);
     assert.equal(waiting.status,'input_required');
-    assert.ok(waiting.reason.includes('NOTES.md '+token(draft)));
+    assert.ok(waiting.reason.includes(naming));
+    if (!only) assert.match(waiting.reason,/닫혀 있는 문서·시험 경로를 엽니다 · NOTES\.md/u);
+    if (only || unassumed) {
+      assert.deepEqual(waiting.questions,[]);
+      assert.equal(draft.reason,unassumed ? 'NO_ASSUMPTIONS' : undefined);
+      if (unassumed) assert.match(waiting.reason,/정찰이 지시에서 정할 것을 찾지 못했습니다\. 지시 원문대로 진행하려면/u);
+      if (only) {
+        const control=join(stateDir(root),'sessions',session,begun.task);
+        const scan=spawnSync(process.execPath,[bin,'intake',root,'scan',control],{cwd:root,env,encoding:'utf8'});
+        assert.equal(scan.status,2,scan.stderr);
+        assert.equal(JSON.parse(scan.stdout).digest,draft.digest);
+      }
+      event('UserPromptSubmit',{prompt:'승인'});
+      assert.throws(()=>workflow('approve'),/최종 본문마다 승인이 필요합니다/u);
+      const [,reply]=/다음과 같이 답하세요\(([^)]+)\)/u.exec(waiting.reason);
+      assert.equal(reply,naming);
+      event('UserPromptSubmit',{prompt:reply});
+      const approved=workflow('approve');
+      assert.equal(approved.status,'approved');
+      assert.equal(approved.digest,draft.digest);
+      assert.deepEqual(approved.amend,[token(draft)]);
+      assert.deepEqual(approved.open,unassumed ? paths : undefined);
+      return;
+    }
+    assert.match(waiting.reason,/질문마다 직접 고른 답을 적고/u);
+    const [,explicit,defaults]=/예: (Q1 A, .+?) · 기본값을 모두 받으려면 (기본값 승인, .+)\)\./u.exec(waiting.reason);
+    assert.equal(explicit,'Q1 A, '+naming);
+    assert.equal(defaults,'기본값 승인, '+naming);
+    if (amendmentReply!=='revised') {
+      event('UserPromptSubmit',{prompt:amendmentReply==='explicit' ? explicit : defaults});
+      const approved=workflow('approve');
+      assert.equal(approved.status,'approved');
+      assert.equal(approved.digest,draft.digest);
+      assert.equal(approved.decisions[0].selection,'A');
+      assert.deepEqual(approved.amend,[token(draft)]);
+      assert.deepEqual(approved.open,paths);
+      return;
+    }
     for (const prompt of ['승인','Q1 B, 승인 NOTES.md','Q1 B, 승인 '+token(draft)]) {
       event('UserPromptSubmit',{prompt});
       assert.deepEqual(await sessionOutcome(root,session),waiting);
@@ -837,7 +879,10 @@ try {
   rmSync(temp, { recursive: true, force: true });
 }
 }
-for (let sample=1;;sample++) {
+if (mode==='amendments') {
+  for (const reply of ['revised','explicit','defaults','only','unassumed']) await trial(reply);
+  console.log('Installed local session: amendment prompts sealed explicit answers, defaults and token-only approvals.');
+} else for (let sample=1;;sample++) {
   try {await trial();break;}
   catch(error) {
     if (error.code!=='NO_CORRECTION_OBSERVED' || sample===3) throw error;

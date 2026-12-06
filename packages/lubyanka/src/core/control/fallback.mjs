@@ -115,8 +115,12 @@ export async function retry(root) {
       const raw=await readFile(join(input,'original.txt'));
       const documentEdits=reserved.digests['product-documents.json']
         ? JSON.parse(await readFile(join(input,'product-documents.json'))) : {};
+      // The order behind an amended contract is kept when the scope of a task grows.
+      const amendments=reserved.digests['amendments.json']
+        ? JSON.parse(await readFile(join(input,'amendments.json'))) : {};
+      const basis=JSON.parse(await readFile(join(input,'basis.json')));
       reserved.dependencies=dependencyGraph(root,reserved.head,state.binding.head,reserved.tasks,scopes,
-        reserved.tasks.map(t=>raw.subarray(t.rawStart,t.rawEnd).toString()),documentEdits);
+        reserved.tasks.map(t=>raw.subarray(t.rawStart,t.rawEnd).toString()),documentEdits,amendments,basis.contract);
       clearRun(task);
       task.state='PENDING';
       await publish(root,reserved,{...audit,'scope-expansion.json':bytes});
@@ -260,7 +264,9 @@ export async function settle(root,action,approvalFile) {
   }
   if (high && task.approval?.tree !== candidate.tree) return {status:'pending',reason:'고위험 사용자 승인 대기',...permit};
   const head = gitText(root,['rev-parse',ledger.ref]);
-  if (applyingAmendment && head!==task.offer.merge) throw Error('기준 브랜치가 이동했습니다.');
+  // The branch is read twice. Whether this run records the amended fingerprints was decided at the first reading.
+  if (applyingAmendment ? head!==task.offer.merge : task.lockHashes?.['amended.json'] && task.offer && head===task.offer.merge)
+    throw Error('기준 브랜치가 이동했습니다.');
   if (task.offer && head === task.offer.merge) {
     const checkOffer=({integrationRef,releaseRef})=>{
       if (ledger.ref===releaseRef || !offerParents(root,task,head,ledger.ref===integrationRef) ||

@@ -338,6 +338,25 @@ for(const [old,next,ref] of updates) if(process.argv[2]==='prepared' && ref==='r
   assert.notEqual(p.git('update-ref',ref,wrong,initial).code,0);
   assert.deepEqual(state().hashes,initialHashes);
   ok(p.git('restore','--source=HEAD','--staged','--worktree','AGENTS.md'),'restore fixture instruction');
+  // With the work tree as it was: a commit that carries other bytes at the amended path than the approved ones
+  // is refused for what the commit holds. The tree is built in a separate index.
+  const scratch={...env,GIT_INDEX_FILE:join(side,'scratch-index')};
+  const made=(args,input)=>spawnSync('git',args,{cwd:p.root,env:scratch,input,encoding:'utf8'}).stdout.trim();
+  made(['read-tree',first.merge+'^{tree}']);
+  made(['update-index','--add','--cacheinfo','100644,'+made(['hash-object','-w','--stdin'],agents.text+'Appended after approval.\n')+',AGENTS.md']);
+  const altered=ok(p.git('commit-tree',made(['write-tree']),'-p',initial,'-m','Altered offer'),'altered commit').out;
+  assert.equal(p.git('status','--short').out,'');
+  assert.notEqual(p.git('update-ref',ref,altered,initial).code,0,'an offer whose amended file differs from the approved text');
+  assert.equal(p.git('rev-parse',ref).out,initial);
+  // Another required document changed beside the approved one: the allowance covers the amended path only.
+  appendFileSync(join(p.root,contract),'Unapproved clause.\n');
+  const beside=p.git('merge','--ff-only',first.merge);
+  assert.notEqual(beside.code,0,beside.out);
+  assert.equal(p.git('rev-parse',ref).out,initial);
+  assert.deepEqual(state().hashes,initialHashes);
+  // Git has checked the offer out before the hook refused it, so both files are put back.
+  ok(p.git('restore','--source=HEAD','--staged','--worktree','--','AGENTS.md',contract),'restore fixture documents');
+  assert.equal(p.git('status','--short').out,'');
   // Stop between Git's checked update and settlement. The hook must leave task.json alone.
   ok(p.git('merge','--ff-only',first.merge),'amendment ref transaction');
   assert.deepEqual(state().hashes,initialHashes);
@@ -384,8 +403,111 @@ for(const [old,next,ref] of updates) if(process.argv[2]==='prepared' && ref==='r
   ok(p.git('merge','--no-ff','--no-edit',branch),'integrate the verified feature into develop');
 }
 
+function replaceAmendmentCampaign() {
+  const lead='# 프로젝트 지침\n\nRead the shared guide before editing.';
+  const first='1. Insert the following heading and guidance into AGENTS.md.\n\n'+lead+'\n\n';
+  const order=first+'2. Return one from a.cjs.\n';
+  const revised=first+'2. Confirm the guidance in AGENTS.md and return two from a.cjs.\n';
+  const p=project({order,config(c,root) {
+    c.intakeScout[2]=c.intakeScout[2].replace("old_text:t.current,new_text:p.orders[i].trim()+'\\n'",
+      "old_text:t.amend&&!t.current.includes("+JSON.stringify(lead)+")?'# 프로젝트 지침':t.current,"+
+      "new_text:t.amend?(t.current.includes("+JSON.stringify(lead)+")?t.current:"+JSON.stringify(lead)+"):p.orders[i].trim()+'\\n'");
+    c.intakeScout.push('no-questions');
+    writeFileSync(join(root,'accepted-orders.json'),JSON.stringify([order,revised]));
+    writeFileSync(join(root,'a.cjs'),'exports.value=()=>0;\n');
+    writeFileSync(join(root,'gost.json'),JSON.stringify({version:3,method_locks:[],protected_paths:[],ssot_docs:[],
+      forbidden_patterns:[],verify_commands:[{id:'node',cmd:['node','--version'],timeout_ms:10000,required:true}]}));
+  }});
+  const control=join(p.root,'..','control'), providers=join(p.root,'..','providers');
+  mkdirSync(control); mkdirSync(providers);
+  const e={...env,PATH:providers+':'+env.PATH};
+  const run=(action,...args)=>{
+    const r=spawnSync(process.execPath,[bin,action,p.root,...args],{cwd:p.root,env:e,encoding:'utf8'});
+    return {code:r.status,out:((r.stdout||'')+(r.stderr||'')).trim(),stdout:r.stdout||''};
+  };
+  const receipt=(action,...args)=>JSON.parse(ok(run(action,...args),action).stdout);
+  const put=(name,value)=>writeFileSync(join(control,name),typeof value==='string'?value:JSON.stringify(value));
+  const scope=(...write)=>({read:[],write,snapshots:[],intentional_constraints:[]});
+  const record=revision=>join(p.root,'.git','lubyanka','gosplan',String(revision).padStart(12,'0'));
+  const shim='#!'+process.execPath+String.raw`
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const raw=fs.readFileSync(0,'utf8'), marker='without Markdown. Do not invoke tools.\n';
+const q=JSON.parse(raw.slice(raw.indexOf(marker)+marker.length)), first=q.id==='TASK-01';
+const revised=q.raw_order.includes('return two'), amend=q.product_documents.find(row=>row.amend);
+let result;
+if (q.diff) {
+  result=!first&&!revised ? {verdict:'REJECT',category:'MISSING_REQ',evidence:'a.cjs:1 - The returned value is wrong.'}
+    : {verdict:'PASS',category:'NONE',evidence:(first?'AGENTS.md':'a.cjs')+':1 - Reviewed.'};
+} else {
+  if (revised) {
+    assert.equal(amend.changed,false);
+    assert.equal(q.files['AGENTS.md'].text,amend.text);
+    assert.deepEqual(q.scope.write,['a.cjs']);
+  }
+  result={status:'PROPOSED',changes:first?[]:[{path:'a.cjs',text:'exports.value=()=>'+(revised?2:1)+';\n'}],dissent:''};
+}
+if(path.basename(process.argv[1])==='claude')console.log(JSON.stringify({subtype:'success',result:JSON.stringify(result)}));
+else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(result));console.log('{"type":"turn.completed"}');}
+`;
+  for (const name of ['codex','claude']) writeFileSync(join(providers,name),shim,{mode:0o755});
+  ok(p.git('switch','-qc','feature/replace-amend'),'replacement fixture branch');
+  ok(run('install-hooks'),'replacement fixture hooks');
+  put('basis.json',{contract:'contract.md'});
+  const scan=(raw,scopes)=>{
+    put('orders.md',raw); put('scope.json',scopes);
+    const begun=receipt('begin',join(control,'orders.md'));
+    return {begun,result:run('intake','scan',control)};
+  };
+  const pending=({result})=>{
+    assert.equal(result.code,2,result.out);
+    return JSON.parse(result.stdout);
+  };
+  const issue=({begun},draft,token,action)=>{
+    put('reply.json',{digest:draft.digest,decision:{approveUnassumed:true},amend:[token]});
+    assert.deepEqual(receipt('intake','approve',join(control,'reply.json')).amend,[token]);
+    const doc=begun.selfCritique[0], quote=doc.content.trim().split('\n').find(line=>line.trim());
+    put('plan.json',{instruction:begun.instruction,decisions:[{id:'CONTRACT',path:doc.path,quote,decision:'Read contract.md',
+      reason:'Preserve the independent check.',falsifier:'The fixture check is missing.'}]});
+    receipt('plan',join(control,'plan.json')); receipt('verify','plan');
+    return receipt('gosplan',action,control);
+  };
+  const scopes={'TASK-01':scope('AGENTS.md'),'TASK-02':scope('a.cjs')};
+  const initial=scan(order,scopes), draft=pending(initial);
+  const [amend]=draft.record.amendments['TASK-01'];
+  assert.equal(amend.verbatim,true);
+  const token=amend.path+'@'+amend.sha256.slice(0,16);
+  issue(initial,draft,token,'prepare');
+  const held=run('execute');
+  assert.equal(held.code,2,held.out);
+  const before=receipt('gosplan','status');
+  assert.deepEqual(before.tasks.map(task=>task.state),['DONE','QUARANTINED']);
+  assert.equal(before.tasks[1].halt_proof.reason,'PURGES_EXHAUSTED');
+  assert.equal(p.git('rev-parse','HEAD').out,before.tasks[0].merged);
+
+  const next=scan(revised,{...scopes,'TASK-02':scope('a.cjs','AGENTS.md')}), redraft=pending(next);
+  for (const id of ['TASK-01','TASK-02']) assert.deepEqual(redraft.record.amendments[id],[{...amend,verbatim:false}]);
+  const replaced=issue(next,redraft,token,'replace');
+  assert.equal(replaced.tasks[0].state,'DONE');
+  assert.equal(replaced.tasks[0].merged,before.tasks[0].merged);
+  assert.deepEqual(replaced.carry.ids,['TASK-01']);
+  receipt('gosplan','dispatch');
+  const dispatched=receipt('gosplan','status').tasks[1];
+  const sealed=JSON.parse(readFileSync(join(record(dispatched.lockRevision),'lock',dispatched.id,'amended.json')));
+  assert.deepEqual(sealed,[{path:amend.path,sha256:amend.sha256,text:amend.text}]);
+  assert.equal(receipt('execute').status,'done');
+  assert.deepEqual(receipt('gosplan','status').tasks.map(task=>task.state),['DONE','DONE']);
+  assert.equal(p.git('show','HEAD:a.cjs').out,'exports.value=()=>2;');
+  assert.equal(readFileSync(join(p.root,'AGENTS.md'),'utf8').split(lead).length,2);
+
+  const fresh=scan('1. Reapply the same guidance to AGENTS.md.\n',{'TASK-01':scope('AGENTS.md')}).result;
+  assert.equal(fresh.code,1,fresh.out);
+  assert.match(fresh.out,/지침·계약 변경안이 파일을 바꾸지 않습니다/u);
+  console.log('Amendment replacement: kept the approved bytes and original settlement, then refused a no-op after completion.');
+}
+
 try {
   amendmentCampaign();
+  replaceAmendmentCampaign();
   { // F-01: the release branch takes integrated commits and refuses others.
     const p=project();
     commit(p,'README.md','b\n','integrated');

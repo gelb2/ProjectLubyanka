@@ -123,7 +123,15 @@ test('session approval names both openings and the displayed amendment tokens',(
   const open=['notes.md'], amend=['AGENTS.md@0123456789abcdef','docs/host contract@0123456789abcdef'];
   const names=[...open,...amend].join(' ');
   assert.equal(openingApproval('승인 '+names,false,open,amend),'');
+  assert.equal(openingApproval('Q1 A, 승인 '+names,true,open,amend),'Q1 A');
+  assert.equal(openingApproval('기본값 승인, 승인 '+names,true,open,amend),'기본값 승인');
+  assert.equal(openingApproval('승인 '+names,true,open,amend),undefined);
   assert.equal(openingApproval('Q1 B, 승인 '+names,true,open,amend),'Q1 B');
+  // Tokens alone, with no path to open and no question, still have to be written out.
+  assert.equal(openingApproval('승인',false,[],amend),undefined);
+  assert.equal(openingApproval('approve',false,[],amend),undefined);
+  assert.equal(openingApproval('승인 '+amend.join(' '),false,[],amend),'');
+  assert.equal(openingApproval('승인 '+amend.slice(1).join(' '),false,[],amend),amend.length>1 ? undefined : '');
   for (const reply of ['승인','승인 notes.md','승인 '+amend.join(' '),'승인 '+names.replace('abcdef','abcdee'),
     '승인 '+names+' '+amend[0],'승인 '+names.replace('@0123456789abcdef','')])
     assert.equal(openingApproval(reply,false,open,amend),undefined,reply);
