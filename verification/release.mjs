@@ -67,7 +67,7 @@ try {
     const count=Number(shard[2]),index=Number(shard[1]);
     assert.ok(count>0 && index<count,'LUBYANKA_SUITE_SHARD');
     // Estimated seconds in suite order. Keep the feedback parts on separate shares when possible.
-    const seconds=[505,426,453,405,150,24,24,25,25,35,56,1,81,100,85,5,28,20,128,64,15,18,64,15];
+    const seconds=[486,412,434,391,138,45,33,36,104,132,56,1,81,100,85,5,28,20,128,64,15,18,64,15];
     assert.equal(seconds.length,suites.length);
     const load=Array(count).fill(0),share=suites.map(()=>0);
     for (const i of seconds.map((_,i)=>i).sort((a,b)=>seconds[b]-seconds[a])) {
