@@ -524,6 +524,218 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
   console.log('Amendment replacement: kept the approved bytes and original settlement, then refused a no-op after completion.');
 }
 
+async function owedOrders(mode) {
+  const a = 'src/a.cjs', b = 'b.cjs', c = 'c.cjs';
+  const first = '1. Return one from the first file. ' + 'Keep the export. '.repeat(8).trimEnd() + '\n';
+  const second = '1. Return one from the second file.\n';
+  const third = '1. Return one from the third file.\n';
+  const continued = first + 'Keep the public function name.\n';
+  const zero = 'exports.value=()=>0;\n', one = 'exports.value=()=>1;\n';
+  const p = project({order:first,config(config,root) {
+    mkdirSync(join(root,'src'));
+    writeFileSync(join(root,a),zero);
+    writeFileSync(join(root,b),"require('./src/a.cjs'); " + zero);
+    writeFileSync(join(root,c),zero);
+    writeFileSync(join(root,'accepted-orders.json'),JSON.stringify([first,second,third,continued]));
+    config.analysisTools={scopeProof:['node','-e',`
+const q=JSON.parse(require('node:fs').readFileSync(0));
+const edge=q.dependencies.find(edge=>edge.from==='b.cjs' && edge.to==='src/a.cjs');
+if (edge) console.log(JSON.stringify({required:true,path:edge.to,from:edge.from,line:edge.line,evidence:'Direct import needs a changed declaration.'}));
+else console.log(JSON.stringify({required:false}));
+`]};
+  }});
+  const control = join(p.root,'..','control'), providers = join(p.root,'..','providers');
+  mkdirSync(control); mkdirSync(providers);
+  const e = {...env,PATH:providers+':'+env.PATH};
+  const run = (action,...args) => {
+    const r=spawnSync(process.execPath,[bin,action,p.root,...args],{cwd:p.root,env:e,encoding:'utf8'});
+    return {code:r.status,out:((r.stdout||'')+(r.stderr||'')).trim(),stdout:r.stdout||''};
+  };
+  const value = (action,...args) => JSON.parse(ok(run(action,...args),[action,...args].join(' ')).stdout);
+  const claim = {status:'ABORT',abort_reason:'UNDER_SCOPED',blocking_coord:a+':1',minimal_proof:'The imported declaration must change.'};
+  const switchAbort = join(providers,'under-scoped');
+  const shim = '#!'+process.execPath+String.raw`
+const fs=require('node:fs'),path=require('node:path'); const raw=fs.readFileSync(0,'utf8'), m='without Markdown. Do not invoke tools.\n';
+const q=JSON.parse(raw.slice(raw.indexOf(m)+m.length));
+const file=q.scope?.write?.[0] ?? ${JSON.stringify(b)};
+const result=q.claim ? {verdict:'FAKE_ABORT',coord:q.claim.blocking_coord,evidence:'The return value can change locally.'}
+  : q.diff ? {verdict:'PASS',category:'NONE',evidence:file+':1 - The export returns one.'}
+  : fs.existsSync(path.join(__dirname,'under-scoped')) ? ${JSON.stringify(claim)}
+  : {status:'PROPOSED',changes:[{path:file,text:${JSON.stringify(one)}}],dissent:''};
+if (path.basename(process.argv[1])==='claude') console.log(JSON.stringify({subtype:'success',result:JSON.stringify(result)}));
+else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(result)); console.log('{"type":"turn.completed"}'); }
+`;
+  for (const name of ['codex','claude']) writeFileSync(join(providers,name),shim,{mode:0o755});
+  const put = (name,v) => writeFileSync(join(control,name),typeof v==='string' ? v : JSON.stringify(v));
+  const staged = (order,file,{fails=false,read=[]}={}) => {
+    put('orders.md',order);
+    put('gost.json',{version:1,method_locks:[],forbidden_shortcuts:[],protected_paths:['contract.md'],visual_tokens:{}});
+    put('basis.json',{contract:'contract.md'});
+    put('scope.json',{'TASK-01':{read,write:[file],snapshots:[],intentional_constraints:[]}});
+    put('checks.json',{'TASK-01':{image:'native',build:fails ? ['node','-e','process.exit(1)'] : ['node','--check',file],
+      oracle:{command:['node','-e',`console.log(JSON.stringify({value:require(${JSON.stringify('./'+file)}).value()}))`],expected:{value:1}}}});
+    return approveWorkflow(p.root,bin,e,join(control,'orders.md'),join(control,'plan.json'));
+  };
+  const branch = name => ok(p.git('switch','-qc',name,'develop'),name);
+  const refused = pattern => {
+    const result = run('gosplan','prepare',control);
+    assert.notEqual(result.code,0,result.out);
+    assert.match(result.out,pattern);
+  };
+  const record = (rev,...parts) => join(p.root,'.git','lubyanka','gosplan',String(rev).padStart(12,'0'),...parts);
+  const orderA = 'feature/first';
+  if (mode==='settled') {
+    const remote = join(p.root,'..','remote.git');
+    ok(sh('git',['clone','-q','--bare',p.root,remote],base),'remote');
+    ok(p.git('remote','add','origin',remote),'origin');
+    ok(p.git('fetch','-q'),'fetch');
+    ok(p.git('branch','--set-upstream-to=origin/develop','develop'),'track remote');
+  }
+  branch(orderA);
+  value('install-hooks');
+  staged(first,a,{fails:true});
+  value('gosplan','prepare',control);
+  assert.equal(run('execute').code,2,'A must exhaust its retries');
+  const stuck = value('gosplan','status');
+  assert.equal(stuck.tasks[0].halt_proof?.reason,'PURGES_EXHAUSTED');
+  const defer = {campaign:stuck.campaign,reason:'The second order is time-sensitive.'};
+  const legacy = /미완료 원장이 있어 새 지시 묶음을 열 수 없습니다\./u;
+  const overlap = /빚진 과업의 쓰기 경로와 겹칩니다/u;
+  const prepare = () => value('gosplan','prepare',control);
+  if (mode==='reissue') {
+    staged(second,b);
+    put('defer.json',defer);
+    refused(legacy);
+    ok(p.git('switch','-q','main'),'release at the same tip');
+    staged(second,b);
+    refused(legacy);
+  }
+  branch('feature/second');
+  staged(second,b,{fails:mode==='second-debt',read:mode==='reissue'?[a]:[]});
+  if (mode==='reissue') {
+    rmSync(join(control,'defer.json'));
+    refused(legacy);
+    for (const [bad,expected] of [
+      [{...defer,campaign:defer.campaign.slice(0,12)}, /campaign이 빚진 원장과 다릅니다/u],
+      [{campaign:defer.campaign}, /campaign과 reason만/u],
+      [{...defer,reason:''}, /reason에 글자나 숫자/u],
+      [{...defer,reason:'two\nlines'}, /reason에 글자나 숫자/u],
+      [{...defer,extra:true}, /campaign과 reason만/u],
+    ]) {
+      put('defer.json',bad);
+      refused(expected);
+    }
+    put('defer.json',defer);
+    const dirt = join(p.root,'untracked.cjs');
+    writeFileSync(dirt,zero);
+    refused(legacy);
+    rmSync(dirt);
+    for (const path of [a,'SRC/A.cjs','SRC']) {
+      staged(second,path);
+      refused(overlap);
+    }
+    staged(second,b,{read:[a]});
+  }
+  put('defer.json',defer);
+  const originalLedger = readFileSync(record(stuck.revision,'ledger.json'));
+  const opened = prepare();
+  assert.equal(opened.supersedes,undefined);
+  assert.ok(opened.tasks.every(task=>task.state==='PENDING'));
+  assert.deepEqual(opened.owed,{...defer,revision:stuck.revision,inputRevision:stuck.inputRevision,
+    ref:stuck.ref,head:stuck.head,originalHash:createHash('sha256').update(first).digest('hex'),
+    tasks:[{id:'TASK-01',write:[a],expanded:[]}]});
+  const sealed = readFileSync(record(opened.inputRevision,'defer.json'));
+  assert.deepEqual(JSON.parse(sealed),defer);
+  assert.equal(opened.digests['defer.json'],createHash('sha256').update(sealed).digest('hex'));
+  assert.equal(prepare().revision,opened.revision,'preparing the same active ledger is idempotent');
+  const summary = {...defer,firstLine:first.split('\n')[0].slice(0,120),branch:orderA};
+  assert.deepEqual(value('gosplan','status').owed,summary);
+
+  if (mode==='second-debt') {
+    assert.equal(run('execute').code,2,'B must exhaust its retries');
+    const current = value('gosplan','status');
+    assert.equal(current.tasks[0].halt_proof?.reason,'PURGES_EXHAUSTED');
+    branch('feature/third');
+    staged(third,c);
+    put('defer.json',{campaign:current.campaign,reason:'A second deferral.'});
+    refused(legacy);
+    assert.equal(value('gosplan','status').revision,current.revision);
+    return;
+  }
+  if (mode==='reissue') {
+    value('gosplan','dispatch');
+    writeFileSync(switchAbort,'1');
+    assert.equal(value('worker','run').status,'ABORT_REVIEW');
+    const task = value('gosplan','status').tasks[0];
+    const home = dirname(realpathSync(bin));
+    const {lockedPacket} = await import(join(home,'worker.mjs'));
+    const {assessAbort} = await import(join(home,'src','core','sharashka','abort-review.mjs'));
+    const locked = await lockedPacket(p.root,task);
+    const expansion = assessAbort(p.root,{originHead:opened.originHead},task,locked,claim,'codex');
+    assert.equal(expansion.verdict,'EXPAND','the same claim meets the scope proof without A');
+    assert.equal(expansion.path,a);
+    const retry = value('retry');
+    assert.equal(retry.state,'PURGED');
+    assert.equal(value('gosplan','status').tasks[0].expandedScope,undefined);
+    rmSync(switchAbort);
+    value('gosplan','dispatch');
+    value('worker','run'); value('voenpred'); value('politruk');
+    assert.deepEqual(value('settle','integrate').owed,summary);
+  }
+  const complete = value('execute');
+  assert.equal(complete.status,'done');
+  assert.deepEqual(complete.owed,summary);
+  assert.deepEqual(value('settle','integrate').owed,summary,'settle also reports the debt when repeated');
+  assert.deepEqual(value('gosplan','status').owed,summary);
+  assert.deepEqual(readFileSync(record(stuck.revision,'ledger.json')),originalLedger);
+  const cancelReceipt = 'cancel-'+createHash('sha256').update(stuck.plan.task).digest('hex')+'.json';
+  assert.equal(existsSync(join(p.root,'.git','lubyanka',cancelReceipt)),false);
+  rmSync(join(control,'defer.json'));
+
+  if (mode==='settled') {
+    const clone = join(p.root,'..','elsewhere'), remote = join(p.root,'..','remote.git');
+    ok(sh('git',['clone','-q','-b','develop',remote,clone],base),'clone');
+    const o = (...args) => ok(sh('git',args,clone),args.join(' '));
+    o('switch','-qc','fix/first');
+    writeFileSync(join(clone,a),one);
+    o('commit','-qam','Set the first value');
+    const changed = o('rev-parse','HEAD').out;
+    o('switch','-q','develop'); o('merge','--no-ff','-qm','Merge the first value','fix/first'); o('push','-q','origin','develop');
+    ok(p.git('switch','-q','develop'),'develop'); ok(p.git('pull','-q','--ff-only'),'pull the integrated change');
+    branch('feature/third');
+    assert.deepEqual(staged(third,c).owed,summary);
+    const next = prepare();
+    assert.equal(next.owed,undefined);
+    assert.equal(next.supersedes,stuck.campaign);
+    assert.deepEqual(next.settledElsewhere.tasks,{'TASK-01':[{path:a,commits:[changed]}]});
+  } else {
+    if (mode==='reissue') {
+      branch('feature/third');
+      assert.deepEqual(staged(third,c).owed,summary);
+      refused(new RegExp('빚진 지시가 있습니다 · '+defer.campaign.slice(0,12)+
+        ' · 그 지시를 이어 가거나, 미루려면 지시 폴더에 defer.json 으로 그 campaign 과 이유를 적으세요','u'));
+      put('defer.json',{...defer,reason:'A separate reason for the third order.'});
+      const carried = prepare();
+      assert.deepEqual(carried.owed,opened.owed);
+      assert.equal(carried.supersedes,undefined);
+      assert.equal(value('execute').status,'done');
+      rmSync(join(control,'defer.json'));
+      ok(p.git('branch','-D',orderA),'A lost its branch');
+      branch('feature/first-reissued');
+    } else {
+      ok(p.git('switch','-q',orderA),'return to A');
+    }
+    assert.deepEqual(staged(continued,a).owed,summary);
+    const resumed = mode==='replace' ? value('gosplan','replace',control) : prepare();
+    assert.equal(resumed.supersedes,stuck.campaign);
+    assert.equal(resumed.reissued,mode==='reissue' ? true : undefined);
+    assert.equal(resumed.owed,undefined);
+    assert.equal(value('execute').status,'done');
+    assert.equal(value('gosplan','status').owed,undefined);
+    assert.deepEqual(readFileSync(record(stuck.revision,'ledger.json')),originalLedger);
+  }
+}
+
 try {
   await amendmentCampaign();
   replaceAmendmentCampaign();
@@ -1386,9 +1598,14 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     const halted=JSON.parse(ok(run('gosplan','status'),'status').stdout);
     assert.equal(halted.tasks[0].state,'QUARANTINED'); assert.ok(halted.tasks[0].halt_proof);
     order(second,['a.cjs','b.cjs']); approveWorkflow(p.root,bin,e,join(control,'orders.md'),join(control,'plan2.json'));
+    put('defer.json',{campaign:halted.campaign,reason:'The other order is urgent.'});
     const next=JSON.parse(ok(run('gosplan','prepare',control),'prepare after a proven halt').stdout);
     assert.equal(next.tasks.length,2); assert.equal(next.supersedes,opened.campaign); assert.notEqual(next.plan.task,opened.plan.task);
+    assert.equal(halted.tasks[0].halt_proof.reason,'VALID_ABORT');
+    assert.equal(next.owed,undefined); assert.equal(next.digests['defer.json'],undefined);
     assert.ok(next.tasks.every(task=>task.state==='PENDING'));
   }
+  for (const mode of ['reissue','replace','second-debt','settled']) await owedOrders(mode);
+  console.log('Owed orders: sealed deferral, a single reserved scope, continued and replaced orders, and settlement in integration history.');
   console.log('Host feedback: release and integration branches follow integrated or remote commits only, unlinked requirements shown, worktree evidence archived, composed and decomposed phrases matched, hooks installed over a file path, argument and failure messages named, an official version raise committed without a task, a session without a task allowed to stop, the optional audit named, a new order opened after a confirmed abort, the missing remote record named, lock fields, file modes, submodule pointers and replacement refs refused in a version raise, a cancelled task released, a recreated or grafted release branch and a rewritten remote address refused, a tip left by a branch copy refused at push, update and task start, nothing judged from an unaccounted integration tip, an older tool folder list named at install, a missing configuration named in words, an order settled elsewhere no longer holding the next one back, an ordinary branch following its remote, a cancel that says why, an order issued again after its branch was lost, a document-only order done, an order with nothing to settle approved by the user.');
 } finally { rmSync(base,{recursive:true,force:true}); }

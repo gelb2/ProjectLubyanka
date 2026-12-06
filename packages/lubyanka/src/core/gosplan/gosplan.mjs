@@ -21,6 +21,7 @@ import { command, git, gitText, hostLimitsOf, imageId, runLab } from '../shared/
 import { readRegularFile } from '../shared/lifecycle.mjs';
 import { hasWorktreeChanges, hash, hasText, integrationTipRecorded, json, loadState, stateDir } from '../shared/project.mjs';
 import { pathsOverlap, repoPath, validateGost, validateScope } from '../shared/pipeline-contract.mjs';
+import { overlappingOwedPath, validateDefer } from './owed.mjs';
 
 export function splitOrders(bytes) {
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
@@ -52,7 +53,15 @@ export function splitOrders(bytes) {
   return tasks;
 }
 
-export async function latest(root,{repairInvalidStop=false}={}) {
+async function readLedger(directory, number) {
+  const ledger = json(await readFile(join(directory, 'ledger.json')), 'ledger.json');
+  if (ledger.version !== 1 || ledger.revision !== number || !Array.isArray(ledger.tasks) || !ledger.tasks.length) {
+    throw new Error('고스플란 원장 판본이 손상되었습니다.');
+  }
+  return ledger;
+}
+
+async function readLatestLedger(root) {
   const directory = controllerDir(root);
   let names;
   try {
@@ -62,11 +71,12 @@ export async function latest(root,{repairInvalidStop=false}={}) {
     throw error;
   }
   const name = names.filter(n => /^\d{12}$/u.test(n)).sort().at(-1);
-  if (!name) return undefined;
-  const ledger = json(await readFile(join(directory, name, 'ledger.json')), 'ledger.json');
-  if (ledger.version !== 1 || ledger.revision !== Number(name) || !Array.isArray(ledger.tasks) || !ledger.tasks.length) {
-    throw new Error('고스플란 원장 판본이 손상되었습니다.');
-  }
+  if (name) return readLedger(join(directory, name), Number(name));
+}
+
+export async function latest(root,{repairInvalidStop=false}={}) {
+  const ledger = await readLatestLedger(root);
+  if (!ledger) return undefined;
   if (ledger.portProtocol===portProtocol) {
     const origin=ledger.inputRevision===ledger.revision ? ledger : json(await readFile(join(recordDir(root,ledger.inputRevision),'ledger.json')),'발령 원장');
     if (origin.campaign!==ledger.campaign || origin.retryVersion!==ledger.retryVersion) throw Error('발령 당시 재시도 예산 판본이 다릅니다.');
@@ -156,6 +166,44 @@ async function controlFile(dir, name) {
   return (await readRegularFile(join(dir, name), name)).content;
 }
 
+async function owedRecord(root, ledger, open, reason) {
+  const input = recordDir(root, ledger.inputRevision);
+  const original = await controlFile(input, 'original.txt');
+  const originalHash = hash(original);
+  if (originalHash !== ledger.digests['original.txt']) throw Error('격리된 원문의 지문이 다릅니다.');
+  const bytes = await controlFile(input, 'scope.json');
+  if (hash(bytes) !== ledger.digests['scope.json']) throw Error('격리된 작업 범위의 지문이 다릅니다.');
+  const scopes = json(bytes, '격리된 범위');
+  const {campaign, revision, inputRevision, ref, head} = ledger;
+  const tasks = open.map(task => ({id:task.id, write:scopes[task.id].write,
+    expanded:task.expandedScope ? [task.expandedScope.path] : []}));
+  return {campaign, revision, inputRevision, ref, head, tasks, originalHash, reason};
+}
+
+export async function owedOrder(root, owed) {
+  const prior = await readLedger(recordDir(root, owed.revision), owed.revision);
+  const open = prior.tasks.filter(task => task.state !== 'DONE');
+  if (!isDeepStrictEqual(await owedRecord(root, prior, open, owed.reason), owed)) {
+    throw Error('빚진 지시와 원장 판본이 다릅니다.');
+  }
+  await validateHalts(root, prior);
+  return prior;
+}
+
+export async function owedOutput(root, ledger) {
+  if (!ledger?.owed) return {};
+  const {campaign, ref, reason, inputRevision, originalHash} = ledger.owed;
+  const original = await controlFile(recordDir(root, inputRevision), 'original.txt');
+  if (hash(original) !== originalHash) throw Error('격리된 원문의 지문이 다릅니다.');
+  const line = original.toString('utf8').split(/[\r\n\u2028\u2029]/u, 1)[0];
+  return {owed:{campaign, firstLine:[...line].slice(0,120).join(''), branch:ref.slice('refs/heads/'.length), reason}};
+}
+
+export async function latestOwedOutput(root) {
+  // Starting a task does not adjudicate the active ledger or require a readable halt proof.
+  return owedOutput(root, await readLatestLedger(root).catch(() => undefined));
+}
+
 function validateBasis(basis) {
   const keys = Object.keys(basis ?? {}).sort().join(',');
   if (keys === 'contract' && repoPath(basis.contract)) return;
@@ -218,12 +266,17 @@ function stalled(ledger) {
   return open;
 }
 
+async function cleanIntegrationBase(root, owner, ref, integrationRef, tip) {
+  return ref !== integrationRef && tip && tip === owner.head &&
+    await integrationTipRecorded(root, tip) && !await hasWorktreeChanges(root);
+}
+
 // The order's branch is gone, and with it the place to continue or replace the order. The same order, as it
 // was or with something added, is issued again from the integration tip. It is not closed: it goes on.
 async function reissuedAfterLoss(root, previous, owner, ref, integrationRef, tip) {
   if (!previous.intakeSeal || !previous.plan?.task || previous.plan.task === owner.task || !stalled(previous)) return false;
-  if (ref === integrationRef || previous.ref === ref || branchHead(root, previous.ref) !== undefined) return false;
-  if (!tip || tip !== owner.head || !await integrationTipRecorded(root, tip) || await hasWorktreeChanges(root)) return false;
+  if (previous.ref === ref || branchHead(root, previous.ref) !== undefined) return false;
+  if (!await cleanIntegrationBase(root, owner, ref, integrationRef, tip)) return false;
   const original = await controlFile(recordDir(root, previous.inputRevision), 'original.txt');
   if (hash(original) !== previous.digests['original.txt']) throw Error('격리된 원문의 지문이 다릅니다.');
   // The same order: as it was, whatever white space ends it, or with something added from the next line on.
@@ -281,11 +334,11 @@ async function settledElsewhere(root, previous, owner, tip) {
 }
 
 export async function prepare(root, control, replace = false) {
-  const previous = await latest(root);
+  const active = await latest(root);
   const owner=await loadState(stateDir(root));
   const files=await inputFiles(root,owner.head,control);
-  if (!owner.intakeVersion && !replace && previous && !previous.intakeSeal &&
-      previous.plan?.task===owner.task && isDeepStrictEqual(previous.digests,digestsFor(files))) return previous;
+  if (!owner.intakeVersion && !replace && active && !active.intakeSeal &&
+      active.plan?.task===owner.task && isDeepStrictEqual(active.digests,digestsFor(files))) return active;
   const intake = approvedIntake(owner);
   if (!isDeepStrictEqual(digestsFor(files),intake.record.inputs)) throw Error('지시 폴더와 승인된 예심 입력이 다릅니다.');
   files['orders.md']=Buffer.from(intake.record.mapped.orders);
@@ -305,17 +358,26 @@ export async function prepare(root, control, replace = false) {
   const basis = json(files['basis.json'], 'basis.json');
   validateBasis(basis);
   if (!scopes || Array.isArray(scopes) || Object.keys(scopes).length !== tasks.length) throw new Error('원문 항목과 작업 범위 수가 다릅니다.');
-  const digests = Object.fromEntries(Object.entries(files).map(([path, data]) => [path, hash(data)]));
+  const digests = digestsFor(files);
+  const deferInput = !replace && active && await controlFile(control, 'defer.json').catch(error => {
+    if (error.code !== 'ENOENT') return error;
+  });
+  const defer = Buffer.isBuffer(deferInput) ? deferInput : undefined;
+  const repeated = defer && active?.digests['defer.json'] ? {...digests, 'defer.json':hash(defer)} : digests;
   const campaign = hash(JSON.stringify(digests));
   const ref = gitText(root, ['symbolic-ref', 'HEAD']);
-  const superseded=previous?.plan?.task && previous.plan.task!==owner.task && await cancelled(root,previous.plan.task);
-  if (!replace && !superseded && previous?.campaign === campaign && previous.ref === ref) {
-    if (!previous.plan || previous.tasks.some(task=>task.state !== 'DONE')) return previous;
+  const superseded=active?.plan?.task && active.plan.task!==owner.task && await cancelled(root,active.plan.task);
+  if (!replace && !superseded && active?.ref === ref && active.campaign === hash(JSON.stringify(repeated))) {
+    if (!active.plan || active.tasks.some(task=>task.state !== 'DONE')) return active;
     const state = await loadState(stateDir(root));
-    if (state.task === previous.plan.task) return previous;
+    if (state.task === active.plan.task) return active;
   }
-  const halted = !replace && !superseded && Boolean(previous?.plan?.task) && previous.plan.task !== owner.task && await haltedWithProof(root, previous);
-  const held = !superseded && !halted && previous?.tasks.find(t=>t.state !== 'DONE');
+  let owed = active?.owed;
+  const owedReady = owed && active.tasks.every(task => task.state === 'DONE');
+  const previous = owedReady ? await owedOrder(root, owed) : active;
+  const cancelledPrevious = superseded && !owedReady;
+  const halted = !replace && !cancelledPrevious && Boolean(previous?.plan?.task) && previous.plan.task !== owner.task && await haltedWithProof(root, previous);
+  const held = !cancelledPrevious && !halted && previous?.tasks.find(t=>t.state !== 'DONE');
   const head = gitText(root, ['rev-parse', ref]);
   const originHead=owner.head;
   const approved = await approvedPlan(root,{head,originHead,ref,digests,tasks,intakeSeal:intake.seal});
@@ -326,7 +388,9 @@ export async function prepare(root, control, replace = false) {
       throw new Error('기존 작업과 같은 브랜치와 기준에서 재발령하세요.');
     }
     const {binding} = approved;
-    if (binding.task === previous.plan?.task && (held.state !== 'QUARANTINED' || previous.campaign === campaign)) {
+    const {'defer.json': priorDefer, ...priorDigests} = previous.digests;
+    const unchanged = priorDefer ? isDeepStrictEqual(priorDigests, digests) : previous.campaign === campaign;
+    if (binding.task === previous.plan?.task && (held.state !== 'QUARANTINED' || unchanged)) {
       throw new Error('격리 작업에는 변경한 지시와 새 계획 승인이 필요합니다.');
     }
     if (await hasWorktreeChanges(root)) throw new Error('기존 변경을 보존하고 깨끗한 작업 트리에서 재발령하세요.');
@@ -337,7 +401,36 @@ export async function prepare(root, control, replace = false) {
   const settled = !replace && held && !amended && await settledElsewhere(root,previous,owner,integrationHead);
   // An order issued again may also find its targets changed since: the ledger then records both.
   const reissued = !replace && held && !amended && await reissuedAfterLoss(root,previous,owner,ref,approved.integrationRef,integrationHead);
-  if (!replace && held && !amended && !settled && !reissued) throw new Error('미완료 원장이 있어 새 지시 묶음을 열 수 없습니다.');
+  const blocked = !replace && held && !amended && !settled && !reissued;
+  const unfinished = '미완료 원장이 있어 새 지시 묶음을 열 수 없습니다.';
+  let deferTasks;
+  if (owedReady && (replace || amended || settled || reissued || halted)) {
+    owed = undefined;
+  } else if (!owedReady && blocked) {
+    if (owed || !deferInput || !previous.intakeSeal) throw Error(unfinished);
+    deferTasks = stalled(previous);
+    if (!deferTasks) throw Error(unfinished);
+    await validateHalts(root, previous);
+  }
+  if (deferTasks || owed && !replace && !amended && !reissued) {
+    if (!deferInput) throw Error('빚진 지시가 있습니다 · '+owed.campaign.slice(0,12)+
+      ' · 그 지시를 이어 가거나, 미루려면 지시 폴더에 defer.json 으로 그 campaign 과 이유를 적으세요');
+    const debt = owed ?? previous;
+    let reason;
+    try {
+      if (!defer) throw deferInput;
+      reason = validateDefer(json(defer, 'defer.json'), debt.campaign);
+    } catch (error) {
+      throw Error(unfinished + ' ' + error.message, {cause:error});
+    }
+    if (debt.ref === ref || approved.releaseRef === ref || !await cleanIntegrationBase(root, owner, ref, approved.integrationRef, integrationHead)) {
+      throw Error(unfinished);
+    }
+    // A later deferral seals its own reason while carrying the original debt forward.
+    owed ??= await owedRecord(root, previous, deferTasks, reason);
+    files['defer.json'] = defer;
+    digests['defer.json'] = hash(defer);
+  }
   const taskChecks=files['checks.json'] ? json(files['checks.json'],'checks.json') : {};
   let rawOffset=0;
   for (const [index,task] of tasks.entries()) {
@@ -354,6 +447,13 @@ export async function prepare(root, control, replace = false) {
       throw Error('기준 화면의 출처가 두 곳입니다.');
     task.requiresApproval=requiresApproval(taskChecks[task.id],policy,scope);
     Object.assign(task, { state: 'PENDING', attempt: 0, rawHash: hash(raw) });
+  }
+  if (owed) {
+    const writes = [...Object.values(scopes).flatMap(scope => scope.write),
+      ...Object.values(documents).flatMap(rows => rows.map(row => row.path)),
+      ...Object.values(amendments ?? {}).flatMap(rows => rows.map(row => row.path))];
+    const conflict = overlappingOwedPath(owed, writes);
+    if (conflict) throw Error(unfinished + ' 빚진 과업의 쓰기 경로와 겹칩니다 · ' + conflict);
   }
   const dependencies=dependencyGraph(root,head,originHead,tasks,scopes,intake.record.mapped.parts,documents,amendments,basis.contract);
   let carry;
@@ -415,10 +515,11 @@ export async function prepare(root, control, replace = false) {
       }
     }
   }
-  const revision = previous?.revision ?? 0;
-  return publish(root, { version: 1, portProtocol, retryVersion:replace ? retryBudget(previous.retryVersion).version : limits.version, revision, inputRevision: revision + 1, campaign, ref, head, originHead, integrationHead, dependencies,settlements:[],carry,plan:approved.binding, intakeSeal:intake.seal, digests, tasks,
-    invariants:previous?.invariants ?? [], supersedes:replace || amended || halted || settled || reissued ? previous.campaign : undefined,
-    settledElsewhere:settled || undefined, reissued:reissued || undefined }, files);
+  const revision = active?.revision ?? 0;
+  return publish(root, { version: 1, portProtocol, retryVersion:replace ? retryBudget(previous.retryVersion).version : limits.version, revision, inputRevision: revision + 1,
+    campaign:files['defer.json'] ? hash(JSON.stringify(digests)) : campaign, ref, head, originHead, integrationHead, dependencies,settlements:[],carry,plan:approved.binding, intakeSeal:intake.seal, digests, tasks,
+    invariants:active?.invariants ?? [], supersedes:replace || amended || halted || settled || reissued ? previous.campaign : undefined,
+    settledElsewhere:settled || undefined, reissued:reissued || undefined, ...(owed ? {owed} : {}) }, files);
 }
 
 // The limits are the ones the task was issued with. The tree being observed may be a candidate, and a
@@ -581,7 +682,7 @@ export async function gosplan(root, action, control) {
   if (action === 'status' && !control) {
     const ledger = await latest(root);
     if (!ledger) throw new Error('아직 고스플란 원장이 없습니다.');
-    return ledger;
+    return ledger.owed ? {...ledger, ...await owedOutput(root, ledger)} : ledger;
   }
   throw new Error('gosplan <Git 루트> prepare <지시 폴더> | dispatch | status');
 }

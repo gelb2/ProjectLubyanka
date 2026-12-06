@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {orderDependencies,selectTask} from './dispatch.mjs';
+import {overlappingOwedPath} from './src/core/gosplan/owed.mjs';
+
+test('owed writes and expansions reserve normalized paths and both directions of ancestry', () => {
+  const owed = {tasks:[{id:'TASK-01',write:['Lib/café.cjs'],expanded:[]},
+    {id:'TASK-02',write:['code.cjs'],expanded:['More/rule.cjs']}]};
+  for (const path of ['lib/CAFE\u0301.cjs', 'LIB', 'code.cjs/child', 'more/RULE.cjs', 'MORE']) {
+    assert.equal(overlappingOwedPath(owed, ['unrelated.cjs',path]), path);
+  }
+  const distinct = ['libs/café.cjs', 'lib/café.cjsx', 'more/rules.cjs'];
+  assert.equal(overlappingOwedPath(owed, distinct), undefined);
+  assert.equal(overlappingOwedPath(undefined, ['Lib']), undefined);
+});
 
 test('issue only valid, acyclic dependencies and honor the single active reservation after restart',()=>{
   const tasks=['TASK-01','TASK-02'].map(id=>({id,state:'PENDING'}));

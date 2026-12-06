@@ -4,7 +4,7 @@ import {policyFiles,validateCheckOwnership,verifyGoalReferences} from '../shared
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { baseFile, latest, splitOrders } from './gosplan.mjs';
+import { baseFile, latest, owedOrder, splitOrders } from './gosplan.mjs';
 import { runPacket, gitText, imageId } from '../shared/lab.mjs';
 import { readRegularFile } from '../shared/lifecycle.mjs';
 import { current } from '../../../plan-authority.mjs';
@@ -151,10 +151,12 @@ function scout(root,config,prompt,packet) {
   return assign('codex',provider=>oneShot(provider,prompt,packet)).response;
 }
 
-async function markAppliedAmendments(root,targets) {
+async function markAppliedAmendments(root,state,targets) {
   const amended=Object.values(targets).flat().filter(target=>target.amend);
   if (!amended.length) return;
-  const ledger=await latest(root);
+  let ledger=await latest(root);
+  if (ledger?.owed?.ref === 'refs/heads/'+state.branch && ledger.owed.head === state.head &&
+      ledger.tasks.every(task => task.state === 'DONE')) ledger=await owedOrder(root, ledger.owed);
   if (!ledger?.tasks.some(task=>task.state!=='DONE')) return;
   for (const task of ledger.tasks) {
     if (task.state!=='DONE' || !task.lockHashes?.['amended.json']) continue;
@@ -230,7 +232,7 @@ async function makeDraft(root,state,control) {
   const large = options.kind!=='change' || writes.size>=2 || creates;
   const targets=documentTargets(root,state.head,ownerConfig,policy,basis,scopes,
     Object.fromEntries(Object.entries(openings).map(([id,rows])=>[id,rows.filter(row=>row.kind==='document').map(row=>row.path)])),amendmentTargets);
-  await markAppliedAmendments(root,targets);
+  await markAppliedAmendments(root,state,targets);
   const documentPrompt=documentInstruction+(Object.keys(amendmentTargets).length ? amendmentInstruction : '');
   const packet={documentTargets:targets,instruction:state.instruction,orders:mapped.parts,gost:policy,scopes,sources};
   const config=json(baseFile(root,state.baseline,'lubyanka.json'),'기준 설정');
@@ -304,7 +306,7 @@ export async function intake(root, action, path) {
             return {path,amend:kind,current:readProductDocument(root,state.head,path,kind)};
           })
         ]]));
-        await markAppliedAmendments(root,targets);
+        await markAppliedAmendments(root,state,targets);
         const packet={phase:'documents',instruction:state.instruction,orders:previous.record.mapped.parts,
           documentTargets:targets,confirmedDecisions:decisions,axes:previous.record.draft.axes};
         const documentPrompt=documentInstruction+(amend.length ? amendmentInstruction : '');

@@ -1,6 +1,6 @@
 import {admission,cancelled,withProjectLock} from './src/core/control/halt.mjs';
 import {selectTask} from './dispatch.mjs';
-import {latest as latestLedger} from './gosplan.mjs';
+import {latest as latestLedger, latestOwedOutput} from './gosplan.mjs';
 import { approvedIntake } from './intake.mjs';
 import { randomUUID } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
@@ -102,11 +102,12 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
       const paths = await resolveDocuments(root, docs.config.oracle, docs.config.selfCritique, procedure);
       await start(root, paths, reviewPath, new Set(), (name,content)=>oracleIssues(name,content,docs.config.oracleProfile), { quiet: true });
     }
+    const owed = await latestOwedOutput(root);
     await save(directory, 'task.json', {
       root, task, kind, intakeVersion:kind === 'development' ? 1 : undefined, resumed: resume, instruction, branch: gitText(root,['rev-parse','--abbrev-ref','HEAD']), head: head(root), baseline,
       hashes: docs.hashes, reconsiderPhrases:docs.config.reconsiderPhrases ?? [], reviewPath, receipts: {}, previousFailure, recoveryRequired,
     });
-    return { task, instruction, selfCritique: docs.critique, contract: docs.contract, oracle: docs.oracle, unresolved, reviewPath };
+    return { task, instruction, selfCritique: docs.critique, contract: docs.contract, oracle: docs.oracle, unresolved, reviewPath, ...owed };
   });
 }
 

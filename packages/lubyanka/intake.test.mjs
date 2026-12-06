@@ -3,9 +3,24 @@ import { test } from 'node:test';
 import { amendmentTokens, approveAmendments, approvedIntake, auditAssumptions, deriveOrders, decide, openingPaths } from './intake.mjs';
 import { contractPendingMarker, hash, managedAgentLines, managedMarker } from './src/core/shared/project.mjs';
 import { documentEdits, validateAmendment } from './src/core/gosplan/product-documents.mjs';
+import { validateDefer } from './src/core/gosplan/owed.mjs';
 import { agentInstruction, amendmentKind, instructionAlias } from './worker-space.mjs';
 
 const axes = () => Object.fromEntries(['boundary','compatibility','ownership','method','acceptance'].map(key=>[key,[]]));
+
+test('deferral requires the exact campaign and one reason of at most 500 characters', () => {
+  const campaign = 'ab'.repeat(32);
+  for (const reason of ['우선 처리', '2', '이유\t기록', '𐐀'.repeat(500)]) {
+    assert.equal(validateDefer({campaign,reason}, campaign), reason);
+  }
+  assert.throws(() => validateDefer({campaign:campaign.slice(0,12),reason:'later'}, campaign), /campaign이/u);
+  for (const reason of [undefined,'','?!',42,' leading','\tleading','a\0b','a\rb','a\nb','a\n','a\u2028b','a\u2029b','𐐀'.repeat(501)]) {
+    assert.throws(() => validateDefer({campaign,reason}, campaign), /reason/u);
+  }
+  for (const value of [null, [], {campaign}, {campaign,reason:'later',extra:true}]) {
+    assert.throws(() => validateDefer(value, campaign), /campaign과 reason만/u);
+  }
+});
 
 test('classify instruction names and extensionless host contracts',()=>{
   assert.equal(amendmentKind('AGENTS.md','contract'),'agents');
