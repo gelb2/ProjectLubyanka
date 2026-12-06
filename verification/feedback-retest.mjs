@@ -354,14 +354,18 @@ for(const [old,next,ref] of updates) if(process.argv[2]==='prepared' && ref==='r
   assert.equal(p.git('status','--short').out,'');
   const refused=p.git('update-ref',ref,altered,initial);
   assert.notEqual(refused.code,0,'an offer whose amended file differs from the approved text');
-  assert.match(refused.out,/aborted by the reference-transaction hook/u,'refused by the hook, not by Git');
+  // The hook's own line is asserted: Git words the abort differently from one version to the next.
+  assert.match(refused.out,/feature 시험의 통과 기록이 없습니다/u,'refused by the hook as an ordinary update, not as the offer');
   assert.equal(p.git('rev-parse',ref).out,initial);
   // The hook refuses that commit before it compares any bytes, because it is not the offered merge. The
   // comparison itself is reached here: asked about the altered commit it names the file, and it accepts the offer.
   const {amendmentPromotionPlan}=await import(join(dirname(realpathSync(bin)),'plan-authority.mjs'));
   const sealed=lock(firstTask,'amended.json');
   await assert.rejects(amendmentPromotionPlan(p.root,ledger(),firstTask,sealed,altered),/병합할 지침·계약의 봉인 지문이 다릅니다 · AGENTS\.md/u);
-  await assert.rejects(amendmentPromotionPlan(p.root,ledger(),firstTask,[{...sealed[0],text:sealed[0].text+'x'}],first.merge),/봉인 지문이 다릅니다/u);
+  await assert.rejects(amendmentPromotionPlan(p.root,ledger(),firstTask,[{...sealed[0],text:sealed[0].text+'x'}],first.merge),/병합할 지침·계약의 봉인 지문이 다릅니다 · AGENTS\.md/u);
+  // The same question about the offered merge and the sealed text is answered with the approved plan.
+  const offered=await amendmentPromotionPlan(p.root,ledger(),firstTask,sealed,first.merge);
+  assert.equal(typeof offered.integrationRef,'string');
   // Another required document changed beside the approved one: the allowance covers the amended path only.
   appendFileSync(join(p.root,contract),'Unapproved clause.\n');
   const beside=p.git('merge','--ff-only',first.merge);
