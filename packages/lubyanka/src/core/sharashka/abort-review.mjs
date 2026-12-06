@@ -33,6 +33,9 @@ function coordinate(root,task,locked,claim,space) {
   return {missing:true};
 }
 
+export const abortInstruction = actions => 'Fresh read-only auditor. Judge if the reported obstacle actually makes this order impossible under the sealed scope. Missing coordinates, alternatives and requirement conflicts matter. Return only {"verdict":"VALID_ABORT" or "FAKE_ABORT","coord":"the exact blocking_coord","evidence":"one concrete independently supported reason"}. This does not approve a code candidate.'+
+  (actions?.some(row=>row.choice==='check') ? ' A claim whose only ground is that an action bound to a check cannot be performed is FAKE_ABORT whatever its coordinate.' : '');
+
 export function assessAbort(root,ledger,task,locked,claim,provider) {
   const sealedScope=locked['scope.json'];
   const scope=workerScope(sealedScope,locked['amended.json']);
@@ -72,8 +75,7 @@ export function assessAbort(root,ledger,task,locked,claim,provider) {
   }
   const checks=hostAnalysis(root,ledger.originHead,'abortProof',{...packet,tree:task.head});
   if (checks!==undefined) packet.independentProof=checks;
-  const instruction='Fresh read-only auditor. Judge if the reported obstacle actually makes this order impossible under the sealed scope. Missing coordinates, alternatives and requirement conflicts matter. Return only {"verdict":"VALID_ABORT" or "FAKE_ABORT","coord":"the exact blocking_coord","evidence":"one concrete independently supported reason"}. This does not approve a code candidate.'+
-    (locked['clarified_axioms.json'].actions?.some(row=>row.choice==='check') ? ' A claim whose only ground is that an action bound to a check cannot be performed is FAKE_ABORT whatever its coordinate.' : '');
+  const instruction=abortInstruction(locked['clarified_axioms.json'].actions);
   const preferred=provider==='claude' ? 'codex' : otherProvider('codex');
   const {response,...assignment}=assign(preferred,name=>oneShot(name,instruction,packet));
   if (Object.keys(response ?? {}).sort().join(',')!=='coord,evidence,verdict' || !['VALID_ABORT','FAKE_ABORT'].includes(response.verdict) ||

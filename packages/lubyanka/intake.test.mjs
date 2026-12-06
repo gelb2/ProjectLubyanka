@@ -6,6 +6,7 @@ import { contractPendingMarker, hash, managedAgentLines, managedMarker } from '.
 import { documentEdits, validateAmendment } from './src/core/gosplan/product-documents.mjs';
 import { orderPaths, validateDefer } from './src/core/gosplan/owed.mjs';
 import { approvalOf, archiveFor, basisOf, carriedRecord, carryVersion, eligible, noticeFor, replyFor, treeRows } from './src/core/gosplan/carry.mjs';
+import { abortInstruction } from './src/core/sharashka/abort-review.mjs';
 import { agentInstruction, amendmentKind, instructionAlias, readOpeningKind } from './worker-space.mjs';
 
 const axes = () => Object.fromEntries(['boundary','compatibility','ownership','method','acceptance'].map(key=>[key,[]]));
@@ -129,7 +130,9 @@ test('the combined waiting message keeps the older notices',()=>{
   assert.ok(awaited(base).includes('기본값 승인'));
   const action={id:'K1',quote:'Build.',act:'Run the build',checks:[]};
   const message=awaited({...base,actions:[action]});
-  assert.ok(!message.includes('기본값 승인'));
+  const hint='K1 원문대로, 기본값 승인, 승인 read:NOTES.md';
+  assert.ok(message.includes('기본값을 모두 받으려면 '+hint+')'));
+  assert.deepEqual(selectedApproval(hint,{...base,actions:[action]},[{id:'Q1'}]),{answers:'기본값 승인',actions:{K1:'as-written'}});
   assert.ok(message.includes('통합 브랜치에 먼저 반영한 뒤 새로 착수하세요'));
   assert.ok(!message.includes('다시 정찰하세요'));
 });
@@ -151,7 +154,15 @@ test('a message is an approval only when the approve step can use it',()=>{
   const reading={...record,readOpenings:{'TASK-01':[{path:'NOTES.md',kind:'document'}]}};
   assert.equal(select('K1 원문대로, 승인 read:NOTES.md',asked,reading),undefined);
   assert.deepEqual(select('Q1 A, K1 원문대로, 승인 read:NOTES.md',asked,reading),{answers:'Q1 A',actions:{K1:'as-written'}});
+  // several questions with actions: every question is answered once, or the defaults are taken
+  const two=[{id:'Q1'},{id:'Q2'}], pair={actions:[action],draft:{questions:two}};
+  assert.deepEqual(select('Q1 A, Q2 B, K1 원문대로, 승인',two,pair),{answers:'Q1 A, Q2 B',actions:{K1:'as-written'}});
+  assert.deepEqual(select('K1 원문대로, 기본값 승인, 승인',two,pair),{answers:'기본값 승인',actions:{K1:'as-written'}});
+  for (const response of ['Q1 A, K1 원문대로, 승인','Q9 A, K1 원문대로, 승인','Q1 A, Q9 B, K1 원문대로, 승인','Q1 A, Q2 B, Q9 A, K1 원문대로, 승인'])
+    assert.equal(select(response,two,pair),undefined,response);
   // no actions: unchanged
+  assert.deepEqual(select('Q1 A, 승인',two,{draft:{questions:two}}),undefined);
+  assert.deepEqual(select('승인',two,{draft:{questions:two}}),{answers:''});
   assert.deepEqual(select('승인',[],{}),{answers:''});
   assert.equal(select('아무 말',[],{}),undefined);
 });
@@ -467,4 +478,13 @@ test('the carried approval is the reply that the approve step takes and a notice
 test('the seal does not hold how an intake was carried',()=>{
   const sealed={digest:'d',decisions:[{id:'Q1',value:'a',selection:'A'}],open:['N.md']};
   assert.equal(sealFor({...sealed,carried:{task:'T0',head:'h',status:'approved'}}),sealFor(sealed));
+});
+
+test('the abort review instruction adds the bound-check sentence only when an action is bound',()=>{
+  const plain=abortInstruction(undefined), bound=abortInstruction([{id:'K1',choice:'check',check:'verify:build'}]);
+  assert.equal(abortInstruction([]),plain);
+  assert.equal(abortInstruction([{id:'K1',choice:'as-written'}]),plain);
+  assert.ok(!plain.includes('bound to a check'));
+  assert.ok(plain.endsWith('This does not approve a code candidate.'));
+  assert.ok(bound.startsWith(plain) && bound.includes('an action bound to a check cannot be performed is FAKE_ABORT'));
 });

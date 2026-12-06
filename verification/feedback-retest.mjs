@@ -2225,6 +2225,16 @@ async function testIntake() {
         observation:{id:'smoke',exit_code:0,summary:''}}] : undefined);
     }
   }
+  // A list that begins its lines with numbers is read as one task per line; the refusal says what was read.
+  {
+    const f=carryFixture({kind:'plain'});
+    f.put('orders.md',[1,2,3,4].map(n=>n+'. Set x.cjs to value '+n+'.').join('\n')+'\n');
+    f.begin();
+    const refused=f.run('intake','scan',f.control);
+    assert.notEqual(refused.code,0,refused.out);
+    assert.ok(refused.out.includes('지시에서 읽은 과업 TASK-01, TASK-02, TASK-03, TASK-04'),refused.out);
+    assert.ok(refused.out.includes('scope.json의 과업 TASK-01 '),refused.out);
+  }
   console.log('Intake: task-local read openings, sealed action choices, candidate observations and independent abort handling.');
 }
 
@@ -2415,6 +2425,7 @@ async function testCarry() {
     'gost.json changes':{change:(clone,git)=>{ writeFileSync(join(clone,'gost.json'),JSON.stringify(carryFixture.policy,null,1)); git('commit','-qam','Change the policy'); },
       after:f=>f.put('gost.json',JSON.stringify(f.policy,null,1))},
     'lubyanka.json changes':{change:(clone,git)=>{ const path=join(clone,'lubyanka.json'); writeFileSync(path,JSON.stringify(JSON.parse(readFileSync(path)),null,1)); git('commit','-qam','Reformat the configuration'); }},
+    'the amendment target changes':{change:(clone,git)=>{ appendFileSync(join(clone,'AGENTS.md'),'Another rule.\n'); git('commit','-qam','Change the target'); }},
     'the control scope changes':{after:f=>f.put('scope.json',f.scope([]))},
     'the earlier task was cancelled':{cancel:true,change:unrelated},
   };
@@ -2471,7 +2482,8 @@ async function testCarry() {
     assert.equal(createHash('sha256').update(JSON.stringify(draft.record)).digest('hex'),draft.digest);
     assert.equal(f.archives().length,1);
   }
-  // 7. An approval that does not pass the approve step again on the new record is not carried: the draft waits.
+  // 7. An approval that does not pass the approve step again on the new record is not carried, and neither is its draft:
+  // the order is scouted again and asked again.
   {
     const f=carryFixture({});
     const first=f.begin(), draft=f.scan(), T=f.tokens(draft);
@@ -2482,9 +2494,12 @@ async function testCarry() {
     f.begin();
     const waiting=f.scan();
     assert.equal(waiting.code,2); assert.equal(waiting.status,'pending');
-    assert.deepEqual(waiting.carried,{task:first.task,head:draft.record.head,status:'pending'});
-    assert.deepEqual(questions(waiting),questions(draft));
+    assert.equal(waiting.carried,undefined);
+    assert.notDeepEqual(questions(waiting),questions(draft));
     assert.equal(waiting.seal,undefined);
+    assert.notEqual(first.task,f.state().task);
+    const kept=JSON.parse(readFileSync(join(folder,name)));
+    assert.equal(kept.status,'pending'); assert.equal(kept.approval,undefined);
   }
   // 8. A rescouted amendment keeps the action choices already given: another choice with the new token is refused.
   {
@@ -2506,6 +2521,82 @@ async function testCarry() {
     assert.equal(f.state().intake.status,'pending');
     const second=JSON.parse(ok(reply(first.digest,{amend:T2,actions:{K1:'as-written'}}),'second approval').stdout);
     assert.equal(second.status,'approved'); assert.deepEqual(second.actions,{K1:'as-written'}); assert.deepEqual(second.amend,T2);
+  }
+  // 9. An approval of the command line that holds a rescouted amendment and action choices is carried whole on the command line
+  // and not at all into a session: the session asks the questions and the action choices itself.
+  for (const owned of [false,true]) {
+    const f=carryFixture({acting:true});
+    const first=f.begin(), draft=f.scan(), T=f.tokens(draft);
+    const answers={answers:Object.fromEntries(draft.record.draft.questions.map(q=>[q.id,'B']))};
+    const reply=(digest,fields)=>{ f.put('reply.json',{digest,decision:answers,...fields}); const r=f.run('intake','approve',join(f.control,'reply.json')); assert.ok([0,2].includes(r.code),r.out); return JSON.parse(r.stdout); };
+    // The command line gives its answer, which the session would not have heard.
+    const waiting=reply(draft.digest,{amend:T,actions:{K1:'as-written'}});
+    assert.equal(waiting.reason,'AMENDMENT_RESCOUTED');
+    const sealed=reply(waiting.digest,{amend:f.tokens(waiting),actions:{K1:'as-written'}});
+    assert.equal(sealed.status,'approved');
+    const head=f.head();
+    const second=f.begin();
+    if (owned) writeFileSync(join(f.p.root,'.git','lubyanka','session-owner.json'),JSON.stringify({task:second.task,session:'a'.repeat(64)}));
+    const next=f.scan();
+    if (owned) {
+      assert.equal(next.code,2); assert.equal(next.status,'pending'); assert.equal(next.carried,undefined);
+      assert.equal(next.record.amendmentDecision,undefined); assert.equal(next.record.amendmentActions,undefined);
+      assert.ok(next.record.draft.questions.length>0);
+      assert.notDeepEqual(questions(next),questions(waiting));
+      assert.equal(next.seal,undefined);
+    } else {
+      assert.equal(next.code,0); assert.equal(next.status,'approved');
+      assert.deepEqual(next.carried,{task:first.task,head,status:'approved'});
+      assert.deepEqual(next.decisions,sealed.decisions); assert.deepEqual(next.actions,sealed.actions);
+      assert.deepEqual(next.record.amendmentActions,{K1:'as-written'});
+    }
+  }
+  // 10. A task that already holds a draft is never carried into again, even when its inputs go back to what an older archive holds.
+  {
+    const f=carryFixture({});
+    f.begin();
+    const draft=f.scan();
+    f.approve(draft,{amend:f.tokens(draft)});
+    const folder=join(f.p.root,'.git','lubyanka','intake-carry'), [name]=readdirSync(folder);
+    const older=readFileSync(join(folder,name));
+    f.put('scope.json',f.scope([]));
+    f.begin();
+    const fresh=f.scan();
+    assert.equal(fresh.carried,undefined);
+    writeFileSync(join(folder,name),older);
+    f.put('scope.json',f.scope());
+    const again=f.scan();
+    assert.equal(again.code,2); assert.equal(again.carried,undefined);
+    assert.notDeepEqual(questions(again),questions(draft));
+  }
+  // 11. The earlier task issued a ledger: nothing is carried. (A head that is not a descendant and a changed governed file are
+  // refused by the unit test of the carry rules.)
+  {
+    const f=carryFixture({kind:'plain'});
+    const first=f.begin(), draft=f.scan();
+    f.approve(draft);
+    const critique=first.selfCritique[0], quote=critique.content.trim().split('\n').find(line=>line.trim());
+    f.put('plan.json',{instruction:first.instruction,decisions:[{id:'CONTRACT',path:critique.path,quote,decision:'Read contract.md',
+      reason:'Preserve the contract.',falsifier:'The contract is empty.'}]});
+    ok(f.run('plan',join(f.control,'plan.json')),'plan'); ok(f.run('verify','plan'),'verify plan');
+    f.value('gosplan','prepare',f.control);
+    f.begin();
+    const issued=f.scan();
+    assert.equal(issued.code,2); assert.equal(issued.carried,undefined);
+    assert.notDeepEqual(questions(issued),questions(draft));
+  }
+  // 12. A reply that names a stale submission or another session is the command line's. One that names the live submission is the session's.
+  for (const [variant,via] of [['stale',{session:'a'.repeat(64),submission:'old'}],['other session',{session:'b'.repeat(64),submission:'now'}],['live',{session:'a'.repeat(64),submission:'now'}]]) {
+    const f=carryFixture({});
+    const first=f.begin(), draft=f.scan(), T=f.tokens(draft);
+    const lub=join(f.p.root,'.git','lubyanka');
+    mkdirSync(join(lub,'sessions','a'.repeat(64)),{recursive:true});
+    writeFileSync(join(lub,'sessions','a'.repeat(64),'prompt.json'),JSON.stringify({submission:'now'}));
+    writeFileSync(join(lub,'session-owner.json'),JSON.stringify({task:first.task,session:'a'.repeat(64)}));
+    f.put('reply.json',{digest:draft.digest,decision:{approveDefaults:true},amend:T,viaSession:via});
+    ok(f.run('intake','approve',join(f.control,'reply.json')),'approve');
+    const [name]=f.archives();
+    assert.equal(JSON.parse(readFileSync(join(lub,'intake-carry',name))).via,variant==='live' ? 'session' : 'cli',variant);
   }
   console.log('Carry: approvals and drafts follow the same order across a begin until what the draft read changes.');
 }

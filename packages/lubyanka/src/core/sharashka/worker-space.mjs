@@ -288,7 +288,7 @@ export function workerSpace(root,tree,scope,locked,policy) {
   function closedBy(path) {
     if (!repoPath(path)) return '저장소 안의 경로가 아닙니다';
     const reason=readBlock(path,readable,protectedReads);
-    if (reason) return reason===protectedReason && scope.read.includes(path) ? readKind(path).reason ?? reason : reason;
+    if (reason) return (reason===protectedReason || Object.values(namedReadReasons).includes(reason)) && scope.read.includes(path) ? readKind(path).reason ?? reason : reason;
     if (!objects.has(path) && !writable.has(path) && !amendments.has(path))
       return gitText(root,['--literal-pathspecs','ls-tree',tree,'--',path]) ? '일반 파일이 아닙니다' : '기준 커밋에 없는 파일입니다';
   }

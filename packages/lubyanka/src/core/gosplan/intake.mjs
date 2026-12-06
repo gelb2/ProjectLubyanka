@@ -237,7 +237,11 @@ async function makeDraft(root,state,control,attempt) {
   verifyGoalReferences(policy,path=>baseFile(root,state.head,path));
   const scopes=json(files['scope.json'],'scope.json');
   const keys=splitOrders(Buffer.from(mapped.orders)).map(row=>row.id);
-  if (!shape(scopes,keys)) throw Error('태스크와 예심 범위가 다릅니다.');
+  if (!shape(scopes,keys)) {
+    const named=scopes && typeof scopes==='object' && !Array.isArray(scopes) ? Object.keys(scopes).sort() : [];
+    throw Error('태스크와 예심 범위가 다릅니다 · 지시에서 읽은 과업 '+keys.join(', ')+' · scope.json의 과업 '+(named.join(', ') || '없음')+
+      ' · 줄 첫머리에 번호가 있는 줄마다 과업 하나로 읽습니다. 한 과업 안의 목록은 들여쓰거나 번호가 아닌 표기를 쓰세요.');
+  }
   const ownerConfig=json(baseFile(root,state.baseline,'lubyanka.json'),'기준 설정');
   const paths=new Set(), writes=new Set();
   for (const [index,key] of keys.entries()) {
@@ -421,10 +425,13 @@ async function archiveApproval(directory,state,result,via) {
   if (archive?.task!==state.task || archive.head!==state.head || !isDeepStrictEqual(archive.record?.inputs,result.record.inputs)) return;
   await writeCarry(directory,result.record.rawHash,archiveFor({state,record:result.record,status:'approved',basis:archive.basis,via,approval:approvalOf(result)}));
 }
-function carryAttempt(root,directory,state,inputs) {
+function carryAttempt(root,directory,state,inputs,allowed) {
   return async basis => {
+    if (!allowed) return;
     const archived=await readCarry(directory,hash(state.instruction));
     if (!archived || archived.task===state.task) return;
+    // An approval of the command line is not taken over by a session: its re-scouted texts and choices were never shown there.
+    if (archived.status==='approved' && archived.via!=='session' && await sessionOwns(directory,state)) return;
     try {
       const ancestor=command('git',['merge-base','--is-ancestor',archived.head,state.head],root).status===0;
       return eligible(archived,{version:carryVersion,inputs,ancestor,basis,cancelled:Boolean(await cancelled(root,archived.task))}) ? archived : undefined;
@@ -444,23 +451,30 @@ export async function intake(root, action, path) {
       // A draft that an earlier version failed for naming no assumptions is scouted again.
       if (previous?.status!=='fail' && previous?.record.scopeValidation===2 && isDeepStrictEqual(fingerprints,previous.record.inputs)) return previous;
       if (previous?.status==='approved' && previous.record.scopeValidation===2) throw Error('확정된 입력을 변경하려면 새 원문 지시로 착수하세요.');
-      const made=await makeDraft(root,state,path,carryAttempt(root,directory,state,fingerprints));
-      const {record}=made;
-      let result={status:'pending',record,digest:hash(JSON.stringify(record)),...(record.draft.unassumed?{reason:'NO_ASSUMPTIONS'}:{})};
-      let archived=made.carry && archiveFor({state,record,status:'pending',basis:made.basis,via:made.carry.via});
+      const draftOf=made=>({status:'pending',record:made.record,digest:hash(JSON.stringify(made.record)),...(made.record.draft.unassumed ? {reason:'NO_ASSUMPTIONS'} : {})});
+      let made=await makeDraft(root,state,path,carryAttempt(root,directory,state,fingerprints,previous===undefined));
+      let result=draftOf(made);
+      let archived=made.carry && archiveFor({state,record:made.record,status:'pending',basis:made.basis,via:made.carry.via});
       if (made.carry) {
         const {carry}=made;
-        result.carried={task:carry.task,head:carry.head,status:'pending'};
-        if (carry.status==='approved' && (carry.via==='session' || !await sessionOwns(directory,state))) {
+        result.carried={task:carry.task,head:carry.head,status:carry.status};
+        if (carry.status==='approved') {
           try {
-            const checked=checkApproval(result,replyFor(record,result.digest,carry.approval));
+            const checked=checkApproval(result,replyFor(made.record,result.digest,carry.approval));
             if (!isDeepStrictEqual(checked.decisions,carry.approval.decisions)) throw Error('확정한 예심 답변이 다릅니다.');
+            const carried=result.carried;
             result=approvedResult(result,{...checked,documents:carry.approval.documents});
-            result.carried.status='approved';
-            archived=archiveFor({state,record,status:'approved',basis:made.basis,via:carry.via,approval:carry.approval});
-          } catch { /* An approval that does not pass again is asked for again. */ }
+            result.carried=carried;
+            archived=archiveFor({state,record:made.record,status:'approved',basis:made.basis,via:carry.via,approval:carry.approval});
+          } catch {
+            // An approval that does not pass again carries nothing: the order is scouted and asked again.
+            made=await makeDraft(root,state,path);
+            result=draftOf(made);
+            archived=undefined;
+          }
         }
       }
+      const {record}=made;
       await save(directory,'task.json',{...state,intake:result,plan:undefined,receipts:{}});
       if (made.basis) await writeCarry(directory,record.rawHash,archived ?? archiveFor({state,record,status:'pending',basis:made.basis}));
       return result;
@@ -522,6 +536,6 @@ export function approvedIntake(state) {
       !isDeepStrictEqual(row.openRead,readOpeningPaths(row.record).length ? readOpeningPaths(row.record) : undefined) ||
       !isDeepStrictEqual(row.amend,amendmentTokens(row.record).length ? amendmentTokens(row.record) : undefined) ||
       row.seal!==sealFor(row)) throw Error('현재 원문·범위에 승인된 고스플란 예심이 필요합니다.');
-  if (!isDeepStrictEqual(row.actions,approvedActions(row.record,row))) throw Error('현재 원문에 승인된 행위 선택이 필요합니다.');
+  if (!isDeepStrictEqual(row.actions,approvedActions(row.record,row))) throw Error('현재 원문에 승인된 행위 선택이 필요합니다. 새 원문으로 착수해 예심에서 행위마다 선택하세요.');
   return row;
 }

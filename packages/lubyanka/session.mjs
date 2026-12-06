@@ -145,7 +145,7 @@ export function awaited(record,owner) {
     const questions=intakeQuestions(record) ?? [];
     const guarded=Object.values(record.amendments ?? {}).some(rows=>rows.some(row=>row.protected===true))
       ? '변경 대상에 보호 경로의 문서가 있으며 이 과업의 워커가 승인된 본문을 읽습니다. ' : '';
-    const defaults=questions.length && !actions.length ? ' · 기본값을 모두 받으려면 기본값 승인, '+naming : '';
+    const defaults=questions.length ? ' · 기본값을 모두 받으려면 '+[...actions.map(({id})=>id+' 원문대로'),'기본값 승인',naming].join(', ') : '';
     const unsettled=actions.length ? '정찰이 행위 선택 외에 확정할 가정을 찾지 못했습니다. ' : '정찰이 지시에서 정할 것을 찾지 못했습니다. ';
     return (reads.length ? '이 지시는 닫혀 있는 문서·시험 경로를 읽기 전용으로 엽니다 · '+readList+' · ' : '')+
       (open.length ? '이 지시는 닫혀 있는 문서·시험 경로를 엽니다 · '+open.join(', ')+' · ' : '')+
@@ -211,7 +211,12 @@ export function selectedApproval(response,record,questions) {
   const parsed=actionChoices(answers,actions);
   if (actions.length && parsed) {
     // The message is an approval only if the approve step can then use it.
-    if (questions.length ? !questionDecision(parsed.answers,questions,true) : parsed.answers) return;
+    if (questions.length) {
+      const decision=questionDecision(parsed.answers,questions,true);
+      // Every question is answered once, or the defaults are taken: the approve step throws on anything else.
+      if (!decision || !decision.approveDefaults && (Object.keys(decision.answers).length!==questions.length ||
+          !questions.every(({id})=>Object.hasOwn(decision.answers,id)))) return;
+    } else if (parsed.answers) return;
   }
   return parsed;
 }

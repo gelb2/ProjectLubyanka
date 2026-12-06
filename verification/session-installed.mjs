@@ -1,7 +1,7 @@
 // Exercise the public hook and MCP transports from a packaged installation.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { accessSync, constants, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -299,8 +299,18 @@ try {
     // The integration branch's list opens the named tools only; the session's own tool stays checked.
     setTools(['image_gen', 'mcp__lubyanka__workflow', '', 7]);
     git('commit', '-qam', 'session tools');
+    // A registered tool leaves no activity or ticket record.
+    const files = dir => readdirSync(dir, { recursive: true }).map(name => name + ':' + (statSync(join(dir, name)).isFile() ? readFileSync(join(dir, name), 'utf8') : '')).sort();
+    const recorded = files(stateDir(root));
     assert.deepEqual(event('PreToolUse', { tool_name: 'image_gen', tool_input: {} }), {});
+    assert.deepEqual(files(stateDir(root)), recorded);
     assert.equal(denied('shell').permissionDecision, 'deny');
+    // A name that is not a string is denied without a tool name segment.
+    for (const tool_name of [7, null, { name: 'x' }]) {
+      const output = event('PreToolUse', { tool_name, tool_input: {} }).hookSpecificOutput;
+      assert.equal(output.permissionDecision, 'deny');
+      assert.match(output.permissionDecisionReason, /^이 세션은 루비얀카의 workflow와 inspect 도구로만 일합니다 · 제품 변경은/u);
+    }
     assert.equal(
       event('PreToolUse', { tool_name: 'mcp__lubyanka__workflow', tool_input: { session: 'wrong' } })
         .hookSpecificOutput.permissionDecision,
@@ -486,8 +496,8 @@ try {
     const again=workflow('begin');
     assert.notEqual(again.task,begun.task);
     const scanned=workflow('scan',scanData);
-    assert.equal(scanned.carried.task,begun.task);
     if (amendmentReply==='session') {
+      assert.equal(scanned.carried.task,begun.task);
       assert.equal(scanned.status,'approved');
       assert.equal(scanned.carried.status,'approved');
       assert.equal(scanned.notice,'이전에 승인한 내용과 같아 승인을 이어받았습니다 · 과업 '+begun.task+' · '+token);
@@ -496,11 +506,18 @@ try {
       assert.equal(workflow('approve').status,'approved');
       console.log('Installed local session: an approval given in the session was carried into the next begin without a question.');
     } else {
+      // The scout ran again: the approval of the command line is not carried, nor is its draft.
       assert.equal(scanned.status,'pending');
-      assert.equal(scanned.carried.status,'pending');
+      assert.equal(scanned.carried,undefined);
       assert.equal(scanned.notice,undefined);
       assert.equal((await sessionOutcome(root,session)).status,'input_required');
       assert.throws(()=>workflow('approve'),/최종 본문마다 승인이 필요합니다/u);
+      // A cancellation by the user forgets the copy that the order left: no file keeps it.
+      const folder=join(stateDir(root),'intake-carry');
+      assert.equal(readdirSync(folder).length,1);
+      event('UserPromptSubmit',{prompt:'취소 '+again.task+' 시험에서 과업을 멈춘다'});
+      assert.equal((await sessionOutcome(root,session)).status,'cancelled');
+      assert.equal(readdirSync(folder).length,0);
       console.log('Installed local session: an approval given on the command line was not carried into a session.');
     }
     return;

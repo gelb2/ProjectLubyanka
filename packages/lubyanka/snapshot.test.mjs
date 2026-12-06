@@ -436,6 +436,19 @@ test('워커는 이름으로 닫힌 현재 과업의 쓰기 경로만 연다', t
   const next={...scope,write:['a.cjs']};
   assert.throws(()=>workerSpace(root,head,next,opened,host),{message:'열 수 없는 경로입니다 · NOTES.md'});
   assert.throws(()=>workerSpace(root,head,next,locked,host).write({path:'NOTES.md',text:'Other notes.'}),{code:'EACCES'});
+  // A check input in the read scope is named as one, whether its name or the policy closes it.
+  {
+    const checked={...locked,'gost.json':{...locked['gost.json'],version:3,protected_paths:['PROTECTED.md'],
+      verify_commands:[{id:'v',cmd:['node','run.cjs','CHECKED.md','PROTECTED.md','OTHER.md'],timeout_ms:1000,required:true}]},
+      'ssot.json':[{doc_id:'bound',path:'BOUND.md',governs:['a.cjs'],verified_by:['v']}]};
+    const closed=workerSpace(root,head,{...scope,write:['a.cjs'],read:['CHECKED.md','PROTECTED.md','OTHER.md']},checked,host).closedBy;
+    assert.equal(closed('CHECKED.md'),'독립 검사에 쓰는 자료입니다');
+    assert.equal(closed('PROTECTED.md'),'독립 검사에 쓰는 자료입니다');
+    assert.equal(closed('OTHER.md'),'독립 검사에 쓰는 자료입니다');
+    const plain=workerSpace(root,head,{...scope,write:['a.cjs'],read:['NOTES.md','PROTECTED.md']},{...checked,'ssot.json':[]},host).closedBy;
+    assert.equal(plain('NOTES.md'),'문서 경로이고 제품 소스로 열려 있지 않습니다');
+    assert.equal(plain('PROTECTED.md'),'정책의 protected_paths에 든 보호 경로입니다');
+  }
   const portable={...locked,'gost.json':{...locked['gost.json'],version:3,verify_commands:[]}};
   for (const path of ['AGENT\u017F.md',alias,'docs/\u212A/AGENTS.md','agents.md','Agents.MD']) {
     const target={...scope,write:[path]};
