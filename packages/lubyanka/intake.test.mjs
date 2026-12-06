@@ -70,6 +70,21 @@ test('an already applied amendment seals the baseline text and still checks it',
   assert.throws(()=>validateAmendment('contract','contract','','','',true),/계약 본문/u);
 });
 
+test('the intake amendment record marks protected targets without changing their tokens',()=>{
+  const path='docs/CLAUDE.md', current='Old instruction.', text='Approved instruction.';
+  const proposal={'TASK-01':[{path,old_text:current,new_text:text}]};
+  const record=guarded=>{
+    const amendments={};
+    documentEdits({'TASK-01':[{path,current,amend:'instruction',...guarded}]},proposal,text,amendments);
+    return {amendments};
+  };
+  const open=record({}), protectedRecord=record({protected:true});
+  const expected={path,text,sha256:hash(text),verbatim:true};
+  assert.deepEqual(open.amendments['TASK-01'],[expected]);
+  assert.deepEqual(protectedRecord.amendments['TASK-01'],[{...expected,protected:true}]);
+  assert.deepEqual(amendmentTokens(protectedRecord),amendmentTokens(open));
+});
+
 test('amendment approval requires the unique sorted tokens and extends only the amended seal',()=>{
   const agent={path:'AGENTS.md',sha256:hash('agent')}, contract={path:'docs/host contract',sha256:hash('contract')};
   const state={task:'task',head:'head',instruction:'원문'};
@@ -239,3 +254,13 @@ test('예심 봉인은 과업별 열린 경로와 사용자가 승인한 정렬 
     assert.throws(()=>approvedIntake({...state,intake}),/승인된 고스플란 예심/u);
   }
 });
+
+test('a quoted line that starts with a number is told to be fenced, and a fenced one is not read as a task',async()=>{
+  const {splitOrders}=await import('./gosplan.mjs');
+  const fence='\x60\x60\x60';
+  assert.throws(()=>splitOrders(Buffer.from('1. Put this line at the top of x.cjs:\n6. Use the amend route first.\n')),
+    /최상위 번호의 누락·중복 또는 빈 지시입니다.*코드 블록으로 감싸세요/u);
+  const tasks=splitOrders(Buffer.from('1. Put this line at the top of x.cjs:\n'+fence+'\n6. Use the amend route first.\n'+fence+'\n2. Return one.\n'));
+  assert.deepEqual(tasks.map(task=>task.id),['TASK-01','TASK-02']);
+});
+

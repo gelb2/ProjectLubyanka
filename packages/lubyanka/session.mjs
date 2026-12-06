@@ -131,9 +131,11 @@ function awaited(record,owner) {
     const revised=record.amendmentDecision ? '답변을 반영해 지침·계약 변경안을 다시 작성했습니다. ' : '';
     const unsettled=draft?.unassumed ? '정찰이 지시에서 정할 것을 찾지 못했습니다. 지시 원문대로 진행하려면 아래처럼 승인하세요. ' : '';
     const opening=open.length ? '이 지시는 닫혀 있는 문서·시험 경로를 엽니다 · '+open.join(', ')+' · ' : '';
+    const guarded=Object.values(record.amendments).some(rows=>rows.some(row=>row.protected===true))
+      ? '변경 대상에 보호 경로의 문서가 있으며 이 과업의 워커가 승인된 본문을 읽습니다. ' : '';
     const questions=intakeQuestions(record) ?? [];
     const defaults=questions.map(({id})=>id+' A').join(', ');
-    return revised+unsettled+opening+'지침·계약의 최종 본문마다 승인이 필요합니다. '+
+    return revised+unsettled+opening+guarded+'지침·계약의 최종 본문마다 승인이 필요합니다. '+
       (questions.length ? '질문마다 직접 고른 답을 적고 다음 승인을 덧붙이세요(예: '+defaults+', '+naming+
         ' · 기본값을 모두 받으려면 기본값 승인, '+naming+').' : '다음과 같이 답하세요('+naming+').');
   }

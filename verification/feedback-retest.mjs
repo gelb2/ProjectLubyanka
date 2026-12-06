@@ -197,11 +197,12 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
   return {task,before,verdict,audits,run,path,p,ref,record};
 }
 
-async function amendmentCampaign() {
+async function amendmentCampaign(guarded=false) {
   const lead='Read the project guide before editing.\n# 프로젝트 지침';
   const order='1. Insert this block at the top of AGENTS.md.\n\n'+lead+'\n\n'+
     '2. Clarify the host contract.\n3. Return one from a.cjs.\n';
   const contract='docs/host contract', oldContract='Initial coverage.\n', newContract='Revised coverage.\n';
+  const guide='docs/guide.md', guideText='Guide stays fixed.\n';
   const digest=text=>createHash('sha256').update(text).digest('hex');
   const p=project({order,config(c,root) {
     c.contract=contract;
@@ -211,8 +212,13 @@ async function amendmentCampaign() {
       ":t.amend==='contract'?"+JSON.stringify(newContract)+":p.orders[i].trim()+'\\n'"),'no-questions'];
     mkdirSync(join(root,'docs'));
     writeFileSync(join(root,contract),oldContract);
-    writeFileSync(join(root,'a.cjs'),'exports.value=()=>0;\n');
-    writeFileSync(join(root,'gost.json'),JSON.stringify({version:3,method_locks:[],protected_paths:[],ssot_docs:[],
+    if (guarded) {
+      c.behaviorDocuments='behavior';
+      c.containment={hidden_paths:['docs/private/**']};
+      writeFileSync(join(root,guide),guideText);
+    }
+    writeFileSync(join(root,'a.cjs'),(guarded ? "require('./docs/guide.md');\n" : '')+'exports.value=()=>0;\n');
+    writeFileSync(join(root,'gost.json'),JSON.stringify({version:3,method_locks:[],protected_paths:guarded ? ['AGENTS.md','docs/**'] : [],ssot_docs:[],
       forbidden_patterns:[],verify_commands:[{id:'node',cmd:['node','--version'],timeout_ms:10000,required:true}]}));
   }});
   const side=dirname(p.root), control=join(side,'control'), providers=join(side,'providers');
@@ -230,19 +236,25 @@ async function amendmentCampaign() {
   const record=revision=>join(p.root,'.git','lubyanka','gosplan',String(revision).padStart(12,'0'));
   const lock=(task,name)=>JSON.parse(readFileSync(join(record(task.lockRevision),'lock',task.id,name)));
   const scope=(path,extra={})=>({read:[],write:[path],snapshots:[],intentional_constraints:[],...extra});
-  const scopes={'TASK-01':scope('AGENTS.md',{candidates:2}),'TASK-02':scope(contract),'TASK-03':scope('a.cjs')};
-  const shim='#!'+process.execPath+String.raw`
+  const scopes={'TASK-01':scope('AGENTS.md',{candidates:2}),'TASK-02':scope(contract),
+    'TASK-03':scope('a.cjs',guarded ? {depends_on:[]} : {})};
+  const shim='#!'+process.execPath+'\nconst guarded='+guarded+';\n'+String.raw`
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const raw=fs.readFileSync(0,'utf8'), m='without Markdown. Do not invoke tools.\n';
-const q=JSON.parse(raw.slice(raw.indexOf(m)+m.length)), doc=q.product_documents.find(d=>d.amend);
-assert.equal(q.contract.text,q.id==='TASK-03'?'Revised coverage.\n':'Initial coverage.\n');
+const q=JSON.parse(raw.slice(raw.indexOf(m)+m.length)), doc=q.product_documents?.find(d=>d.amend);
+if (!q.claim) assert.equal(q.contract.text,q.id==='TASK-03'?'Revised coverage.\n':'Initial coverage.\n');
 if(doc) {
   assert.deepEqual(q.scope.write,[]);
   assert.deepEqual(q.scope.read,[doc.path]);
   assert.equal(Object.hasOwn(doc,'span'),false);
 }
 let result;
-if (q.diff) {
+if (q.claim) {
+  assert.equal(q.claim.blocking_coord,'docs/guide.md:1');
+  assert.deepEqual(q.coordinate,{missing:true});
+  assert.deepEqual(q.dependencies,[]);
+  result={verdict:'FAKE_ABORT',coord:q.claim.blocking_coord,evidence:'The protected guide is outside the workspace.'};
+} else if (q.diff) {
   fs.appendFileSync(path.join(__dirname,'audited.jsonl'),JSON.stringify({id:q.id,contract:q.contract.text,
     set_aside:q.set_aside,amended:doc?.text})+'\n');
   const line=(doc?.path ?? 'a.cjs')+':1';
@@ -259,6 +271,8 @@ if (q.diff) {
   result={status:'PROPOSED',changes,dissent:''};
 } else {
   result={status:'PROPOSED',changes:[{path:'a.cjs',text:'exports.value=()=>1;\n'}],dissent:''};
+  if (guarded && !q.anti_priors) result={status:'ABORT',abort_reason:'UNDER_SCOPED',
+    blocking_coord:'docs/guide.md:1',minimal_proof:'The source imports the protected guide.'};
 }
 if(path.basename(process.argv[1])==='claude')console.log(JSON.stringify({subtype:'success',result:JSON.stringify(result)}));
 else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(result));console.log('{"type":"turn.completed"}');}
@@ -287,15 +301,28 @@ for(const [old,next,ref] of updates) if(process.argv[2]==='prepared' && ref==='r
     assert.equal(rejected.code,1,rejected.out);
     assert.ok(rejected.out.includes(target));
   }
+  if (guarded) {
+    for (const [target,reason] of [
+      [guide,/쓰기 경로가 보호 경로 또는 다른 쓰기 경로와 겹칩니다/u],
+      ['docs/private/AGENTS.md',/containment\.hidden_paths/u],
+    ]) {
+      put('scope.json',{...scopes,'TASK-01':scope(target)});
+      const rejected=run('intake','scan',control);
+      assert.equal(rejected.code,1,rejected.out);
+      assert.match(rejected.out,reason);
+      assert.ok(rejected.out.includes(target));
+    }
+  }
   put('scope.json',scopes);
   const scanned=run('intake','scan',control);
   assert.equal(scanned.code,2,scanned.out);
   const draft=JSON.parse(scanned.stdout);
   const amendments=draft.record.amendments;
   const [agents]=amendments['TASK-01'], [contractDoc]=amendments['TASK-02'];
+  const protection=guarded ? {protected:true} : {};
   assert.deepEqual(agents,{path:'AGENTS.md',text:oldAgents.replace('# 프로젝트 지침',lead),
-    sha256:digest(oldAgents.replace('# 프로젝트 지침',lead)),verbatim:true});
-  assert.deepEqual(contractDoc,{path:contract,text:newContract,sha256:digest(newContract),verbatim:false});
+    sha256:digest(oldAgents.replace('# 프로젝트 지침',lead)),verbatim:true,...protection});
+  assert.deepEqual(contractDoc,{path:contract,text:newContract,sha256:digest(newContract),verbatim:false,...protection});
   assert.deepEqual(draft.record.documents['TASK-01'],[]);
   assert.deepEqual(draft.record.documents['TASK-02'],[]);
   assert.equal(draft.record.openings,undefined);
@@ -330,6 +357,10 @@ for(const [old,next,ref] of updates) if(process.argv[2]==='prepared' && ref==='r
   assert.equal(firstTask.worker.candidates.length,1);
   assert.match(firstTask.worker.failures.join('\n'),/작업 공간 접근 거부/u);
   assert.deepEqual(lock(firstTask,'amended.json'),[{path:agents.path,sha256:agents.sha256,text:agents.text}]);
+  if (guarded) assert.deepEqual(lock(firstTask,'protected_hashes.json'),{
+    [agents.path]:agents.sha256,[contract]:digest(oldContract),[guide]:digest(guideText),
+    'gost.json':digest(readFileSync(join(p.root,'gost.json'))),
+  });
   appendFileSync(join(p.root,'AGENTS.md'),'Unapproved edit.\n');
   assert.match(run('settle','integrate').out,/착수 뒤 필수 문서가 바뀌었습니다/u);
   const direct=p.git('commit','-qam','Unapproved instruction');
@@ -349,6 +380,22 @@ for(const [old,next,ref] of updates) if(process.argv[2]==='prepared' && ref==='r
   made(['read-tree',first.merge+'^{tree}']);
   made(['update-index','--add','--cacheinfo','100644,'+made(['hash-object','-w','--stdin'],agents.text+'Appended after approval.\n')+',AGENTS.md']);
   const altered=ok(p.git('commit-tree',made(['write-tree']),'-p',initial,'-m','Altered offer'),'altered commit').out;
+  if (guarded) {
+    const installed=dirname(realpathSync(bin));
+    const {inspect}=await import(join(installed,'voenpred.mjs'));
+    const {lockedPacket}=await import(join(installed,'worker.mjs'));
+    const packet=await lockedPacket(p.root,firstTask);
+    const check=(id,tree)=>{
+      ok(p.git('update-ref','refs/lubyanka/candidates/'+id,tree),'register fixture candidate');
+      const result=inspect(p.root,firstTask,{...firstTask.worker.candidates[0],id,tree},packet);
+      assert.equal(result.verdict,'REJECT'); assert.equal(result.stage,'TAMPER');
+      return result.evidence;
+    };
+    assert.equal(check('altered-bytes',made(['rev-parse',altered+'^{tree}'])),'AGENTS.md:1 보호 파일 변경');
+    made(['read-tree',first.merge+'^{tree}']);
+    made(['update-index','--cacheinfo','100755',made(['rev-parse',first.merge+':AGENTS.md']),'AGENTS.md']);
+    assert.equal(check('altered-mode',made(['write-tree'])),'AGENTS.md:1 지침·계약 파일 모드 이탈');
+  }
   assert.equal(p.git('show',altered+':AGENTS.md').out,(agents.text+'Appended after approval.\n').trim());
   assert.notEqual(p.git('diff','--name-only',first.merge,altered).out,'');
   assert.equal(p.git('status','--short').out,'');
@@ -395,12 +442,26 @@ for(const [old,next,ref] of updates) if(process.argv[2]==='prepared' && ref==='r
   assert.deepEqual(state(),once);
   const second=offer(), secondTask=ledger().tasks[1];
   assert.equal(lock(secondTask,'baseline.json').baseline.sha256,digest(oldContract));
+  if (guarded) assert.deepEqual(lock(secondTask,'protected_hashes.json'),{
+    [agents.path]:agents.sha256,[contract]:contractDoc.sha256,[guide]:digest(guideText),
+    'gost.json':digest(readFileSync(join(p.root,'gost.json'))),
+  });
   ok(run('settle','integrate'),'settle amended contract');
   assert.equal(state().hashes[contract],contractDoc.sha256);
   assert.deepEqual(state().rehashed[1],{commit:second.merge,before:{[contract]:digest(oldContract)},after:{[contract]:contractDoc.sha256}});
   const audit=log(join(providers,'audited.jsonl')).filter(row=>row.id==='TASK-02');
   assert.deepEqual(audit.map(row=>[row.contract,row.amended]),[[oldContract,newContract],[oldContract,newContract]]);
   assert.equal(audit[1].set_aside[0].at,contract+':1');
+  if (guarded) {
+    ok(run('gosplan','dispatch'),'dispatch protected expansion fixture');
+    assert.equal(json(run('worker','run'),'request protected dependency').status,'ABORT_REVIEW');
+    ok(run('retry'),'review the protected expansion request');
+    const task=ledger().tasks[2];
+    assert.equal(task.state,'PURGED');
+    assert.equal(task.expandedScope,undefined);
+    const review=JSON.parse(readFileSync(join(record(task.abortReviews.at(-1).revision),'abort-review.json')));
+    assert.equal(review.results[0].verdict,'FAKE_ABORT');
+  }
   ok(run('execute'),'next order in the same ledger');
   const tasks=ledger().tasks;
   assert.deepEqual(tasks.map(task=>task.state),['DONE','DONE','DONE']);
@@ -526,6 +587,7 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
 
 try {
   await amendmentCampaign();
+  await amendmentCampaign(true);
   replaceAmendmentCampaign();
   { // F-01: the release branch takes integrated commits and refuses others.
     const p=project();

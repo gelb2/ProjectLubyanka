@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { behaviorFolder, validateGost, validateScope, validateVerdict, offersDocumentsOnly, openingApproval } from './pipeline-contract.mjs';
+import { amendmentKind } from './worker-space.mjs';
 
 const gost = { version: 1, method_locks: ['기준 보존'], forbidden_shortcuts: [],
   protected_paths: ['tests/reference.json'], visual_tokens: {} };
@@ -19,6 +20,25 @@ test('공통 계약은 상위 보호 규칙을 완화하거나 판정 근거를 
   for (const change of [{ evidence: '' }, { category: 'CHEAT' }, { verdict: 'REJECT' }]) {
     assert.throws(() => validateVerdict({ ...pass, ...change }));
   }
+});
+
+test('only an authorized amendment can overlap a protected path', () => {
+  const contract='docs/host contract';
+  const policy={...gost,protected_paths:['AGENTS.md','docs/**']};
+  const targets={...scope,write:['Agents.MD',contract,'docs/team/CLAUDE.md']};
+  const classified=path=>amendmentKind(path,contract);
+  const validate=(input,permitted=classified,settings=policy)=>validateScope(input,settings,undefined,permitted);
+  assert.equal(validate(targets),targets);
+  assert.throws(()=>validateScope(targets,policy),/Agents\.MD/u);
+  assert.throws(()=>validate(targets,path=>path==='Agents.MD'),/docs\/host contract/u);
+  assert.throws(()=>validate({...targets,write:['Agents.MD','docs/guide.md']}),/docs\/guide\.md/u);
+  assert.throws(()=>validate({...targets,write:['docs/AGENT\u017F.md']}),/AGENT\u017F\.md/u);
+  assert.throws(()=>validate({...targets,write:['gost.json']},()=>true),/gost\.json/u);
+  assert.throws(()=>validate({...targets,read:['docs']}),/docs\/host contract/u);
+  assert.throws(()=>validate({...targets,snapshots:['AGENTS.md']}),/Agents\.MD/u);
+  assert.throws(()=>validate({...targets,write:['Agents.MD','AGENTS.md']}),/AGENTS\.md/u);
+  const withGoal={...policy,verify_commands:[{goal:{reference:'./docs/host contract'}}]};
+  assert.throws(()=>validate(targets,classified,withGoal),/docs\/host contract/u);
 });
 
 test('a verdict may note up to twenty real sealed document coordinates', () => {
