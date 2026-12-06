@@ -9,18 +9,20 @@ function declared(scope,order) {
   }
   return new Set(dependencies);
 }
-export function dependencyGraph(root,tree,origin,tasks,scopes,orders,documents={}) {
+export function dependencyGraph(root,tree,origin,tasks,scopes,orders,documents={},amendments={},basis) {
   const paths=new Set(trackedPaths(root,tree)), cache=new Map();
+  const amendedPaths=new Set(Object.values(amendments).flatMap(rows=>rows.map(row=>row.path)));
   const sets=new Map();
   for (const task of tasks) {
     const scope=scopes[task.id];
     const writes=new Set(scope.write);
     if (task.expandedScope) writes.add(task.expandedScope.path);
     const reach=new Set([...scope.read,...writes]), toVisit=[...reach];
+    if (amendedPaths.has(basis)) reach.add(basis);
     let complete=true;
     while (toVisit.length) {
       const path=toVisit.pop();
-      if (!paths.has(path)) continue;
+      if (!paths.has(path) || amendedPaths.has(path)) continue;
       if (!cache.has(path)) cache.set(path,sourceImports(root,tree,path,origin));
       const imports=cache.get(path);
       complete &&= imports.complete;

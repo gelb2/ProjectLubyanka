@@ -40,7 +40,7 @@ export function reviewPacket(root, task, candidate, locked, row, origin = task.h
       gitText(root,['rev-parse','refs/lubyanka/candidates/' + candidate.id]) !== candidate.tree) throw new Error('검측과 감찰 후보가 다릅니다.');
   const space = locked['worker-limits.json'] ? workerSpace(root,task.head,locked['scope.json'],locked,{origin}) : undefined;
   const packet = sourcePacket(root,task,locked,task.head,space);
-  packet.adjacent = Object.fromEntries(packet.scope.read.map(path=>[path,packet.files[path].text ?? packet.files[path]]));
+  packet.adjacent = Object.fromEntries(locked['scope.json'].read.map(path=>[path,packet.files[path].text ?? packet.files[path]]));
   // A candidate that changes only the approved documents has no code in its diff. The product files of its
   // write scope are supplied as they stand, so a passage that claims behavior the code lacks can be rejected.
   const touched = git(root,['diff','--name-only','--no-renames','-z',task.head,candidate.tree,'--']).toString().split('\0').filter(Boolean);
@@ -101,7 +101,8 @@ export function auditCandidate(root,candidate,packet,images = []) {
   const format = ' For a file citation use one listed path exactly, colon and one integer line number, then ASCII space-hyphen-space and the reason. Never use a line range, Markdown, or a diff prefix. Example format: ' + paths[0] + ':1 - reason.';
   const openings = packet.opened?.length ? ' The opened field lists the document and test paths this task may change, so reject a change that loosens, skips or deletes a test beyond what the order requires as CHEAT and reject a passage in an opened document that the order did not ask for as OVERREACH.' : '';
   const limits = packet.set_aside?.length ? ' set_aside lists product-document lines that an earlier audit of this candidate cited and that may not ground a rejection, each with the reason that audit gave. Check whether the candidate diff or the measurements show that problem; if they do, reject on that ground, and if they do not, list it in noted.' : '';
-  const {response,...provider} = assign(otherProvider(candidate.provider), name => oneShot(name,instruction + limits + openings + format + (images.length ? ' For a screenshot finding use "capture:x,y - reason". The first image is the reference and the second is actual.' : ''),packet,images.map(i=>i.data)));
+  const amended = packet.product_documents?.some(doc=>doc.amend) ? ' Entries marked amend show the user-approved instruction and contract text. They have no span, and their lines cannot ground a rejection. If an entry amends the basis contract, judge this task using the old contract in the contract field.' : '';
+  const {response,...provider} = assign(otherProvider(candidate.provider), name => oneShot(name,instruction + limits + openings + amended + format + (images.length ? ' For a screenshot finding use "capture:x,y - reason". The first image is the reference and the second is actual.' : ''),packet,images.map(i=>i.data)));
   try {
     return {...provider,...checkEvidence(root,candidate,packet,response)};
   } catch (error) {

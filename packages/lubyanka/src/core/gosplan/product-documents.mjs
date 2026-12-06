@@ -1,22 +1,22 @@
 // The controller owns document edits. The worker receives the approved result read-only.
 import {git,gitText} from '../shared/lab.mjs';
-import {hash,hasText} from '../shared/project.mjs';
+import {contractPendingMarker,hash,hasText,managedAgentPreservedLines,managedMarker} from '../shared/project.mjs';
 import {behaviorFolder,repoPath,pathsOverlap} from '../shared/pipeline-contract.mjs';
 import {globPattern,pathMatches,protectedPath} from '../shared/ports.mjs';
 
-export function readProductDocument(root, tree, path) {
+export function readProductDocument(root, tree, path, amend) {
   const entry=gitText(root,['--literal-pathspecs','ls-tree',tree,'--',path]);
   if (!entry) return '';
-  if (!entry.startsWith('100644 blob ')) throw Error('제품 문서에는 일반 텍스트 파일이 필요합니다 · '+path);
+  if (!entry.startsWith('100644 blob ') && !(amend && entry.startsWith('100755 blob '))) throw Error('제품 문서에는 일반 텍스트 파일이 필요합니다 · '+path);
   const bytes=git(root,['show',tree+':'+path]);
   const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
-  if (!text.trim() || text.includes('\0')) throw Error('빈 문서 또는 바이너리 문서 · '+path);
+  if ((!amend && !text.trim()) || text.includes('\0')) throw Error('빈 문서 또는 바이너리 문서 · '+path);
   return text;
 }
 
 // `opened` names, per task, the write paths that the task opens as documents. Such a path is its own
 // description and gets no behavior document; a registered document still covers every file it governs.
-export function documentTargets(root,tree,config,policy,basis,scopes,opened={}) {
+export function documentTargets(root,tree,config,policy,basis,scopes,opened={},amendments={}) {
   const folder=behaviorFolder(config);
   const configured=config.productDocuments === undefined ? [] : config.productDocuments;
   if (!Array.isArray(configured)) throw Error('productDocuments 배열이 필요합니다.');
@@ -33,11 +33,18 @@ export function documentTargets(root,tree,config,policy,basis,scopes,opened={}) 
   for (const [id,scope] of Object.entries(scopes)) {
     const selected=configured.map(({path,governs})=>({path,governs:scope.write.filter(p=>governs.some(g=>pathMatches(g,p)))}))
       .filter(row=>row.governs.length);
-    for (const source of scope.write.filter(p=>!opened[id]?.includes(p) && !selected.some(row=>row.governs.includes(p))))
+    const amendmentsForTask=amendments[id] ?? [];
+    // A file the task amends is prepared once, as an amendment, also when the host registered it as a product document.
+    for (const row of amendmentsForTask) {
+      const index=selected.findIndex(other=>other.path===row.path);
+      if (index>=0) selected.splice(index,1);
+    }
+    for (const source of scope.write.filter(p=>!opened[id]?.includes(p) && !amendmentsForTask.some(row=>row.path===p) &&
+        !selected.some(row=>row.governs.includes(p))))
       selected.push({path:folder+'/'+hash(source).slice(0,20)+'.md',governs:[source],source});
-    result[id]=selected.map(({path,governs,source})=>{
-      const shape=!path.toLowerCase().endsWith('.md') || path.split('/').some(p=>p.startsWith('.'));
-      const scoped=reserved.some(p=>pathsOverlap(p,path));
+    result[id]=[...selected,...amendmentsForTask].map(({path,governs,source,amend})=>{
+      const shape=(!amend && !path.toLowerCase().endsWith('.md')) || path.split('/').some(p=>p.startsWith('.'));
+      const scoped=!amend && reserved.some(p=>pathsOverlap(p,path));
       const guarded=[...policy.protected_paths,...(config.containment?.hidden_paths ?? [])].some(p=>protectedPath(p,path));
       if (shape || scoped || guarded) {
         const why=shape ? '제품 문서 경로는 숨김 폴더 밖의 .md 파일이어야 합니다'
@@ -52,13 +59,37 @@ export function documentTargets(root,tree,config,policy,basis,scopes,opened={}) 
         const entry=gitText(root,['--literal-pathspecs','ls-tree',tree,'--',parent]);
         if (entry && !entry.startsWith('040000 tree ')) throw Error('문서 상위 경로 충돌 · '+parent);
       }
-      return {path,governs,current:readProductDocument(root,tree,path)};
+      return {path,...(amend ? {amend} : {governs}),current:readProductDocument(root,tree,path,amend)};
     });
   }
   return result;
 }
 
 export const documentInstruction='For each task and every listed documentTargets path return documents:{TASK_ID:[{path,old_text,new_text}]}. Return an empty array for a task with no document targets. Write observable product behavior for readers, in the language of the project. Preserve unrelated statements. For an existing document replace a unique passage, or append a new paragraph with empty old_text. For a new file write a Markdown heading and concrete behavior. For behavior already accurately documented, old_text and new_text may be the same unique, nonempty passage. Do not copy private conversation or credentials.';
+export const amendmentInstruction=' For targets marked amend, write the requested instruction or contract text. Use the exact wording from the order when supplied. To insert it at the top, replace a unique leading passage with the new text followed by that passage. A target whose amend is agents or agents-contract is the root AGENTS.md: it must contain exactly one '+managedMarker+' marker, and its package-managed instruction lines stay byte for byte. Do not add that marker to any other file. Preserve unrelated statements. Contract text must be nonempty and cannot add '+contractPendingMarker+'. Every amendment must change the file unless the target is marked alreadyApplied and the current text fulfills the order. In that case, quote the same unique, nonempty passage as old_text and new_text.';
+
+export function validateAmendment(path,kind,current,text,before=current,alreadyApplied=false) {
+  if (text===before && !(alreadyApplied && text===current)) throw Error('지침·계약 변경안이 파일을 바꾸지 않습니다 · '+path);
+  if (typeof text!=='string' || text.includes('\0') || Buffer.from(text).toString()!==text)
+    throw Error('지침·계약 변경안의 최종 본문은 유효한 UTF-8이어야 합니다 · '+path);
+  if (kind==='agents' || kind==='agents-contract') {
+    const line = value => value.replace(/\r?\n$/u,'');
+    const runs=[];
+    let run='';
+    for (const part of current.match(/[^\n]*\n|[^\n]+$/gu) ?? []) {
+      if (managedAgentPreservedLines.includes(line(part))) run+=part;
+      else if (run) { runs.push(run); run=''; }
+    }
+    if (run) runs.push(run);
+    if (text.split(managedMarker).length!==2 || runs.some(block=>block.endsWith('\n')
+      ? !('\n'+text).includes('\n'+block)
+      : !('\n'+text+'\n').includes('\n'+block+'\n') && !('\n'+text).includes('\n'+block+'\r\n')))
+      throw Error('AGENTS.md 관리 표시와 기본 지침 줄을 보존하세요 · '+path);
+  }
+  if ((kind==='contract' || kind==='agents-contract') &&
+      (!hasText(text) || text.split(contractPendingMarker).length>before.split(contractPendingMarker).length))
+    throw Error('계약 본문이 비었거나 미확정 표시가 추가되었습니다 · '+path);
+}
 
 export function editedDocument(current,edit) {
   if (typeof edit.old_text!=='string' || !hasText(edit.new_text) || edit.new_text.includes('\0')) throw Error('제품 문서의 변경 전후 본문이 필요합니다 · '+edit.path);
@@ -100,18 +131,24 @@ export function changedDocumentSpan(current,text) {
   return [at,at];
 }
 
-export function documentEdits(targets,proposal) {
+export function documentEdits(targets,proposal,raw,amendments={}) {
   if (!proposal || Object.keys(proposal).sort().join()!==Object.keys(targets).sort().join()) throw Error('태스크별 제품 문서 변경안을 예심에 포함하세요.');
   const result={};
   const projected=new Map();
   for (const [id,expected] of Object.entries(targets)) {
     const rows=proposal[id];
     if (!Array.isArray(rows) || rows.length!==expected.length) throw Error(id+' · 제품 문서 누락 또는 추가');
-    result[id]=expected.map(({path,current,governs})=>{
+    result[id]=expected.flatMap(({path,current,governs,amend,alreadyApplied})=>{
       const edit=rows.find(r=>r?.path===path);
       if (!edit || Object.keys(edit).sort().join()!=='new_text,old_text,path') throw Error('제품 문서 변경안 경로·형식 오류 · '+path);
-      projected.set(path,applyDocumentEdit(projected.get(path) ?? current,edit));
-      return {...edit,governs};
+      const before=projected.get(path) ?? current;
+      const text=applyDocumentEdit(before,edit);
+      if (amend) {
+        validateAmendment(path,amend,current,text,before,alreadyApplied);
+        (amendments[id] ??= []).push({path,text,sha256:hash(text),verbatim:raw.includes(edit.new_text)});
+      }
+      projected.set(path,text);
+      return amend ? [] : [{...edit,governs}];
     });
   }
   return result;

@@ -30,10 +30,19 @@ function checkTamper(root, task, candidate, locked) {
   const rows = changes(root, task.head, candidate.tree);
   if (!rows.length) throw new Error('검사할 변경 파일이 없습니다.');
   const docs=locked['product-documents.json'] ?? [];
+  const amended=locked['amended.json'] ?? [];
   for (const doc of docs) {
     if (readProductDocument(root,candidate.tree,doc.path)!==doc.text) throw Error(doc.path+':1 · 봉인한 제품 문서와 후보가 다릅니다.');
   }
+  for (const doc of amended) {
+    if (hash(doc.text)!==doc.sha256 || !baseFile(root,candidate.tree,doc.path).equals(Buffer.from(doc.text)))
+      throw Error(doc.path+':1 · 봉인한 지침·계약 본문과 후보가 다릅니다.');
+  }
   for (const row of rows) {
+    if (amended.some(doc=>doc.path===row.path)) {
+      if (row.after==='100644' && row.before==='000000' || row.before===row.after && ['100644','100755'].includes(row.after)) continue;
+      throw Error(row.path+':1 지침·계약 파일 모드 이탈');
+    }
     if (docs.some(doc=>doc.path===row.path && doc.changed && row.after==='100644' && ['000000','100644'].includes(row.before))) continue;
     if (!locked['scope.json'].write.includes(row.path) || ![row.before,row.after].every(m => ['000000','100644','100755'].includes(m)) ||
         (row.before !== '000000' && row.after !== '000000' && row.before !== row.after)) throw new Error(row.path + ':1 허용 경로·모드 이탈');
