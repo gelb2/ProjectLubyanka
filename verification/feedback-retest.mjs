@@ -753,7 +753,7 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
   };
   const record = (rev,...parts) => join(p.root,'.git','lubyanka','gosplan',String(rev).padStart(12,'0'),...parts);
   const orderA = mode==='integration-debt' ? 'develop' : 'feature/first';
-  const remote = ['settled','continue'].includes(mode) ? trackIntegration(p) : undefined;
+  const remote = ['settled','continue','moved-replace'].includes(mode) ? trackIntegration(p) : undefined;
   if (mode==='reissue') {
     ok(p.git('branch','feature/stale','develop'),'branch at the prior integration commit');
     commit(p,'README.md','Integration advanced.\n','advance integration before installing hooks');
@@ -1005,11 +1005,25 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
   rmSync(deferPath,{force:true});
 
   if (mode==='reissue') assert.equal(value('execute',control).status,'done');
-  if (mode==='settled' || mode==='continue') {
+  if (['settled','continue','moved-replace'].includes(mode)) {
     const changed = advanceIntegration(p,remote,(clone,git)=>{
       writeFileSync(join(clone,mode==='settled'?a:'README.md'),mode==='settled'?one:'An unrelated update.\n');
       git('commit','-qam','Update the fixture');
     });
+    if (mode==='moved-replace') {
+      // The integration branch moved on. The order's branch still ends where its ledger recorded, so it is replaced there.
+      ok(p.git('switch','-q',orderA),'return to A after the integration branch moved');
+      assert.equal(p.git('rev-parse',orderA).out,stuck.head);
+      assert.notEqual(p.git('rev-parse','develop').out,stuck.head);
+      assert.deepEqual(staged(continued,a).owed,summary);
+      const resumed = value('gosplan','replace',control);
+      assert.equal(resumed.owed,undefined);
+      assert.equal(resumed.supersedes,stuck.campaign);
+      assert.equal(value('execute').status,'done');
+      assert.equal(value('gosplan','status').owed,undefined);
+      assert.deepEqual(readFileSync(record(stuck.revision,'ledger.json')),originalLedger);
+      return;
+    }
     branch('feature/third');
     if (mode==='continue') {
       assert.equal(p.git('rev-parse',orderA).out,stuck.head);
@@ -1984,7 +1998,7 @@ try {
     console.log('Owed orders: sealed deferrals, reserved paths and reissue.');
   }
   if (!part || part==='owed-ended') {
-    for (const mode of ['replace','cancelled','settled','continue','halted','halted-carry']) await owedOrders(mode);
+    for (const mode of ['replace','cancelled','settled','continue','moved-replace','halted','halted-carry']) await owedOrders(mode);
     console.log('Owed orders: replacement, cancellation, continuation and settlement.');
   }
 } finally { rmSync(base,{recursive:true,force:true}); }
