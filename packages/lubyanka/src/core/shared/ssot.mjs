@@ -32,10 +32,14 @@ function bindingCommand(checks, id) {
 
 const verifierFile=(doc,port,cmd,file)=>!port || file===cmd[0] || !(file===doc.path || governs(doc,file));
 
-export function ssotVerificationFiles(documents, checks) {
+// The files that the verify commands of bound documents name, other than the documents and what they govern.
+// `spelled` maps an argument to the repository path it names, so that a subject is one however the command writes it.
+export function ssotVerificationFiles(documents, checks, spelled = file => file) {
   return documents.flatMap(doc=>(doc.verified_by ?? []).flatMap(id=>{
     const {port,cmd}=bindingCommand(checks,id);
-    return Array.isArray(cmd) ? cmd.filter(file=>verifierFile(doc,port,cmd,file)) : [];
+    if (!Array.isArray(cmd)) return [];
+    const files=cmd.map(arg=>typeof arg==='string' ? spelled(arg) : arg);
+    return files.filter(file=>verifierFile(doc,port,files,file));
   }));
 }
 

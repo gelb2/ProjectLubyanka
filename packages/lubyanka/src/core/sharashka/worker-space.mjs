@@ -102,8 +102,11 @@ function spaceRules(root,tree,scope,locked,policy,allowsProtectedAmendment) {
   function protectedCheckInput(path) {
     if (overlapsGoalReference(gost,path)) return true;
     const checks={...config,verify_commands:gost.verify_commands};
-    return ssotVerificationFiles(locked['ssot.json'] ?? [],checks)
-      .map(localPath).filter(repoPath).some(file=>pathKey(file)===pathKey(path));
+    // An argument is read as the tracked file it names: "./docs/guide.md" and "DOCS/guide.md" are docs/guide.md.
+    const tracked=new Map([...objects.keys()].map(name=>[pathKey(name),name]));
+    const spelled=arg=>{ const named=localPath(arg); return repoPath(named) ? tracked.get(pathKey(named)) ?? named : arg; };
+    return ssotVerificationFiles(locked['ssot.json'] ?? [],checks,spelled)
+      .filter(file=>typeof file==='string' && repoPath(file)).some(file=>pathKey(file)===pathKey(path));
   }
   const required=['AGENTS.md',contract].filter(Boolean);
   function writeBlock(path) {

@@ -487,13 +487,15 @@ test('protected amendments enter only their task workspace as read-only document
     ['.private/AGENTS.md',locked,/숨김 경로/u],[agents,withGoal('./'+agents),/독립 검사/u],
     [agents,withGoal('agents.MD'),/독립 검사/u],
     [verifier,withBinding(['node',verifier]),/독립 검사/u],[verifier,withGate,/독립 검사/u],
+    // The verifier file is the same file however the command spells it.
+    [verifier,withBinding(['node','./'+verifier]),/독립 검사/u],[verifier,withBinding(['node','DOCS/claude.MD']),/독립 검사/u],
     [phaseCheck,locked,/독립 검사/u],
   ]) {
     assert.throws(()=>askedWrites(repo,head,writeScope(path),rules,origin),reason);
     assert.throws(()=>workerSpace(repo,head,writeScope(path),{...rules,'amended.json':[{path,text:'Approved.'}]},origin),/고칠 수 없는/u);
   }
   for (const [path,amend,rules] of [
-    ...[['node',verifier,agents],`cat ${agents}`,['/bin/sh','-c',`cat ${agents}`]]
+    ...[['node',verifier,agents],['node',verifier,'./'+agents],['node',verifier,'agents.MD'],`cat ${agents}`,['/bin/sh','-c',`cat ${agents}`]]
       .map(cmd=>[agents,'agents',withBinding(cmd)]),
     [contract,'contract',withCommands([{cmd:`cat '${contract}'`}])],
     [verifier,'instruction',withBinding(['bash','-c',`cat ${verifier}`])],
