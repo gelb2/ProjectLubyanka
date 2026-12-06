@@ -776,6 +776,22 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
   const mustContinue = new RegExp(legacy.source+' 빚진 지시가 있습니다 · '+defer.campaign.slice(0,12)+
     ' · 그 지시를 이어 가거나, 미루려면 지시 폴더에 defer\\.json 으로 그 campaign 과 이유를 적으세요$','u');
   const prepare = () => value('gosplan','prepare',control);
+  if (mode==='damaged-original') {
+    // The order lost its branch, and its sealed original no longer matches. The reason is named after the
+    // earlier refusal only for an order that defers; without defer.json the text is the earlier one.
+    branch('feature/second');
+    ok(p.git('branch','-D',orderA),'A lost its branch');
+    staged(second,b);
+    const damaged = /격리된 원문의 지문이 다릅니다\.$/u;
+    withChangedFile(record(stuck.inputRevision,'original.txt'),'Tampered.\n',()=>{
+      refused(/^격리된 원문의 지문이 다릅니다\.$/u);
+      put('defer.json',defer);
+      refused(new RegExp(legacy.source+' 격리된 원문의 지문이 다릅니다\\.$','u'),damaged);
+      rmSync(join(control,'defer.json'));
+    });
+    assert.equal(value('gosplan','status').revision,stuck.revision);
+    return;
+  }
   if (mode==='integration-debt') {
     branch('feature/second');
     staged(second,b);
@@ -1964,7 +1980,7 @@ try {
   }
   if (!part || part==='feedback') await feedback();
   if (!part || part==='owed') {
-    for (const mode of ['reissue','second-debt','document-overlap','integration-debt']) await owedOrders(mode);
+    for (const mode of ['reissue','second-debt','document-overlap','integration-debt','damaged-original']) await owedOrders(mode);
     console.log('Owed orders: sealed deferrals, reserved paths and reissue.');
   }
   if (!part || part==='owed-ended') {

@@ -163,9 +163,10 @@ async function markAppliedAmendments(root,targets) {
     }
   };
   if (active?.tasks.some(task=>task.state!=='DONE')) for (const task of active.tasks) await mark(task);
-  // The owed order's seals are compared when they can be read. Intake does not stop on them.
+  // The owed order's seals are compared where they can be read. Intake does not stop on them.
   if (active?.owed) {
-    try { for (const task of (await owedOrder(root, active.owed)).tasks) await mark(task); } catch {}
+    const debt=await owedOrder(root, active.owed).catch(() => undefined);
+    for (const task of debt?.tasks ?? []) await mark(task).catch(() => undefined);
   }
 }
 
