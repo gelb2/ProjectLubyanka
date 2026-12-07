@@ -4,7 +4,7 @@ import { selectTask } from '../gosplan/dispatch.mjs';
 import { requireDispatchPlan } from '../../../plan-authority.mjs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { baseFile, latest, publish, recordDir, settingsCommit } from '../gosplan/gosplan.mjs';
+import { baseFile, latest, publish, recordDir, settingsCommit, useModelsAt } from '../gosplan/gosplan.mjs';
 import { git, gitText } from '../shared/lab.mjs';
 import { hash, json } from '../shared/project.mjs';
 import {namedPath,workerSpace} from '../sharashka/worker-space.mjs';
@@ -127,6 +127,7 @@ export function auditCandidate(root,candidate,packet,images = []) {
 
 export function reviewCandidate(root,task,candidate,locked,row,origin) {
   const {packet:whole,images,parts}=reviewPacket(root,task,candidate,locked,row,origin);
+  useModelsAt(root,origin ?? task.head);
   const calls=[], noted=new Map(), results=[];
   // What the audits of this candidate observed is kept, whichever gives the verdict: the one that is taken and
   // those set aside for citing a line outside the approved passage. One observation is kept for a line, the

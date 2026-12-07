@@ -1945,8 +1945,11 @@ const raw=fs.readFileSync(0,'utf8'), marker='without Markdown. Do not invoke too
 let q={}; try { q=JSON.parse(raw.slice(raw.indexOf(marker)+marker.length)); } catch {}
 fs.appendFileSync(CALLS, named+(q.diff?' inspect':' work')+'\n');
 const state=fs.readFileSync(MODE,'utf8');
+const at=process.argv.indexOf('--model'), used=at>=0?process.argv[at+1]:'default';
+fs.appendFileSync(MODELS, named+':'+used+'\n');
 const refuse=text=>{ console.log(JSON.stringify({is_error:true,result:text})); process.exit(1); };
 if (named==='claude' && state==='quota') refuse("You've hit your usage limit");
+if (named==='claude' && state==='default-quota' && used==='default') refuse("You've hit your usage limit");
 if (named==='claude' && state==='overload') refuse('server overloaded');
 if (named==='claude' && state==='login') refuse('Not logged in · Please run /login');
 let r={status:'PROPOSED',changes:[],dissent:''};
@@ -1954,7 +1957,7 @@ if (named==='claude') r={status:'PROPOSED',changes:[{path:'a.cjs',text:'exports.
 if (q.diff) r={verdict:'PASS',category:'NONE',evidence:'a.cjs:1 - Returns as ordered.'};
 if(named==='claude')console.log(JSON.stringify({subtype:'success',result:JSON.stringify(r)}));
 else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(r));console.log('{"type":"turn.completed"}');}
-`.replace('CALLS',JSON.stringify(calls)).replace('MODE',JSON.stringify(mode));
+`.replace('CALLS',JSON.stringify(calls)).replace('MODE',JSON.stringify(mode)).replace('MODELS',JSON.stringify(join(dir,'models.log')));
   for (const name of ['codex','claude']) writeFileSync(join(providers,name),shim,{mode:0o755});
   const pathWith=()=>providers+':'+env.PATH;
     const sh=(program,args,cwd,extra={},input)=>{
@@ -2006,7 +2009,8 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     try { symlinkSync(process.execPath,join(folder,'node')); } catch { /* a node already on the system path */ }
     return folder;
   };
-  return {dir,root,defaultPath:pathWith(),session,sessionDirectory,control,begun,cli,cliOn,ledger,providerCalls,setClaude,stop,withoutClaude,git};
+  const models=()=>existsSync(join(dir,'models.log'))?readFileSync(join(dir,'models.log'),'utf8').trim().split('\n'):[];
+  return {dir,root,models,defaultPath:pathWith(),session,sessionDirectory,control,begun,cli,cliOn,ledger,providerCalls,setClaude,stop,withoutClaude,git};
 }
 
 test('the Stop hook ends the turn on a wait for the other provider: no refusal, no new worker run, the reason in the outcome and the message',async t=>{
@@ -2047,6 +2051,25 @@ test('the Stop hook ends the turn on a wait for the other provider: no refusal, 
   assert.equal(done.code,0,done.out);
   assert.equal(JSON.parse(done.stdout).status,'done');
   assert.equal(r.ledger().tasks[0].waiting,undefined,'the wait is over');
+});
+
+test('a worker whose default claude model is at its quota is answered by the next model, and the ledger records which model answered and why it moved',async t=>{
+  const r=await providerRepository(t);
+  r.setClaude('default-quota');
+  const done=r.cli('execute',r.control);
+  assert.equal(done.code,0,done.out);
+  assert.equal(JSON.parse(done.stdout).status,'done');
+  assert.deepEqual([...new Set(r.models())].sort(),['claude:claude-opus-5-5','claude:default','codex:default']);
+  const task=r.ledger().tasks[0];
+  assert.equal(task.attempt,1,'a model move spends no attempt');
+  const text=JSON.stringify(r.ledger());
+  const found=[];
+  (function walk(value){ if (value && typeof value==='object') { if (value.calls) found.push(...value.calls); Object.values(value).forEach(walk); } })(r.ledger());
+  const opus=found.find(call=>call.provider==='claude' && call.model==='claude-opus-5-5');
+  assert.ok(opus,'a call record names the model: '+text.slice(0,600));
+  assert.equal(opus.movedFrom,'default');assert.equal(opus.moveReason,'quota');
+  assert.ok(found.some(call=>call.provider==='claude' && call.model==='default'));
+  assert.ok(found.some(call=>call.provider==='codex' && call.model==='default'));
 });
 
 test('a user\'s next instruction resumes a waiting task: the Stop hook of the new submission asks the providers again',async t=>{

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { validateReviews } from './politruk.mjs';
 import { antiPrior } from './fallback.mjs';
-import { assign, comesBack, refusalCause, Unavailable, unavailable, waitedWords } from './src/core/shared/provider.mjs';
+import { assign, comesBack, oneShot, providerModelsOf, refusalCause, Unavailable, unavailable, useProviderModels, waitedWords, withModels } from './src/core/shared/provider.mjs';
 
 test('역할 배정은 서비스 실행 불가에서만 바뀐다', () => {
   for (const [primary, alternate] of [['codex','claude'],['claude','codex']]) {
@@ -76,7 +76,7 @@ test('a model call records its duration and the usage the CLI reported', async (
     assert.deepEqual(result.response,{ok:true});
     assert.equal(result.calls.length,1);
     const {ms,...figures} = result.calls[0];
-    assert.deepEqual(figures,{provider:'claude',input_tokens:11,output_tokens:3,cached_input_tokens:5,cost_usd:0.01});
+    assert.deepEqual(figures,{provider:'claude',model:'default',input_tokens:11,output_tokens:3,cached_input_tokens:5,cost_usd:0.01});
     assert.ok(Number.isSafeInteger(ms) && ms >= 0);
     assert.equal(Object.hasOwn(assign('claude',()=>({verdict:'PASS'})),'calls'),false);
   } finally { process.env.PATH = prior; rmSync(dir,{recursive:true,force:true}); }
@@ -100,4 +100,134 @@ test('a wait is told with how long it has lasted', () => {
   assert.match(waitedWords(since, at(0)), /방금 대기를 시작했습니다/u);
   assert.match(waitedWords(since, at(3)), /2026-12-07T10:00:00.000Z부터 3분째 대기 중입니다/u);
   assert.match(waitedWords(since, at(135)), /2시간 15분째 대기 중입니다/u);
+});
+
+// Stand-in provider commands on PATH: a model named in `rules` answers as the rule says ('ok' or the text of a failure).
+async function standIns(rules) {
+  const {mkdtempSync,writeFileSync,chmodSync,realpathSync,readFileSync,existsSync} = await import('node:fs');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const dir = realpathSync(mkdtempSync(join(tmpdir(),'provider-models-')));
+  const log = join(dir,'calls.log');
+  const body = name => `#!${process.execPath}
+const fs=require('node:fs');
+const args=process.argv.slice(2), stdin=fs.readFileSync(0,'utf8');
+const at=Math.max(args.indexOf('--model'),args.indexOf('-m')), model=at>=0?args[at+1]:'default';
+fs.appendFileSync(${JSON.stringify(log)},JSON.stringify({provider:${JSON.stringify(name)},model,stdin,args})+'\\n');
+const rule=${JSON.stringify(rules)}[${JSON.stringify(name)}]?.[model];
+if (rule==='ok') {
+  if (${JSON.stringify(name)}==='claude') console.log(JSON.stringify({type:'result',subtype:'success',is_error:false,result:'{"from":"'+model+'"}'}));
+  else { fs.writeFileSync(args[args.indexOf('-o')+1],'{"from":"'+model+'"}'); console.log(JSON.stringify({type:'turn.completed',usage:{}})); }
+} else {
+  if (${JSON.stringify(name)}==='claude') console.log(JSON.stringify({type:'result',is_error:true,result:rule}));
+  else console.log(JSON.stringify({type:'error',message:rule}));
+  process.exit(1);
+}
+`;
+  for (const name of ['claude','codex']) { writeFileSync(join(dir,name),body(name)); chmodSync(join(dir,name),0o755); }
+  const prior = process.env.PATH;
+  process.env.PATH = dir + ':' + prior;
+  return {dir, calls: () => existsSync(log) ? readFileSync(log,'utf8').trim().split('\n').filter(Boolean).map(row=>JSON.parse(row)) : [],
+    async done() { process.env.PATH = prior; useProviderModels({}); (await import('node:fs')).rmSync(dir,{recursive:true,force:true}); }};
+}
+const quota = "You've hit your usage limit";
+
+test('a default model at its quota moves the same input to the next model of the same provider (decision 46)', async () => {
+  const fake = await standIns({claude:{default:quota,'claude-opus-5-5':'ok'}});
+  try {
+    const result = assign('claude', name => oneShot(name,'instruction',{n:1}));
+    assert.deepEqual(result.response,{from:'claude-opus-5-5'});
+    assert.equal(result.provider,'claude');
+    assert.equal(result.model,'claude-opus-5-5');
+    assert.deepEqual(result.move,{from:'default',reason:'quota'});
+    assert.equal(Object.hasOwn(result,'fallback'),false);
+    assert.deepEqual(result.calls.map(({provider,model,movedFrom,moveReason})=>({provider,model,movedFrom,moveReason})),
+      [{provider:'claude',model:'default',movedFrom:undefined,moveReason:undefined},
+       {provider:'claude',model:'claude-opus-5-5',movedFrom:'default',moveReason:'quota'}]);
+    const seen = fake.calls();
+    assert.equal(seen.length,2);
+    assert.equal(seen[0].args.includes('--model'),false);
+    assert.equal(seen[1].args[seen[1].args.indexOf('--model')+1],'claude-opus-5-5');
+    assert.equal(seen[0].stdin,seen[1].stdin);
+    // Without a move the record names the default model and carries no move.
+    const plain = await standIns({claude:{default:'ok'}});
+    try { const again = assign('claude', name => oneShot(name,'instruction',{})); assert.equal(again.model,'default'); assert.equal(Object.hasOwn(again,'move'),false); }
+    finally { await plain.done(); }
+  } finally { await fake.done(); }
+});
+
+test('when the models of a provider are used up the other provider answers; when every model is unavailable the call waits', async () => {
+  const fake = await standIns({claude:{default:quota,'claude-opus-5-5':'server overloaded'},codex:{default:'ok'}});
+  try {
+    const result = assign('claude', name => oneShot(name,'instruction',{}));
+    assert.equal(result.provider,'codex');
+    assert.equal(result.model,'default');
+    assert.match(result.fallback,/claude\/service/u);
+    assert.deepEqual(fake.calls().map(row=>row.provider+':'+row.model),['claude:default','claude:claude-opus-5-5','codex:default']);
+  } finally { await fake.done(); }
+  const none = await standIns({claude:{default:quota,'claude-opus-5-5':quota},codex:{default:'You exceeded your rate limit'}});
+  try {
+    let caught;
+    try { assign('claude', name => oneShot(name,'instruction',{})); } catch (error) { caught = error; }
+    assert.ok(caught instanceof Unavailable);
+    assert.equal(comesBack(caught),true);
+    assert.equal(none.calls().length,3);
+  } finally { await none.done(); }
+});
+
+test('a lost login or a missing command does not walk the model order', async () => {
+  const fake = await standIns({claude:{default:'Not logged in · Please run /login','claude-opus-5-5':'ok'}});
+  try {
+    let caught;
+    try { withModels('claude', name => oneShot(name,'instruction',{})); } catch (error) { caught = error; }
+    assert.equal(caught.code,'PROVIDER_AUTHENTICATION');
+    assert.equal(comesBack(caught),false);
+    assert.deepEqual(fake.calls().map(row=>row.model),['default']);
+  } finally { await fake.done(); }
+});
+
+test('a model name the command rejects is skipped with a warning and the next model is tried', async () => {
+  const rejection = "There's an issue with the selected model (nope-1). It may not exist or you may not have access to it.";
+  const fake = await standIns({claude:{'nope-1':rejection,'claude-opus-5-5':'ok'}});
+  try {
+    useProviderModels({providerModels:{claude:['nope-1','claude-opus-5-5']}});
+    const result = assign('claude', name => oneShot(name,'instruction',{}));
+    assert.equal(result.model,'claude-opus-5-5');
+    assert.deepEqual(result.move,{from:'nope-1',reason:'model'});
+    assert.equal(result.modelWarnings.length,1);
+    assert.match(result.modelWarnings[0],/nope-1/u);
+    assert.equal(unavailable(rejection),'model');
+  } finally { await fake.done(); }
+});
+
+test('a configured codex order passes its model with -m and moves on a quota', async () => {
+  const fake = await standIns({codex:{default:quota,'second-model':'ok'}});
+  try {
+    useProviderModels({providerModels:{codex:['','second-model']}});
+    const result = assign('codex', name => oneShot(name,'instruction',{}));
+    assert.deepEqual(result.response,{from:'second-model'});
+    assert.equal(result.model,'second-model');
+    const seen = fake.calls();
+    assert.equal(seen[0].args.includes('-m'),false);
+    assert.equal(seen[1].args[seen[1].args.indexOf('-m')+1],'second-model');
+  } finally { await fake.done(); }
+});
+
+test('providerModels in lubyanka.json is validated and names the key it refuses', () => {
+  assert.deepEqual(providerModelsOf({}),{claude:['','claude-opus-5-5'],codex:['']});
+  assert.deepEqual(providerModelsOf({providerModels:{claude:['a-1','']}}),{claude:['a-1',''],codex:['']});
+  assert.deepEqual(providerModelsOf({providerModels:{codex:['x','y']}}).claude,['','claude-opus-5-5']);
+  for (const bad of [null,[],'claude',{claude:'x'},{claude:[]},{claude:[1]},{claude:['--flag']},{claude:['a','a']},{codex:[null]}]) {
+    assert.throws(()=>providerModelsOf({providerModels:bad}),/providerModels/u,JSON.stringify(bad));
+  }
+  assert.throws(()=>providerModelsOf({providerModels:{gemini:['x']}}),/providerModels.*gemini/u);
+});
+
+test('an overload of the default model moves to the next model as a quota does, with its own reason', async () => {
+  const fake = await standIns({claude:{default:'server overloaded','claude-opus-5-5':'ok'}});
+  try {
+    const result = assign('claude', name => oneShot(name,'instruction',{}));
+    assert.equal(result.model,'claude-opus-5-5');
+    assert.deepEqual(result.move,{from:'default',reason:'service'});
+  } finally { await fake.done(); }
 });

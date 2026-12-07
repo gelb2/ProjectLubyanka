@@ -257,7 +257,7 @@ export const runtimeSeals = Object.freeze([
       ['snapshot', '2c45876eb99b3bb9ca5498e17772a2c6632c2299c2e416115ecb77f459d59f51'],
       ['lab', '8c10244c444d6813d9e3fe7b5b77a7663f7948ec46ded0d6cd840b6f309f16b2'],
       ['razbor-sandbox', '2b65f4b8d554f1cbe9356bb736e71f157d7e2899e5bce3cf1a7d17cddeebdbfa'],
-      ['provider', '9b6e5857c3e1c60cb07beb9cff47d1538c5087197149aa312c329af358d11bca'],
+      ['provider', '396b38c20e8e8c734736b498c806f31f8113ce97bf1cdf5e92fc0797ea631ef3'],
       ['verify-adapter', '556dea5efcce876d507bf7c55fbd10925ae15db18bb95ed0cf7239ee74ffc503'],
       ['worker-processes', '044b58fc74e8d9fe8e14d835777d769c5d5f0daef21aa80f88f3f3ea06f696db'],
       ['macos/razbor', '0055f3de1f4ae41d71005f94f9a124efb92cd39e9184bbe0a0915dd4a9366bfe'],

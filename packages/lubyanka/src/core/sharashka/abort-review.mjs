@@ -1,5 +1,5 @@
 import {protectedPath} from '../shared/ports.mjs';
-import { baseFile, settingsCommit } from '../gosplan/gosplan.mjs';
+import { baseFile, settingsCommit, useModelsFor } from '../gosplan/gosplan.mjs';
 import { overlappingOwedPath } from '../gosplan/owed.mjs';
 import { gitText, hostLimitsOf, runLab } from '../shared/lab.mjs';
 import { repoPath } from '../shared/pipeline-contract.mjs';
@@ -77,6 +77,7 @@ export function assessAbort(root,ledger,task,locked,claim,provider) {
   if (checks!==undefined) packet.independentProof=checks;
   const instruction=abortInstruction(locked['clarified_axioms.json'].actions);
   const preferred=provider==='claude' ? 'codex' : otherProvider('codex');
+  useModelsFor(root,ledger);
   const {response,...assignment}=assign(preferred,name=>oneShot(name,instruction,packet));
   if (Object.keys(response ?? {}).sort().join(',')!=='coord,evidence,verdict' || !['VALID_ABORT','FAKE_ABORT'].includes(response.verdict) ||
       response.coord!==claim.blocking_coord || !line(response.evidence) || response.verdict==='VALID_ABORT' && coord.missing) throw Error('항명 감찰의 좌표·판정·근거가 유효하지 않습니다.');

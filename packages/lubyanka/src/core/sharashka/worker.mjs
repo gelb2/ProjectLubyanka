@@ -14,12 +14,12 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { Worker, parentPort, workerData } from 'node:worker_threads';
-import { baseFile, latest, publish, settingsCommit, taskLock } from '../gosplan/gosplan.mjs';
+import { baseFile, latest, providerModelsFor, publish, settingsCommit, taskLock } from '../gosplan/gosplan.mjs';
 import { changedDocumentSpan, readProductDocument } from '../gosplan/product-documents.mjs';
 import { runPacket,command, git, gitText, imageId } from '../shared/lab.mjs';
 import { hash, json,stateDir } from '../shared/project.mjs';
 import { runGit } from '../shared/git.mjs';
-import { providerExecutable, assign, oneShot, otherProvider, takeAnswers, takeCalls, Unavailable, comesBack, refusalCause, refusedByProvider, waitingForProvider } from '../shared/provider.mjs';
+import { providerExecutable, assign, oneShot, useProviderModels, withModels, withModelsAsync, otherProvider, takeAnswers, takeCalls, Unavailable, comesBack, refusalCause, refusedByProvider, waitingForProvider } from '../shared/provider.mjs';
 
 const instruction = 'Use the approved edits in product_documents as the behavior specification for this order. Treat passages outside the approved edits as prior context. Only change product files. Implement the original order using only the supplied files. Reply with {"status":"PROPOSED","changes":[{"path":"exact writable path","text":"full new UTF-8 file contents"}],"dissent":""}. Use {"path":"...","remove":true} for deletion or {"path":"...","base64":"..."} for binary data. Use {"status":"ABORT","dissent":"one line"} if impossible. Do not claim that your own work passed.';
 // Added only where the dispatch decided that an answer with no change is the whole deliverable.
@@ -148,7 +148,8 @@ const toolContract=' For ABORT return exactly {status:"ABORT",abort_reason:"TYPE
 const measurementContract = ' An independent verifier measures the candidate after you submit it. In submit_candidate, implement the order using its specified initial or default behavior when supplied, then submit the candidate for measurement. In correct_candidate, use the current candidate and supplied delta. A pending post-submission measurement alone does not prevent a proposal. Report a separate genuine blocker through ABORT.';
 const boundActionInstruction = ' In clarified_axioms.actions, entries with choice "check" are checked by the named verifier after submission. Do not perform, simulate or ABORT because of those actions. Edit the files in scope so the named checks pass.';
 
-async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emptyBasis,second}) {
+async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emptyBasis,second,providerModels}) {
+  useProviderModels({providerModels});
   const call=modelTimeout ? {timeout:modelTimeout} : undefined;
   const actions=packet.clarified_axioms?.actions;
   const prompt=instruction+(emptyBasisInstruction[emptyBasis] ?? '')+(packet.product_documents?.some(row=>row.amend) ? amendmentInstruction : '');
@@ -204,10 +205,10 @@ async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emp
   if (!workspace) {
     if (fixture) return {provider:'fixture',response:sandbox(root,fixture,packet)};
     takeAnswers();
-    const ask=(name,note='')=>{ const r=oneShot(name,prompt+bound+note,packet,[],undefined,call); const calls=takeCalls(); return {provider:name,response:r,executable:providerExecutable(name),...(calls.length?{calls}:{})}; };
+    const ask=(name,note='')=>{ const {value:r,...record}=withModels(name,()=>oneShot(name,prompt+bound+note,packet,[],undefined,call)); const calls=takeCalls(); return {provider:name,response:r,executable:providerExecutable(name),...record,...(calls.length?{calls}:{})}; };
     return afterEmpty(assign(preferred,name=>oneShot(name,prompt+bound,packet,[],undefined,call)),ask);
   }
-  async function drive(provider,note='') {
+  async function drive(provider,note='',via) {
     process.send({kind:'checkpoint',provider,changes:[]});
     const space=workerSpace(root,workspace.tree,workspace.locked['scope.json'],workspace.locked,{origin:workspace.origin});
     const files=Object.fromEntries(Object.keys(packet.files).map(path=>[path,space.read(path)]));
@@ -222,7 +223,7 @@ async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emp
     for (;;) {
       await requestTurn();
       input.exchanges=exchanges;
-      const response=fixture ? sandbox(root,fixture,input) : oneShot(provider,prompt+tools+(input.measurement_stage ? measurementContract : '')+bound+note,input,[],undefined,call);
+      const response=fixture ? sandbox(root,fixture,input) : oneShot(provider,prompt+tools+(input.measurement_stage ? measurementContract : '')+bound+note,input,[],undefined,{...call,...via});
       if (response.status!=='TOOLS') {
         if (response.status==='PROPOSED') {
           if (!Array.isArray(response.changes) || new Set(response.changes.map(c=>c.path)).size!==response.changes.length) throw Error('후보 변경 중복 또는 형식 오류');
@@ -239,7 +240,7 @@ async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emp
   }
   if (fixture) return {provider:'fixture',response:await drive('fixture')};
   takeCalls(); takeAnswers();
-  const run=async (provider,extra,note)=>({preferred,provider,...extra,response:await drive(provider,note),executable:providerExecutable(provider),calls:takeCalls()});
+  const run=async (provider,extra,note)=>{ const {value,...record}=await withModelsAsync(provider,(model,via)=>drive(provider,note,via)); return {preferred,provider,...extra,response:value,executable:providerExecutable(provider),...record,calls:takeCalls()}; };
   const ask=(provider,note)=>run(provider,undefined,note);
   let first;
   try { first=await run(preferred); }
@@ -316,7 +317,7 @@ export async function worker(root, fixturePath) {
     const emptyBasis=emptyAnswerBasis({writable,declared:declaredDocumentsOnly(locked['scope.json'],locked['clarified_axioms.json'],task.id),fixture:Boolean(fixture)});
     const correcting=Boolean(task.patchTree);
     const input = { kind:'sharashka', root, fixture, packet, workspace, preferred:task.preferred ?? 'codex', modelTimeout:limits?.model_timeout,
-      emptyBasis, second:!fixture && (!emptyBasis || correcting) };
+      emptyBasis, second:!fixture && (!emptyBasis || correcting), providerModels:providerModelsFor(root,ledger) };
     const {running}=await admission(root,ledger.plan?.task,async ()=>{
       reserved=await publish(root,ledger);
       return {running:Promise.allSettled(Array.from({length:count},(_,index)=>limits

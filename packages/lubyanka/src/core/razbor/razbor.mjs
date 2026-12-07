@@ -4,7 +4,7 @@ import { mkdir, readFile, realpath, readdir, lstat } from 'node:fs/promises';
 import { join, isAbsolute, dirname, basename } from 'node:path';
 import { auditDir, terminalPacket, trigger } from './razbor-evidence.mjs';
 import { atomicFile, exclusive, journal, pending } from './razbor-store.mjs';
-import { baseFile, controllerDir, recordDir } from '../gosplan/gosplan.mjs';
+import { baseFile, controllerDir, recordDir, useModelsAt } from '../gosplan/gosplan.mjs';
 import { command, gitText, imageId } from '../shared/lab.mjs';
 import { hash } from '../shared/project.mjs';
 import { readLedgerFile } from '../shared/ledger-paths.mjs';
@@ -158,6 +158,8 @@ async function auditEvent(root,config,log,task,kind,batchTasks) {
     if (kind==='batch') payload.history=log.rows.map(summary);
     const session=randomUUID();
     failure='UNAVAILABLE';
+    // The audited projects' integration baseline sets the model order of this call (decision 46).
+    if (config.targets?.[0]) useModelsAt(config.targets[0].owner,config.targets[0].ref);
     const result=inspectAudit(config,payload);
     failure='INVALID_RAZBOR';
     const changes=validateECN(result.response,payload,targets,counts,payload.due);
@@ -169,7 +171,7 @@ async function auditEvent(root,config,log,task,kind,batchTasks) {
       const target=targets.find(t=>t.path===change.item.target_path);
       proposals.push({...change,base:target.base,id:hash(id+change.fingerprint),event:packet.event.id});
     }
-    await log.append({id,kind,event:packet.event.id,session,provider:result.provider,calls:result.calls,providerSha256:config.providers[result.provider].sha256,runtime:config.image,status:result.response.status,
+    await log.append({id,kind,event:packet.event.id,session,provider:result.provider,model:result.model,...(result.move ? {move:result.move} : {}),calls:result.calls,providerSha256:config.providers[result.provider].sha256,runtime:config.image,status:result.response.status,
       tags:[...new Set(changes.map(c=>c.item.defect_code))],symptoms,proposals,suppressed});
   } catch (error) {
     if (error instanceof SyntaxError && failure==='UNAVAILABLE') failure='INVALID_RAZBOR';

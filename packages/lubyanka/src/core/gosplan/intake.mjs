@@ -16,7 +16,7 @@ import { approvalOf, archiveFor, basisOf, carriedRecord, carryVersion, eligible,
 import { amendmentKind, askedReads, askedWrites, workerSpace } from '../sharashka/worker-space.mjs';
 import { lockedPacket } from '../sharashka/worker.mjs';
 import { validateGost, validateScope } from '../shared/pipeline-contract.mjs';
-import { assign, oneShot } from '../shared/provider.mjs';
+import { assign, oneShot, providerModelsOf, useProviderModels } from '../shared/provider.mjs';
 
 const axes = ['boundary','compatibility','ownership','method','acceptance'];
 const id = /^[A-Za-z0-9_-]{1,80}$/u;
@@ -210,6 +210,7 @@ function scout(root,config,prompt,packet) {
     if (result.exitCode!==0) throw Error('읽기 전용 정찰기 실행 실패');
     return json(result.stdout,'정찰기 출력');
   }
+  useProviderModels(config);
   return assign('codex',provider=>oneShot(provider,prompt,packet)).response;
 }
 
@@ -306,6 +307,7 @@ async function makeDraft(root,state,control,attempt) {
       ' · 줄 첫머리에 번호가 있는 줄마다 과업 하나로 읽습니다. 한 과업 안의 목록은 들여쓰거나 번호가 아닌 표기를 쓰세요.');
   }
   const ownerConfig=json(baseFile(root,state.baseline,'lubyanka.json'),'기준 설정');
+  providerModelsOf(ownerConfig);
   const paths=new Set(), writes=new Set();
   for (const [index,key] of keys.entries()) {
     const scope = validateScope(scopes[key],policy,mapped.parts[index],path=>amendmentKind(path,ownerConfig.contract));
@@ -414,6 +416,7 @@ async function makeDraft(root,state,control,attempt) {
     // The scout looks once more before the draft says that nothing is left to settle.
     if (draft.unassumed && extraction===1) continue;
     // Existing host scouts can keep their original five-axis protocol.
+    if (!documents && !Object.values(targets).every(rows=>!rows.length)) useProviderModels(config);
     const proposed=documents ?? (Object.values(targets).every(rows=>!rows.length) ? targets : assign('codex',provider=>oneShot(provider,documentPrompt,{
       orders:mapped.parts,documentTargets:targets,...(Object.keys(amendmentTargets).length ? {instruction:state.instruction} : {})
     })).response.documents);
@@ -588,6 +591,7 @@ export async function intake(root, action, path) {
           ...(actions ? {actions:clarifiedActions(previous.record,actions)} : {})};
         const documentPrompt=documentInstruction+(amend.length ? amendmentInstruction : '');
         const proposal=scout(root,config,documentPrompt,packet);
+        useProviderModels(config);
         const edits=proposal.documents ?? assign('codex',provider=>oneShot(provider,documentPrompt,packet)).response.documents;
         const amendments={};
         documents=documentEdits(targets,edits,state.instruction,amendments);
