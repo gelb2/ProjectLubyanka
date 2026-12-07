@@ -2295,7 +2295,7 @@ async function testSettingsSource() {
     assert.equal(f.value('gosplan','status').tasks[0].state,'PENDING');
   });
   // Listed in the inventory by the first run that finds it unstamped and without `settings`, the same ledger is the older one.
-  asFirstRun(f.root);
+  asReleasedState(f.root);
   withChangedFile(path,JSON.stringify({...legacy,integrationHead:f.git('rev-parse','develop').out}),()=>{
     const result=f.value('gosplan','dispatch');
     assert.match(result.warning,/설정이 달라도 이어 갑니다 · lubyanka\.json/u);
@@ -2711,11 +2711,30 @@ async function testCarry() {
 // older record. The same record with its stamp kept is a new one that lost the field: damaged.
 const releasedShape=(record,field)=>{ const {stamp,[field]:_,...rest}=record; return rest; };
 const withoutField=(record,field)=>{ const {[field]:_,...rest}=record; return rest; };
-// A task or ledger is older than this code only when the inventory this code wrote at its first run in the repository lists
-// it (decision 35). These fixtures begin with this code, so that inventory already exists and lists nothing: removing it
-// before the old-shaped file is written makes the next command's first run take the file into the inventory, as it would
-// have taken what 0.14.7 left. A file written without this stays what it is: a record of this version that lost a field.
-const asFirstRun=root=>rmSync(join(root,'.git','lubyanka','legacy-inventory.json'),{force:true});
+// A task or ledger is older than this code only when the inventory this code took at its first run in the repository lists
+// it (decision 35), and an inventory that is gone once this code has run is lost, never taken again (decision 42). These fixtures
+// begin with this code, so they put the repository back in the state 0.14.7 itself leaves before this code first runs in it:
+// no record carries a format stamp (and the hook receipt has no format field) and there is no inventory. The next command is
+// then the first run, which lists what stands there, as it would have listed what 0.14.7 left. A file written without this
+// stays what it is: a record of this version that lost a field. The released code itself is run in snapshot.test.mjs.
+const asReleasedState=root=>{
+  const unstamp=path=>{
+    let record; try { record=JSON.parse(readFileSync(path,'utf8')); } catch { return; }
+    if (!record || typeof record!=='object' || Array.isArray(record)) return;
+    const {stamp,...rest}=record, receipt=path.endsWith('hook-receipt.json');
+    const {format,...receiptRest}=rest;
+    if (stamp===undefined && !(receipt && format!==undefined)) return;
+    chmodSync(path,0o600);
+    writeFileSync(path,JSON.stringify(receipt ? receiptRest : rest));
+  };
+  const folder=join(root,'.git','lubyanka');
+  // The records at the top of the folder (receipt, tips, task) and every ledger revision; the results of a task (evidence and the like)
+  // are bound to their bytes and stay: nothing reads a version from them.
+  for (const entry of readdirSync(folder,{withFileTypes:true})) if (entry.isFile() && entry.name.endsWith('.json') && !/^(?:evidence|report|draft-recheck|review)-/u.test(entry.name)) unstamp(join(folder,entry.name));
+  const ledgers=join(folder,'gosplan');
+  if (existsSync(ledgers)) for (const name of readdirSync(ledgers).filter(row=>/^\d{12}$/u.test(row))) if (existsSync(join(ledgers,name,'ledger.json'))) unstamp(join(ledgers,name,'ledger.json'));
+  rmSync(join(folder,'legacy-inventory.json'),{force:true});
+};
 const legacyWords=/경고 · 이전 판\(0\.14\.7 이하\)이 시작한 과업이라 이어 갑니다/u;
 
 async function testBypass() {
@@ -2762,7 +2781,7 @@ async function testBypass() {
     const U=unaudited(f);
     const file=join(f.p.root,'.git','lubyanka','task.json'), state=JSON.parse(readFileSync(file));
     state.head=U;
-    if (old) asFirstRun(f.p.root);
+    if (old) asReleasedState(f.p.root);
     writeFileSync(file,JSON.stringify(variant==='begun by 0.14.7' ? releasedShape(state,'base') : variant==='damaged' ? withoutField(state,'base') : state));
     const r=f.run('verify','merge','feature/carry');
     if (old) { assert.match(r.out,legacyWords); assert.ok(r.out.includes('작업 브랜치의 밑에 검사받지 않은 커밋이 있습니다'),r.out); }
@@ -2999,7 +3018,7 @@ async function testSettingsStages() {
     // The integration baseline the task recorded is the tip that now differs; 0.14.7 left no `base`.
     state.baseline=f.p.git('rev-parse','develop').out;
     assert.ok(state.base,'the new begin records where the task started');
-    if (legacy) asFirstRun(f.p.root);
+    if (legacy) asReleasedState(f.p.root);
     writeFileSync(file,JSON.stringify(legacy ? releasedShape(state,'base') : variant==='damaged' ? withoutField(state,'base') : state));
     const result=stage==='scan' ? f.run('intake','scan',f.control) : stage==='resume' ? f.run('begin',join(f.control,'orders.md'),'--resume') :
       f.run('gosplan','prepare',f.control);
@@ -3008,6 +3027,11 @@ async function testSettingsStages() {
       assert.equal(result.code,1,name+'\n'+result.out);
       assert.match(result.out,/시작 기준\(base\)이 없습니다 · 원인: .*훼손/u,name);
       assert.doesNotMatch(result.out,/경고/u,name);
+    } else if (legacy && stage==='prepare') {
+      // Decision 44: the order cannot be merged from this branch, and prepare says so before any worker runs, with the way out.
+      assert.equal(result.code,1,name+'\n'+result.out);
+      assert.match(result.out,/병합 검증을 통과할 수 없어 워커를 돌리기 전에 멈춥니다 · 원인: 0\.14\.7이 시작한 과업이고 작업 브랜치의 .*가 통합 브랜치\(develop\) 끝의 것과 다릅니다/u,name);
+      assert.match(result.out,/다음: git switch -c <새 브랜치 이름> develop .*--resume/u,name);
     } else if (legacy) {
       assert.ok([0,2].includes(result.code),name+'\n'+result.out);
       const out=JSON.parse(result.stdout);
@@ -3020,7 +3044,7 @@ async function testSettingsStages() {
       assert.match(result.out,refusal,name);
     }
   }
-  console.log('Settings stages: a task begun by this version is stopped at scan, resume and prepare; one begun by 0.14.7 continues with a warning.');
+  console.log('Settings stages: a task begun by this version is stopped at scan, resume and prepare; one begun by 0.14.7 continues with a warning at scan and resume, and prepare says it cannot be merged from that branch and how to go on.');
 }
 
 
@@ -3049,7 +3073,7 @@ async function testMergeHook() {
       ok(f.p.git(...quiet,'update-ref','refs/heads/develop',old),'move develop');
       await recordIntegrationTips(f.p.root,[tip,old]);
       state.receipts.merge.target=old;
-      if (variant==='begun by 0.14.7') asFirstRun(f.p.root);
+      if (variant==='begun by 0.14.7') asReleasedState(f.p.root);
       writeFileSync(file,JSON.stringify(variant==='begun by 0.14.7' ? releasedShape(state,'base') : variant==='damaged' ? withoutField(state,'base') : state));
     }
     const next=ok(f.p.git('commit-tree',source+'^{tree}','-p',old,'-p',source,'-m','Merge feature/carry'),'merge commit').stdout.trim();

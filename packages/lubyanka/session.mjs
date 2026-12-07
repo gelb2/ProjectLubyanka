@@ -18,6 +18,7 @@ import {current,receiptFor} from './plan-authority.mjs';
 import {isDeepStrictEqual} from 'node:util';
 import {selectTask} from './dispatch.mjs';
 import { signedRows } from './politruk.mjs';
+import { waitedWords } from './src/core/shared/provider.mjs';
 import { sessionHooks } from './hooks.mjs';
 import { hasWorktreeChanges, hash, readProject, stateDir } from './src/core/shared/project.mjs';
 
@@ -279,6 +280,16 @@ async function outcomeOf(root,session) {
       t.token===owner.offer.token && t.worker?.candidates.some(c=>c.id===t.winner && c.tree===owner.offer.tree)))
     return {status:'approval_required',task:state.task,tree:owner.offer.tree,token:owner.offer.token};
   const active=selectTask(ledger);
+  // The turn that found the task waiting for a provider, or stopped by one that is not coming back, ends on it
+  // (decision 40): the reason is the outcome, and nothing runs the worker again for this submission.
+  const stopped=active && !active.worker && (active.waiting ?? active.providerRefusal);
+  if (stopped) {
+    const noted=await optionalRecord(join(dir,'wait.json'));
+    if (noted?.submission===prompt.submission && noted.task===state.task) return active.waiting
+      ? {status:'waiting',task:state.task,id:active.id,reason:active.waiting.reason,since:active.waiting.since,waited:waitedWords(active.waiting.since),
+        next:'사용자의 다음 지시나 workflow execute(명령줄은 execute)로만 이어 갑니다.'}
+      : {status:'input_required',cause:'provider',task:state.task,id:active.id,reason:active.providerRefusal.reason,since:active.providerRefusal.since};
+  }
   const held=ledger.tasks.filter(t=>t.state==='QUARANTINED');
   if ((!active || active.state==='QUARANTINED') && held.length && held.every(t=>t.halt_proof))
     return {status:'quarantined',task:state.task,proofs:held.map(t=>t.halt_proof),
@@ -310,11 +321,19 @@ async function refuseStop(root,dir,submission,task,reason) {
   return released ? {} : {decision:'block',reason};
 }
 
+// The turn may end. A wait or a provider that is not coming back is also said to the user, in the reason it found.
+function allowStop(outcome) {
+  if (outcome?.status==='waiting') return {systemMessage:'루비얀카 · 이번 턴을 대기로 끝냅니다 · '+outcome.reason+' · '+outcome.waited+' · '+outcome.next};
+  if (outcome?.cause==='provider') return {systemMessage:'루비얀카 · 이번 턴을 멈춥니다 · '+outcome.reason};
+  return {};
+}
+
 async function stopDecision(root,session) {
   const dir=sessionDir(root,session);
   const prompt=await optionalRecord(join(dir,'prompt.json'));
   if (!prompt) return {};
-  if (await sessionOutcome(root,session)) return {};
+  const found=await sessionOutcome(root,session);
+  if (found) return allowStop(found);
   const owner=await optionalRecord(join(dir,'owner.json'));
   const state=await optionalRecord(join(stateDir(root),'task.json'));
   // A session that holds no open task has nothing to settle. Its reply is prose, never a receipt.
@@ -349,7 +368,10 @@ async function stopDecision(root,session) {
         owner.offer={task:result.task,tree:result.tree,token:result.token,submission:prompt.submission};
         await atomic(join(dir,'owner.json'),JSON.stringify(owner));
       }
-      if (await sessionOutcome(root,session)) return {};
+      // A wait is the end of this turn, not a halt to refuse: the submission is noted so the next stop does not run the worker.
+      if (result.waiting || result.refused) await atomic(join(dir,'wait.json'),JSON.stringify({submission:prompt.submission,task:owner.task}));
+      const after=await sessionOutcome(root,session);
+      if (after) return allowStop(after);
     }
   }
   return refuseStop(root,dir,prompt.submission,owner?.task,'ILLEGAL_HALT '+prompt.submission+' · '+next);

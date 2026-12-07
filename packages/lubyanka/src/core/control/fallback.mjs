@@ -14,7 +14,7 @@ import { git,gitText } from '../shared/lab.mjs';
 import { hasWorktreeChanges, hash,stateDir } from '../shared/project.mjs';
 import { lockedPacket } from '../sharashka/worker.mjs';
 import { signedRows } from '../politruk/politruk.mjs';
-import { otherProvider, waitingForProvider } from '../shared/provider.mjs';
+import { otherProvider, refusedByProvider, waitedWords, waitingForProvider } from '../shared/provider.mjs';
 import { inspect } from '../voenpred/voenpred.mjs';
 
 const bans = {
@@ -78,7 +78,7 @@ export async function retry(root) {
   const cancellation=await cancelled(root,ledger?.plan?.task);
   if (cancellation) return cancellation;
   const task = selectTask(ledger);
-  if (!task || !['IN_PROGRESS','VOENPRED_PASS'].includes(task.state)) throw new Error('반려 처리할 시도가 없습니다.');
+  if (!task || !['IN_PROGRESS','VOENPRED_PASS'].includes(task.state)) throw new Error('반려 처리할 시도가 없습니다 · 원인: 진행 중인 과업이 없거나 상태가 반려할 수 있는 단계가 아닙니다. 다음: gosplan status로 상태를 확인하세요.');
   if (task.worker?.status==='FAILED' && task.worker.processes)
     await Promise.all(workerSlots(stateDir(root),task.worker).map(drainSlot));
   if (task.worker?.status==='ABORT_REVIEW') {
@@ -144,11 +144,26 @@ export async function retry(root) {
   if (task.worker?.status === 'FAILED') {
     // No second opinion could be had: the attempt is not spent and nothing is recorded against the worker. The run
     // is cleared and the next execute asks again, so the other provider is asked when it is back.
+    // The wait is recorded in the task (the reason and when it began): the session ends its turn on it and nothing runs
+    // the worker again until the user's next instruction or an explicit execute (decision 40).
     if (task.worker.faultCode===waitingForProvider) {
       const reason=task.worker.error;
+      const since=task.waiting?.since ?? new Date().toISOString();
       clearRun(task);
+      delete task.providerRefusal;
+      task.waiting={reason,since};
       await publish(root,ledger);
-      return {status:'pending',state:task.state,id:task.id,reason};
+      return {status:'pending',state:task.state,id:task.id,reason:reason+' · '+waitedWords(since),waiting:{reason,since}};
+    }
+    // A provider that is not installed or not logged in is not a wait: the cause goes to the user, no attempt is spent (decision 41).
+    if (task.worker.faultCode===refusedByProvider) {
+      const reason=task.worker.error;
+      const since=task.providerRefusal?.since ?? new Date().toISOString();
+      clearRun(task);
+      delete task.waiting;
+      task.providerRefusal={reason,since};
+      await publish(root,ledger);
+      return {status:'pending',state:task.state,id:task.id,reason,refused:{reason,since}};
     }
     if (task.worker.faultCode) {
       return workerFault(root,ledger,task,{code:task.worker.faultCode});
@@ -485,14 +500,15 @@ export async function recover(root) {
   const cancellation=await cancelled(root,ledger?.plan?.task);
   if (cancellation) return cancellation;
   const task = selectTask(ledger);
-  if (!task) throw Error('회수할 실행 예약이 없습니다.');
+  if (!task) throw Error('회수할 실행 예약이 없습니다 · 원인: 원장에 남은 과업이 없습니다. 다음: gosplan status로 원장의 상태를 확인하세요.');
   if (task.state==='PURGING') {
     const priors=await signedRows(root,task.priorRecord,'anti_priors.json');
     return finishPurge(root,ledger,task,priors);
   }
   const reservation=task.politruk?.status==='RUNNING' ? task.politruk : task.worker;
   if (!['RUNNING','CHECKING_ABORT'].includes(reservation?.status) || !Number.isSafeInteger(reservation.pid) || reservation.pid<1)
-    throw Error('회수할 실행 예약이 없습니다.');
+    throw Error('회수할 실행 예약이 없습니다 · 원인: 과업 ' + task.id + '은(는) ' + (task.waiting ? '다른 제공자의 응답을 기다리는 중이고(' + waitedWords(task.waiting.since) + ')' : task.providerRefusal ? '제공자를 쓸 수 없어 멈춰 있고' : '상태 ' + task.state + '이며') +
+      ' 실행 중인 워커나 감찰이 없습니다. 다음: ' + (task.waiting || task.providerRefusal ? 'execute를 다시 실행해 이어 가세요(제공자가 돌아온 뒤).' : 'gosplan status로 상태를 확인하고, 이어 갈 일이면 execute를 실행하세요.'));
   try { process.kill(reservation.pid,0); }
   catch (error) {
     if (error.code!=='ESRCH') throw error;

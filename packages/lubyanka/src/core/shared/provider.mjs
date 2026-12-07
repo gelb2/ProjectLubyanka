@@ -12,6 +12,26 @@ import { join } from 'node:path';
 export class Unavailable extends Error {}
 // The code of a worker run that ended waiting for the other provider: no answer was usable and nobody is to blame.
 export const waitingForProvider = 'EMPTY_ANSWER_WAIT';
+// The code of a worker run that could not ask for a second opinion because of the provider itself: its command is not
+// installed or may not run, or its login is gone. That is not waiting: nothing comes back by itself (decision 41).
+export const refusedByProvider = 'PROVIDER_REFUSED';
+// Only a quota or rate limit, an overload or a connection that did not answer, and a timeout come back on their own.
+const waitingCodes = ['PROVIDER_QUOTA', 'PROVIDER_SERVICE', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH'];
+export const comesBack = error => waitingCodes.includes(error?.code);
+// The words for a provider that is not coming back, as they go to the person who has to act.
+export function refusalCause(provider, error) {
+  if (error?.code === 'PROVIDER_AUTHENTICATION') return { cause: provider + ' 로그인이 풀렸습니다', next: provider + '에 다시 로그인한 뒤' };
+  if (['ENOENT', 'EACCES'].includes(error?.code)) return { cause: provider + ' 명령을 실행할 수 없습니다(' + (error.code === 'ENOENT' ? '설치되어 있지 않습니다' : '실행 권한이 없습니다') + ')', next: provider + ' 명령을 설치하고 실행할 수 있게 한 뒤' };
+  return { cause: provider + '를 쓸 수 없습니다(' + String(error?.message ?? '알 수 없는 원인').split('\n')[0].slice(0, 200) + ')', next: provider + '를 쓸 수 있게 고친 뒤' };
+}
+// How long a wait has lasted, in the words a person reads: '방금 대기를 시작했습니다' or '2026-… 부터 3분째 대기 중'.
+export function waitedWords(since, now = Date.now()) {
+  const seconds = Math.max(0, Math.round((now - Date.parse(since)) / 1000));
+  if (!Number.isFinite(seconds) || seconds < 5) return '방금 대기를 시작했습니다(' + since + ')';
+  const minutes = Math.floor(seconds / 60), hours = Math.floor(minutes / 60);
+  const span = hours ? hours + '시간 ' + (minutes % 60) + '분' : minutes ? minutes + '분' : seconds + '초';
+  return since + '부터 ' + span + '째 대기 중입니다';
+}
 export const otherProvider = name => name === 'codex' ? 'claude' : 'codex';
 
 // The ledger records which file answered as a provider. A substitute on PATH has another path and digest.

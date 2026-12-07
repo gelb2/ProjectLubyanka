@@ -9,6 +9,8 @@ const source = fileURLToPath(new URL('../packages/lubyanka/', import.meta.url));
 const workspace = await mkdtemp(join(tmpdir(), 'lubyanka-standalone-'));
 const env = {
   ...process.env,
+  // The installed copy's suite takes the tag and the fixture helpers from this repository.
+  LUBYANKA_SOURCE_REPO: fileURLToPath(new URL('../', import.meta.url)),
   npm_config_cache: join(workspace, 'npm-cache'),
   npm_config_userconfig: join(workspace, 'npm-user.conf'),
   npm_config_globalconfig: join(workspace, 'npm-global.conf'),

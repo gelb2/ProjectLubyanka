@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { validateReviews } from './politruk.mjs';
 import { antiPrior } from './fallback.mjs';
-import { assign, Unavailable, unavailable } from './src/core/shared/provider.mjs';
+import { assign, comesBack, refusalCause, Unavailable, unavailable, waitedWords } from './src/core/shared/provider.mjs';
 
 test('역할 배정은 서비스 실행 불가에서만 바뀐다', () => {
   for (const [primary, alternate] of [['codex','claude'],['claude','codex']]) {
@@ -80,4 +80,24 @@ test('a model call records its duration and the usage the CLI reported', async (
     assert.ok(Number.isSafeInteger(ms) && ms >= 0);
     assert.equal(Object.hasOwn(assign('claude',()=>({verdict:'PASS'})),'calls'),false);
   } finally { process.env.PATH = prior; rmSync(dir,{recursive:true,force:true}); }
+});
+
+test('only a quota or rate limit, an overload and a timeout come back by themselves; a missing command and a lost login do not (decision 41)', () => {
+  const coded = code => Object.assign(new Unavailable('p/' + code), { code });
+  for (const code of ['PROVIDER_QUOTA', 'PROVIDER_SERVICE', 'ETIMEDOUT']) assert.equal(comesBack(coded(code)), true, code);
+  for (const code of ['ENOENT', 'EACCES', 'PROVIDER_AUTHENTICATION', undefined]) assert.equal(comesBack(coded(code)), false, String(code));
+  // The classes the text of a provider's failure falls into.
+  assert.equal(unavailable("You've hit your usage limit"), 'quota');
+  assert.equal(unavailable('server overloaded'), 'service');
+  assert.equal(unavailable('Not logged in · Please run /login'), 'authentication');
+  assert.match(refusalCause('claude', coded('ENOENT')).cause, /claude 명령을 실행할 수 없습니다\(설치되어 있지 않습니다\)/u);
+  assert.match(refusalCause('claude', coded('PROVIDER_AUTHENTICATION')).cause, /claude 로그인이 풀렸습니다/u);
+  assert.match(refusalCause('codex', coded('PROVIDER_AUTHENTICATION')).next, /codex에 다시 로그인한 뒤/u);
+});
+
+test('a wait is told with how long it has lasted', () => {
+  const since = '2026-12-07T10:00:00.000Z', at = minutes => Date.parse(since) + minutes * 60000;
+  assert.match(waitedWords(since, at(0)), /방금 대기를 시작했습니다/u);
+  assert.match(waitedWords(since, at(3)), /2026-12-07T10:00:00.000Z부터 3분째 대기 중입니다/u);
+  assert.match(waitedWords(since, at(135)), /2시간 15분째 대기 중입니다/u);
 });

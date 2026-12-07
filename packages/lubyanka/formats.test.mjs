@@ -6,7 +6,7 @@ import {cpSync,existsSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpat
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-import {FormatError,acceptedRuntimeSeal,algorithms,damagedLedger,damagedTask,firstOfRecord,floorProblem,inventoryOf,kindOfFile,kinds,legacyLedger,legacyShape,legacyTask,originOf,peek,preStamp,read,releasedRuntimeId,runtimeSeals,stamp} from './src/core/shared/formats.mjs';
+import {FormatError,acceptedRuntimeSeal,algorithms,damagedLedger,damagedTask,firstOfRecord,floorProblem,instructionDigest,inventoryLost,inventoryOf,kindOfFile,kinds,legacyEntryOf,legacyLedger,legacyShape,legacyTask,originOf,peek,preStamp,read,releasedRuntimeId,runtimeSeals,stamp} from './src/core/shared/formats.mjs';
 import {packageVersion} from './src/core/shared/version.mjs';
 import {readLedgerFile} from './src/core/shared/ledger-paths.mjs';
 import {loadState,save} from './src/core/shared/project.mjs';
@@ -222,22 +222,40 @@ test('save writes the policy pin records stamped',async()=>{
 test('an older task or ledger is one the inventory lists; any other record missing its field is damaged; `first` decides nothing',async()=>{
   const dir=scratch();
   try {
-    const old={...unstamped.task,kind:'development',baseline:'a'.repeat(40)};
+    const old={...unstamped.task,kind:'development',baseline:'a'.repeat(40),branch:'feature/x',reviewPath:'/r/review-t1.json'};
     const oldLedger={...unstamped.ledger,campaign:'c-old'};
     delete oldLedger.settings;
-    const inventory=inventoryOf({tasks:[{task:old.task}],ledgers:[{campaign:'c-old'}]});
-    // A listed task continues without its base; the same record under any other id is damaged.
+    const listed={task:old.task,instruction:instructionDigest(old.instruction),branch:old.branch,reviewPath:old.reviewPath};
+    const inventory=inventoryOf({tasks:[listed],ledgers:[{campaign:'c-old'}]});
+    // A listed task continues without its base; a task of its own (another review record) is damaged.
+    const unrelated={...old,task:'t-new',reviewPath:'/r/review-t-new.json'};
     assert.equal(legacyTask(old,inventory),true);
     assert.equal(damagedTask(old,inventory),undefined,'a listed task without base is not damaged');
-    assert.equal(legacyTask({...old,task:'t-new'},inventory),false);
-    assert.match(damagedTask({...old,task:'t-new'},inventory),/base/u);
-    assert.match(damagedTask({...old,task:'t-new'},inventory),/begin/u);
-    assert.equal(damagedTask({...old,task:'t-new',base:{integration:'a'.repeat(40)}},inventory),undefined);
+    assert.equal(legacyTask({...unrelated},inventory),false);
+    assert.match(damagedTask({...unrelated},inventory),/base/u);
+    assert.match(damagedTask({...unrelated},inventory),/begin/u);
+    assert.equal(damagedTask({...unrelated,base:{integration:'a'.repeat(40)}},inventory),undefined);
     // What a record says about itself is not evidence: a stamp edited to the old marker, or a stamp deleted, changes nothing.
-    assert.match(damagedTask({...old,task:'t-new',stamp:{kind:'task',v:1,by:packageVersion,first:preStamp}},inventory),/base/u);
-    // A resumed task goes by the listed id it came from, and only by a listed one.
-    assert.equal(legacyTask({...old,task:'t-resumed',legacyOf:old.task},inventory),true);
-    assert.match(damagedTask({...old,task:'t-resumed',legacyOf:'t-unlisted'},inventory),/base/u);
+    assert.match(damagedTask({...unrelated,stamp:{kind:'task',v:1,by:packageVersion,first:preStamp}},inventory),/base/u);
+    // A resumed task is the listed one only when its instruction, branch and review record all match one entry (decision 42):
+    // no field it carries names a listed id, so no id can be claimed.
+    assert.equal(legacyTask({...old,task:'t-resumed'},inventory),true);
+    assert.equal(legacyEntryOf({...old,task:'t-resumed',instruction:old.instruction+'\n'},inventory).task,old.task,'the digest ignores white space around the instruction');
+    for (const change of [{instruction:'another order'},{branch:'feature/y'},{reviewPath:'/r/review-t2.json'},{instruction:undefined},{branch:undefined},{reviewPath:undefined}]) {
+      assert.equal(legacyTask({...old,task:'t-resumed',...change},inventory),false,JSON.stringify(change));
+      assert.match(damagedTask({...old,task:'t-resumed',...change},inventory),/base/u);
+    }
+    assert.equal(legacyTask({...old,task:'t-resumed',legacyOf:old.task,reviewPath:'/r/other.json'},inventory),false,'a field naming a listed id counts for nothing');
+    assert.equal(legacyTask({...old,task:'t-resumed',base:{integration:'a'.repeat(40)}},inventory),false,'a task that records its start is no old one');
+    const twice=inventoryOf({tasks:[listed,{...listed,task:'t-copy'}],ledgers:[]});
+    assert.equal(legacyTask({...old,task:'t-resumed'},twice),false,'two entries that match are none');
+    // Told by who wrote the record: no stamp is a record of 0.14.7 or earlier. With no inventory it is lost state, with one that
+    // does not list it, a task a released version began after this code first ran.
+    const unwritten=read('task',{...unrelated,task:'t-late'},'/w/task.json').value;
+    assert.match(damagedTask(unwritten,inventory,'/w/second'),/새 판이 설치된 뒤 0\.14\.7이 시작하거나 재개한 과업/u);
+    assert.match(damagedTask(unwritten,inventory,'/w/second'),/\/w\/second/u,'it names the working tree to upgrade');
+    assert.match(damagedTask(unwritten,null),new RegExp(inventoryLost,'u'));
+    assert.doesNotMatch(damagedTask(unrelated,inventory),/새 판이 설치된 뒤/u,'a record with a stamp is not one a released version wrote');
     // An inventory that is missing or unreadable excuses nothing, and the refusal says so.
     assert.equal(inventoryOf('garbage'),null);
     assert.equal(legacyTask(old,null),false);
@@ -263,5 +281,14 @@ test('an older task or ledger is one the inventory lists; any other record missi
     writeFileSync(join(ledgerPath,'ledger.json'),JSON.stringify(stamp('ledger',oldLedger,preStamp)));
     assert.equal(damagedLedger(await readLedgerFile(ledgerPath),inventory),undefined);
     assert.match(damagedLedger(await readLedgerFile(ledgerPath),inventoryOf({tasks:[],ledgers:[]})),/settings/u,'listed by campaign, not by the stamp');
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+});
+
+test('records written at the same moment by several writers do not meet on one temporary file',async()=>{
+  const dir=scratch();
+  try {
+    await Promise.all(Array.from({length:24},(_,round)=>save(dir,'hook-receipt.json',{'pre-commit':'a'.repeat(64),'reference-transaction':String(round%10).repeat(64)})));
+    assert.equal(JSON.parse(readFileSync(join(dir,'hook-receipt.json'),'utf8')).stamp.kind,'hook-receipt');
+    assert.deepEqual(readdirSync(dir).filter(name=>name.endsWith('.new')),[],'no temporary file is left');
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });

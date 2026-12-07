@@ -5,8 +5,8 @@ import {amendmentKind} from '../sharashka/worker-space.mjs';
 import {registeredChecks,verifyGoalReferences} from '../shared/ports.mjs';
 import {admission,limits,retryBudget,validateHalts,cancelled} from '../control/halt.mjs';
 import {acceptsProtocol,policyFiles,portProtocol,protectedPath,requiresApproval} from '../shared/ports.mjs';
-import {firstOfRecord,floorProblem,stamp} from '../shared/formats.mjs';
-import {graceFor,graceHolds,legacyWarning,ledgerDamage,ledgerGrace,taskDamage} from '../shared/legacy-inventory.mjs';
+import {firstOfRecord,floorProblem,instructionDigest,stamp} from '../shared/formats.mjs';
+import {graceFor,graceHolds,legacyWarning,ledgerDamage,ledgerGrace,restartFromTip,taskDamage} from '../shared/legacy-inventory.mjs';
 import { dependencyGraph, selectTask } from './dispatch.mjs';
 import { projectInterface } from './interface-handoff.mjs';
 import { workerLimits } from '../sharashka/leash.mjs';
@@ -203,6 +203,42 @@ export function settingsRefusal(root, head, baseline, integrationRef, legacy = f
     }
   }
 }
+// The seal a ledger carries for a task the inventory lists holds only for the order and the branch the listing records:
+// the ledger's own original instruction (checked against its sealed digest) and ref are what the seal is tested against.
+async function holdsGrace(root, ledger) {
+  if (typeof ledger?.legacyGrace?.task !== 'string') return false;
+  try {
+    const original = await controlFile(recordDir(root, ledger.inputRevision), 'original.txt');
+    if (hash(original) !== ledger.digests?.['original.txt']) return false;
+    return graceHolds(root, ledger, {instruction: instructionDigest(original.toString('utf8')), ref: ledger.ref});
+  } catch { return false; }
+}
+
+// A listed task can be continued by one order only (decision 42). The ledgers on record that carry the seal of this task,
+// other than the chain of orders the active one replaces, are an earlier claim.
+async function refuseSecondClaim(root, grace, active) {
+  const directory = controllerDir(root), found = new Map();
+  for (const name of (await readdir(directory).catch(() => [])).filter(row => /^\d{12}$/u.test(row)).sort()) {
+    try {
+      const value = JSON.parse(await readFile(join(directory, name, 'ledger.json'), 'utf8'));
+      if (typeof value.campaign === 'string') found.set(value.campaign, value);
+    } catch { /* an unreadable revision is not a claim */ }
+  }
+  const chain = new Set();
+  for (let at = active?.campaign; at && !chain.has(at); at = found.get(at)?.supersedes) chain.add(at);
+  const taken = [...found.values()].find(value => value.legacyGrace?.task === grace.task && !chain.has(value.campaign));
+  if (taken) throw new Error('이 옛 과업은 이미 다른 원장이 이어받았습니다 · 원인: 옛 과업 목록의 항목 ' + grace.task.slice(0, 8) + '을 원장 ' + taken.campaign.slice(0, 12) +
+    '이 이어받았고(과업 ' + String(taken.plan?.task ?? '').slice(0, 8) + '), 같은 항목을 두 번째 원장이 이어받을 수 없습니다. 다음: 그 원장을 같은 브랜치에서 이어 가려면 gosplan replace를 쓰고, 새로 하려면 통합 브랜치의 끝에서 새 브랜치를 만들어 지시 원문으로 새 과업을 begin하세요(--resume 없이).');
+}
+
+// A task 0.14.7 began cannot be merged from a branch whose recorded documents differ from the integration tip's: the merge
+// candidate carries the tip's, and the merge check compares it with what the task recorded. Said before any worker runs.
+function unmergeablePaths(root, owner) {
+  return Object.entries(owner.hashes ?? {}).filter(([path, digest]) => {
+    try { return hash(git(root, ['show', owner.baseline + ':' + path])) !== digest; } catch { return true; }
+  }).map(([path]) => path);
+}
+
 export async function settingsGuard(root, ledger, integrationRef) {
   const base = ledger.originHead ?? ledger.head;
   const tip = integrationRef ? branchHead(root, integrationRef) : undefined;
@@ -214,7 +250,7 @@ export async function settingsGuard(root, ledger, integrationRef) {
     const sealed = ledger.settings;
     // A ledger this code opened for a task the inventory lists carries the proof of it (legacyGrace): what would
     // refuse or stop a new order is a warning here, from dispatch through settlement.
-    const grace = graceHolds(root, ledger);
+    const grace = await holdsGrace(root, ledger);
     const refusal = settingsRefusal(root, base, sealed.commit, integrationRef);
     if (refusal) return grace ? {warn: refusal.replace(/ 다음: .*$/u, '') + ' · 이 지시는 설정을 봉인하는 판 이전에 시작했고 원장이 그 사실(legacyGrace)을 담고 있어 이어 갑니다. 워커 공간과 한도는 원장이 봉인한 통합 기준의 설정을 씁니다. 다음: 가능하면 통합 브랜치의 끝에서 새로 시작하세요.'} : {refuse: refusal};
     if (tip) for (const name of Object.keys(sealed.files)) {
@@ -503,6 +539,16 @@ export async function prepare(root, control, replace = false, warnings = []) {
   if (owner.baseline) {
     const damaged = taskDamage(root, owner);
     if (damaged) throw new Error(damaged);
+    if (grace) {
+      const differing = unmergeablePaths(root, owner);
+      if (differing.length) {
+        let integration; try { integration = JSON.parse(baseFile(root, owner.baseline, 'lubyanka.json')).integrationBranch; } catch { /* named without it */ }
+        throw new Error('이 지시는 이 브랜치로 병합 검증을 통과할 수 없어 워커를 돌리기 전에 멈춥니다 · 원인: 0.14.7이 시작한 과업이고 작업 브랜치의 ' + differing.join(', ') +
+          '가 통합 브랜치' + (integration ? '(' + integration + ')' : '') + ' 끝의 것과 다릅니다. 병합 후보는 통합 브랜치 끝의 정본을 가지므로 verify merge가 "시험 후보에서 정본이나 정답지가 달라졌습니다"로 거부합니다(0.14.7도 같습니다). ' + restartFromTip(integration));
+      }
+      // The order this one replaces, or the same task prepared again, is no second claim; any other earlier order is.
+      await refuseSecondClaim(root, grace, replace || active?.plan?.task === owner.task ? active : undefined);
+    }
     const refusal = settingsRefusal(root, owner.head, owner.baseline, undefined, grace !== undefined);
     if (grace) warnings.push(legacyWarning('gosplan prepare'));
     if (refusal && grace === undefined) throw new Error(refusal);

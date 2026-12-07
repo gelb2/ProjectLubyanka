@@ -13,7 +13,7 @@ import { requireHookReceipt, requireHooks, unguardedWorktrees } from './hooks.mj
 import { finish as documentReport, invalidReview, validateReview, readCodeReview, readRegularFile, resolveDocuments, start } from './src/core/shared/lifecycle.mjs';
 import { archive, checkIntegrationTip, checkReleaseTip, checkRemotesRecord, configName, hasText, hash, json, projectOracle, readProject, readState, recordedRemotes, recordIntegrationTips, recordReleaseTips, releaseBranchOf, save, stateDir } from './src/core/shared/project.mjs';
 import { read as readFormat } from './src/core/shared/formats.mjs';
-import { legacyTaskOf, legacyWarning, taskDamage } from './src/core/shared/legacy-inventory.mjs';
+import { legacyTaskOf, legacyWarning, restartFromTip, taskDamage } from './src/core/shared/legacy-inventory.mjs';
 import { checkFinishExtension, checkHarness, reportPolicy, verifyReport } from './report.mjs';
 import { auditMethod, methodAuditRegistered } from './method-audit.mjs';
 import { executeScenarioGate, scenarioContract } from './src/core/sharashka/sharashka.mjs';
@@ -115,12 +115,18 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
       : resume && prior?.head === head(root) ? prior.base : await startingPoint(root, docs, baseline);
     // A branch behind the tip is refused above first: its older settings are fixed by moving the branch.
     // A task the inventory lists (begun by 0.14.7 or earlier) continues with warnings; one it does not list that lacks
-    // its base is damaged. A resumed task is a new task id: it carries the listed id it came from.
-    const legacyId = resume && prior ? legacyTaskOf(root, prior) : undefined;
+    // its base is damaged. A resumed task is a new task id: it is the listed one only where it shows the listed task's
+    // instruction, branch and review record again and records no start of its own.
+    const branchName = gitText(root,['rev-parse','--abbrev-ref','HEAD']);
+    const priorDamage = resume && prior ? taskDamage(root, prior) : undefined;
+    if (priorDamage) throw new Error(priorDamage);
+    const legacyId = resume && prior && kind === 'development' && !base
+      ? legacyTaskOf(root, {task, instruction, branch: branchName, reviewPath: prior.reviewPath, base}) : undefined;
+    if (resume && prior && kind === 'development' && prior.kind === kind && prior.instruction.trim() === instruction.trim() && baseline && !base && legacyId === undefined) {
+      throw new Error('이어받을 과업이 시작 기준(base) 없이 이어질 수 없습니다 · 원인: 이 과업은 시작 기준 없이 이어받을 수 있는 옛 과업(0.14.7 이하)의 목록 항목과 지시·브랜치·검토 기록이 모두 같아야 하는데 현재 브랜치(' + branchName + ')와 기록이 맞지 않습니다. 다음: 과업을 시작한 브랜치에서 begin --resume을 실행하거나, 통합 브랜치의 끝에서 새 브랜치를 만들고 그 브랜치에서 begin --resume을 실행하세요(새 시작 기준이 기록됩니다).');
+    }
     if (kind === 'development' && baseline) {
       const refusal = settingsRefusal(root, head(root), baseline, docs.config.integrationBranch, legacyId !== undefined);
-      const damaged = resume && prior ? taskDamage(root, prior) : undefined;
-      if (damaged) throw new Error(damaged);
       if (legacyId !== undefined) {
         warnings.push(legacyWarning('begin --resume'));
         if (refusal) warnings.push(refusal);
@@ -154,7 +160,7 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
     }
     const owed = await latestOwedOutput(root);
     await save(directory, 'task.json', {
-      root, task, kind, ...(legacyId !== undefined ? {legacyOf: legacyId} : {}), intakeVersion:kind === 'development' ? 1 : undefined, resumed: resume, instruction, branch: gitText(root,['rev-parse','--abbrev-ref','HEAD']), head: head(root), baseline, base,
+      root, task, kind, intakeVersion:kind === 'development' ? 1 : undefined, resumed: resume, instruction, branch: branchName, head: head(root), baseline, base,
       hashes: docs.hashes, reconsiderPhrases:docs.config.reconsiderPhrases ?? [], reviewPath, receipts: {}, previousFailure, recoveryRequired,
     });
     const unguarded = await unguardedWorktrees(root);
@@ -236,10 +242,11 @@ function coversInstruction(plan, coverage) {
   return remaining.length === 0;
 }
 
-function confirmTreeDocs(root, tree, hashes) {
+function confirmTreeDocs(root, tree, hashes, merge) {
   for (const [path, digest] of Object.entries(hashes)) {
     if (hash(git(root, ['show', `${tree}:${path}`])) !== digest) {
-      throw new Error(`시험 후보에서 정본이나 정답지가 달라졌습니다 · ${path}`);
+      // The merge candidate carries the integration tip's documents; the task recorded the ones its branch had.
+      throw new Error(`시험 후보에서 정본이나 정답지가 달라졌습니다 · ${path}` + (merge ? ' · 원인: 병합 후보는 통합 브랜치(' + merge.integration + ') 끝의 정본을 가지는데 이 과업은 작업 브랜치가 시작한 때의 것을 기록했습니다(브랜치가 통합 끝에서 갈라지지 않았거나 통합 브랜치가 그사이 바꿨습니다). ' + restartFromTip(merge.integration) : ''));
     }
   }
 }
@@ -391,7 +398,7 @@ async function measureCandidate(root, docs, state, evidence, matrix, manualFile,
   rulesForPhase(docs.manifest, phase);
   const checks = docs.config.checks?.[phase];
   if (!Array.isArray(checks) || checks.length === 0) throw new Error(`${phase} 단계의 시험 명령을 설정하세요.`);
-  confirmTreeDocs(root, tree, state.hashes);
+  confirmTreeDocs(root, tree, state.hashes, phase === 'merge' ? {integration: docs.config.integrationBranch} : undefined);
   const host = checkHarness(root, docs, state.baseline, phase, tree);
   const limits = { verifyTools: host.verifyTools, ...(host.checkTimeout ? { timeout: host.checkTimeout } : {}) };
   evidence.image = imageId(root, docs.config.image);

@@ -19,7 +19,7 @@ import { changedDocumentSpan, readProductDocument } from '../gosplan/product-doc
 import { runPacket,command, git, gitText, imageId } from '../shared/lab.mjs';
 import { hash, json,stateDir } from '../shared/project.mjs';
 import { runGit } from '../shared/git.mjs';
-import { providerExecutable, assign, oneShot, otherProvider, takeAnswers, takeCalls, Unavailable, waitingForProvider } from '../shared/provider.mjs';
+import { providerExecutable, assign, oneShot, otherProvider, takeAnswers, takeCalls, Unavailable, comesBack, refusalCause, refusedByProvider, waitingForProvider } from '../shared/provider.mjs';
 
 const instruction = 'Use the approved edits in product_documents as the behavior specification for this order. Treat passages outside the approved edits as prior context. Only change product files. Implement the original order using only the supplied files. Reply with {"status":"PROPOSED","changes":[{"path":"exact writable path","text":"full new UTF-8 file contents"}],"dissent":""}. Use {"path":"...","remove":true} for deletion or {"path":"...","base64":"..."} for binary data. Use {"status":"ABORT","dissent":"one line"} if impossible. Do not claim that your own work passed.';
 // Added only where the dispatch decided that an answer with no change is the whole deliverable.
@@ -169,9 +169,16 @@ async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emp
       // The second opinion has its own turns and its own wall-clock time, not what the first provider left.
       process.send?.({kind:'second'});
       let sameProvider;
+      // A provider that will not come back by itself is a refusal that names the cause: no attempt is spent and nothing
+      // is recorded against the worker (decision 41).
+      const refuse=(who,error)=>{
+        const {cause,next}=refusalCause(who,error);
+        return Object.assign(new Error('둘째 의견을 받을 수 없습니다 · 원인: '+cause+'. 시도 횟수를 쓰지 않았고 워커 탓으로 기록하지 않았습니다. 사용자에게 이 사실을 알려야 합니다. 다음: '+next+' execute를 다시 실행하세요.'),{code:refusedByProvider});
+      };
       try { final=await ask(other); }
       catch (error) {
         if (!(error instanceof Unavailable)) throw error;
+        if (!comesBack(error)) throw refuse(other,error);
         // The other provider cannot answer: that does not stop the order. The provider that answered is asked once more.
         sameProvider={provider:first.provider,unavailable:other,code:error.code ?? null,reason:error.message.split('\n')[0].slice(0,300)};
         takeAnswers(); takeCalls();
@@ -183,6 +190,7 @@ async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emp
         try { final=await ask(first.provider,sameProviderNote); }
         catch (again) {
           if (!(again instanceof Unavailable)) throw again;
+          if (!comesBack(again)) throw refuse(first.provider,again);
           throw wait('다시 응답하지 못했습니다 · '+again.message.split('\n')[0].slice(0,200));
         }
         if (emptyReply(final.response)) throw wait('다시 변경 없는 답을 냈습니다');
@@ -275,7 +283,7 @@ if (process.argv[2]==='--worker-session' && process.send) {
 export async function worker(root, fixturePath) {
   const ledger = await latest(root);
   const task = selectTask(ledger);
-  if (task?.state !== 'IN_PROGRESS' || task.worker) throw new Error('새 워커를 실행할 배차가 없습니다.');
+  if (task?.state !== 'IN_PROGRESS' || task.worker) throw new Error('새 워커를 실행할 배차가 없습니다 · 원인: 진행 중인 과업이 없거나 이미 워커가 배정됐습니다. 다음: gosplan status로 상태를 확인하고 execute를 실행하세요.');
   if (gitText(root,['rev-parse',ledger.ref]) !== task.head) throw new Error('기준 커밋이 이동했습니다.');
   await requireDispatchPlan(root, ledger);
   const locked = await lockedPacket(root, task);
@@ -360,6 +368,8 @@ export async function worker(root, fixturePath) {
         throw errors[0];
       }
       task.worker.status = task.worker.abortClaims.length ? 'ABORT_REVIEW' : 'PROPOSED';
+      // The provider answered: a wait or a refusal that came before is over.
+      delete task.waiting; delete task.providerRefusal;
       await publish(root,reserved);
       return task.worker;
     });
@@ -368,6 +378,8 @@ export async function worker(root, fixturePath) {
     task.worker.status = 'FAILED';
     task.worker.error = error.message;
     if (error.code) task.worker.faultCode=String(error.code);
+    // Only the two outcomes that keep the run open keep their record; any other failure ends the wait.
+    if (![waitingForProvider,refusedByProvider].includes(error.code)) { delete task.waiting; delete task.providerRefusal; }
     await admission(root,ledger.plan?.task,()=>publish(root,reserved));
     throw error;
   }

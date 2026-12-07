@@ -43,7 +43,19 @@ async function atomicWrite(path, content, mode) {
 // A wrapper is a pure function of these fields, so two processes that write it write the same bytes.
 const wrapperHead = '#!/bin/sh\n# lubyanka-hook 2 · install-hooks가 쓴 파일입니다. 고치지 말고 lubyanka install-hooks <Git 루트>로 다시 쓰세요.\n';
 // A wrapper this package wrote (either format), told from the host's own hooks.
-const isWrapperText = text => text.startsWith('#!/bin/sh\n# lubyanka-hook') || parseWrapper(text) !== null;
+// Told by the marker the wrapper carries (a line that starts with it, or the exec line of format 1), not by exact content: a copy
+// with a line added is still a wrapper. The shell fallback of the wrapper tells them the same way.
+const isWrapperText = text => /^# lubyanka-hook/mu.test(text) || /^exec '.*' '_hook' '/mu.test(text) || parseWrapper(text) !== null;
+// How many wrapper entries may sit inside each other (a host hook that calls the package's hook again, and so on).
+// Past it the hook refuses; it never skips the package checks (decision 43).
+export const hookDepthLimit = 8;
+export const hookDepthVariable = 'LUBYANKA_HOOK_DEPTH';
+export const hookLoopMessage = previous => 'lubyanka: 훅이 서로를 부르고 있습니다 · 앞선 훅 ' + previous + ' · 호스트 훅이 패키지 훅을 부르지 않게 하세요';
+// The depth after one more entry, or undefined when that is past the limit. A value that is no number counts as past it.
+export function nextHookDepth(value) {
+  const seen = value === undefined || value === '' ? 0 : /^[0-9]{1,6}$/u.test(String(value)) ? Number(value) : Infinity;
+  return seen + 1 > hookDepthLimit ? undefined : seen + 1;
+}
 // Whether the file a wrapper is about to call as the previous hook is a wrapper of this package (or the wrapper
 // itself, reached through a link). Called at run time, so a chain that leads back to a wrapper ends at that call
 // and the package check of every nested Git call still runs.
@@ -77,6 +89,12 @@ function renderWrapper({ name, branch, prior, node, entry, entryRelative, mainRo
     '[ -n "$entry_relative" ] && try "$main_root/$entry_relative"',
     'try "$entry_recorded"',
     'if [ -z "$node" ] || [ -z "$entry" ]; then',
+    // The package process counts its own entries; this branch counts the ones that never reach it.
+    '  depth=${LUBYANKA_HOOK_DEPTH:-0}',
+    '  case "$depth" in *[!0-9]*) depth=99 ;; esac',
+    '  depth=$((depth + 1))',
+    `  [ "$depth" -le ${hookDepthLimit} ] || { echo "${hookLoopMessage('$prior')}" >&2; exit 1; }`,
+    '  export LUBYANKA_HOOK_DEPTH=$depth',
     '  if [ "$name" = reference-transaction ]; then',
     '    [ -n "${input+x}" ] || input=$(cat) || exit 1',
     `    case "$1:$input" in prepared:*' refs/heads/'*) ;; *) callable "$prior" || exit 0; printf '%s\\n' "$input" | "$prior" "$@"; exit $? ;; esac`,
@@ -153,7 +171,9 @@ async function receiptMatches(folder) {
 export async function requireHooks(root, directory) {
   const shared = sharedDirectory(root);
   const configured = command('git', ['config', '--path', '--get', 'core.hooksPath'], root);
-  const value = configured.status === 0 ? configured.stdout.toString().trim() : '';
+  const raw = configured.status === 0 ? configured.stdout.toString().trim() : '';
+  // A relative path is read from this working tree, as Git reads it.
+  const value = raw && !isAbsolute(raw) ? resolve(root, raw) : raw;
   // The shared folder guards every working tree. A folder of this working tree alone is the host's own hook path
   // (H-1 4 라) or the connection an earlier version made per working tree.
   for (const owner of new Set([shared, directory])) {
@@ -168,7 +188,7 @@ export async function requireHooks(root, directory) {
         '가 설치 때의 내용과 다르거나 실행할 수 없습니다 · 다음: lubyanka install-hooks <Git 루트>를 실행해 훅 파일을 다시 씁니다.');
     }
   }
-  throw new Error('install-hooks로 현재 복제본의 커밋·참조 검사를 연결하세요. · 원인: 이 작업 트리(' + root + ')의 훅 경로가 ' + (value || '없음') +
+  throw new Error('install-hooks로 현재 복제본의 커밋·참조 검사를 연결하세요. · 원인: 이 작업 트리(' + root + ')의 훅 경로가 ' + (raw || '없음') +
     '입니다. 패키지의 훅 폴더는 ' + join(shared, 'hooks') + '입니다 · 다음: lubyanka install-hooks <Git 루트>를 실행하세요. 저장소의 모든 작업 트리가 함께 연결됩니다. 이 명령은 첫 설치가 아니면 통합 끝·원격 주소의 기록을 쓰지 않고, 배포 끝의 기록은 배포 브랜치가 아직 없거나 설정의 배포 브랜치 이름이 바뀐 때에만 새로 씁니다. 기록이 없거나 달라졌으면 그 기록을 사유와 함께 받아들이는 --accept-tip, --accept-release-tip, --accept-remotes 중 하나를 안내합니다.');
 }
 
@@ -275,7 +295,8 @@ async function connectHooks(root, branch) {
   await mkdir(shared, { recursive: true, mode: 0o700 });
   await save(shared, 'hook-origin.json', { previous });
   const receipt = await wrappersFor(root, target, previous, branch);
-  if (own !== target) gitText(root, ['config', '--local', 'core.hooksPath', target]);
+  // A relative path to the package's own folder is written as the absolute one, so every working tree reads the same place.
+  if (own !== target || (local && !isAbsolute(local))) gitText(root, ['config', '--local', 'core.hooksPath', target]);
   await save(shared, 'hook-receipt.json', receipt);
 
   const perWorktree = command('git', ['config', '--bool', '--get', 'extensions.worktreeConfig'], root);

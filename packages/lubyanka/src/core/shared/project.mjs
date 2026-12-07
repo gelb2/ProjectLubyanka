@@ -268,7 +268,8 @@ export async function firstOfFile(path, same) {
 
 export async function save(dir, name, value) {
   const dest = join(dir, name);
-  const temp = `${dest}.new`;
+  // Each writer has its own temporary file: two that write the same record at once do not meet on one name.
+  const temp = `${dest}.${randomUUID()}.new`;
   const kind = kindOfFile(name);
   // A task state at this path that belongs to another task passes nothing on: `first` follows the task, not the file name.
   const first = kind ? await firstOfFile(dest, kind === 'task' ? record => record.task === value?.task : undefined) : undefined;

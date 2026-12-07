@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { evaluateOracle } from './engine.mjs';
 import { audit, begin, finish, guardCommit, guardPush, guardReferences, permit, plan, reviewDraft, verify } from './gate.mjs';
-import { ensureConnected, hookWorktree, installHooks, previousHookSkipped } from './hooks.mjs';
+import { ensureConnected, hookDepthVariable, hookLoopMessage, hookWorktree, installHooks, nextHookDepth, previousHookSkipped } from './hooks.mjs';
 import { command } from './src/core/shared/lab.mjs';
 import { adopt, json } from './src/core/shared/project.mjs';
 import { validateGost, validateScope } from './pipeline-contract.mjs';
@@ -69,6 +69,10 @@ async function main() {
   if (process.argv[2] === '_hook') {
     hookContext();
     const [, , , recorded, hook, branch, prior, ...args] = process.argv;
+    // A hook that is entered again and again through the host's own hooks ends in a refusal, never in a skipped check.
+    const depth = nextHookDepth(process.env[hookDepthVariable]);
+    if (depth === undefined) { console.error(hookLoopMessage(prior || '(없음)')); return 1; }
+    process.env[hookDepthVariable] = String(depth);
     // The working tree is the one Git names through GIT_DIR, not the one the wrapper was written for.
     const root = await hookWorktree(recorded);
     // The first run of this code in a repository may be a hook an earlier version installed.
