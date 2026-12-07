@@ -8,7 +8,7 @@ import { assessAbort } from '../sharashka/abort-review.mjs';
 import { join } from 'node:path';
 import { readFile, readdir } from 'node:fs/promises';
 
-import { latest, owedOutput, publish, recordDir, controllerDir, settingsGuard } from '../gosplan/gosplan.mjs';
+import { latest, owedOutput, publish, recordDir, controllerDir, settingsGuard, timeoutRefusals as timeoutWaits } from '../gosplan/gosplan.mjs';
 import { amendmentPromotionPlan, approvedPlan, rehashAmendments } from '../../../plan-authority.mjs';
 import { git,gitText } from '../shared/lab.mjs';
 import { hasWorktreeChanges, hash,stateDir } from '../shared/project.mjs';
@@ -18,7 +18,6 @@ import { signedRows } from '../politruk/politruk.mjs';
 import { otherProvider, refusedByProvider, timedOutWords, waitedWords, waitingForProvider } from '../shared/provider.mjs';
 
 const providerStops = [waitingForProvider, refusedByProvider];
-const timeoutWaits = 3;
 import { inspect } from '../voenpred/voenpred.mjs';
 
 const bans = {
@@ -62,6 +61,27 @@ async function holdForProvider(root,ledger,task,code,reason,stage,files={},extra
   await publish(root,ledger,files);
   return waiting ? {status:'pending',state:task.state,id:task.id,reason:reason+' · '+waitedWords(since),waiting:{reason,since}}
     : {status:'pending',state:task.state,id:task.id,reason,refused:{reason,since}};
+}
+
+// Waits that end in a call that did not come back in its time, in a row on the same input and in the same stage (the worker's calls, the
+// audit, the abort review), are not a provider that is away: the limit is too small for this input (decisions 54 and 61).
+function timeoutsAfter(task,reason,stage) {
+  if (!String(reason).includes(timedOutWords)) return 0;
+  const prior=task.waiting ?? task.providerRefusal;
+  return (prior && (prior.stage ?? 'worker')===(stage ?? 'worker') ? prior.timeouts ?? 0 : 0)+1;
+}
+const refusalNext='다음: 통합 브랜치의 lubyanka.json에서 ';
+const reissueWords=' 올린 뒤, 통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin부터 다시 시작하고 execute를 실행하세요. 그 execute가 이 원장을 대신합니다. 이 원장은 발령 때 봉인한 한도를 쓰므로 바뀐 값을 읽지 않습니다.';
+function timeoutRefusal(task,stage,timeouts,name) {
+  const limits=task.worker?.limits, difficulty=limits?.difficulty ?? 'standard';
+  if (stage==='worker') return name+'의 모델 호출이 '+timeouts+'번 연속 한도 시간 안에 돌아오지 않았습니다 · 원인: 같은 입력이 한도보다 오래 걸리는 것으로 보입니다(모델 호출 한도 model_timeout '+(limits?.model_timeout ?? 180000)+'ms, 워커 시간 한도 wall_clock_timeout '+(limits?.wall_clock_timeout ?? '?')+'ms). 시도 횟수를 쓰지 않았고 워커 탓으로 기록하지 않았습니다. 사용자에게 이 사실을 알려야 합니다. '+refusalNext+'workerLimits.'+difficulty+'.model_timeout(호출이 워커 시간 한도에 걸렸다면 wall_clock_timeout도, model_timeout은 그 이하)을'+reissueWords;
+  return (stage==='audit' ? '감찰' : '실행 불가 심사')+' 호출이 '+timeouts+'번 연속 한도 시간 안에 돌아오지 않았습니다 · 원인: 같은 입력의 '+(stage==='audit' ? '감찰' : '실행 불가 심사')+'가 한도(audit_timeout '+(limits?.audit_timeout ?? 180000)+'ms)보다 오래 걸리는 것으로 보입니다. 시도 횟수를 쓰지 않았고 워커 탓으로 기록하지 않았습니다. 사용자에게 이 사실을 알려야 합니다. '+refusalNext+'workerLimits.'+difficulty+'.audit_timeout(기본 180000ms)을'+reissueWords;
+}
+// A hold of a step after the worker (the audit, the abort review): the third timeout in a row ends in a refusal that names the setting of that step.
+function holdStage(root,ledger,task,code,reason,stage,files={}) {
+  const timeouts=code===waitingForProvider ? timeoutsAfter(task,reason,stage) : 0;
+  if (timeouts>=timeoutWaits) return holdForProvider(root,ledger,task,refusedByProvider,timeoutRefusal(task,stage,timeouts),stage,files,{timeouts});
+  return holdForProvider(root,ledger,task,code,reason,stage,files,timeouts ? {timeouts} : {});
 }
 
 function clearRun(task) {
@@ -116,7 +136,7 @@ export async function retry(root) {
       if (providerStops.includes(error.code)) {
         task.worker.status='ABORT_REVIEW';
         delete task.worker.pid;
-        return holdForProvider(root,reserved,task,error.code,error.message,'abort');
+        return holdStage(root,reserved,task,error.code,error.message,'abort');
       }
       return purge(root,reserved,task,locked,{attempt:task.attempt,rejected_prior:'INVALID_ABORT_REVIEW',
         refutation_evidence:'ABORT_REVIEW',hard_ban:'독립 감찰로 검증 가능한 항명 근거를 제공한다.'},task.preferred ?? 'codex');
@@ -171,14 +191,14 @@ export async function retry(root) {
     // The wait is recorded in the task (the reason and when it began): the session ends its turn on it and nothing runs
     // the worker again until the user's next instruction or an explicit execute (decision 40).
     if (task.worker.faultCode===waitingForProvider) {
-      const reason=task.worker.error, limits=task.worker.limits;
-      // Waits that end in a call that did not come back in its time, three in a row on the same input, are not a provider
-      // that is away: the limit is too small for this input. The refusal names the setting (decision 54).
-      const timeouts=String(reason).includes(timedOutWords) ? (task.waiting?.timeouts ?? task.providerRefusal?.timeouts ?? 0)+1 : 0;
+      const reason=task.worker.error;
+      // The first assignment and the second opinion are both calls of the worker run: their waits are counted together.
+      const timeouts=timeoutsAfter(task,reason,undefined);
+      const name=String(reason).startsWith('둘째 의견') ? '둘째 의견' : '첫 배정';
+      const limits=task.worker.limits;
       clearRun(task);
       if (timeouts>=timeoutWaits) {
-        const difficulty=limits?.difficulty ?? 'standard';
-        return holdForProvider(root,ledger,task,refusedByProvider,'모델 호출이 '+timeouts+'번 연속 한도 시간 안에 돌아오지 않았습니다 · 원인: 같은 입력이 한도보다 오래 걸리는 것으로 보입니다(모델 호출 한도 model_timeout '+(limits?.model_timeout ?? 180000)+'ms, 워커 시간 한도 wall_clock_timeout '+(limits?.wall_clock_timeout ?? '?')+'ms). 시도 횟수를 쓰지 않았고 워커 탓으로 기록하지 않았습니다. 사용자에게 이 사실을 알려야 합니다. 다음: 통합 브랜치의 lubyanka.json에서 workerLimits.'+difficulty+'.model_timeout(호출이 워커 시간 한도에 걸렸다면 wall_clock_timeout도, model_timeout은 그 이하)을 올린 뒤, 통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin부터 다시 시작하세요. 이 원장은 발령 때 봉인한 한도를 쓰므로 바뀐 값을 읽지 않습니다.',undefined,{},{timeouts});
+        return holdForProvider(root,ledger,task,refusedByProvider,timeoutRefusal({worker:{limits}},'worker',timeouts,name),undefined,{},{timeouts});
       }
       return holdForProvider(root,ledger,task,waitingForProvider,reason,undefined,{},timeouts ? {timeouts} : {});
     }
@@ -221,7 +241,7 @@ async function rejectCandidates(root,ledger,task,rows,files={}) {
   // No audit could be had: the audit is asked again by the next execute. No attempt is spent and no fault is recorded.
   if (row.type==='FAULT' && providerStops.includes(row.faultCode)) {
     delete task.politruk;
-    return holdForProvider(root,ledger,task,row.faultCode,row.evidence,'audit',files);
+    return holdStage(root,ledger,task,row.faultCode,row.evidence,'audit',files);
   }
   if (row.type==='FAULT' && row.faultCode) {
     const used=(task.decisions ?? []).filter(ref=>ref.action==='REMEASURE').length;

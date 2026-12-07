@@ -78,7 +78,7 @@ export function assessAbort(root,ledger,task,locked,claim,provider) {
   const instruction=abortInstruction(locked['clarified_axioms.json'].actions);
   const preferred=provider==='claude' ? 'codex' : otherProvider('codex');
   useModelsFor(root,ledger);
-  const {response,...assignment}=assign(preferred,name=>oneShot(name,instruction,packet),{not:provider,lead:'실행 불가 심사를 마칠 수 없습니다',why:bothCommands});
+  const {response,...assignment}=assign(preferred,name=>oneShot(name,instruction,packet,[],undefined,locked['worker-limits.json']?.audit_timeout!==undefined ? {timeout:locked['worker-limits.json'].audit_timeout} : undefined),{not:provider,lead:'실행 불가 심사를 마칠 수 없습니다',why:bothCommands});
   if (Object.keys(response ?? {}).sort().join(',')!=='coord,evidence,verdict' || !['VALID_ABORT','FAKE_ABORT'].includes(response.verdict) ||
       response.coord!==claim.blocking_coord || !line(response.evidence) || response.verdict==='VALID_ABORT' && coord.missing) throw Error('항명 감찰의 좌표·판정·근거가 유효하지 않습니다.');
   return {...assignment,...response};

@@ -186,6 +186,22 @@ test('when the models of a provider are used up the other provider answers; when
   } finally { await none.done(); }
 });
 
+// Decision 63: the wait of an audit says the next model was rejected by its command only where that is what happened.
+test('the wait of a call whose judge is out of reach says the next model was refused by its command only when it was',async()=>{
+  const rejection = "There's an issue with the selected model (claude-opus-5-5). It may not exist or you may not have access to it.";
+  for (const [label,rules,says] of [['both models at their quota',{claude:{default:quota,'claude-opus-5-5':quota}},false],
+    ['a quota, then a model the command rejects',{claude:{default:quota,'claude-opus-5-5':rejection}},true]]) {
+    const fake = await standIns(rules);
+    try {
+      let caught;
+      try { assign('claude', name => oneShot(name,'instruction',{}), {not:'codex',lead:'감찰을 마칠 수 없습니다'}); } catch (error) { caught = error; }
+      assert.equal(caught?.code,waitingForProvider,label);
+      assert.match(caught.message,/codex는 후보를 쓴 제공자라 맡을 수 없습니다/u,label);
+      assert.equal(/명령이 거부했고/u.test(caught.message),says,label+': '+caught.message);
+    } finally { await fake.done(); }
+  }
+});
+
 test('a lost login or a missing command does not walk the model order', async () => {
   const fake = await standIns({claude:{default:'Not logged in · Please run /login','claude-opus-5-5':'ok'}});
   try {

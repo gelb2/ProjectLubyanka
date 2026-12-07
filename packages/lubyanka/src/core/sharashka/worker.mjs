@@ -19,7 +19,7 @@ import { changedDocumentSpan, readProductDocument } from '../gosplan/product-doc
 import { runPacket,command, git, gitText, imageId } from '../shared/lab.mjs';
 import { hash, json,stateDir } from '../shared/project.mjs';
 import { runGit } from '../shared/git.mjs';
-import { providerExecutable, assign, oneShot, useProviderModels, withModels, withModelsAsync, otherProvider, takeAnswers, takeCalls, Unavailable, comesBack, providerRefusal, alternateAfter, stopAfter, refusedByProvider, waitingForProvider, bothCommands } from '../shared/provider.mjs';
+import { providerExecutable, assign, oneShot, useProviderModels, withModels, withModelsAsync, otherProvider, takeAnswers, takeCalls, Unavailable, comesBack, providerRefusal, alternateAfter, stopAfter, refusedByProvider, waitingForProvider, bothCommands, timedOutWords } from '../shared/provider.mjs';
 
 const instruction = 'Use the approved edits in product_documents as the behavior specification for this order. Treat passages outside the approved edits as prior context. Only change product files. Implement the original order using only the supplied files. Reply with {"status":"PROPOSED","changes":[{"path":"exact writable path","text":"full new UTF-8 file contents"}],"dissent":""}. Use {"path":"...","remove":true} for deletion or {"path":"...","base64":"..."} for binary data. Use {"status":"ABORT","dissent":"one line"} if impossible. Do not claim that your own work passed.';
 // Added only where the dispatch decided that an answer with no change is the whole deliverable.
@@ -188,13 +188,14 @@ async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emp
         process.send?.({kind:'second'});
         // Neither the other provider nor a second answer of this one is a second opinion: the run waits for the other
         // provider. It spends no attempt and puts no blame on the worker (decision 39).
-        const wait=cause=>Object.assign(new Error('둘째 의견을 받지 못했습니다 · 다른 제공자 '+other+'가 응답하지 않았고(원인: '+sameProvider.reason+'), 같은 제공자 '+first.provider+'가 '+cause+
-          '. 시도 횟수를 쓰지 않았고 워커 탓으로 기록하지 않았습니다. 다음: 다른 제공자가 돌아오면 execute를 다시 실행하세요. 그러면 다른 제공자에게 둘째 의견을 묻습니다.'),{code:waitingForProvider});
+        // The other provider not coming back in time is the one cause a host setting can change: the wait says so, and the count of such waits follows (decision 61).
+        const wait=(cause,timedOut=sameProvider.code==='ETIMEDOUT')=>Object.assign(new Error('둘째 의견을 받지 못했습니다 · 다른 제공자 '+other+'가 응답하지 않았고(원인: '+sameProvider.reason+'), 같은 제공자 '+first.provider+'가 '+cause+
+          (timedOut ? ' · '+timedOutWords : '')+'. 시도 횟수를 쓰지 않았고 워커 탓으로 기록하지 않았습니다. 다음: 다른 제공자가 돌아오면 execute를 다시 실행하세요. 그러면 다른 제공자에게 둘째 의견을 묻습니다.'),{code:waitingForProvider});
         try { final=await ask(first.provider,sameProviderNote); }
         catch (again) {
           if (!(again instanceof Unavailable)) throw again;
           if (!comesBack(again)) throw refuse(first.provider,again);
-          throw wait('다시 응답하지 못했습니다 · '+again.message.split('\n')[0].slice(0,200));
+          throw wait('다시 응답하지 못했습니다 · '+again.message.split('\n')[0].slice(0,200),sameProvider.code==='ETIMEDOUT' && again.code==='ETIMEDOUT');
         }
         if (emptyReply(final.response)) throw wait('다시 변경 없는 답을 냈습니다');
         empties[0].secondOpinion={...sameProvider,sameProvider:true};
@@ -231,9 +232,14 @@ async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emp
       const room=Number.isFinite(remaining) ? Math.max(1,Math.floor(remaining-Math.min(1000,remaining*0.1))) : undefined;
       // With less than a second left no call can be made: the run used up its own time over calls that all returned.
       if (room!==undefined && room<minimumCall) throw budgetError();
-      const timeout=room===undefined ? call?.timeout : Math.min(call?.timeout ?? 180000,room);
+      const callLimit=call?.timeout ?? 180000;
+      const timeout=room===undefined ? call?.timeout : Math.min(callLimit,room);
+      // A call cut short by the time the run had left, and not by its own limit, is the run's time used up (decision 60).
+      const cutByRun=room!==undefined && room<callLimit;
       try { response=fixture ? sandbox(root,fixture,input) : oneShot(provider,prompt+tools+(input.measurement_stage ? measurementContract : '')+bound+note,input,[],undefined,{...call,...via,...(timeout!==undefined ? {timeout} : {})}); }
       catch (error) {
+        // A call that returned no answer because the run's time ran out under it is the worker's budget, one rejection (decision 60).
+        if (error instanceof Unavailable && error.code==='ETIMEDOUT' && cutByRun) throw budgetError();
         // A call the provider could not answer is not a turn of the worker (decision 50).
         if (error instanceof Unavailable) process.send({kind:'refund'});
         throw error;

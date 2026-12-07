@@ -118,7 +118,9 @@ function modelWalk(provider, models) {
     },
   };
 }
-const endOfWalk = (error, walk) => { if (error instanceof Unavailable && walk.waited) error.afterWait = true; return error; };
+// Marked only where the walk ends in a model the command rejected after a quota or an overload: where the last model was at its
+// quota too, nothing was rejected by the command and the words must not say so (decision 63).
+const endOfWalk = (error, walk) => { if (error instanceof Unavailable && walk.waited && error.code === 'PROVIDER_MODEL') error.afterWait = true; return error; };
 // Calls `invoke(provider, model)` for the models of one provider in turn. Ambient state tells `oneShot` the model and move.
 let ambient;
 export function withModels(provider, invoke, models) {

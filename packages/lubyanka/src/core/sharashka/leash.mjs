@@ -20,8 +20,12 @@ export function workerLimits(config,scope) {
   // A host with large files may allow one model call more than the default three minutes.
   if (limits.model_timeout!==undefined && (!Number.isSafeInteger(limits.model_timeout) || limits.model_timeout<1000 ||
       limits.model_timeout>limits.wall_clock_timeout)) throw Error('모델 호출 시간 한도는 1초 이상이고 워커 시간 한도 이하여야 합니다.');
+  // The audit and the abort review are one call each, with their own time (default 180 seconds; decision 61).
+  if (limits.audit_timeout!==undefined && (!Number.isSafeInteger(limits.audit_timeout) || limits.audit_timeout<1000 ||
+      limits.audit_timeout>2147483647)) throw Error('감찰 호출 시간 한도 audit_timeout은 1000 이상 2147483647 이하의 정수(ms)여야 합니다. 다음: 통합 브랜치의 lubyanka.json에서 workerLimits.'+difficulty+'.audit_timeout을 고치거나 지우세요.');
   return {difficulty,max_turns:limits.max_turns,wall_clock_timeout:limits.wall_clock_timeout,
-    ...(limits.model_timeout!==undefined ? {model_timeout:limits.model_timeout} : {})};
+    ...(limits.model_timeout!==undefined ? {model_timeout:limits.model_timeout} : {}),
+    ...(limits.audit_timeout!==undefined ? {audit_timeout:limits.audit_timeout} : {})};
 }
 
 // What a worker run ends in when its own time budget is gone across turns that completed (decision 53). The run is one

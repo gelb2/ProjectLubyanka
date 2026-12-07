@@ -73,6 +73,12 @@ test('a post-run audit no provider could make is told in the output of the comma
   assert.deepEqual(unavailableAudits(audit),[{event:'e1',audit:'e1/task',reason}]);
   assert.deepEqual(unavailableAudits({events:[{id:'e',audits:[{id:'e/task',status:'SKIPPED'}]}]}),[]);
   assert.deepEqual(unavailableAudits(undefined),[]);
+  // A failure that a later audit of the same id made good is not told again; one that came after the success, and the
+  // failure of another id, still are (decision 63).
+  const later={configured:true,events:[{id:'e1',audits:[{id:'e1/task',status:'UNAVAILABLE',reason},{id:'e1/task',status:'AUDIT'},
+    {id:'e1/batch',status:'UNAVAILABLE',reason},{id:'e1/batch',status:'INPUT_ERROR'}]},
+    {id:'e2',audits:[{id:'e2/task',status:'AUDIT'},{id:'e2/task',status:'UNAVAILABLE',reason}]}],pending:[]};
+  assert.deepEqual(unavailableAudits(later),[{event:'e1',audit:'e1/batch',reason},{event:'e2',audit:'e2/task',reason}]);
   // The end of a run puts them in its output.
   assert.match(readFileSync(new URL('./src/core/control/execute.mjs',import.meta.url),'utf8'),/post_audit_unavailable:unavailable/u);
 });

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {orderDependencies,selectTask} from './dispatch.mjs';
 import {overlappingOwedPath} from './src/core/gosplan/owed.mjs';
-import {descriptorPlatform,measurementChannelFor} from './src/core/gosplan/gosplan.mjs';
+import {descriptorPlatform,measurementChannelFor,restingLedger,unmergeableRefusal,workerRan} from './src/core/gosplan/gosplan.mjs';
 
 test('owed writes and expansions reserve normalized paths and both directions of ancestry', () => {
   const owed = {tasks:[{id:'TASK-01',write:['Lib/café.cjs'],expanded:[]},
@@ -50,4 +50,46 @@ test('the descriptor measurement channel is sealed by default only on the platfo
     assert.throws(()=>measurementChannelFor({measurementChannel:value},'linux'),/measurementChannel 설정 오류 · 원인:.*다음:/u,String(value));
     assert.throws(()=>measurementChannelFor({measurementChannel:value},'darwin'),/measurementChannel 설정 오류/u,String(value));
   }
+});
+
+// Decision 58: one judgement of a ledger that stands still. Without a repository only what the ledger itself says is read.
+test('restingLedger names why a ledger stands still: a wait, a refusal, a refusal for time, a quarantine; a running or finished ledger does not rest',async()=>{
+  const ledger=tasks=>({version:1,portProtocol:5,tasks});
+  const running=ledger([{id:'TASK-01',state:'IN_PROGRESS',attempt:1}]);
+  assert.equal(await restingLedger(undefined,running),null);
+  assert.equal(await restingLedger(undefined,ledger([{id:'TASK-01',state:'DONE'}])),null,'nothing is left');
+  const waiting=await restingLedger(undefined,ledger([{id:'TASK-01',state:'IN_PROGRESS',attempt:1,waiting:{reason:'첫 배정을 마칠 수 없습니다 · 원인: 응답하지 않았습니다',since:'x'}}]));
+  assert.equal(waiting.kind,'waiting');
+  assert.match(waiting.detail,/TASK-01 · 첫 배정을 마칠 수 없습니다/u);
+  assert.deepEqual(waiting.open.map(task=>task.id),['TASK-01']);
+  const refused=await restingLedger(undefined,ledger([{id:'TASK-01',state:'VOENPRED_PASS',attempt:1,providerRefusal:{reason:'claude 로그인이 풀렸습니다',since:'x',stage:'audit'}}]));
+  assert.equal(refused.kind,'provider-refusal');
+  // Three timeouts in a row are a refusal that a setting ends; fewer are not that.
+  for (const [timeouts,kind] of [[2,'provider-refusal'],[3,'timeout-refusal'],[4,'timeout-refusal']])
+    assert.equal((await restingLedger(undefined,ledger([{id:'TASK-01',state:'IN_PROGRESS',attempt:1,providerRefusal:{reason:'x',since:'y',timeouts}}]))).kind,kind,String(timeouts));
+  const quarantined=await restingLedger(undefined,ledger([{id:'TASK-01',state:'QUARANTINED',attempt:3,hold:'PURGES_EXHAUSTED'}]));
+  assert.equal(quarantined.kind,'quarantined');
+  assert.match(quarantined.detail,/PURGES_EXHAUSTED/u);
+  // Something that can still run behind a quarantine is not at rest.
+  assert.equal(await restingLedger(undefined,{...ledger([{id:'TASK-01',state:'QUARANTINED'},{id:'TASK-02',state:'PENDING'}]),dependencies:{'TASK-01':[],'TASK-02':[]}}),null);
+});
+
+test('workerRan reads the history of a ledger, not the worker record that a correction, a purge or a wait clears (decision 63)',()=>{
+  const ledger=task=>({tasks:[{id:'TASK-01',...task}]});
+  assert.equal(workerRan(ledger({state:'PENDING',attempt:0})),false);
+  assert.equal(workerRan(ledger({state:'IN_PROGRESS',attempt:1})),false,'dispatched, no worker yet');
+  for (const task of [{state:'IN_PROGRESS',attempt:1,worker:{status:'RUNNING'}},{state:'PURGED',attempt:1},{state:'IN_PROGRESS',attempt:2},
+    {state:'IN_PROGRESS',attempt:1,decisions:[{action:'CORRECT'}]},{state:'IN_PROGRESS',attempt:1,patchTree:'abc'},{state:'IN_PROGRESS',attempt:1,priorRecord:{revision:2}},
+    {state:'IN_PROGRESS',attempt:1,obsolete:['x']}])
+    assert.equal(workerRan(ledger(task)),true,JSON.stringify(task));
+});
+
+test('the refusal of an unmergeable branch says "before the worker" only where no worker has run, and "before the next worker" where one has (decision 63)',()=>{
+  const owner={baseline:'0'.repeat(40)};
+  const fresh=unmergeableRefusal('/nowhere',owner,['lubyanka.json'],false);
+  const ran=unmergeableRefusal('/nowhere',owner,['lubyanka.json'],true);
+  assert.match(fresh,/^이 지시는 이 브랜치로 병합 검증을 통과할 수 없어 워커를 돌리기 전에 멈춥니다 · 원인: 0\.14\.7이 시작한 과업이고/u);
+  assert.match(ran,/^이 지시는 이 브랜치로 병합 검증을 통과할 수 없어 다음 워커를 돌리기 전에 멈춥니다 · 원인: 0\.14\.7이 시작한 과업이고/u);
+  assert.doesNotMatch(ran,/없어 워커를 돌리기 전에 멈춥니다/u);
+  assert.equal(ran.replace('다음 워커를','워커를'),fresh);
 });

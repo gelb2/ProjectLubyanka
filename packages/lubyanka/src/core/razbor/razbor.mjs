@@ -214,8 +214,11 @@ export async function status(root) {
 
 // The post-run audits that could not be made (a provider that is not installed or signed in, a quota): the command that
 // ends a run says so, not only the audit log. Each row carries its cause and what to do next.
+// A failure that a later audit of the same id made good is no longer told: the login was fixed and the audit ran.
+const failedAudit=['INPUT_ERROR','UNAVAILABLE','INVALID_RAZBOR'];
 export function unavailableAudits(audit) {
-  return (audit?.events ?? []).flatMap(event=>(event.audits ?? []).filter(row=>row.status==='UNAVAILABLE')
+  return (audit?.events ?? []).flatMap(event=>(event.audits ?? []).filter((row,index,rows)=>row.status==='UNAVAILABLE' &&
+    !rows.slice(index+1).some(later=>later.id===row.id && !failedAudit.includes(later.status)))
     .map(row=>({event:event.id,audit:row.id,reason:row.reason})));
 }
 

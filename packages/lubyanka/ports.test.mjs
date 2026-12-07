@@ -108,6 +108,14 @@ test('a large file is changed by exact single-occurrence replacements', async ()
   assert.equal(Object.hasOwn(workerLimits({},{}),'model_timeout'),false);
   host.workerLimits.standard.model_timeout=900001;
   assert.throws(()=>workerLimits(host,{}),/모델 호출/u);
+  // The audit and the abort review have their own call time (decision 61): sealed with the limits when it is set, absent when not.
+  const audited = {workerLimits:{standard:{max_turns:8,wall_clock_timeout:900000,audit_timeout:1500}}};
+  assert.equal(workerLimits(audited,{}).audit_timeout,1500);
+  assert.equal(Object.hasOwn(workerLimits({},{}),'audit_timeout'),false,'the default of 180 seconds is not sealed');
+  for (const bad of [999,0,-1,1.5,'180000',null,2147483648]) {
+    audited.workerLimits.standard.audit_timeout=bad;
+    assert.throws(()=>workerLimits(audited,{}),/audit_timeout.*다음: .*workerLimits\.standard\.audit_timeout/u,String(bad));
+  }
 });
 
 test('a worker note is recorded as one bounded line instead of discarding the candidate', async () => {

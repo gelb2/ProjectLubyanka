@@ -250,9 +250,9 @@ function unmergeablePaths(root, owner) {
 }
 
 // The refusal for a task that cannot be merged from its branch, with the way out.
-function unmergeableRefusal(root, owner, differing) {
+export function unmergeableRefusal(root, owner, differing, ran = false) {
   let integration; try { integration = JSON.parse(baseFile(root, owner.baseline, 'lubyanka.json')).integrationBranch; } catch { /* named without it */ }
-  return '이 지시는 이 브랜치로 병합 검증을 통과할 수 없어 워커를 돌리기 전에 멈춥니다 · 원인: 0.14.7이 시작한 과업이고 작업 브랜치의 ' + differing.join(', ') +
+  return '이 지시는 이 브랜치로 병합 검증을 통과할 수 없어 ' + (ran ? '다음 워커를 돌리기 전에' : '워커를 돌리기 전에') + ' 멈춥니다 · 원인: 0.14.7이 시작한 과업이고 작업 브랜치의 ' + differing.join(', ') +
     '가 통합 브랜치' + (integration ? '(' + integration + ')' : '') + ' 끝의 것과 다릅니다. 병합 후보는 통합 브랜치 끝의 정본을 가지므로 verify merge가 "시험 후보에서 정본이나 정답지가 달라졌습니다"로 거부합니다(0.14.7도 같습니다). ' + restartFromTip(integration);
 }
 
@@ -261,6 +261,10 @@ function unmergeableRefusal(root, owner, differing) {
 // Only where no worker has run: a ledger a worker ran in goes on to its end with the legacy warning, and the refusal of
 // verify merge names the way out (decision 52). The refusal says "before any worker runs" only where that is true.
 export const noWorkerYet = ledger => ledger.tasks.every(task => task.state === 'PENDING' || task.state === 'PURGED' || (task.state === 'IN_PROGRESS' && !task.worker && task.attempt <= 1));
+// Whether a worker has run in the ledger at some time, read from what the history keeps and not from the worker record that
+// the run clears after a correction, a purge, a recovery or a wait (decision 63).
+export const workerRan = ledger => ledger.tasks.some(task => task.worker || task.state === 'PURGED' || task.attempt > 1 || task.priorRecord || task.patchTree ||
+  task.patchRef || task.retained?.length || task.obsolete?.length || task.decisions?.length);
 export async function legacyMergeRefusal(root, ledger) {
   if (!ledger?.plan?.task || !noWorkerYet(ledger)) return undefined;
   const legacy = ledger.settings ? await holdsGrace(root, ledger) : isLegacyLedger(root, ledger);
@@ -269,7 +273,7 @@ export async function legacyMergeRefusal(root, ledger) {
   try { owner = await loadState(stateDir(root)); } catch { return undefined; }
   if (owner?.task !== ledger.plan.task || !owner.baseline) return undefined;
   const differing = unmergeablePaths(root, owner);
-  return differing.length ? unmergeableRefusal(root, owner, differing) : undefined;
+  return differing.length ? unmergeableRefusal(root, owner, differing, workerRan(ledger)) : undefined;
 }
 
 export async function settingsGuard(root, ledger, integrationRef) {
@@ -419,8 +423,6 @@ function branchHead(root, ref) {
   return shown.status === 0 ? shown.stdout.toString().trim() : undefined;
 }
 
-// What is left of a ledger is quarantined, or waits behind a quarantined task and cannot start: nothing can
-// run. Returns the tasks that are left, or null when something can still run or nothing is quarantined.
 // A ledger a released version opened that no worker has run for: nothing in it has been spent, and the way out that
 // the refusal of an unmergeable branch names (the same order, issued again from a branch at the integration tip) replaces it.
 function unrunLegacy(ledger, root) {
@@ -428,21 +430,55 @@ function unrunLegacy(ledger, root) {
     noWorkerYet(ledger));
 }
 
-function stalled(ledger, root) {
+// The one judgement of a ledger that stands still with work left in it (decision 58). Returns null when the ledger can go on,
+// and otherwise {open, kind, detail}: the tasks that are left, why it rests, and what the person reads of that. `kind`:
+//   waiting            a provider that comes back (a quota, an overload, a timeout) is waited for
+//   provider-refusal   a provider the user has to fix (a login, a missing command)
+//   timeout-refusal    the calls did not come back in their time three times in a row: a setting has to change
+//   settings-changed   the integration branch's settings changed after the order was issued
+//   unrun-legacy       an order a released version opened that no worker has run for, refused before any worker (decisions 47, 52)
+//   damaged            a record that lost its settings seal, refused by every command that would run it
+//   below-floor        a record older than the floor, which this version does not continue
+//   quarantined        every task that is left is quarantined: nothing can run
+// A resting ledger is replaced by `gosplan replace` on its branch or by the same order issued again from the integration tip.
+// `integrationRef` is the integration branch, to judge a change of its settings against the seal.
+export const timeoutRefusals = 3;
+// The cause a hold recorded, without the closing sentences of the message it came in (what was not spent, and its own next step).
+const stopCause = reason => String(reason ?? '').replace(/\s+/gu, ' ').split(/\. 시도 횟수를 쓰지 않았고/u)[0].slice(0, 300);
+export async function restingLedger(root, ledger, integrationRef) {
   const open = ledger.tasks.filter(task => task.state !== 'DONE');
-  if (open.length && unrunLegacy(ledger, root)) return open;
+  if (!open.length) return null;
+  // The settings of the integration branch that differ from the ones this ledger sealed: a ledger in that state stops where it
+  // dispatches or settles, whatever else it waits for, and a replacement on the same branch would seal the old ones again.
+  const settingsChanged = async () => {
+    if (!root || !integrationRef || !ledger.settings || !ledger.plan) return [];
+    const tip = branchHead(root, integrationRef);
+    const changed = tip ? Object.keys(ledger.settings.files).filter(name => blobAt(root, tip, name) !== ledger.settings.files[name]) : [];
+    return changed.length && !await holdsGrace(root, ledger) ? changed : [];
+  };
+  const rest = async (kind, detail) => ({open, kind, detail, settingsChanged: await settingsChanged()});
+  if (unrunLegacy(ledger, root)) return rest('unrun-legacy', '0.14.7 이하가 발령한 원장에서 워커가 아직 돌지 않았습니다');
   // A ledger that lost its settings seal is refused by every command that would run it: its order is open too, and the
   // refusal names the way out (the same order issued again).
-  if (open.length && ledger.plan && root && ledgerDamage(root, ledger)) return open;
+  const damage = ledger.plan && root && ledgerDamage(root, ledger);
+  if (damage) return rest('damaged', String(damage).split(' 다음: ')[0].slice(0, 300));
   // A ledger older than the floor is not continued by this version, so nothing in it can run: its order is open,
   // and issuing the same order again is the way out that its refusal names.
-  if (open.length && ledger.plan && !acceptsProtocol(ledger.portProtocol) && floorProblem({...ledger,version:1})) return open;
+  if (ledger.plan && !acceptsProtocol(ledger.portProtocol) && floorProblem({...ledger,version:1})) return rest('below-floor', '이 판이 이어 가는 하한보다 오래된 원장입니다');
+  const held = open.find(task => task.providerRefusal || task.waiting);
+  if (held?.providerRefusal) {
+    const timedOut = (held.providerRefusal.timeouts ?? 0) >= timeoutRefusals;
+    return rest(timedOut ? 'timeout-refusal' : 'provider-refusal', '과업 ' + held.id + ' · ' + stopCause(held.providerRefusal.reason));
+  }
+  if (held?.waiting) return rest('waiting', '과업 ' + held.id + ' · ' + stopCause(held.waiting.reason));
+  const changed = await settingsChanged();
+  if (changed.length) return rest('settings-changed', '통합 브랜치의 설정이 발령한 뒤 바뀌었습니다 · ' + changed.join(', '));
   if (!open.some(task => task.state === 'QUARANTINED')) return null;
   try {
     const runnable = selectTask(ledger);
     if (runnable && runnable.state !== 'QUARANTINED') return null;
   } catch { return null; }
-  return open;
+  return rest('quarantined', open.filter(task => task.state === 'QUARANTINED').map(task => '과업 ' + task.id + ' · ' + (task.hold ?? '격리')).join(', '));
 }
 
 async function cleanIntegrationBase(root, owner, ref, integrationRef, tip) {
@@ -450,14 +486,16 @@ async function cleanIntegrationBase(root, owner, ref, integrationRef, tip) {
     await integrationTipRecorded(root, tip) && !await hasWorktreeChanges(root);
 }
 
-// The order's branch is gone, and with it the place to continue or replace the order. The same order, as it
-// was or with something added, is issued again from the integration tip. It is not closed: it goes on.
-async function reissuedAfterLoss(root, previous, owner, ref, integrationRef, tip) {
+// The order's ledger rests (restingLedger). Where it was quarantined its branch is gone, and with it the place to continue or replace
+// the order. Where it waits, was refused or stopped, its branch may still stand: the order is replaced from there or, as here, issued
+// again from the integration tip. The same order, as it was or with something added, goes on. It is not closed.
+async function reissuedAfterLoss(root, previous, owner, ref, integrationRef, tip, rest) {
   // A ledger below the floor, and one damaged beyond running, count the same: neither is continued.
-  const belowFloor = Boolean(previous.plan && ((!acceptsProtocol(previous.portProtocol) && floorProblem({...previous,version:1})) || ledgerDamage(root, previous))) || unrunLegacy(previous, root);
-  if ((!previous.intakeSeal && !belowFloor) || !previous.plan?.task || previous.plan.task === owner.task || !stalled(previous, root)) return false;
-  // A ledger below the floor counts as one whose branch is gone, whether or not the branch still exists.
-  if (previous.ref === ref || (!belowFloor && branchHead(root, previous.ref) !== undefined)) return false;
+  const belowFloor = ['unrun-legacy', 'damaged', 'below-floor'].includes(rest?.kind);
+  if (!rest || (!previous.intakeSeal && !belowFloor) || !previous.plan?.task || previous.plan.task === owner.task) return false;
+  // A ledger below the floor counts as one whose branch is gone, whether or not the branch still exists; so does one that rests
+  // for something other than a quarantine.
+  if (previous.ref === ref || (rest.kind === 'quarantined' && branchHead(root, previous.ref) !== undefined)) return false;
   if (!await cleanIntegrationBase(root, owner, ref, integrationRef, tip)) return false;
   const original = await controlFile(recordDir(root, previous.inputRevision), 'original.txt');
   if (hash(original) !== previous.digests['original.txt']) throw Error('격리된 원문의 지문이 다릅니다.');
@@ -473,9 +511,9 @@ async function reissuedAfterLoss(root, previous, owner, ref, integrationRef, tip
 // opened: the order was settled by another route the hooks accepted, a merge on the remote for one.
 // Its ledger then no longer holds a different order back. An order that was only given up leaves its
 // targets as they were, and stays owed: it continues by an amended order or a replacement.
-async function settledElsewhere(root, previous, owner, tip) {
+async function settledElsewhere(root, previous, owner, tip, rest) {
   if (!previous.plan?.task || previous.plan.task === owner.task) return false;
-  const open = stalled(previous, root);
+  const open = rest?.open;
   if (!open) return false;
   if (!tip || tip !== owner.head || !await integrationTipRecorded(root, tip)) return false;
   // The change must come after every point the order itself reached: the integration tip when its ledger
@@ -513,6 +551,24 @@ async function settledElsewhere(root, previous, owner, tip) {
     tasks[task.id] = settled.map(path => ({ path, commits: commitsSince(path) }));
   }
   return { tip, since: opened, tasks };
+}
+
+const restLabels = {waiting:'제공자 응답 대기', 'provider-refusal':'제공자 거부(로그인·명령)', 'timeout-refusal':'시간 초과 거부(설정을 올려야 함)',
+  'settings-changed':'설정 변경 멈춤', 'unrun-legacy':'0.14.7 이하 원장의 워커 전 거부', damaged:'손상', 'below-floor':'하한보다 오래된 원장', quarantined:'격리'};
+// What the refusal to open a new order says about the ledger that holds it back: which one, in what state, why it stands, and the
+// commands that are open in that state (decision 59). The head of the refusal does not change.
+function holdingBack(previous, rest) {
+  const branch = String(previous.ref ?? '').replace(/^refs\/heads\//u, '');
+  const where = '원장 ' + previous.campaign.slice(0, 12) + '(브랜치 ' + branch + ', ' + previous.tasks.filter(task => task.state !== 'DONE').map(task => task.id + ' ' + task.state).join(', ') + ')';
+  if (!rest) return ' 원인: ' + where + '는 실행할 수 있는 과업이 남아 있어 끝나지 않았습니다. 다음: 그 브랜치(' + branch + ')에서 execute로 이어 가세요. 이 상태의 원장은 미룰 수 없습니다.';
+  const ways = {
+    waiting: ['그 브랜치에서 이 지시를 begin한 상태로 원인을 고친 뒤 execute로 이어 가기', '그 브랜치에서 gosplan replace <지시 폴더>로 같은 지시(또는 원문에 줄을 더한 지시)로 대신하기', '통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin한 뒤 execute로 다시 발령하기'],
+    'settings-changed': ['통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin한 뒤 execute로 다시 발령하기(이 브랜치에서는 대신할 수 없습니다)'],
+    quarantined: ['지시를 바꾸고 새 계획 승인을 받은 뒤 그 브랜치에서 gosplan replace <지시 폴더>로 대신하기', '그 브랜치를 병합하고 지운 뒤 통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin해 다시 발령하기'],
+  };
+  ways['provider-refusal'] = ways['timeout-refusal'] = ways.waiting;
+  const open = ways[rest.settingsChanged?.length ? 'settings-changed' : rest.kind] ?? ['통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin한 뒤 execute로 다시 발령하기'];
+  return ' 원인: ' + where + '가 멈춰 있습니다 · ' + (restLabels[rest.kind] ?? rest.kind) + ' · ' + rest.detail + '. 다음: ' + open.map((way, index) => '(' + (index + 1) + ') ' + way).join('; ') + '. 다른 지시를 먼저 열려면 지시 폴더에 defer.json으로 그 campaign과 이유를 적어 미루세요.';
 }
 
 export async function prepare(root, control, replace = false, warnings = []) {
@@ -595,6 +651,13 @@ export async function prepare(root, control, replace = false, warnings = []) {
   }
   const approved = await approvedPlan(root,{head,originHead,ref,digests,tasks,intakeSeal:intake.seal});
   if (head!==originHead) throw Error('예심 기준 커밋이 이동했습니다.');
+  // A record of the earlier order that cannot be read is the reason given to an order that defers or carries a debt.
+  const judged = async check => {
+    try { return await check(); }
+    catch (error) { throw owed || deferInput ? blockedBy(error) : error; }
+  };
+  // Whether the ledger that holds the order back rests, and why (decision 58).
+  const rest = held ? await judged(() => restingLedger(root, previous, approved.integrationRef)) : null;
   if (replace) {
     if (!held || previous.ref !== ref || previous.head !== head ||
         (!previous.plan && !previous.tasks.some(t=>t.attempt > 0) && previous.campaign === campaign)) {
@@ -604,28 +667,29 @@ export async function prepare(root, control, replace = false, warnings = []) {
     const {binding} = approved;
     const {'defer.json': priorDefer, ...priorDigests} = previous.digests;
     const unchanged = priorDefer ? isDeepStrictEqual(priorDigests, digests) : previous.campaign === campaign;
-    if (binding.task === previous.plan?.task && (held.state !== 'QUARANTINED' || unchanged)) {
+    // A ledger that waits or was refused is replaced by the same order or by it with lines added; it is no quarantine that needs
+    // a changed order (decision 58). One whose settings changed since it was sealed would stop at the same place again.
+    if (rest?.settingsChanged?.length) {
+      throw new Error('통합 브랜치의 설정이 이 지시를 발령한 뒤 바뀌어 같은 브랜치에서 대신할 수 없습니다 · 원인: 통합 브랜치의 설정이 발령한 뒤 바뀌었습니다 · ' + rest.settingsChanged.join(', ') + '. 대신하는 원장도 이 브랜치를 시작할 때 봉인한 설정을 이어 받아 같은 곳에서 다시 멈춥니다. 다음: 통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin부터 시작하세요. 그 브랜치의 execute가 이 원장을 대신합니다.');
+    }
+    const replaceable = ['waiting', 'provider-refusal', 'timeout-refusal'].includes(rest?.kind);
+    if (binding.task === previous.plan?.task && !replaceable && (held.state !== 'QUARANTINED' || unchanged)) {
       throw new Error('격리 작업에는 변경한 지시와 새 계획 승인이 필요합니다.');
     }
     if (await hasWorktreeChanges(root)) throw new Error('기존 변경을 보존하고 깨끗한 작업 트리에서 재발령하세요.');
   }
-  // A record of the earlier order that cannot be read is the reason given to an order that defers or carries a debt.
-  const judged = async check => {
-    try { return await check(); }
-    catch (error) { throw owed || deferInput ? blockedBy(error) : error; }
-  };
   const amended = !replace && held && await judged(() => followsQuarantinedOrder(root,previous,owner,ref,approved.integrationRef,scopes));
   // The integration tip is read once: the settlement is judged against it and the ledger records it.
   const integrationHead = branchHead(root, approved.integrationRef);
-  const settled = !replace && held && !amended && await judged(() => settledElsewhere(root,previous,owner,integrationHead));
+  const settled = !replace && held && !amended && await judged(() => settledElsewhere(root,previous,owner,integrationHead,rest));
   // An order issued again may also find its targets changed since: the ledger then records both.
-  const reissued = !replace && held && !amended && await judged(() => reissuedAfterLoss(root,previous,owner,ref,approved.integrationRef,integrationHead));
+  const reissued = !replace && held && !amended && await judged(() => reissuedAfterLoss(root,previous,owner,ref,approved.integrationRef,integrationHead,rest));
   const blocked = !replace && held && !amended && !settled && !reissued;
   let deferTasks;
   if (owedReady && (replace || amended || settled || reissued)) {
     owed = undefined;
   } else if (!owedReady && blocked) {
-    if (!deferInput) throw unfinishedCarrier ? blockedBy(Error(unfinishedCarrier)) : Error(unfinished);
+    if (!deferInput) throw unfinishedCarrier ? blockedBy(Error(unfinishedCarrier)) : Error(unfinished + holdingBack(previous, rest));
     if (owed) throw Error(unfinished + ' 이미 미뤄 둔 지시가 있습니다 · ' + owed.campaign.slice(0,12));
     if (await haltedWithProof(root, previous)) throw blockedBy(Error('실행 불가 판정으로 끝난 원장은 미룰 수 없습니다.'));
     // The integration and release branches move on under such an order, and no place is left to continue it.
@@ -633,7 +697,7 @@ export async function prepare(root, control, replace = false, warnings = []) {
       throw blockedBy(Error('통합 브랜치나 배포 브랜치에서 발령한 원장은 미룰 수 없습니다.'));
     }
     if (!previous.intakeSeal) throw blockedBy(Error('예심 없이 발령한 원장은 미룰 수 없습니다.'));
-    deferTasks = stalled(previous, root);
+    deferTasks = rest?.open;
     if (!deferTasks) throw blockedBy(Error('실행할 수 있는 과업이 남은 원장은 미룰 수 없습니다.'));
     try { await validateHalts(root, previous); }
     catch (error) { throw blockedBy(error); }
@@ -749,6 +813,7 @@ export async function prepare(root, control, replace = false, warnings = []) {
   return publish(root, { version: 1, portProtocol, retryVersion:replace ? retryBudget(previous.retryVersion).version : limits.version, revision, inputRevision: revision + 1,
     campaign:files['defer.json'] ? hash(JSON.stringify(digests)) : campaign, ref, head, originHead, integrationHead, ...(owner.baseline ? {settings:sealSettings(root,owner.baseline)} : {}),...(grace ? {legacyGrace:grace} : {}), dependencies,settlements:[],carry,plan:approved.binding, intakeSeal:intake.seal, digests, tasks,
     invariants:active?.invariants ?? [], supersedes:replace || amended || settled || reissued ? previous.campaign : activeHalted ? active.campaign : undefined,
+    ...((replace || amended || settled || reissued) && rest ? {supersededStop:{kind:rest.kind, reason:rest.detail}} : {}),
     settledElsewhere:settled || undefined, reissued:reissued || undefined, ...(owed ? {owed} : {}) }, files);
 }
 
