@@ -2,8 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { validateReviews } from './politruk.mjs';
 import { antiPrior } from './fallback.mjs';
-import { alternateAfter, assign, comesBack, oneShot, providerModelsOf, refusalCause, refusedByProvider, stopAfter, Unavailable, unavailable, useProviderModels, waitedWords, waitingForProvider, withModels } from './src/core/shared/provider.mjs';
+import { alternateAfter, assign, bothCommands, comesBack, oneShot, providerModelsOf, refusalCause, refusedByProvider, stopAfter, Unavailable, unavailable, timedOutWords, useProviderModels, waitedWords, waitingForProvider, withModels } from './src/core/shared/provider.mjs';
 import { auditCandidate } from './politruk.mjs';
+import { performance } from 'node:perf_hooks';
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { readFileSync as readSource } from 'node:fs';
 
 test('역할 배정은 서비스 실행 불가에서만 바뀐다', () => {
@@ -315,3 +320,72 @@ for (const [author, judge] of [['codex', 'claude'], ['claude', 'codex']]) {
     } finally { await fake.done(); }
   });
 }
+
+// The supervisor of a worker run (decision 53): what it makes of the end of the run's time.
+async function supervisedRun(body, wall) {
+  const {supervised} = await import('./src/core/sharashka/leash.mjs');
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'lubyanka-leash-')));
+  try {
+    const leash = pathToFileURL(new URL('./src/core/sharashka/leash.mjs', import.meta.url).pathname).href;
+    const module = join(dir, 'fake-worker.mjs');
+    writeFileSync(module, "import {requestTurn} from " + JSON.stringify(leash) + ";\nprocess.once('message', async () => {\n" + body + "\n});\n");
+    const slot = join(dir, 'slot'); mkdirSync(slot);
+    const limits = {max_turns: 5, wall_clock_timeout: wall};
+    try { return {value: await supervised(pathToFileURL(module), {}, limits, performance.now() + wall, slot)}; }
+    catch (error) { return {error}; }
+  } finally { rmSync(dir, {recursive: true, force: true}); }
+}
+
+test('the supervisor tells a model call that did not return from a worker that used its time up over calls that did', async () => {
+  // The time ran out while a granted turn had no answer yet: the provider did not answer, so the run waits (no attempt spent).
+  const hung = await supervisedRun("await requestTurn();\nconst t = Date.now(); while (Date.now() - t < 30000) {}", 500);
+  assert.equal(hung.error?.code, waitingForProvider, String(hung.error?.message));
+  assert.match(hung.error.message, /시도 횟수를 쓰지 않았고/u);
+  assert.match(hung.error.message, /한도 시간 안에 돌아오지 않았습니다/u);
+  // The turn was answered and the next one was asked for after the time was gone: the worker used its own time up.
+  const spent = await supervisedRun("await requestTurn();\nprocess.send({kind: 'checkpoint', provider: 'codex', changes: []});\nawait new Promise(r => setTimeout(r, 900));\nawait requestTurn();\nprocess.send({kind: 'result', value: {}});", 400);
+  assert.equal(spent.error?.code, 'WORKER_BUDGET', String(spent.error?.message));
+  assert.match(spent.error.message, /^WALL_CLOCK_TIMEOUT/u);
+  assert.notEqual(spent.error.code, 'ETIMEDOUT', 'neither is the host\'s fault: no recoverable timeout, no runtime fault');
+  // A turn the host's own fixture answers is no model call: the time running out in it is the worker's own.
+  const fixture = await supervisedRun("await requestTurn(false);\nconst t = Date.now(); while (Date.now() - t < 30000) {}", 500);
+  assert.equal(fixture.error?.code, 'WORKER_BUDGET', String(fixture.error?.message));
+  // The turn grant says how much time the run has left, so a call can be held to it.
+  const told = await supervisedRun("const remaining = await requestTurn();\nprocess.send({kind: 'result', value: {remaining}});", 5000);
+  assert.ok(told.value.remaining > 3000 && told.value.remaining <= 5000, JSON.stringify(told));
+});
+
+test('three consecutive waits that ended in a call that did not return carry the words the count is made from', () => {
+  const timeout = Object.assign(new Unavailable('codex/ETIMEDOUT'), {code: 'ETIMEDOUT'});
+  const quotaError = Object.assign(new Unavailable('claude/quota'), {code: 'PROVIDER_QUOTA'});
+  assert.throws(() => stopAfter(['codex', timeout], ['claude', timeout], {}), error => error.code === waitingForProvider && error.message.includes(timedOutWords));
+  assert.throws(() => stopAfter(['codex', timeout], ['claude', quotaError], {}), error => error.code === waitingForProvider && !error.message.includes(timedOutWords), 'a quota is a provider that is away, not a limit that is too small');
+});
+
+test('a model the command rejects after a quota ends the judge in a wait, and a bare rejection stays a refusal (decision 55)', async () => {
+  const rejection = "There's an issue with the selected model (x). It may not exist or you may not have access to it.";
+  const fake = await standIns({claude:{default:quota,'claude-opus-5-5':rejection}, codex:{default:'ok'}});
+  try {
+    assert.throws(() => assign('claude', name => oneShot(name, 'i', {}), {not:'codex', lead:'감찰을 마칠 수 없습니다'}),
+      error => error.code === waitingForProvider && /한도 뒤 다음 모델을 명령이 거부했고/u.test(error.message));
+    assert.equal(fake.calls().some(row => row.provider === 'codex'), false, 'the author is never asked');
+  } finally { await fake.done(); }
+  const bare = await standIns({claude:{default:rejection,'claude-opus-5-5':rejection}});
+  try {
+    assert.throws(() => assign('claude', name => oneShot(name, 'i', {}), {not:'codex', lead:'감찰을 마칠 수 없습니다'}), error => error.code === refusedByProvider);
+  } finally { await bare.done(); }
+});
+
+test('every refusal made because one command is missing or signed out says to install or sign in to the other CLI (decision 57)', () => {
+  const coded = code => Object.assign(new Unavailable('x'), {code});
+  for (const code of ['ENOENT', 'PROVIDER_AUTHENTICATION']) {
+    for (const [name, call] of [
+      ['alternateAfter', () => alternateAfter('claude', coded(code), {not:'codex', why:bothCommands})],
+      ['stopAfter', () => stopAfter(['claude', coded('PROVIDER_QUOTA')], ['codex', coded(code)], {why:bothCommands})],
+    ]) assert.throws(call, error => error.code === refusedByProvider && error.message.includes('나머지 CLI를 설치하거나 로그인하세요'), name + ' ' + code);
+  }
+  // A quota is a provider that is away, not a missing command: its wait does not tell anyone to install anything.
+  assert.throws(() => alternateAfter('claude', coded('PROVIDER_QUOTA'), {not:'codex', why:bothCommands}), error => error.code === waitingForProvider && !error.message.includes('나머지 CLI를'));
+  // Each call that judges or assigns gives the words.
+  for (const file of ['src/core/sharashka/worker.mjs', 'src/core/politruk/politruk.mjs', 'src/core/sharashka/abort-review.mjs']) assert.match(readSource(new URL(file, import.meta.url), 'utf8'), /why:bothCommands|bothCommands\)/u, file);
+});

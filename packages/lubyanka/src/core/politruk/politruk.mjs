@@ -9,7 +9,7 @@ import { git, gitText } from '../shared/lab.mjs';
 import { hash, json } from '../shared/project.mjs';
 import {namedPath,workerSpace} from '../sharashka/worker-space.mjs';
 import { lockedPacket, sourcePacket } from '../sharashka/worker.mjs';
-import { assign, oneShot, otherProvider, refusedByProvider, waitingForProvider } from '../shared/provider.mjs';
+import { assign, bothCommands, oneShot, otherProvider, refusedByProvider, waitingForProvider } from '../shared/provider.mjs';
 import { validateVerdict } from '../shared/pipeline-contract.mjs';
 import { changedEntries, renderParts } from '../shared/tree-delta.mjs';
 
@@ -117,7 +117,7 @@ export function auditCandidate(root,candidate,packet,images = []) {
     (packet.part ? ' The change is too large for one packet and is shown in ' + packet.part.of + ' parts. This is part ' + packet.part.index + ' of ' + packet.part.of +
       '. Each part is audited on its own; a file may continue in the next part. coverage describes the whole change. Judge the code shown here; do not pass or reject for what the other parts hold.' : '');
   const {response,...provider} = assign(otherProvider(candidate.provider), name => oneShot(name,instruction + coverage + limits + openings + amended + format + (images.length ? ' For a screenshot finding use "capture:x,y - reason". The first image is the reference and the second is actual.' : '')+readOnly+actions,packet,images.map(i=>i.data)),
-    {not:candidate.provider,lead:'감찰을 마칠 수 없습니다'});
+    {not:candidate.provider,lead:'감찰을 마칠 수 없습니다',why:bothCommands});
   try {
     return {...provider,...checkEvidence(root,candidate,packet,response)};
   } catch (error) {

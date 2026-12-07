@@ -110,7 +110,7 @@ export const damagedTask = (state, inventory, where) => {
     (inventory ? '' : '(그 목록이 없거나 읽을 수 없습니다. ' + inventoryLost + ')') + '. 기록은 바꾸지 않았습니다. 다음: 같은 지시로 새 과업을 begin하세요(--resume 없이). begin이 같은 지시의 미해결 검증 기록 때문에 --resume을 요구하면, --resume은 이 훼손을 다시 거부하므로 지시 원문을 한 줄이라도 바꾼 새 지시 파일로 begin하세요.';
 };
 export const damagedLedger = (ledger, inventory) => ledger && !ledger.settings && !legacyLedger(ledger, inventory)
-  ? '이 원장에는 설정 봉인(settings)이 없습니다 · 원인: 이 원장은 이 판이 발령한 것이라 settings가 있어야 하는데 없고(원장이 훼손됨), 이 판이 처음 돌 때 있던 옛 원장의 목록(' + inventoryName + ')에도 없습니다' +
+  ? '이 원장에는 설정 봉인(settings)이 없습니다 · 원인: ' + (originOf(ledger)?.v !== 0 && originOf(ledger)?.first !== preStamp ? '이 원장은 이 판이 발령한 것이라 settings가 있어야 하는데 없고(원장이 훼손됨), ' : '이 원장에는 형식 표지가 없어 0.14.7 이하가 발령한 것으로 보이지만 ') + '이 판이 처음 돌 때 있던 옛 원장의 목록(' + inventoryName + ')에도 없어 옛 원장으로 인정할 수 없습니다' +
     (inventory ? '' : '(그 목록이 없거나 읽을 수 없습니다. ' + inventoryLost + ')') + '. 원장은 바꾸지 않았습니다. 다음: 같은 브랜치·같은 기준 커밋에서는 같은 원문으로 begin·예심·계획을 다시 마치고 gosplan replace <지시 폴더>를 실행하세요. 통합 브랜치의 끝에서 새 브랜치를 만들었으면 같은 원문으로 begin·예심·계획을 마치고 gosplan prepare <지시 폴더>를 실행하세요. 어느 쪽이든 이 원장을 대신하는 새 원장이 발령됩니다.' : undefined;
 
 export function legacyShape(kind, value) {
@@ -263,7 +263,7 @@ export const runtimeSeals = Object.freeze([
       ['snapshot', '2c45876eb99b3bb9ca5498e17772a2c6632c2299c2e416115ecb77f459d59f51'],
       ['lab', '8c10244c444d6813d9e3fe7b5b77a7663f7948ec46ded0d6cd840b6f309f16b2'],
       ['razbor-sandbox', '2b65f4b8d554f1cbe9356bb736e71f157d7e2899e5bce3cf1a7d17cddeebdbfa'],
-      ['provider', '137bcd1f82ece83c4f8afe41e3302b83be25f2d939d7fb327cf623523b1e30eb'],
+      ['provider', '69bb53043180833cf52cb57003f1873adab537df8b10e9834010f5df3e917156'],
       ['verify-adapter', '556dea5efcce876d507bf7c55fbd10925ae15db18bb95ed0cf7239ee74ffc503'],
       ['worker-processes', '044b58fc74e8d9fe8e14d835777d769c5d5f0daef21aa80f88f3f3ea06f696db'],
       ['macos/razbor', '0055f3de1f4ae41d71005f94f9a124efb92cd39e9184bbe0a0915dd4a9366bfe'],

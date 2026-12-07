@@ -192,9 +192,13 @@ export async function requireHooks(root, directory) {
     '입니다. 패키지의 훅 폴더는 ' + join(shared, 'hooks') + '입니다 · 다음: lubyanka install-hooks <Git 루트>를 실행하세요. 저장소의 모든 작업 트리가 함께 연결됩니다. 이 명령은 첫 설치가 아니면 통합 끝·원격 주소의 기록을 쓰지 않고, 배포 끝의 기록은 배포 브랜치가 아직 없거나 설정의 배포 브랜치 이름이 바뀐 때에만 새로 씁니다. 기록이 없거나 달라졌으면 그 기록을 사유와 함께 받아들이는 --accept-tip, --accept-release-tip, --accept-remotes 중 하나를 안내합니다.');
 }
 
+// What is said when git cannot tell the hook path of a scope: the cause, and what to do.
+export const hooksPathFailure = (scope, result) => '기존 Git 훅 경로를 확인할 수 없습니다 · 원인: git config ' + scope + ' core.hooksPath가 종료 코드 ' + result.status + '로 끝났습니다(' +
+  String(result.stderr ?? '').split('\n')[0].slice(0, 200) + '). 다음: git 설정 파일이 읽히는지 확인한 뒤 lubyanka install-hooks <Git 루트>를 다시 실행하세요.';
+
 function configValue(root, scope) {
   const result = command('git', ['config', scope, '--path', '--get', 'core.hooksPath'], root);
-  if (![0, 1].includes(result.status)) throw new Error('기존 Git 훅 경로를 확인할 수 없습니다.');
+  if (![0, 1].includes(result.status)) throw new Error(hooksPathFailure(scope, result));
   return result.status === 0 ? result.stdout.toString().trim() : null;
 }
 

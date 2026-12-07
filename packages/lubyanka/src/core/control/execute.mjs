@@ -1,5 +1,5 @@
 import { partialSummary, selectTask } from '../gosplan/dispatch.mjs';
-import { status as auditStatus } from '../razbor/razbor.mjs';
+import { status as auditStatus, unavailableAudits } from '../razbor/razbor.mjs';
 import { gitText } from '../shared/lab.mjs';
 import { loadState, stateDir } from '../shared/project.mjs';
 import { dispatch, latest, legacyMergeRefusal, owedOutput, prepare } from '../gosplan/gosplan.mjs';
@@ -49,7 +49,9 @@ async function executeLoop(root, control, warnings) {
       const state = await loadState(stateDir(root));
       const head = gitText(root,['rev-parse',ledger.ref]);
       await completedCampaign(root,state,gitText(root,['rev-parse',head + '^{tree}']),head);
-      return {status:'done',head,tasks:ledger.tasks.map(t=>({id:t.id,head:t.merged})),...await owedOutput(root,ledger)};
+      // An earlier run's post-run audit that no provider could make is told here, with its cause (it is not only in the audit log).
+      const unavailable=unavailableAudits(await auditStatus(root).catch(()=>undefined));
+      return {status:'done',head,tasks:ledger.tasks.map(t=>({id:t.id,head:t.merged})),...await owedOutput(root,ledger),...(unavailable.length ? {post_audit_unavailable:unavailable} : {})};
     }
     if (task.state==='QUARANTINED') return {status:'pending',state:task.state,id:task.id,halt_proof:task.halt_proof,razbor:task.razborTerminal?.id};
     if (task.state==='PURGING' || ['RUNNING','CHECKING_ABORT'].includes(task.worker?.status) || task.politruk?.status === 'RUNNING') {

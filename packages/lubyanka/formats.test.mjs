@@ -9,6 +9,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import {FormatError,acceptedRuntimeSeal,algorithms,damagedLedger,damagedTask,firstOfRecord,floorProblem,instructionDigest,inventoryLost,inventoryOf,kindOfFile,kinds,legacyEntryOf,legacyLedger,legacyShape,legacyTask,originOf,peek,preStamp,read,releasedRuntimeId,runtimeSeals,stamp,takenOverTask} from './src/core/shared/formats.mjs';
 import {packageVersion} from './src/core/shared/version.mjs';
 import {readLedgerFile} from './src/core/shared/ledger-paths.mjs';
+import {hooksPathFailure} from './hooks.mjs';
 import {loadState,save} from './src/core/shared/project.mjs';
 import {haltProofMethods,validateHalts} from './src/core/control/halt.mjs';
 import {acceptsProtocol,portProtocol} from './src/core/shared/ports.mjs';
@@ -294,6 +295,12 @@ test('an older task or ledger is one the inventory lists; any other record missi
     writeFileSync(join(ledgerPath,'ledger.json'),JSON.stringify(stamp('ledger',oldLedger,preStamp)));
     assert.equal(damagedLedger(await readLedgerFile(ledgerPath),inventory),undefined);
     assert.match(damagedLedger(await readLedgerFile(ledgerPath),inventoryOf({tasks:[],ledgers:[]})),/settings/u,'listed by campaign, not by the stamp');
+    // The words do not call a ledger an earlier version opened one this version issued.
+    const unlisted=damagedLedger(await readLedgerFile(ledgerPath),inventoryOf({tasks:[],ledgers:[]}));
+    assert.match(unlisted,/형식 표지가 없어 0\.14\.7 이하가 발령한 것으로 보이지만/u);
+    assert.doesNotMatch(unlisted,/이 판이 발령한 것이라/u);
+    writeFileSync(join(ledgerPath,'ledger.json'),JSON.stringify(stamp('ledger',{...oldLedger,campaign:'c-new'})));
+    assert.match(damagedLedger(await readLedgerFile(ledgerPath),inventory),/이 판이 발령한 것이라 settings가 있어야 하는데 없고/u,'a ledger of this version is still called damaged');
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });
 
@@ -304,4 +311,15 @@ test('records written at the same moment by several writers do not meet on one t
     assert.equal(JSON.parse(readFileSync(join(dir,'hook-receipt.json'),'utf8')).stamp.kind,'hook-receipt');
     assert.deepEqual(readdirSync(dir).filter(name=>name.endsWith('.new')),[],'no temporary file is left');
   } finally { rmSync(dir,{recursive:true,force:true}); }
+});
+
+test('refusals that stood without a cause or a next step now say both: a damaged ledger file, the hook path git cannot read',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'lubyanka-words-'));
+  try {
+    writeFileSync(join(dir,'ledger.json'),'{ "cut off');
+    await assert.rejects(readLedgerFile(dir),error=>/^ledger\.json을 JSON으로 읽을 수 없습니다 · 원인: 원장 파일\(.*ledger\.json\)이 잘렸거나 손상됐습니다/u.test(error.message) && /다음: 다른 복제본이나 백업에서 그 파일을 되돌리세요/u.test(error.message));
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+  const said=hooksPathFailure('--global',{status:128,stderr:Buffer.from('fatal: bad config line 1\nmore')});
+  assert.match(said,/^기존 Git 훅 경로를 확인할 수 없습니다 · 원인: git config --global core\.hooksPath가 종료 코드 128로 끝났습니다\(fatal: bad config line 1\)/u);
+  assert.match(said,/다음: git 설정 파일이 읽히는지 확인한 뒤 lubyanka install-hooks <Git 루트>를 다시 실행하세요/u);
 });

@@ -12,11 +12,13 @@ import { latest, owedOutput, publish, recordDir, controllerDir, settingsGuard } 
 import { amendmentPromotionPlan, approvedPlan, rehashAmendments } from '../../../plan-authority.mjs';
 import { git,gitText } from '../shared/lab.mjs';
 import { hasWorktreeChanges, hash,stateDir } from '../shared/project.mjs';
-import { lockedPacket } from '../sharashka/worker.mjs';
+import { lockedPacket, outsideScope } from '../sharashka/worker.mjs';
+import { workerBudget } from '../sharashka/leash.mjs';
 import { signedRows } from '../politruk/politruk.mjs';
-import { otherProvider, refusedByProvider, waitedWords, waitingForProvider } from '../shared/provider.mjs';
+import { otherProvider, refusedByProvider, timedOutWords, waitedWords, waitingForProvider } from '../shared/provider.mjs';
 
 const providerStops = [waitingForProvider, refusedByProvider];
+const timeoutWaits = 3;
 import { inspect } from '../voenpred/voenpred.mjs';
 
 const bans = {
@@ -52,11 +54,11 @@ async function quarantine(root,ledger,task,reason,files) {
 // The task stays where it is, no attempt is spent and nothing is recorded against the worker: a wait (a quota, an overload
 // or a timeout that comes back) or a refusal (a login or a command the user has to fix). `stage` marks a hold that comes
 // from a step after the worker (an audit, an abort review), where the task still has its run.
-async function holdForProvider(root,ledger,task,code,reason,stage,files={}) {
+async function holdForProvider(root,ledger,task,code,reason,stage,files={},extra={}) {
   const waiting=code===waitingForProvider, key=waiting ? 'waiting' : 'providerRefusal';
   const since=task[key]?.since ?? new Date().toISOString();
   delete task[waiting ? 'providerRefusal' : 'waiting'];
-  task[key]={reason,since,...(stage ? {stage} : {})};
+  task[key]={reason,since,...(stage ? {stage} : {}),...extra};
   await publish(root,ledger,files);
   return waiting ? {status:'pending',state:task.state,id:task.id,reason:reason+' · '+waitedWords(since),waiting:{reason,since}}
     : {status:'pending',state:task.state,id:task.id,reason,refused:{reason,since}};
@@ -169,15 +171,33 @@ export async function retry(root) {
     // The wait is recorded in the task (the reason and when it began): the session ends its turn on it and nothing runs
     // the worker again until the user's next instruction or an explicit execute (decision 40).
     if (task.worker.faultCode===waitingForProvider) {
-      const reason=task.worker.error;
+      const reason=task.worker.error, limits=task.worker.limits;
+      // Waits that end in a call that did not come back in its time, three in a row on the same input, are not a provider
+      // that is away: the limit is too small for this input. The refusal names the setting (decision 54).
+      const timeouts=String(reason).includes(timedOutWords) ? (task.waiting?.timeouts ?? task.providerRefusal?.timeouts ?? 0)+1 : 0;
       clearRun(task);
-      return holdForProvider(root,ledger,task,waitingForProvider,reason);
+      if (timeouts>=timeoutWaits) {
+        const difficulty=limits?.difficulty ?? 'standard';
+        return holdForProvider(root,ledger,task,refusedByProvider,'모델 호출이 '+timeouts+'번 연속 한도 시간 안에 돌아오지 않았습니다 · 원인: 같은 입력이 한도보다 오래 걸리는 것으로 보입니다(모델 호출 한도 model_timeout '+(limits?.model_timeout ?? 180000)+'ms, 워커 시간 한도 wall_clock_timeout '+(limits?.wall_clock_timeout ?? '?')+'ms). 시도 횟수를 쓰지 않았고 워커 탓으로 기록하지 않았습니다. 사용자에게 이 사실을 알려야 합니다. 다음: 통합 브랜치의 lubyanka.json에서 workerLimits.'+difficulty+'.model_timeout(호출이 워커 시간 한도에 걸렸다면 wall_clock_timeout도, model_timeout은 그 이하)을 올린 뒤, 통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin부터 다시 시작하세요. 이 원장은 발령 때 봉인한 한도를 쓰므로 바뀐 값을 읽지 않습니다.',undefined,{},{timeouts});
+      }
+      return holdForProvider(root,ledger,task,waitingForProvider,reason,undefined,{},timeouts ? {timeouts} : {});
     }
     // A provider that is not installed or not logged in is not a wait: the cause goes to the user, no attempt is spent (decision 41).
     if (task.worker.faultCode===refusedByProvider) {
       const reason=task.worker.error;
       clearRun(task);
       return holdForProvider(root,ledger,task,refusedByProvider,reason);
+    }
+    // The worker used up its own time across turns that completed (decision 53): one rejection of the worker, as any run that ends with no candidate.
+    if (task.worker.faultCode===workerBudget) {
+      return purge(root,ledger,task,await lockedPacket(root,task),{attempt:task.attempt,rejected_prior:'WORKER_TIME_BUDGET',
+        refutation_evidence:'WALL_CLOCK_TIMEOUT',hard_ban:'한도 시간 안에 후보를 제출한다. 도구 호출을 줄이고 필요한 파일을 한 번에 읽고 쓴다.'},task.preferred ?? 'codex');
+    }
+    // The final answer wrote outside the scope (decision 56): the candidate is discarded, the next worker is told which path.
+    if (task.worker.faultCode===outsideScope) {
+      const path=/^OUT_OF_SCOPE · ([^\s:]{1,150}) · /u.exec(task.worker.error ?? '')?.[1];
+      return purge(root,ledger,task,await lockedPacket(root,task),{attempt:task.attempt,rejected_prior:path ? 'OVERREACH · '+path : 'OVERREACH',
+        refutation_evidence:path ?? 'OVERREACH',hard_ban:bans.OVERREACH+(path ? ' 다음 후보에서 '+path+'에 쓰지 않는다.' : '')},task.preferred ?? 'codex');
     }
     if (task.worker.faultCode) {
       return workerFault(root,ledger,task,{code:task.worker.faultCode});
@@ -526,8 +546,8 @@ export async function recover(root) {
   }
   const reservation=task.politruk?.status==='RUNNING' ? task.politruk : task.worker;
   if (!['RUNNING','CHECKING_ABORT'].includes(reservation?.status) || !Number.isSafeInteger(reservation.pid) || reservation.pid<1)
-    throw Error('회수할 실행 예약이 없습니다 · 원인: 과업 ' + task.id + '은(는) ' + (task.waiting ? '다른 제공자의 응답을 기다리는 중이고(' + waitedWords(task.waiting.since) + ')' : task.providerRefusal ? '제공자를 쓸 수 없어 멈춰 있고' : '상태 ' + task.state + '이며') +
-      ' 실행 중인 워커나 감찰이 없습니다. 다음: ' + (task.waiting || task.providerRefusal ? 'execute를 다시 실행해 이어 가세요(제공자가 돌아온 뒤).' : 'gosplan status로 상태를 확인하고, 이어 갈 일이면 execute를 실행하세요.'));
+    throw Error('회수할 실행 예약이 없습니다 · 원인: 과업 ' + task.id + '은(는) ' + (task.waiting ? '다른 제공자의 응답을 기다리는 중이고(' + waitedWords(task.waiting.since) + ')' : task.providerRefusal ? '제공자를 쓸 수 없어 멈춰 있고(' + String(task.providerRefusal.reason ?? '').replace(/\s+/gu,' ').slice(0,300) + ')' : '상태 ' + task.state + '이며') +
+      ' 실행 중인 워커나 감찰이 없습니다. 다음: ' + (task.waiting || task.providerRefusal ? (task.waiting ? 'execute를 다시 실행해 이어 가세요(제공자가 돌아온 뒤).' : 'execute를 다시 실행해 이어 가세요(사용자가 원인을 고친 뒤).') : 'gosplan status로 상태를 확인하고, 이어 갈 일이면 execute를 실행하세요.'));
   try { process.kill(reservation.pid,0); }
   catch (error) {
     if (error.code!=='ESRCH') throw error;

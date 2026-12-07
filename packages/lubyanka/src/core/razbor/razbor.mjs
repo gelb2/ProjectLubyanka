@@ -212,6 +212,13 @@ export async function status(root) {
     audits:rows.filter(r=>r.event===t.razborTerminal.id).map(summary)})),pending:pending(rows)};
 }
 
+// The post-run audits that could not be made (a provider that is not installed or signed in, a quota): the command that
+// ends a run says so, not only the audit log. Each row carries its cause and what to do next.
+export function unavailableAudits(audit) {
+  return (audit?.events ?? []).flatMap(event=>(event.audits ?? []).filter(row=>row.status==='UNAVAILABLE')
+    .map(row=>({event:event.id,audit:row.id,reason:row.reason})));
+}
+
 export function decisionMessage(p,action,reason) {
   return JSON.stringify(['razbor/1',p.id,p.fingerprint,p.owner,p.ref,p.base,p.blob,action,reason]);
 }

@@ -258,8 +258,11 @@ function unmergeableRefusal(root, owner, differing) {
 
 // A ledger a released version opened, or one this code opened for a listed task, is held to the same test as a new order
 // (decision 47): refused before any worker runs when its branch cannot pass the merge check.
+// Only where no worker has run: a ledger a worker ran in goes on to its end with the legacy warning, and the refusal of
+// verify merge names the way out (decision 52). The refusal says "before any worker runs" only where that is true.
+export const noWorkerYet = ledger => ledger.tasks.every(task => task.state === 'PENDING' || task.state === 'PURGED' || (task.state === 'IN_PROGRESS' && !task.worker && task.attempt <= 1));
 export async function legacyMergeRefusal(root, ledger) {
-  if (!ledger?.plan?.task) return undefined;
+  if (!ledger?.plan?.task || !noWorkerYet(ledger)) return undefined;
   const legacy = ledger.settings ? await holdsGrace(root, ledger) : isLegacyLedger(root, ledger);
   if (!legacy) return undefined;
   let owner;
@@ -422,7 +425,7 @@ function branchHead(root, ref) {
 // the refusal of an unmergeable branch names (the same order, issued again from a branch at the integration tip) replaces it.
 function unrunLegacy(ledger, root) {
   return Boolean(root && ledger.plan && !ledger.settings && isLegacyLedger(root, ledger) &&
-    ledger.tasks.every(task => task.state === 'PENDING' || task.state === 'PURGED' || (task.state === 'IN_PROGRESS' && !task.worker && task.attempt <= 1)));
+    noWorkerYet(ledger));
 }
 
 function stalled(ledger, root) {

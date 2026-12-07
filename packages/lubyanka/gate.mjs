@@ -157,7 +157,7 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
     } else {
       if (prior?.root === root && prior.kind === kind && prior.instruction.trim() === instruction.trim() &&
           (prior.failed || prior.draftFailure || prior.previousFailure || (prior.recoveryRequired && !prior.finished))) {
-        throw new Error('같은 요청의 미해결 검증 기록이 있습니다. begin --resume으로 이어 가세요.');
+        throw new Error('같은 요청의 미해결 검증 기록이 있습니다 · 원인: 같은 지시로 시작한 과업이 검증에 실패했거나 복구할 일이 남은 채 끝나지 않았습니다. 새로 시작하면 그 기록이 이어지지 않습니다. 다음: 같은 지시 파일로 begin --resume으로 이어 가세요.');
       }
       const paths = await resolveDocuments(root, docs.config.oracle, docs.config.selfCritique, procedure);
       await start(root, paths, reviewPath, new Set(), (name,content)=>oracleIssues(name,content,docs.config.oracleProfile), { quiet: true });

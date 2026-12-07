@@ -3,7 +3,7 @@ import { selectTask } from '../gosplan/dispatch.mjs';
 import { abortClaim } from './abort-review.mjs';
 import { performance } from 'node:perf_hooks';
 import {workerSlots,watchSupervisor,drainSlot} from './worker-processes.mjs';
-import { supervised, requestTurn } from './leash.mjs';
+import { budgetError, supervised, requestTurn } from './leash.mjs';
 import { workerScope, workerSpace, runWorkerTool, previousPacketDocuments } from './worker-space.mjs';
 import { governs } from '../shared/ssot.mjs';
 import { declaredDocumentsOnly, emptyAnswerBasis, emptyAnswerOffer } from '../shared/pipeline-contract.mjs';
@@ -19,7 +19,7 @@ import { changedDocumentSpan, readProductDocument } from '../gosplan/product-doc
 import { runPacket,command, git, gitText, imageId } from '../shared/lab.mjs';
 import { hash, json,stateDir } from '../shared/project.mjs';
 import { runGit } from '../shared/git.mjs';
-import { providerExecutable, assign, oneShot, useProviderModels, withModels, withModelsAsync, otherProvider, takeAnswers, takeCalls, Unavailable, comesBack, providerRefusal, alternateAfter, stopAfter, refusedByProvider, waitingForProvider } from '../shared/provider.mjs';
+import { providerExecutable, assign, oneShot, useProviderModels, withModels, withModelsAsync, otherProvider, takeAnswers, takeCalls, Unavailable, comesBack, providerRefusal, alternateAfter, stopAfter, refusedByProvider, waitingForProvider, bothCommands } from '../shared/provider.mjs';
 
 const instruction = 'Use the approved edits in product_documents as the behavior specification for this order. Treat passages outside the approved edits as prior context. Only change product files. Implement the original order using only the supplied files. Reply with {"status":"PROPOSED","changes":[{"path":"exact writable path","text":"full new UTF-8 file contents"}],"dissent":""}. Use {"path":"...","remove":true} for deletion or {"path":"...","base64":"..."} for binary data. Use {"status":"ABORT","dissent":"one line"} if impossible. Do not claim that your own work passed.';
 // Added only where the dispatch decided that an answer with no change is the whole deliverable.
@@ -148,6 +148,10 @@ const toolContract=' For ABORT return exactly {status:"ABORT",abort_reason:"TYPE
 const measurementContract = ' An independent verifier measures the candidate after you submit it. In submit_candidate, implement the order using its specified initial or default behavior when supplied, then submit the candidate for measurement. In correct_candidate, use the current candidate and supplied delta. A pending post-submission measurement alone does not prevent a proposal. Report a separate genuine blocker through ABORT.';
 const boundActionInstruction = ' In clarified_axioms.actions, entries with choice "check" are checked by the named verifier after submission. Do not perform, simulate or ABORT because of those actions. Edit the files in scope so the named checks pass.';
 
+// The code of a worker run whose final answer wrote outside the scope it was given.
+export const outsideScope='OUT_OF_SCOPE';
+// The shortest model call a run still makes (the least `model_timeout` a host may set).
+const minimumCall=1000;
 const firstAssignment='첫 배정을 마칠 수 없습니다';
 async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emptyBasis,second,providerModels}) {
   useProviderModels({providerModels});
@@ -173,7 +177,7 @@ async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emp
       let sameProvider;
       // A provider that will not come back by itself is a refusal that names the cause: no attempt is spent and nothing
       // is recorded against the worker (decision 41).
-      const refuse=(who,error)=>providerRefusal(who,error,'둘째 의견을 받을 수 없습니다');
+      const refuse=(who,error)=>providerRefusal(who,error,'둘째 의견을 받을 수 없습니다',undefined,bothCommands);
       try { final=await ask(other); }
       catch (error) {
         if (!(error instanceof Unavailable)) throw error;
@@ -204,7 +208,7 @@ async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emp
     if (fixture) return {provider:'fixture',response:sandbox(root,fixture,packet)};
     takeAnswers();
     const ask=(name,note='')=>{ const {value:r,...record}=withModels(name,()=>oneShot(name,prompt+bound+note,packet,[],undefined,call)); const calls=takeCalls(); return {provider:name,response:r,executable:providerExecutable(name),...record,...(calls.length?{calls}:{})}; };
-    return afterEmpty(assign(preferred,name=>oneShot(name,prompt+bound,packet,[],undefined,call),{lead:firstAssignment}),ask);
+    return afterEmpty(assign(preferred,name=>oneShot(name,prompt+bound,packet,[],undefined,call),{lead:firstAssignment,why:bothCommands}),ask);
   }
   async function drive(provider,note='',via) {
     process.send({kind:'checkpoint',provider,changes:[]});
@@ -219,10 +223,16 @@ async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emp
     }
     const exchanges=[];
     for (;;) {
-      await requestTurn();
+      const remaining=await requestTurn(!fixture);
       input.exchanges=exchanges;
       let response;
-      try { response=fixture ? sandbox(root,fixture,input) : oneShot(provider,prompt+tools+(input.measurement_stage ? measurementContract : '')+bound+note,input,[],undefined,{...call,...via}); }
+      // A call is not given more time than the run has left: one that does not return ends as the provider's timeout
+      // (the next provider, then a wait) before the run's own clock ends it (decision 53).
+      const room=Number.isFinite(remaining) ? Math.max(1,Math.floor(remaining-Math.min(1000,remaining*0.1))) : undefined;
+      // With less than a second left no call can be made: the run used up its own time over calls that all returned.
+      if (room!==undefined && room<minimumCall) throw budgetError();
+      const timeout=room===undefined ? call?.timeout : Math.min(call?.timeout ?? 180000,room);
+      try { response=fixture ? sandbox(root,fixture,input) : oneShot(provider,prompt+tools+(input.measurement_stage ? measurementContract : '')+bound+note,input,[],undefined,{...call,...via,...(timeout!==undefined ? {timeout} : {})}); }
       catch (error) {
         // A call the provider could not answer is not a turn of the worker (decision 50).
         if (error instanceof Unavailable) process.send({kind:'refund'});
@@ -231,12 +241,21 @@ async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emp
       if (response.status!=='TOOLS') {
         if (response.status==='PROPOSED') {
           if (!Array.isArray(response.changes) || new Set(response.changes.map(c=>c.path)).size!==response.changes.length) throw Error('후보 변경 중복 또는 형식 오류');
-          for (const change of response.changes) space.write(change);
+          for (const change of response.changes) {
+            try { space.write(change); }
+            catch (error) {
+              // A final answer that writes outside its scope is the worker's own violation: one rejection of the candidate (decision 56).
+              if (error?.code==='EACCES' && !(error instanceof Unavailable)) throw Object.assign(Error(outsideScope+' · '+(typeof change?.path==='string' ? change.path.replace(/\s+/gu,' ').slice(0,150) : '(경로 없음)')+' · '+error.message),{code:outsideScope});
+              throw error;
+            }
+          }
           response.changes=space.changes();
         }
         return response;
       }
       if (!Array.isArray(response.calls) || !response.calls.length) throw Error('워커 도구 요청이 비었습니다.');
+      // The model has answered: what runs now is the worker's own work, which the run's clock ends as its own.
+      process.send({kind:'tools'});
       const results=response.calls.map(call=>runWorkerTool(space,call,args=>localCheck(root,space,workspace.image,args)));
       exchanges.push({calls:response.calls,results});
       process.send({kind:'checkpoint',provider,changes:space.changes()});
@@ -253,12 +272,12 @@ async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emp
   catch (error) {
     if (!(error instanceof Unavailable)) throw error;
     takeAnswers();
-    const alternate=alternateAfter(preferred,error,{lead:firstAssignment});
+    const alternate=alternateAfter(preferred,error,{lead:firstAssignment,why:bothCommands});
     fresh();
     try { first=await run(alternate,{fallback:error.message}); }
     catch (second) {
       if (!(second instanceof Unavailable)) throw second;
-      stopAfter([preferred,error],[alternate,second],{lead:firstAssignment});
+      stopAfter([preferred,error],[alternate,second],{lead:firstAssignment,why:bothCommands});
     }
   }
   // Outside the fallback above: it asks the other provider, and the same one again when the other cannot answer.
