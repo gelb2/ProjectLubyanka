@@ -363,7 +363,7 @@ export async function makeHaltProof(root,ledger,task,reason,files) {
     const local=reason==='CORRECTIONS_EXHAUSTED';
     if (local && policy.version!==1) throw invalid();
     const uses=events.filter(row=>row.action===(local?'CORRECT':'PURGE'));
-    if (uses.length!==(local?policy.corrections:policy.purges) ||
+    if (uses.length+(local ? 0 : task.carriedPurges ?? 0)!==(local?policy.corrections:policy.purges) ||
         new Set(uses.map(row=>row.session)).size!==uses.length ||
         (local ? event.action!=='EXHAUSTED' || uses.some(row=>row.session===event.session) : event.action!=='PURGE')) throw invalid();
   } else if (reason==='VALID_ABORT') {

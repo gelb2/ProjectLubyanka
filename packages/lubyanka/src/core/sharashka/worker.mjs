@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { Worker, parentPort, workerData } from 'node:worker_threads';
-import { baseFile, latest, providerModelsFor, publish, settingsCommit, taskLock } from '../gosplan/gosplan.mjs';
+import { baseFile, latest, providerModelsFor, publish, resumeRun, settingsCommit, taskLock } from '../gosplan/gosplan.mjs';
 import { changedDocumentSpan, readProductDocument } from '../gosplan/product-documents.mjs';
 import { runPacket,command, git, gitText, imageId } from '../shared/lab.mjs';
 import { hash, json,stateDir } from '../shared/project.mjs';
@@ -234,12 +234,10 @@ async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emp
       if (room!==undefined && room<minimumCall) throw budgetError();
       const callLimit=call?.timeout ?? 180000;
       const timeout=room===undefined ? call?.timeout : Math.min(callLimit,room);
-      // A call cut short by the time the run had left, and not by its own limit, is the run's time used up (decision 60).
-      const cutByRun=room!==undefined && room<callLimit;
+      // A call that does not return in time is the provider's timeout, whether its own limit or the time the run had left
+      // cut it (decision 64): the run's own time ends only outside a model call (the supervisor, the check above).
       try { response=fixture ? sandbox(root,fixture,input) : oneShot(provider,prompt+tools+(input.measurement_stage ? measurementContract : '')+bound+note,input,[],undefined,{...call,...via,...(timeout!==undefined ? {timeout} : {})}); }
       catch (error) {
-        // A call that returned no answer because the run's time ran out under it is the worker's budget, one rejection (decision 60).
-        if (error instanceof Unavailable && error.code==='ETIMEDOUT' && cutByRun) throw budgetError();
         // A call the provider could not answer is not a turn of the worker (decision 50).
         if (error instanceof Unavailable) process.send({kind:'refund'});
         throw error;
@@ -332,6 +330,8 @@ export async function worker(root, fixturePath) {
   const limits=locked['worker-limits.json'];
   const deadline=limits ? performance.now()+limits.wall_clock_timeout : null;
   task.worker = { session, status:'RUNNING', pid:process.pid, candidates: [], ...(limits?{limits,reservedAt:Date.now(),processes:{version:1,slots:count}}:{}) };
+  // This run restarts a ledger that waited: the wait ends here, and a run that is alive is no resting ledger (decision 65).
+  resumeRun(task);
   const slots=limits?workerSlots(stateDir(root),task.worker,{create:true}):[];
   let reserved;
   try {
@@ -407,7 +407,7 @@ export async function worker(root, fixturePath) {
       }
       task.worker.status = task.worker.abortClaims.length ? 'ABORT_REVIEW' : 'PROPOSED';
       // The provider answered: a wait or a refusal that came before is over.
-      delete task.waiting; delete task.providerRefusal;
+      delete task.waiting; delete task.providerRefusal; delete task.waitedBefore;
       await publish(root,reserved);
       return task.worker;
     });
@@ -417,7 +417,7 @@ export async function worker(root, fixturePath) {
     task.worker.error = error.message;
     if (error.code) task.worker.faultCode=String(error.code);
     // Only the two outcomes that keep the run open keep their record; any other failure ends the wait.
-    if (![waitingForProvider,refusedByProvider].includes(error.code)) { delete task.waiting; delete task.providerRefusal; }
+    if (![waitingForProvider,refusedByProvider].includes(error.code)) { delete task.waiting; delete task.providerRefusal; delete task.waitedBefore; }
     await admission(root,ledger.plan?.task,()=>publish(root,reserved));
     throw error;
   }

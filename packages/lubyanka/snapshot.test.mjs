@@ -2106,14 +2106,16 @@ const cstate=named==='codex' ? fs.readFileSync(CODEXMODE,'utf8') : undefined, mi
 const spin=ms=>{ const t=Date.now(); while (Date.now()-t<ms) {} };
 // 'hang': a provider that does not answer. 'slow-tools': every turn takes a while and asks for one more read.
 // 'outside': the final answer writes a file the task has no right to write.
-if (mine==='hang' && working) { spin(20000); answer(proposal); }
+const hung=/^hang(?::(\d+))?$/u.exec(mine);
+if (hung && working) { spin(Number(hung[1] ?? 20000)); answer(proposal); }
 // 'hang-after:N': N quick turns that ask for one more read, then a call that does not return.
 const after=/^hang-after:(\d+)$/u.exec(mine);
 if (after && working) { if ((q.exchanges?.length ?? 0)<+after[1]) answer({status:'TOOLS',calls:[{tool:'read',path:'a.cjs'}]}); spin(20000); answer(proposal); }
 const slow=/^slow-tools(?::(\d+))?$/u.exec(mine);
 if (slow && working) { spin(Number(slow[1] ?? 400)); answer({status:'TOOLS',calls:[{tool:'read',path:'a.cjs'}]}); }
 // 'hang-inspect' and 'hang-review': the audit and the abort review of this provider do not come back.
-if (mine==='hang-inspect' && q.diff) { spin(20000); answer({verdict:'PASS',category:'NONE',evidence:'a.cjs:1 - Returns as ordered.'}); }
+const hungInspect=/^hang-inspect(?::(\d+))?$/u.exec(mine);
+if (hungInspect && q.diff) { spin(Number(hungInspect[1] ?? 20000)); answer({verdict:'PASS',category:'NONE',evidence:'a.cjs:1 - Returns as ordered.'}); }
 if (mine==='hang-review' && q.claim) { spin(20000); answer({verdict:'FAKE_ABORT',coord:q.claim.blocking_coord,evidence:'a.cjs:1 - the scope reaches it'}); }
 if (mine==='outside' && working) answer({status:'PROPOSED',changes:[{path:'contract.md',text:'changed\n'}],dissent:''});
 if (mine==='quota-then-unknown-model') refuse(used==='default' ? "You've hit your usage limit" : "There's an issue with the selected model ("+used+"). It may not exist or you may not have access to it.");
@@ -2222,6 +2224,22 @@ answer(r);
     git('switch','-qc',branch,'develop');
     return workflow.approveWorkflow(root,bin,{...env,PATH:pathWith()},join(folder,'orders.md'),join(folder,'plan.json'));
   };
+  // The order of another folder begun on the branch that is checked out now (no new branch), with its approvals and plan.
+  const beginHere=(folder,plan='plan-here.json')=>workflow.approveWorkflow(root,bin,{...env,PATH:pathWith()},join(folder,'orders.md'),join(dir,plan));
+  // A linked worktree of the repository on a new branch at the integration tip, the folder's order begun there.
+  const inWorktree=(branch,folder=control)=>{
+    const slug=branch.replace(/\W/gu,'-'),wt=join(dir,'wt-'+slug);
+    git('worktree','add','-q','-b',branch,wt,'develop');
+    assert.equal(sh(process.execPath,[bin,'install-hooks',wt],wt).code,0);
+    workflow.approveWorkflow(wt,bin,{...env,PATH:pathWith()},join(folder,'orders.md'),join(dir,'plan-'+slug+'.json'));
+    return {path:wt,cli:(...args)=>sh(process.execPath,[bin,args[0],wt,...args.slice(1)],wt)};
+  };
+  // A command that runs in the background: the repository can be acted on while it runs.
+  const spawned=(...args)=>{
+    const child=spawn(process.execPath,[bin,args[0],root,...args.slice(1)],{cwd:root,env:{...env,PATH:pathWith()}});
+    let out='';child.stdout.on('data',c=>{ out+=c; });child.stderr.on('data',c=>{ out+=c; });
+    return new Promise(resolve=>child.once('close',code=>resolve({code,out})));
+  };
   // The same files with another order, for a second order that is not the first one continued.
   const otherControl=()=>{
     const folder=join(dir,'control-other');mkdirSync(folder,{recursive:true});
@@ -2229,7 +2247,7 @@ answer(r);
     writeFileSync(join(folder,'orders.md'),otherOrder);
     return folder;
   };
-  return {dir,root,models,raiseSetting,beginOn,resume,otherControl,otherOrder,defaultPath:pathWith(),session,sessionDirectory,control,begun,cli,cliOn,ledger,providerCalls,callLog:()=>existsSync(calls)?readFileSync(calls,'utf8').trim().split('\n'):[],setClaude,setCodex,stop,withoutClaude,without,git,pathWith};
+  return {dir,root,models,raiseSetting,beginOn,beginHere,inWorktree,spawned,resume,otherControl,otherOrder,defaultPath:pathWith(),session,sessionDirectory,control,begun,cli,cliOn,ledger,providerCalls,callLog:()=>existsSync(calls)?readFileSync(calls,'utf8').trim().split('\n'):[],setClaude,setCodex,stop,withoutClaude,without,git,pathWith};
 }
 
 test('the Stop hook ends the turn on a wait for the other provider: no refusal, no new worker run, the reason in the outcome and the message',async t=>{
@@ -2458,8 +2476,9 @@ test('every model at its quota with 3 turns is a wait: no purge, no blame on the
 // Decision 53: a model call that does not return in its time is the provider's timeout (the next provider, then a wait); a worker
 // that uses its own time up over calls that all returned is one rejection. Neither ends in a quarantine.
 const hangConfig=(wall,model)=>({config:{workerLimits:{standard:{max_turns:8,wall_clock_timeout:wall,...(model ? {model_timeout:model} : {})}}}});
-// The call limit is shorter than the time the run has, so that a call that does not return ends by its own limit: the provider's hang (decision 60).
-for (const [label,wall,model] of [['model_timeout of 1 s in a run of 20 s',20000,1000],['model_timeout of 2 s in a run of 6 s',6000,2000]]) test('a provider that does not answer within the time of the run ('+label+') is the provider\'s timeout: the other provider is asked, and with none left the run waits; nothing is quarantined',async t=>{
+// A call that does not return is the provider's hang whether its own limit or the time the run has left ends it (decision 64): the last two
+// rows are the package defaults scaled down (a call limit as long as the run) and model_timeout equal to wall_clock_timeout.
+for (const [label,wall,model] of [['model_timeout of 1 s in a run of 20 s',20000,1000],['model_timeout of 2 s in a run of 6 s',6000,2000],['no model_timeout: the call limit is as long as the run of 3 s',3000,undefined],['model_timeout equal to the run of 3 s',3000,3000]]) test('a provider that does not answer within the time of the run ('+label+') is the provider\'s timeout: the other provider is asked, and with none left the run waits; nothing is quarantined',async t=>{
   const first=await providerRepository(t,hangConfig(wall,model));
   first.setCodex('hang');first.setClaude('ok');
   const moved=executed(first);
@@ -2483,11 +2502,11 @@ const priorsOf=r=>{
   const folder=join(r.root,'.git','lubyanka','gosplan');
   return readdirSync(folder).filter(n=>/^\d{12}$/u.test(n)).sort().flatMap(n=>existsSync(join(folder,n,'anti_priors.json')) ? [readFileSync(join(folder,n,'anti_priors.json'),'utf8')] : []).join('\n');
 };
-test('a worker that uses its own time up over calls that all returned is one rejection with a note for the next worker, not a runtime fault',async t=>{
-  // Turns of seconds, as a real model takes them: the call that is cut by the time the run has left is the worker's time used up
-  // and not a provider that did not answer (decision 60). Turns of 400 ms never reached a call cut that way.
-  const r=await providerRepository(t,{config:{workerLimits:{standard:{max_turns:50,wall_clock_timeout:7000}}}});
-  r.setCodex('slow-tools:2500');r.setClaude('ok');
+test('a worker whose own time ends outside a model call (the call returned and no time is left for the next turn) is one rejection with a note for the next worker, not a runtime fault',async t=>{
+  // The model call returns in time and leaves less than a second: the time ended in the worker's own work, not in a call that did not return.
+  // A call that the time left to the run cuts short is the provider's timeout (decision 64), whatever the call limit is.
+  const r=await providerRepository(t,{config:{workerLimits:{standard:{max_turns:50,wall_clock_timeout:4000}}}});
+  r.setCodex('slow-tools:2900');r.setClaude('ok');
   const {out,said}=executed(r);
   assert.equal(out.code,0,out.out);
   assert.equal(said.status,'done');
@@ -2531,17 +2550,17 @@ test('a call that its own limit ends is a provider timeout, a wait with no blame
   assert.deepEqual((r.ledger().tasks[0].decisions ?? []).map(row=>row.action),[],'a provider that hangs is no rejection of the worker');
 });
 
-test('a call cut short by the time the run had left (less than its own call limit) is the worker\'s time used up: one rejection, never a wait',async t=>{
-  // Two quick turns, then a call that does not return. The call limit is the default 180 s; the run has 4 s, so the call is cut by the run.
+test('a model call that the time left to the run cuts short is the provider\'s timeout: a wait, never a rejection of the worker (decision 64)',async t=>{
+  // Two quick turns, then a call that does not return. The call limit is the default 180 s; the run has 4 s, so the run's time ends the call.
   const r=await providerRepository(t,hangConfig(4000,undefined));
-  r.setCodex('hang-after:2');r.setClaude('ok');
+  r.setCodex('hang-after:2');r.setClaude('hang-after:2');
   const {out,said}=executed(r);
-  assert.equal(out.code,0,out.out);
-  assert.equal(said.status,'done');
-  const task=r.ledger().tasks[0];
-  assert.deepEqual((task.decisions ?? []).map(row=>row.action),['PURGE','PURGE'],'each run that the clock ended is one rejection');
-  assert.equal(task.waiting,undefined);assert.equal(task.hold,undefined);
-  assert.match(priorsOf(r),/WORKER_TIME_BUDGET/u);
+  assert.equal(out.code,2,out.out);
+  assert.ok(said.waiting,out.out);
+  const task=nothingAgainstTheWorker(r,said);
+  assert.equal(task.hold,undefined);
+  assert.equal(priorsOf(r),'');
+  assert.ok(r.callLog().filter(row=>row==='claude work').length>0,'the other provider was asked');
 });
 
 // Decision 61: the waits of a call that did not come back in its time are counted in every stage; the third is a refusal that names that stage's setting.
@@ -2563,6 +2582,18 @@ test('second opinion: three waits in a row for the other provider that does not 
   assert.match(said.refused.reason,/workerLimits\.standard\.model_timeout/u);
   assert.equal(r.ledger().tasks[0].providerRefusal.timeouts,3);
   nothingAgainstTheWorker(r,said);
+  // The next step, to the letter: the setting is raised on the integration branch, a new branch is made there, the same order begins, and execute goes on.
+  const old=r.ledger().campaign;
+  r.setClaude('ok');
+  r.raiseSetting(config=>{ config.workerLimits.standard.model_timeout=4000; });
+  r.beginOn('feature/y');
+  const done=executed(r);
+  assert.equal(done.out.code,0,done.out.out);
+  assert.equal(done.said.status,'done');
+  const now=r.ledger();
+  assert.equal(now.supersedes,old,'the new ledger replaces the one that rested');
+  assert.equal(now.supersededStop.kind,'timeout-refusal');
+  assert.match(now.supersededStop.reason,/둘째 의견의 모델 호출이 3번 연속/u);
 });
 
 const auditLimits=audit=>({config:{workerLimits:{standard:{max_turns:8,wall_clock_timeout:60000,audit_timeout:audit}}}});
@@ -2618,6 +2649,18 @@ test('abort review: three waits in a row for a judge that does not come back in 
   const task=nothingAgainstTheWorker(r,said);
   assert.equal(task.worker.status,'ABORT_REVIEW');
   assert.equal(task.providerRefusal.stage,'abort');
+  // The next step, to the letter: the setting is raised on the integration branch, a new branch is made there, the same order begins, and execute goes on.
+  const old=r.ledger().campaign;
+  r.setCodex('propose');r.setClaude('ok');
+  r.raiseSetting(config=>{ config.workerLimits.standard.audit_timeout=30000; });
+  r.beginOn('feature/y');
+  const done=executed(r);
+  assert.equal(done.out.code,0,done.out.out);
+  assert.equal(done.said.status,'done');
+  const now=r.ledger();
+  assert.equal(now.supersedes,old,'the new ledger replaces the one that rested');
+  assert.equal(now.supersededStop.kind,'timeout-refusal');
+  assert.match(now.supersededStop.reason,/실행 불가 심사 호출이 3번 연속/u);
 });
 
 // Decision 62: each refusal's next step is followed to the letter, and the order goes on from there.
@@ -2691,7 +2734,7 @@ test('the refusal to open a new order while a ledger rests names it, why it rest
   assert.notEqual(blocked.code,0,blocked.out);
   assert.match(blocked.out,/^미완료 원장이 있어 새 지시 묶음을 열 수 없습니다\. 원인: 원장 /u,'the head of the refusal is kept');
   assert.match(blocked.out,new RegExp('원장 '+campaign.slice(0,12)+'\\(브랜치 feature/x, TASK-01 IN_PROGRESS\\)가 멈춰 있습니다 · 제공자 응답 대기 · 과업 TASK-01 · '));
-  assert.match(blocked.out,/다음: \(1\) 그 브랜치에서 이 지시를 begin한 상태로 원인을 고친 뒤 execute로 이어 가기; \(2\) 그 브랜치에서 gosplan replace <지시 폴더>로 .*; \(3\) .*\. 다른 지시를 먼저 열려면 지시 폴더에 defer\.json/u);
+  assert.match(blocked.out,/다음: \(1\) 원인을 고친 뒤, 그 브랜치에서 다른 지시를 begin하지 않았다면 그 브랜치에서 execute로 이어 가기\(.*\); \(2\) 그 브랜치에서 gosplan replace <지시 폴더>로 .*; \(3\) .*\. 다른 지시를 먼저 열려면 지시 폴더에 defer\.json/u);
   // The second command it names: back on the branch of the waiting order, begin that order there and replace the ledger.
   r.git('switch','-q','feature/x');
   r.resume();
@@ -2707,6 +2750,178 @@ test('the refusal to open a new order while a ledger rests names it, why it rest
   assert.equal(done.said.status,'done');
 });
 
+// Decision 65: a ledger whose worker or audit is running is not resting, whatever it still carries of an earlier hold.
+for (const stage of ['worker','audit']) test('the run that restarts a ledger that waited ('+stage+') ends the wait where it starts, and completes',async t=>{
+  const r=await providerRepository(t);
+  if (stage==='worker') { r.setCodex('quota');r.setClaude('quota'); }
+  else { r.setCodex('propose');r.setClaude('quota'); }
+  const waited=executed(r);
+  assert.ok(waited.said.waiting,waited.out.out);
+  assert.ok(r.ledger().tasks[0].waiting,'the ledger waits');
+  // The restart: the call takes a while, so the run is in flight for some seconds.
+  if (stage==='worker') { r.setCodex('hang:12000');r.setClaude('ok'); }
+  else r.setClaude('hang-inspect:12000');
+  const running=r.spawned('execute',r.control);
+  const until=Date.now()+60000;
+  const live=()=>stage==='worker' ? r.ledger().tasks[0].worker?.status==='RUNNING' : r.ledger().tasks[0].politruk?.status==='RUNNING';
+  while (!live()) {
+    assert.ok(Date.now()<until,'the restarted '+stage+' was never seen running');
+    await new Promise(resolve=>setTimeout(resolve,100));
+  }
+  assert.equal(r.ledger().tasks[0].waiting,undefined,'the wait ends where the run restarts');
+  const finished=await running;
+  assert.equal(finished.code,0,finished.out);
+  assert.equal(JSON.parse(finished.out.slice(finished.out.indexOf('{'))).status,'done');
+  assert.equal(r.ledger().tasks[0].state,'DONE');
+});
+
+test('a ledger whose run is alive is not resting, whatever it still carries of an earlier wait: another worktree can neither reissue nor defer it, and each refusal names its cause and next step',async t=>{
+  const r=await providerRepository(t);
+  r.setCodex('quota');r.setClaude('quota');
+  assert.ok(executed(r).said.waiting);
+  const held=await gosplanModule.latest(r.root);
+  const campaign=held.campaign;
+  // What a run that was restarted left in the ledger before the wait ended where the run starts: a worker that is alive and the record of the wait.
+  held.tasks[0].worker={session:'restarted-run',status:'RUNNING',pid:process.pid,candidates:[]};
+  await gosplanModule.publish(r.root,held);
+  const again=r.inWorktree('feature/y');
+  const reissued=again.cli('execute',r.control);
+  assert.notEqual(reissued.code,0,reissued.out);
+  assert.match(reissued.out,new RegExp('^미완료 원장이 있어 새 지시 묶음을 열 수 없습니다\\. 원인: 원장 '+campaign.slice(0,12)+'\\(브랜치 feature/x, TASK-01 IN_PROGRESS\\)는 실행할 수 있는 과업이 남아 있어 끝나지 않았습니다\\. 다음: 그 브랜치\\(feature/x\\)에서 execute로 이어 가세요'),'u');
+  assert.doesNotMatch(reissued.out,/멈춰 있습니다/u,'a running ledger is not said to be stopped');
+  const other=r.otherControl();
+  writeFileSync(join(other,'defer.json'),JSON.stringify({campaign,reason:'The second order is time-sensitive.'}));
+  const deferring=r.inWorktree('feature/z',other);
+  const deferred=deferring.cli('execute',other);
+  assert.notEqual(deferred.code,0,deferred.out);
+  assert.match(deferred.out,/실행할 수 있는 과업이 남은 원장은 미룰 수 없습니다 · 원인: 원장 [0-9a-f]{12}의 워커나 감찰이 돌고 있거나 이어 갈 수 있는 상태입니다\. 다음: 그 브랜치에서 execute로 이어 가거나/u);
+  const now=await gosplanModule.latest(r.root);
+  assert.equal(now.campaign,campaign);assert.equal(now.owed,undefined);assert.equal(now.supersedes,undefined);
+});
+
+// Decision 66: an order that is replaced after a refusal keeps the attempts it spent and the bans its rejections left.
+const lockedPriors=r=>{
+  const task=r.ledger().tasks[0];
+  const file=join(r.root,'.git','lubyanka','gosplan',String(task.lockRevision).padStart(12,'0'),'lock',task.id,'anti_priors.json');
+  return existsSync(file) ? JSON.parse(readFileSync(file,'utf8')) : [];
+};
+for (const way of ['replace','reissue']) test('an order replaced by '+(way==='replace' ? 'gosplan replace on its branch' : 'the same order issued again from a new branch')+' after a provider refusal keeps its attempts and bans: the next worker reads them, and repeating does not avoid the quarantine',async t=>{
+  const r=await providerRepository(t);
+  // Two final answers that write outside the scope are two rejections; the third run finds claude not installed: a refusal that spends no attempt.
+  r.setCodex('outside');r.setClaude('outside');
+  const first=executed(r,r.withoutClaude());
+  assert.equal(first.out.code,2,first.out.out);
+  assert.ok(first.said.refused,first.out.out);
+  const before=r.ledger();
+  assert.deepEqual((before.tasks[0].decisions??[]).map(row=>row.action),['PURGE','PURGE']);
+  assert.ok(before.tasks[0].priorRecord);
+  if (way==='replace') assert.equal(r.cli('gosplan','replace',r.control).code,0);
+  else { r.beginOn('feature/y'); assert.equal(r.cli('gosplan','prepare',r.control).code,0); }
+  const replacement=r.ledger();
+  assert.equal(replacement.supersedes,before.campaign);
+  assert.equal(replacement.tasks[0].attempt,2,'the attempts the rejections spent are kept');
+  assert.deepEqual(replacement.tasks[0].priorRecord,before.tasks[0].priorRecord,'and so are the bans');
+  // The next worker reads the bans of the earlier rejections.
+  r.setCodex('ok');r.setClaude('ok');
+  const dispatched=r.cli('gosplan','dispatch');
+  assert.equal(dispatched.code,0,dispatched.out);
+  const bans=lockedPriors(r);
+  assert.equal(bans.length,2);
+  assert.ok(bans.every(row=>/^OVERREACH · contract\.md$/u.test(row.rejected_prior)),JSON.stringify(bans));
+  assert.equal(r.ledger().tasks[0].attempt,3);
+  // Repeating the refusal and the replacement does not give the order a fresh start: one more rejection ends in the quarantine that hands it to the user.
+  r.setCodex('outside');r.setClaude('outside');
+  const again=executed(r);
+  assert.equal(again.out.code,2,again.out.out);
+  const task=r.ledger().tasks[0];
+  assert.equal(task.state,'QUARANTINED');assert.equal(task.hold,'PURGES_EXHAUSTED');
+  assert.deepEqual((task.decisions??[]).map(row=>row.action),['PURGE'],'one more rejection, not three');
+});
+
+// Decision 67: gosplan replace takes the same order or the order with lines added; another order leaves the earlier one owed.
+for (const [label,prepareState] of [['waits','wait'],['was just issued','issued']]) test('gosplan replace with another order is refused with its cause and the next step when the ledger '+label+', and that ledger stays as it was',async t=>{
+  const r=await providerRepository(t);
+  if (prepareState==='wait') { r.setCodex('quota');r.setClaude('quota');assert.ok(executed(r).said.waiting); }
+  else assert.equal(r.cli('gosplan','prepare',r.control).code,0);
+  const before=r.ledger();
+  const other=r.otherControl();
+  r.beginHere(other);
+  const replaced=r.cli('gosplan','replace',other);
+  assert.notEqual(replaced.code,0,replaced.out);
+  assert.match(replaced.out,/^gosplan replace는 같은 지시이거나 원문에 줄을 더한 지시에만 쓸 수 있습니다 · 원인: 이 브랜치의 지시가 앞 지시\(원장 /u);
+  assert.match(replaced.out,/앞 지시는 끝나지 않아 빚으로 남아야 하는데 replace는 빚을 남기지 않습니다\. 다음: 새 지시의 지시 폴더에 defer\.json으로 앞 지시의 campaign\(/u);
+  assert.ok(replaced.out.includes(before.campaign),'it names the campaign to defer');
+  const after=r.ledger();
+  assert.equal(after.campaign,before.campaign);assert.equal(after.revision,before.revision,'the earlier order is as it was');
+});
+
+// Decision 68: only a ledger quarantined for exhausted retries is closed by a change made elsewhere.
+test('a change made outside the pipeline to the target of an order that waits for a provider does not close that order; one quarantined for exhausted retries is still closed by it',async t=>{
+  const changeTarget=r=>{
+    r.git('switch','-q','develop');
+    writeFileSync(join(r.root,'a.cjs'),'exports.value=()=>2;\n');
+    r.git('-c','core.hooksPath=/dev/null','commit','-qam','an administrator edits a.cjs');
+    let installed=r.cli('install-hooks');
+    if (installed.code!==0) installed=r.cli('install-hooks','--accept-tip',r.git('rev-parse','develop'),'--reason','the administrator edited the target');
+    assert.equal(installed.code,0,installed.out);
+  };
+  const waiting=await providerRepository(t);
+  waiting.setCodex('quota');waiting.setClaude('quota');
+  assert.ok(executed(waiting).said.waiting);
+  const held=waiting.ledger();
+  changeTarget(waiting);
+  const other=waiting.otherControl();
+  waiting.beginOn('feature/o',other);
+  const blocked=waiting.cli('gosplan','prepare',other);
+  assert.notEqual(blocked.code,0,blocked.out);
+  assert.match(blocked.out,/^미완료 원장이 있어 새 지시 묶음을 열 수 없습니다\./u);
+  assert.equal(waiting.ledger().campaign,held.campaign,'the order that waits is still the ledger');
+  assert.equal(waiting.ledger().settledElsewhere,undefined);
+  const stopped=await providerRepository(t);
+  stopped.setCodex('outside');stopped.setClaude('outside');
+  assert.equal(executed(stopped).out.code,2);
+  const quarantined=stopped.ledger();
+  assert.equal(quarantined.tasks[0].hold,'PURGES_EXHAUSTED');
+  changeTarget(stopped);
+  stopped.beginOn('feature/o',stopped.otherControl());
+  const opened=stopped.cli('gosplan','prepare',stopped.otherControl());
+  assert.equal(opened.code,0,opened.out);
+  assert.ok(stopped.ledger().settledElsewhere,'a quarantine is closed by a change made elsewhere');
+  assert.equal(stopped.ledger().supersedes,quarantined.campaign);
+});
+
+// Decision 62: each refusal's next step is followed to the letter. The first way of a refusal is not one that returns to the same refusal.
+test('the refusal of a new order names ways that lead on: the first one says it holds only while no other order was begun on that branch, and a refusal for time names only the raised setting and the new branch',async t=>{
+  const r=await providerRepository(t);
+  r.setCodex('quota');r.setClaude('quota');
+  assert.ok(executed(r).said.waiting);
+  const other=r.otherControl();
+  r.beginOn('feature/y',other);
+  const blocked=r.cli('execute',other);
+  assert.match(blocked.out,/\(1\) 원인을 고친 뒤, 그 브랜치에서 다른 지시를 begin하지 않았다면 그 브랜치에서 execute로 이어 가기\(다른 지시를 begin한 뒤에는 이 길이 같은 거부로 돌아오니 \(2\)를 쓰세요\)/u);
+  const timed=await providerRepository(t,hangConfig(20000,1000));
+  timed.setCodex('hang');timed.setClaude('hang');
+  for (const round of [1,2]) assert.ok(executed(timed).said.waiting,'round '+round);
+  assert.ok(executed(timed).said.refused);
+  const heldOrder=timed.otherControl();
+  timed.beginOn('feature/y',heldOrder);
+  const refused=timed.cli('execute',heldOrder);
+  assert.notEqual(refused.code,0,refused.out);
+  assert.match(refused.out,/다음: \(1\) 통합 브랜치의 lubyanka\.json에서 거부가 말한 설정\(model_timeout 또는 audit_timeout\)을 올린 뒤, 그 끝에서 새 브랜치를 만들어 같은 지시로 begin하고 execute로 다시 발령하기/u);
+  assert.doesNotMatch(refused.out,/\(2\)/u,'no other way returns to the same refusal');
+});
+
+// A worker that ran out of its time three times is told how to change that in the output of the quarantine.
+test('the quarantine a worker\'s time makes names the setting and the next step in its output',async t=>{
+  const r=await providerRepository(t,{config:{workerLimits:{standard:{max_turns:50,wall_clock_timeout:4000}}}});
+  r.setCodex('slow-tools:2900');r.setClaude('slow-tools:2900');
+  const {out,said}=executed(r);
+  assert.equal(out.code,2,out.out);
+  assert.equal(r.ledger().tasks[0].hold,'PURGES_EXHAUSTED');
+  assert.match(said.note,/workerLimits\.<난이도>\.wall_clock_timeout/u);
+  assert.match(said.note,/다음: .*새 브랜치를 만들어 같은 지시로 begin하고 execute로 다시 발령하세요/u);
+});
+
 test('a ledger.json that was cut off: the folder moved aside, as the refusal says, lets the order go on; the way it names does not lead back to the same refusal',async t=>{
   const r=await providerRepository(t);
   r.setCodex('propose');r.setClaude('ok');
@@ -2718,14 +2933,17 @@ test('a ledger.json that was cut off: the folder moved aside, as the refusal say
   assert.notEqual(refused.code,0,refused.out);
   assert.match(refused.out,/ledger\.json을 JSON으로 읽을 수 없습니다 · 원인: /u);
   assert.match(refused.out,/다음: 다른 복제본이나 백업에서 그 파일을 되돌리세요/u);
-  assert.ok(refused.out.includes(join(folder,last)+')가 gosplan 폴더에서 가장 큰 번호의 판본이면, 그 폴더를 gosplan 폴더 밖으로 옮겨 치우세요'),'it names the folder to move');
+  // The place it names keeps a trace of what was moved: next to the gosplan folder, in the state folder.
+  const aside=join(r.root,'.git','lubyanka','gosplan-moved-aside');
+  assert.ok(refused.out.includes(join(folder,last)+')가 gosplan 폴더에서 가장 큰 번호의 판본이면, 그 폴더를 '+aside+' 폴더(없으면 만드세요)로 옮겨 치우세요'),'it names the folder to move and where');
   assert.doesNotMatch(refused.out,/통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin부터 다시 시작하세요/u,'the way it names is not one that reads the same file again');
   // The way it names, to the letter.
-  const aside=join(r.dir,'moved-aside');
-  renameSync(join(folder,last),aside);
+  mkdirSync(aside,{recursive:true});
+  renameSync(join(folder,last),join(aside,last));
   const done=executed(r);
   assert.equal(done.out.code,0,done.out.out);
   assert.equal(done.said.status,'done');
+  assert.ok(existsSync(join(aside,last,'ledger.json')),'what was moved is kept where the refusal said');
 });
 
 // Decision 55: the next model refused by its command after a quota does not end the audit in a refusal.

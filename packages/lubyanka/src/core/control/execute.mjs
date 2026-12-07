@@ -7,7 +7,7 @@ import { worker } from '../sharashka/worker.mjs';
 import { voenpred } from '../voenpred/voenpred.mjs';
 import { politruk } from '../politruk/politruk.mjs';
 import {cancelled} from './halt.mjs';
-import { completedCampaign, recover, retry, settle } from './fallback.mjs';
+import { completedCampaign, exhaustionNote, recover, retry, settle } from './fallback.mjs';
 
 // The warnings of prepare, dispatch and settle (an older task's settings, a forgeable measurement) reach the output.
 export async function execute(root, control) {
@@ -45,7 +45,11 @@ async function executeLoop(root, control, warnings) {
       mergeable=true;
     }
     if (!task) {
-      if (ledger.dependencies && ledger.tasks.some(t=>t.state!=='DONE')) return partialSummary(ledger,await auditStatus(root));
+      if (ledger.dependencies && ledger.tasks.some(t=>t.state!=='DONE')) {
+        const summary=partialSummary(ledger,await auditStatus(root));
+        const stopped=ledger.tasks.find(t=>t.state==='QUARANTINED');
+        return stopped ? {...summary,...await exhaustionNote(root,stopped)} : summary;
+      }
       const state = await loadState(stateDir(root));
       const head = gitText(root,['rev-parse',ledger.ref]);
       await completedCampaign(root,state,gitText(root,['rev-parse',head + '^{tree}']),head);
@@ -53,7 +57,7 @@ async function executeLoop(root, control, warnings) {
       const unavailable=unavailableAudits(await auditStatus(root).catch(()=>undefined));
       return {status:'done',head,tasks:ledger.tasks.map(t=>({id:t.id,head:t.merged})),...await owedOutput(root,ledger),...(unavailable.length ? {post_audit_unavailable:unavailable} : {})};
     }
-    if (task.state==='QUARANTINED') return {status:'pending',state:task.state,id:task.id,halt_proof:task.halt_proof,razbor:task.razborTerminal?.id};
+    if (task.state==='QUARANTINED') return {status:'pending',state:task.state,id:task.id,halt_proof:task.halt_proof,razbor:task.razborTerminal?.id,...await exhaustionNote(root,task)};
     if (task.state==='PURGING' || ['RUNNING','CHECKING_ABORT'].includes(task.worker?.status) || task.politruk?.status === 'RUNNING') {
       const recovered=await recover(root);
       if (recovered.status==='pending' && recovered.state!=='QUARANTINED') return recovered;

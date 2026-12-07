@@ -4,7 +4,7 @@ import { selectTask } from '../gosplan/dispatch.mjs';
 import { requireDispatchPlan } from '../../../plan-authority.mjs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { baseFile, latest, publish, recordDir, settingsCommit, useModelsAt } from '../gosplan/gosplan.mjs';
+import { baseFile, latest, publish, recordDir, resumeRun, settingsCommit, useModelsAt } from '../gosplan/gosplan.mjs';
 import { git, gitText } from '../shared/lab.mjs';
 import { hash, json } from '../shared/project.mjs';
 import {namedPath,workerSpace} from '../sharashka/worker-space.mjs';
@@ -180,6 +180,7 @@ export async function politruk(root) {
   const rows = await signedRows(root,task.voenpred,'voenpred_report.json');
   if (!rows.some(row=>row.verdict === 'PASS')) throw new Error('통과한 검측 기록이 없습니다.');
   task.politruk = {status:'RUNNING',pid:process.pid};
+  resumeRun(task);
   const reserved = await admission(root,ledger.plan?.task,()=>publish(root,ledger));
   const reports = [];
   for (const [index,candidate] of task.worker.candidates.entries()) {
@@ -198,7 +199,7 @@ export async function politruk(root) {
   }
   validateReviews(reports);
   // An audit that no provider could give (a wait or a refusal) leaves the run open: it ends nothing of the earlier waiting.
-  if (!reports.some(r=>[waitingForProvider,refusedByProvider].includes(r.faultCode))) { delete task.waiting; delete task.providerRefusal; }
+  if (!reports.some(r=>[waitingForProvider,refusedByProvider].includes(r.faultCode))) { delete task.waiting; delete task.providerRefusal; delete task.waitedBefore; }
   const winner = reports.find(r=>r.verdict === 'PASS');
   if (winner) {
     task.state = 'POLITRUK_PASS';

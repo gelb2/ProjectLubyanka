@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {orderDependencies,selectTask} from './dispatch.mjs';
 import {overlappingOwedPath} from './src/core/gosplan/owed.mjs';
-import {descriptorPlatform,measurementChannelFor,restingLedger,unmergeableRefusal,workerRan} from './src/core/gosplan/gosplan.mjs';
+import {descriptorPlatform,measurementChannelFor,restingLedger,resumeRun,runningTask,unmergeableRefusal,workerRan} from './src/core/gosplan/gosplan.mjs';
+import {spawnSync} from 'node:child_process';
 
 test('owed writes and expansions reserve normalized paths and both directions of ancestry', () => {
   const owed = {tasks:[{id:'TASK-01',write:['Lib/café.cjs'],expanded:[]},
@@ -72,6 +73,35 @@ test('restingLedger names why a ledger stands still: a wait, a refusal, a refusa
   assert.match(quarantined.detail,/PURGES_EXHAUSTED/u);
   // Something that can still run behind a quarantine is not at rest.
   assert.equal(await restingLedger(undefined,{...ledger([{id:'TASK-01',state:'QUARANTINED'},{id:'TASK-02',state:'PENDING'}]),dependencies:{'TASK-01':[],'TASK-02':[]}}),null);
+});
+
+// Decision 65: a run that is alive is no rest, and the step that restarts a waiting ledger ends the wait.
+test('a ledger whose worker, abort review or audit is alive does not rest, whatever it still carries of an earlier hold; a dead reservation does not count',async()=>{
+  const ledger=task=>({version:1,portProtocol:5,tasks:[{id:'TASK-01',state:'IN_PROGRESS',attempt:1,...task}]});
+  const held={waiting:{reason:'첫 배정을 마칠 수 없습니다 · 원인: 응답하지 않았습니다',since:'x'}};
+  assert.equal((await restingLedger(undefined,ledger(held))).kind,'waiting','the hold alone rests');
+  const alive={pid:process.pid};
+  for (const task of [{...held,worker:{status:'RUNNING',...alive}},{...held,worker:{status:'CHECKING_ABORT',...alive}},
+    {state:'VOENPRED_PASS',providerRefusal:{reason:'x',since:'y',stage:'audit'},worker:{status:'PROPOSED'},politruk:{status:'RUNNING',...alive}}]) {
+    assert.equal(await restingLedger(undefined,ledger(task)),null,JSON.stringify(task));
+    assert.equal(runningTask(ledger(task).tasks[0]),true);
+  }
+  // A process that has ended leaves a reservation nobody is running: the hold it carries is what the ledger stands on.
+  const gone=spawnSync(process.execPath,['-e','0']).pid;
+  assert.equal(runningTask({worker:{status:'RUNNING',pid:gone}}),false);
+  assert.equal((await restingLedger(undefined,ledger({...held,worker:{status:'RUNNING',pid:gone}}))).kind,'waiting');
+  assert.equal(runningTask({worker:{status:'RUNNING'}}),false,'a reservation without a process is not alive');
+  assert.equal(runningTask({worker:{status:'FAILED',pid:process.pid}}),false);
+});
+
+test('restarting a waiting ledger ends the wait and keeps what the wait counted',()=>{
+  const task={id:'TASK-01',waiting:{reason:'r',since:'2026-01-01T00:00:00.000Z',timeouts:2,stage:'audit'}};
+  resumeRun(task);
+  assert.equal(task.waiting,undefined);
+  assert.deepEqual(task.waitedBefore,{reason:'r',since:'2026-01-01T00:00:00.000Z',timeouts:2,stage:'audit'});
+  const none={id:'TASK-02',providerRefusal:{reason:'x',since:'y'}};
+  resumeRun(none);
+  assert.ok(none.providerRefusal,'a refusal is not a wait');assert.equal(none.waitedBefore,undefined);
 });
 
 test('workerRan reads the history of a ledger, not the worker record that a correction, a purge or a wait clears (decision 63)',()=>{

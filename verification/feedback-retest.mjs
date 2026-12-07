@@ -776,7 +776,7 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
   const cleanBranch = /통합 브랜치의 끝에서 만든 깨끗한 브랜치에서 여세요\./u;
   const overlap = /빚진 과업의 쓰기 경로와 겹칩니다/u;
   const mustContinue = new RegExp(legacy.source+' 빚진 지시가 있습니다 · '+defer.campaign.slice(0,12)+
-    ' · 그 지시를 이어 가거나, 미루려면 지시 폴더에 defer\\.json 으로 그 campaign 과 이유를 적으세요$','u');
+    ' · 그 지시를 이어 가려면 그 지시의 브랜치\\('+orderA+'\\)에서 gosplan replace <지시 폴더>를 실행하고, 미루려면 지시 폴더에 defer\\.json 으로 그 campaign 과 이유를 적으세요$','u');
   const prepare = () => value('gosplan','prepare',control);
   if (mode==='damaged-original') {
     // The order lost its branch, and its sealed original no longer matches. The reason is named after the
@@ -853,7 +853,7 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
       refused(/^ILLEGAL_HALT/u,undefined,'replace');
     });
     withChangedFile(ledgerPath,JSON.stringify({...pendingA,revision:stuck.revision}),()=>
-      refused(new RegExp(legacy.source+' 실행할 수 있는 과업이 남은 원장은 미룰 수 없습니다\\.$','u')));
+      refused(new RegExp(legacy.source+' 실행할 수 있는 과업이 남은 원장은 미룰 수 없습니다 · 원인: 원장 [0-9a-f]{12}의 워커나 감찰이 돌고 있거나 이어 갈 수 있는 상태입니다\\. 다음: 그 브랜치에서 execute로 이어 가거나 실행이 끝나기를 기다린 뒤 다시 하세요\\.$','u')));
     withChangedFile(ledgerPath,JSON.stringify({...stuck,intakeSeal:undefined}),()=>
       refused(new RegExp(legacy.source+' 예심 없이 발령한 원장은 미룰 수 없습니다\\.$','u')));
     for (const path of [a,'SRC/A.cjs','SRC']) {

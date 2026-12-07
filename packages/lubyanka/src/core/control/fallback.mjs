@@ -8,7 +8,7 @@ import { assessAbort } from '../sharashka/abort-review.mjs';
 import { join } from 'node:path';
 import { readFile, readdir } from 'node:fs/promises';
 
-import { latest, owedOutput, publish, recordDir, controllerDir, settingsGuard, timeoutRefusals as timeoutWaits } from '../gosplan/gosplan.mjs';
+import { latest, owedOutput, publish, recordDir, controllerDir, resumeRun, settingsGuard, timeoutRefusals as timeoutWaits } from '../gosplan/gosplan.mjs';
 import { amendmentPromotionPlan, approvedPlan, rehashAmendments } from '../../../plan-authority.mjs';
 import { git,gitText } from '../shared/lab.mjs';
 import { hasWorktreeChanges, hash,stateDir } from '../shared/project.mjs';
@@ -55,8 +55,9 @@ async function quarantine(root,ledger,task,reason,files) {
 // from a step after the worker (an audit, an abort review), where the task still has its run.
 async function holdForProvider(root,ledger,task,code,reason,stage,files={},extra={}) {
   const waiting=code===waitingForProvider, key=waiting ? 'waiting' : 'providerRefusal';
-  const since=task[key]?.since ?? new Date().toISOString();
+  const since=task[key]?.since ?? (waiting ? task.waitedBefore?.since : undefined) ?? new Date().toISOString();
   delete task[waiting ? 'providerRefusal' : 'waiting'];
+  delete task.waitedBefore;
   task[key]={reason,since,...(stage ? {stage} : {}),...extra};
   await publish(root,ledger,files);
   return waiting ? {status:'pending',state:task.state,id:task.id,reason:reason+' · '+waitedWords(since),waiting:{reason,since}}
@@ -67,7 +68,7 @@ async function holdForProvider(root,ledger,task,code,reason,stage,files={},extra
 // audit, the abort review), are not a provider that is away: the limit is too small for this input (decisions 54 and 61).
 function timeoutsAfter(task,reason,stage) {
   if (!String(reason).includes(timedOutWords)) return 0;
-  const prior=task.waiting ?? task.providerRefusal;
+  const prior=task.waiting ?? task.providerRefusal ?? task.waitedBefore;
   return (prior && (prior.stage ?? 'worker')===(stage ?? 'worker') ? prior.timeouts ?? 0 : 0)+1;
 }
 const refusalNext='다음: 통합 브랜치의 lubyanka.json에서 ';
@@ -124,6 +125,7 @@ export async function retry(root) {
     const locked=await lockedPacket(root,task);
     task.worker.status='CHECKING_ABORT';
     task.worker.pid=process.pid;
+    resumeRun(task);
     const reserved=await publish(root,ledger);
     const results=[];
     try {
@@ -141,7 +143,7 @@ export async function retry(root) {
       return purge(root,reserved,task,locked,{attempt:task.attempt,rejected_prior:'INVALID_ABORT_REVIEW',
         refutation_evidence:'ABORT_REVIEW',hard_ban:'독립 감찰로 검증 가능한 항명 근거를 제공한다.'},task.preferred ?? 'codex');
     }
-    delete task.waiting; delete task.providerRefusal;
+    delete task.waiting; delete task.providerRefusal; delete task.waitedBefore;
     const body=JSON.stringify({task:task.id,head:task.head,attempt:task.attempt,lockHash:task.lockHash,results});
     (task.abortReviews ??= []).push({revision:reserved.revision+1,digest:hash(body)});
     const audit={'abort-review.json':body};
@@ -296,11 +298,18 @@ async function purge(root,ledger,task,previous,prior,preferred,files={},details=
   return finishPurge(root,updated,task,priors);
 }
 
+// A worker that ran out of time is the one cause a host setting can change: the output of the quarantine names it.
+export async function exhaustionNote(root,task) {
+  if (task.hold!=='PURGES_EXHAUSTED' || !task.priorRecord) return {};
+  const priors=await signedRows(root,task.priorRecord,'anti_priors.json');
+  return priors.some(row=>row.rejected_prior==='WORKER_TIME_BUDGET') ? {note:'워커가 한도 시간(workerLimits.<난이도>.wall_clock_timeout)이나 등록한 빌드 도구의 실행 시간 안에 끝내지 못한 시도가 있습니다. 다음: 한도가 모자라면 통합 브랜치의 lubyanka.json에서 그 설정을 올린 뒤, 통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin하고 execute로 다시 발령하세요. 지시를 줄이거나 바꾸려면 새 계획 승인을 받아 gosplan replace하세요.'} : {};
+}
+
 async function finishPurge(root,ledger,task,priors) {
   for (const id of task.obsolete) git(root,['update-ref','-d','refs/lubyanka/candidates/' + id]);
   if (priors.length>=retryBudget(ledger.retryVersion).purges) {
     const result=await quarantine(root,ledger,task,'PURGES_EXHAUSTED',{});
-    return {...result,priors};
+    return {...result,...await exhaustionNote(root,task),priors};
   }
   task.state='PURGED';
   await publish(root,ledger);
