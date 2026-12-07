@@ -985,7 +985,8 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
     const {lockedPacket} = await import(join(home,'worker.mjs'));
     const {assessAbort} = await import(join(home,'src','core','sharashka','abort-review.mjs'));
     const locked = await lockedPacket(p.root,task);
-    const expansion = assessAbort(p.root,{originHead:opened.originHead},task,locked,claim,'codex');
+    // The ledger as the order opened it, with the settings it sealed (a ledger this version opened always carries them).
+    const expansion = assessAbort(p.root,{originHead:opened.originHead,settings:value('gosplan','status').settings},task,locked,claim,'codex');
     assert.equal(expansion.verdict,'EXPAND','the same claim meets the scope proof without A');
     assert.equal(expansion.path,a);
     const retry = value('retry');
@@ -1418,8 +1419,10 @@ async function feedback() {
     o('checkout','-q','-b','feat/y'); appendFileSync(join(other,'README.md'),'c\n'); o('commit','-qam','pr');
     o('checkout','-q','develop'); o('merge','-q','--no-ff','-m','Merge PR','feat/y'); ok(o('push','-q','origin','develop'),'push');
     const refused=p.git('pull','-q','--ff-only');
-    assert.notEqual(refused.code,0,'no recorded remote'); assert.match(refused.out,/install-hooks/u);
-    ok(p.cli('install-hooks'),'install-hooks again'); ok(p.git('pull','-q','--ff-only'),'pull after install-hooks');
+    assert.notEqual(refused.code,0,'no recorded remote'); assert.match(refused.out,/--accept-remotes --reason/u);
+    // A missing remote record is a lost one: a plain install-hooks does not write it again, only --accept-remotes with a reason.
+    assert.equal(p.cli('install-hooks').code,2); assert.equal(existsSync(join(p.root,'.git','lubyanka','remotes.json')),false);
+    ok(p.cli('install-hooks','--accept-remotes','--reason','the remote was checked after the record was missing'),'install-hooks accepting the remotes'); ok(p.git('pull','-q','--ff-only'),'pull after install-hooks');
     assert.equal(p.git('rev-parse','develop').out,o('rev-parse','develop').out);
   }
   { // F-26: a branch that is neither the integration nor the release branch follows its remote too, and nothing else.
@@ -2282,12 +2285,27 @@ async function testSettingsSource() {
   // where that version built it, at the commit the order started from, not at the integration tip it recorded.
   const status=f.value('gosplan','status'), {settings:_,...legacy}=status;
   const path=f.record(status.revision,'ledger.json');
+  // The status output carries no stamp: the file written from it is unstamped and has no `settings`, as 0.14.7 left it.
+  const {stamp}=await import(pathToFileURL(join(dirname(realpathSync(bin)),'src/core/shared/formats.mjs')).href);
+  // The same ledger with a stamp of this version and no `settings` is a new ledger that lost its seal: refused, not an older one.
+  withChangedFile(path,JSON.stringify(stamp('ledger',{...legacy,integrationHead:f.git('rev-parse','develop').out})),()=>{
+    const damaged=f.run('gosplan','dispatch');
+    assert.equal(damaged.code,1,damaged.out);
+    assert.match(damaged.out,/설정 봉인\(settings\)이 없습니다 · 원장이 훼손됐습니다/u);
+    assert.equal(f.value('gosplan','status').tasks[0].state,'PENDING');
+  });
   withChangedFile(path,JSON.stringify({...legacy,integrationHead:f.git('rev-parse','develop').out}),()=>{
     const result=f.value('gosplan','dispatch');
     assert.match(result.warning,/설정이 달라도 이어 갑니다 · lubyanka\.json/u);
     f.value('worker','run');
     const results=f.calls().flatMap(({q})=>q.exchanges ?? []).flatMap(row=>row.results);
     assert.deepEqual(results,[{value:{text:'exports.key=1;\n'}}],'the worker space stays where the order was opened: the base commit it started from');
+    // `execute` carries the warning of its stages (here the settlement) into its own output, once.
+    const executed=f.run('execute');
+    const out=JSON.parse(executed.stdout);
+    assert.ok(Array.isArray(out.warnings) && out.warnings.length>0,executed.out);
+    assert.equal(new Set(out.warnings).size,out.warnings.length,'a warning is not repeated');
+    assert.match(out.warnings.join('\n'),/설정이 달라도 이어 갑니다 · lubyanka\.json/u,executed.out);
   });
   console.log('Settings: one integration baseline sets the worker space; a sealed order is refused, an earlier order continues with a warning.');
 }
@@ -2686,6 +2704,12 @@ async function testCarry() {
 }
 
 // A work branch begins at the integration tip or on commits a ledger settled. Nothing else rides along.
+// A task or ledger as 0.14.7 and earlier left it: no stamp, and without the field this version added (`base` on a task,
+// `settings` on a ledger; the writers of the two versions differ in nothing else). Only the missing stamp makes it an
+// older record. The same record with its stamp kept is a new one that lost the field: damaged.
+const releasedShape=(record,field)=>{ const {stamp,[field]:_,...rest}=record; return rest; };
+const withoutField=(record,field)=>{ const {[field]:_,...rest}=record; return rest; };
+
 async function testBypass() {
   const quiet=['-c','core.hooksPath=/dev/null'];
   const unaudited=f=>{
@@ -2719,7 +2743,8 @@ async function testBypass() {
   }
   // 4. The merge phase refuses when such a commit stands under the task's base. A task that 0.14.7 began has
   // no record of its start: it continues and says so.
-  for (const old of [false,true]) {
+  for (const variant of ['new','begun by 0.14.7','damaged']) {
+    const old=variant==='begun by 0.14.7';
     const f=carryFixture({kind:'plain'});
     const first=f.begin(); f.approve(f.scan());
     const critique=first.selfCritique[0], quote=critique.content.trim().split('\n').find(line=>line.trim());
@@ -2728,10 +2753,11 @@ async function testBypass() {
     ok(f.run('plan',join(f.control,'plan.json')),'plan'); ok(f.run('verify','plan'),'verify plan');
     const U=unaudited(f);
     const file=join(f.p.root,'.git','lubyanka','task.json'), state=JSON.parse(readFileSync(file));
-    state.head=U; if (old) delete state.base;
-    writeFileSync(file,JSON.stringify(state));
+    state.head=U;
+    writeFileSync(file,JSON.stringify(variant==='begun by 0.14.7' ? releasedShape(state,'base') : variant==='damaged' ? withoutField(state,'base') : state));
     const r=f.run('verify','merge','feature/carry');
     if (old) assert.ok(r.out.includes('경고 · 이전 판으로 시작한 과업'),r.out);
+    else if (variant==='damaged') { assert.notEqual(r.code,0); assert.ok(r.out.includes('시작 기준(base)이 없습니다') && r.out.includes('훼손'),r.out); assert.ok(!r.out.includes('경고 ·'),r.out); }
     else { assert.notEqual(r.code,0); assert.ok(r.out.includes('작업 브랜치의 밑에 검사받지 않은 커밋이 있습니다'),r.out); assert.ok(!r.out.includes('경고 ·'),r.out); }
   }
   console.log('Bypass: a work branch begins at the integration tip or on settled commits.');
@@ -2813,19 +2839,37 @@ async function testCauses() {
     assert.equal(row.stage,'TAMPER',name);
     assert.match(row.evidence,/쓰기 범위의 파일이 하나도 바뀌지 않았습니다/u,name);
   }
-  // 5. The other provider cannot answer (quota): that is a provider failure like any first call. No purge is
-  // spent and no note about the worker's work is made for the next worker.
+  // 5. The other provider cannot answer (quota): the order does not stop. The provider that answered is asked once
+  // more with the same input and a note that its answer changed nothing; no purge is spent for the quota.
   {
-    const quota="named==='codex' ? [] : (console.log(JSON.stringify({is_error:true,result:\"You've hit your usage limit\"})),process.exit(1))";
-    const {f,ledger,decisions}=issue(quota);
-    f.value('gosplan','dispatch');
-    f.run('worker','run');
-    const failed=ledger().tasks[0].worker;
-    assert.equal(failed.status,'FAILED');
-    assert.match(failed.faultCode ?? '',/^PROVIDER_/u);
-    const retried=f.run('retry');
-    assert.doesNotMatch(retried.out,/"status": ?"purged"/u,retried.out);
-    assert.equal(decisions().filter(action=>action==='PURGE').length,0);
+    const quota="(console.log(JSON.stringify({is_error:true,result:\"You've hit your usage limit\"})),process.exit(1))";
+    // 5a. The second look produces the change: it is the result of the stage and the order completes.
+    {
+      const {f,ledger,decisions}=issue("named==='claude' ? "+quota+" : raw.includes('previous answer to this same input changed nothing') ? "+change+" : []");
+      assert.equal(f.value('execute').status,'done');
+      const task=ledger().tasks[0];
+      assert.equal(task.state,'DONE');
+      assert.equal(decisions().filter(action=>action==='PURGE').length,0);
+      assert.equal(task.worker.candidates[0].provider,'codex');
+      assert.equal(task.worker.candidates[0].noChange,undefined);
+      assert.equal(task.worker.emptyAnswers.length,1);
+      assert.match(task.worker.emptyAnswers[0].secondOpinion.code,/^PROVIDER_/u);
+      assert.deepEqual([task.worker.emptyAnswers[0].secondOpinion.sameProvider,task.worker.emptyAnswers[0].secondOpinion.provider,task.worker.emptyAnswers[0].secondOpinion.unavailable],[true,'codex','claude']);
+    }
+    // 5b. The second look changes nothing either: the existing both-empty rule applies, one purge for a writable product file.
+    {
+      const {f,ledger,decisions}=issue("named==='claude' ? "+quota+" : []");
+      f.value('gosplan','dispatch');
+      f.run('worker','run');
+      const failed=ledger().tasks[0].worker;
+      assert.equal(failed.status,'FAILED');
+      assert.equal(failed.faultCode,undefined);
+      assert.deepEqual(failed.emptyAnswers.map(row=>row.provider),['codex','codex']);
+      assert.equal(failed.emptyAnswers[1].secondOpinion.sameProvider,true);
+      assert.equal(decisions().filter(action=>action==='PURGE').length,0);
+      assert.equal(f.value('retry').status,'purged');
+      assert.equal(decisions().filter(action=>action==='PURGE').length,1);
+    }
   }
   // 6. The scope file's documents_only is the agent's word: alone it changes nothing. The other provider is
   // still asked, and the inspector does not accept a recorded DECLARED basis on it.
@@ -2907,7 +2951,8 @@ async function testSettingsStages() {
     git('commit','-qam','Hide a path');
   };
   const refusal=/작업 브랜치의 기준 커밋이 가진 설정이 통합 기준과 다릅니다 · lubyanka\.json\(containment\)/u;
-  for (const stage of ['scan','resume','prepare']) for (const legacy of [false,true]) {
+  for (const stage of ['scan','resume','prepare']) for (const variant of ['new','begun by 0.14.7','damaged']) {
+    const legacy=variant==='begun by 0.14.7';
     const f=carryFixture({kind:'plain'});
     const started=f.begin();
     if (stage==='prepare') {
@@ -2922,15 +2967,20 @@ async function testSettingsStages() {
     const file=join(f.p.root,'.git','lubyanka','task.json'), state=JSON.parse(readFileSync(file));
     // The integration baseline the task recorded is the tip that now differs; 0.14.7 left no `base`.
     state.baseline=f.p.git('rev-parse','develop').out;
-    if (legacy) delete state.base; else assert.ok(state.base,'the new begin records where the task started');
-    writeFileSync(file,JSON.stringify(state));
+    assert.ok(state.base,'the new begin records where the task started');
+    writeFileSync(file,JSON.stringify(legacy ? releasedShape(state,'base') : variant==='damaged' ? withoutField(state,'base') : state));
     const result=stage==='scan' ? f.run('intake','scan',f.control) : stage==='resume' ? f.run('begin',join(f.control,'orders.md'),'--resume') :
       f.run('gosplan','prepare',f.control);
-    const name=stage+(legacy ? ' (begun by 0.14.7)' : '');
-    if (legacy) {
+    const name=stage+' ('+variant+')';
+    if (variant==='damaged') {
+      assert.equal(result.code,1,name+'\n'+result.out);
+      assert.match(result.out,/시작 기준\(base\)이 없습니다 · 기록이 훼손됐습니다/u,name);
+      assert.doesNotMatch(result.out,/경고/u,name);
+    } else if (legacy) {
       assert.ok([0,2].includes(result.code),name+'\n'+result.out);
       const out=JSON.parse(result.stdout);
       assert.match(out.warnings?.[0] ?? '',refusal,name);
+      assert.match(out.warnings[0],/설정을 봉인하는 판 이전에 시작해 이어 갑니다/u,name+': the legacy wording says what the older task reads');
     } else {
       assert.equal(result.code,1,name+'\n'+result.out);
       assert.match(result.out,refusal,name);
@@ -2946,7 +2996,7 @@ async function testSettingsStages() {
 async function testMergeHook() {
   const quiet=['-c','core.hooksPath=/dev/null'];
   const {recordIntegrationTips}=await import(pathToFileURL(join(dirname(realpathSync(bin)),'src/core/shared/project.mjs')).href);
-  for (const variant of ['clean','new','begun by 0.14.7']) {
+  for (const variant of ['clean','new','begun by 0.14.7','damaged']) {
     const f=carryFixture({kind:'plain'});
     const started=f.begin(); f.approve(f.scan());
     const critique=started.selfCritique[0], quote=critique.content.trim().split('\n').find(line=>line.trim());
@@ -2965,14 +3015,14 @@ async function testMergeHook() {
       ok(f.p.git(...quiet,'update-ref','refs/heads/develop',old),'move develop');
       await recordIntegrationTips(f.p.root,[tip,old]);
       state.receipts.merge.target=old;
-      if (variant==='begun by 0.14.7') delete state.base;
-      writeFileSync(file,JSON.stringify(state));
+      writeFileSync(file,JSON.stringify(variant==='begun by 0.14.7' ? releasedShape(state,'base') : variant==='damaged' ? withoutField(state,'base') : state));
     }
     const next=ok(f.p.git('commit-tree',source+'^{tree}','-p',old,'-p',source,'-m','Merge feature/carry'),'merge commit').stdout.trim();
     const updated=f.p.git('update-ref','refs/heads/develop',next,old);
-    if (variant==='new') {
+    if (variant==='new' || variant==='damaged') {
       assert.notEqual(updated.code,0,updated.out);
-      assert.match(updated.out,/작업 브랜치의 밑에 검사받지 않은 커밋이 있습니다/u);
+      assert.match(updated.out,variant==='new' ? /작업 브랜치의 밑에 검사받지 않은 커밋이 있습니다/u : /시작 기준\(base\)이 없습니다 · 기록이 훼손됐습니다/u);
+      assert.doesNotMatch(updated.out,/경고 · 이전 판/u);
       assert.equal(f.p.git('rev-parse','develop').out,old);
     } else {
       assert.equal(updated.code,0,variant+'\n'+updated.out);

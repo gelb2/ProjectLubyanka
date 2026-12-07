@@ -9,7 +9,7 @@ import { command, git, runPacket, gitText, imageId } from '../shared/lab.mjs';
 import { readRegularFile } from '../shared/lifecycle.mjs';
 import { current } from '../../../plan-authority.mjs';
 import { hash, hasText, json, save, stateDir } from '../shared/project.mjs';
-import { begunUnderNewCode, kindOfFile, read as readFormat } from '../shared/formats.mjs';
+import { damagedTask, kindOfFile, legacyRecord, read as readFormat } from '../shared/formats.mjs';
 import { governs, sealDocuments, ssotVerificationFiles } from '../shared/ssot.mjs';
 import { approvalOf, archiveFor, basisOf, carriedRecord, carryVersion, eligible, replyFor, treeRows } from './carry.mjs';
 import { amendmentKind, askedReads, askedWrites, workerSpace } from '../sharashka/worker-space.mjs';
@@ -174,9 +174,12 @@ export function approveAmendments(record,reply) {
   return amend;
 }
 
-export const sealFor = ({digest,decisions,documents,open,amend,openRead,actions,policyApproved}) =>
+// A documentsOnly record is part of what the user approved: it joins the seal when there is one, so that a task
+// state edited afterwards no longer matches its seal.
+export const sealFor = ({digest,decisions,documents,open,amend,openRead,actions,policyApproved,documentsOnly}) =>
   hash(JSON.stringify([digest,decisions,...(documents ? [documents] : []),...(open ? [open] : []),...(amend?.length ? [amend] : []),
-    ...(openRead?.length ? [openRead] : []),...(actions && Object.keys(actions).length ? [actions] : []),...(policyApproved ? [{policy:policyApproved}] : [])]));
+    ...(openRead?.length ? [openRead] : []),...(actions && Object.keys(actions).length ? [actions] : []),...(policyApproved ? [{policy:policyApproved}] : []),
+    ...(documentsOnly?.length ? [{documentsOnly}] : [])]));
 
 export function approvedActions(record,reply) {
   const actions=record.actions;
@@ -513,9 +516,11 @@ export async function intake(root, action, path) {
     const previous=state.intake;
     if (action==='status' && !path) return previous ?? {status:'pending',task:state.task};
     if (action==='scan' && path) {
-      const refusal=settingsRefusal(root,state.head,state.baseline);
-      // A task begun by 0.14.7 or earlier continues, and the output says what differs.
-      if (refusal && begunUnderNewCode(state)) throw Error(refusal);
+      const damaged=damagedTask(state);
+      if (damaged) throw Error(damaged);
+      const refusal=settingsRefusal(root,state.head,state.baseline,undefined,legacyRecord(state));
+      // A task begun by 0.14.7 or earlier (an unstamped or pre-stamp record) continues, and the output says what differs.
+      if (refusal && !legacyRecord(state)) throw Error(refusal);
       const scanned=await (async()=>{
       const fingerprints=digestsFor(await inputFiles(root,state.head,path));
       // A draft that an earlier version failed for naming no assumptions is scouted again.

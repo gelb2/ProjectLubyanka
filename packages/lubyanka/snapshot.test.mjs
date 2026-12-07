@@ -12,6 +12,7 @@ import {askedOpenings,askedReads,askedWrites,workerScope,workerSpace} from './sr
 import {candidateTree,sourcePacket} from './worker.mjs';
 import {inspect} from './voenpred.mjs';
 import {hash} from './src/core/shared/project.mjs';
+import {read as readFormat,stamp as stampFormat} from './src/core/shared/formats.mjs';
 import * as gosplanModule from './src/core/gosplan/gosplan.mjs';
 import {checkContent,checkPatterns,checkTamper} from './src/core/voenpred/voenpred.mjs';
 import {changedEntries,renderChanges,renderParts} from './src/core/shared/tree-delta.mjs';
@@ -278,9 +279,10 @@ test('the default runner (no verifyAdapter) also measures on the descriptor and 
   const legacy=[];
   verifyCommands([{...row,cmd:['node','-e','require("fs").writeFileSync(process.env.'+named+',"1")']}],(_,args,options)=>runVerification(repo,tree,{image:'native'},args,row.timeout_ms,options),legacy,{channel:'file'});
   assert.equal(legacy[0].measurement.forgeable,true);
-  // The source of dispatch seals the channel on every path, not only when an adapter is configured.
+  // The source of dispatch decides the channel on every path (platform and setting), not only when an adapter is configured.
   const source=readFileSync(new URL('./src/core/gosplan/gosplan.mjs',import.meta.url),'utf8');
-  assert.equal([...source.matchAll(/measurementChannel:'descriptor'/gu)].length,2);
+  assert.equal([...source.matchAll(/measurementChannel:channelFor\(/gu)].length,2);
+  assert.doesNotMatch(source,/measurementChannel:'descriptor'/u);
   assert.doesNotMatch(source,/verifyAdapter!==undefined && \{measurementChannel/u);
 });
 
@@ -758,13 +760,21 @@ test('a sealed order reads its settings from the commit it sealed; an order open
   const scope={read:[],write:['x.cjs'],snapshots:[],intentional_constraints:[]};
   const locked={'gost.json':{version:1,protected_paths:[]},'baseline.json':{baseline:{}}};
   const spaceAt=ledger=>workerSpace(repo,originHead,scope,locked,{origin:gosplanModule.settingsCommit(repo,ledger)});
+  // A ledger as 0.14.7 or earlier wrote it: unstamped, read through the format reader, which records that it is older.
+  const older=fields=>readFormat('ledger',{version:1,portProtocol:5,...fields},'older ledger').value;
   // An order opened by 0.14.7 or earlier reads settings where that version did, at its base commit, even though
   // the ledger recorded an integration tip: its worker space and limits do not change halfway.
-  assert.equal(gosplanModule.settingsCommit(repo,{originHead,integrationHead}),originHead);
-  assert.deepEqual(spaceAt({originHead,integrationHead}).read('secret.cjs'),{text:'exports.key=1;\n'});
+  assert.equal(gosplanModule.settingsCommit(repo,older({originHead,integrationHead})),originHead);
+  assert.deepEqual(spaceAt(older({originHead,integrationHead})).read('secret.cjs'),{text:'exports.key=1;\n'});
   // A sealed order reads the commit it sealed.
   assert.equal(gosplanModule.settingsCommit(repo,{originHead,integrationHead:'0'.repeat(40),settings:{commit:integrationHead,files:{}}}),integrationHead);
-  assert.equal(gosplanModule.settingsCommit(repo,{originHead}),originHead);
+  assert.equal(gosplanModule.settingsCommit(repo,older({originHead})),originHead);
+  // A ledger this version wrote that lacks `settings` is damaged, not an older one: it is refused.
+  const written=readFormat('ledger',JSON.parse(JSON.stringify(stampFormat('ledger',{version:1,portProtocol:5,originHead,integrationHead}))),'new ledger').value;
+  assert.throws(()=>gosplanModule.settingsCommit(repo,written),/설정 봉인\(settings\)이 없습니다 · 원장이 훼손됐습니다/u);
+  // The same record with the stamp of a ledger a version before stamps first wrote is an older one.
+  const keptOld=readFormat('ledger',JSON.parse(JSON.stringify(stampFormat('ledger',{version:1,portProtocol:5,originHead,integrationHead},'pre-stamp'))),'saved older ledger').value;
+  assert.equal(gosplanModule.settingsCommit(repo,keptOld),originHead);
   assert.deepEqual(workerSpace(repo,originHead,scope,locked,{origin:originHead}).read('secret.cjs'),{text:'exports.key=1;\n'});
 });
 
@@ -1228,4 +1238,174 @@ test('inside a real commit hook the guard reads the index Git passed it: `commit
   // The judged tree is the staged one: the guard reaches its last rule instead of asking for a feature check.
   assert.match(commit.out,/settle integrate/u,commit.out);
   assert.doesNotMatch(commit.out,/스테이징 내용의 샤라시카 기능 시험 통과 기록이 필요합니다/u);
+});
+
+// --- N-2: the wrapper never chains to itself ---------------------------------------------------------
+const wrapperPrior=h=>readFileSync(join(h.common,'hooks','reference-transaction'),'utf8').match(/^prior=(.*)$/mu)?.[1];
+
+test('layer 1: with hook-origin.json lost, install-hooks (also --accept-tip) never records a package wrapper as the previous hook',t=>{
+  const h=host(t);
+  const tip=h.git('rev-parse','develop');
+  for (const extra of [[],['--accept-tip',tip,'--reason','the origin record was lost']]) {
+    rmSync(join(h.common,'hook-origin.json'));
+    const installed=h.cli('install-hooks',h.root,...extra);
+    assert.equal(installed.code,0,installed.out);
+    assert.equal(wrapperPrior(h),"''",'the wrapper has no previous hook');
+    assert.equal(JSON.parse(h.read('hook-origin.json')).previous,'');
+    // A reference-touching Git command ends at once instead of starting the wrapper again.
+    assert.equal(h.sh('git',['branch','-f','topic-'+extra.length,'develop'],h.root).code,0);
+  }
+  // A hooks path that holds copies of the package's wrappers is not a previous hook either.
+  const copies=join(h.dir,'copied-hooks');
+  cpSync(join(h.common,'hooks'),copies,{recursive:true});
+  h.git('config','core.hooksPath',copies);
+  rmSync(join(h.common,'hook-origin.json'));
+  assert.equal(h.cli('install-hooks',h.root).code,0);
+  assert.equal(wrapperPrior(h),"''");
+  assert.equal(JSON.parse(h.read('hook-origin.json')).previous,'');
+  assert.equal(h.git('config','--get','core.hooksPath'),join(h.common,'hooks'));
+});
+
+test('layer 2: a wrapper that runs inside a previous-hook call starts no package hook and calls no previous hook; the call it makes carries the marker',t=>{
+  const h=host(t);
+  const wrapper=readFileSync(join(h.common,'hooks','reference-transaction'),'utf8');
+  const script=(name,body)=>{ const path=join(h.dir,name); writeFileSync(path,'#!/bin/sh\n'+body+'\n',{mode:0o755}); return path; };
+  const ran=join(h.dir,'stub-ran'), seen=join(h.dir,'prior-saw');
+  const withFields=(file,fields)=>{
+    let text=wrapper;
+    for (const [key,value] of Object.entries(fields)) text=text.replace(new RegExp('^'+key+'=.*$','mu'),key+"='"+value+"'");
+    const path=join(h.dir,file); writeFileSync(path,text,{mode:0o755}); return path;
+  };
+  const run=(path,args,extra={},input='a b refs/heads/x\n')=>spawnSync('sh',[path,...args],{cwd:h.root,env:{...h.env,...extra},input,encoding:'utf8',timeout:20000});
+  // (a) The marker is checked on entry: set, the package process is not started; not set, it is.
+  const asNode=withFields('wrapper-node-stub',{node_recorded:script('stub-node.sh','echo ran > '+JSON.stringify(ran))});
+  assert.equal(run(asNode,['prepared'],{LUBYANKA_HOOK_CHAIN:'1'}).status,0);
+  assert.equal(existsSync(ran),false,'a wrapper inside a previous-hook call starts nothing');
+  assert.equal(run(asNode,['prepared']).status,0);
+  assert.equal(existsSync(ran),true,'without the marker the same wrapper starts the package hook');
+  // (b) The previous hook the package calls sees the marker, so a wrapper reached through it does nothing more.
+  const asPrior=withFields('wrapper-with-prior',{prior:script('prior.sh','echo "${LUBYANKA_HOOK_CHAIN-unset}" > '+JSON.stringify(seen))});
+  assert.equal(run(asPrior,['committed']).status,0);
+  assert.equal(readFileSync(seen,'utf8').trim(),'1');
+});
+
+// --- N-1: a record that is gone once hooks were linked is lost, never silently written again --------------
+const lostRecordCases=[['remotes.json','--accept-remotes',/--accept-remotes --reason/u],['release-tip.json','--accept-release-tip',/--accept-release-tip [a-f0-9]{40} --reason/u]];
+for (const [record,flag,message] of lostRecordCases) test('with hooks linked before, a missing or unreadable '+record+' is a lost record: only '+flag+' with a reason writes it again',async t=>{
+  const h=host(t);
+  const {sessionHooks}=await import(hooksModule);
+  const tip=h.git('rev-parse','main');
+  for (const damage of ['missing','garbage']) {
+    const path=join(h.common,record);
+    if (damage==='missing') rmSync(path); else writeFileSync(path,'{');
+    const before=damage==='missing' ? null : '{';
+    const plain=h.cli('install-hooks',h.root);
+    assert.equal(plain.code,2,damage+'\n'+plain.out);
+    assert.match(plain.out,message,damage);
+    assert.equal(existsSync(path)?readFileSync(path,'utf8'):null,before,'a plain install-hooks writes nothing: '+damage);
+    const begun=h.cli('begin',h.root,h.order);
+    assert.notEqual(begun.code,0,damage);assert.match(begun.out,message,damage+'\n'+begun.out);
+    if (record==='remotes.json') await assert.rejects(()=>sessionHooks(h.root),message);
+    const noReason=h.cli('install-hooks',h.root,flag,...(flag==='--accept-release-tip'?[tip]:[]));
+    assert.notEqual(noReason.code,0);
+    assert.equal(existsSync(path)?readFileSync(path,'utf8'):null,before);
+    const accepted=h.cli('install-hooks',h.root,flag,...(flag==='--accept-release-tip'?[tip]:[]),'--reason','the record was lost, the value was checked');
+    assert.equal(accepted.code,0,accepted.out);
+    const written=JSON.parse(h.read(record));
+    assert.equal(written.stamp.kind,record==='remotes.json'?'remotes':'tips');
+    if (record==='release-tip.json') assert.deepEqual(written.tips,[tip]); else assert.match(written.origin,/origin\.git$/u);
+    const receipts=readdirSync(join(h.common,'tip-acceptances')).filter(name=>!name.endsWith('bootstrap.json')).map(name=>JSON.parse(readFileSync(join(h.common,'tip-acceptances',name),'utf8')));
+    assert.ok(receipts.some(row=>row.reason==='the record was lost, the value was checked' && row.stamp.kind==='tip-acceptance'),damage);
+    assert.equal(h.cli('begin',h.root,h.order).code,0,'the record is back: begin runs again');
+    h.git('switch','-q','develop');
+  }
+});
+
+test('the release branch cannot be moved through the hook while its record is lost',t=>{
+  const h=host(t);
+  rmSync(join(h.common,'release-tip.json'));
+  const moved=h.git('commit-tree','main^{tree}','-p','main','-m','a release move');
+  const refused=h.sh('git',['update-ref','refs/heads/main',moved],h.root);
+  assert.notEqual(refused.code,0,refused.out);
+  assert.match(refused.out,/release-tip\.json/u);
+  assert.match(refused.out,/--accept-release-tip/u);
+  assert.equal(h.git('rev-parse','main'),h.git('rev-parse','main'));
+  assert.notEqual(h.git('rev-parse','main'),moved);
+});
+
+test('a missing hook receipt while records exist is lost state: plain install-hooks, the session and the hook path refuse and name --accept-tip, which writes the receipt again',async t=>{
+  const h=host(t);
+  const tip=h.git('rev-parse','develop');
+  const {sessionHooks}=await import(hooksModule);
+  const receipt=join(h.common,'hook-receipt.json');
+  rmSync(receipt);
+  const plain=h.cli('install-hooks',h.root);
+  assert.equal(plain.code,2,plain.out);
+  assert.match(plain.out,/install-hooks <Git 루트> --accept-tip [a-f0-9]{40} --reason/u);
+  assert.equal(existsSync(receipt),false,'the refusal wrote no receipt');
+  assert.equal(h.cli('audit',h.root).code,0);
+  assert.equal(existsSync(receipt),false,'a reconnect does not write it either');
+  await assert.rejects(()=>sessionHooks(h.root),/--accept-tip/u);
+  const begun=h.cli('begin',h.root,h.order);
+  assert.notEqual(begun.code,0);assert.match(begun.out,/--accept-tip/u);
+  assert.notEqual(h.cli('install-hooks',h.root,'--accept-tip',tip).code,0,'a reason is needed');
+  assert.equal(existsSync(receipt),false);
+  const accepted=h.cli('install-hooks',h.root,'--accept-tip',tip,'--reason','the receipt was lost, the records were checked');
+  assert.equal(accepted.code,0,accepted.out);
+  assert.equal(existsSync(receipt),true);
+  const acceptances=readdirSync(join(h.common,'tip-acceptances')).filter(name=>!name.endsWith('bootstrap.json'));
+  assert.equal(acceptances.length,1);
+  assert.equal(h.cli('begin',h.root,h.order).code,0);
+});
+
+test('a remote added or removed after installation is pending, and only --accept-remotes with a reason records it',t=>{
+  const h=host(t);
+  const recorded=h.read('remotes.json');
+  h.git('remote','add','mirror',join(h.dir,'mirror.git'));
+  const added=h.cli('install-hooks',h.root);
+  assert.equal(added.code,2,added.out);assert.match(added.out,/--accept-remotes --reason/u);assert.match(added.out,/mirror/u);
+  assert.equal(h.read('remotes.json'),recorded);
+  h.git('remote','remove','mirror');h.git('remote','remove','origin');
+  const removed=h.cli('install-hooks',h.root);
+  assert.equal(removed.code,2,removed.out);assert.match(removed.out,/--accept-remotes --reason/u);assert.match(removed.out,/origin/u);
+  assert.equal(h.read('remotes.json'),recorded);
+});
+
+test('with every hook trace removed but the three records kept, install-hooks is no first install: it refuses, and only --accept-tip with a reason connects again with a receipt',t=>{
+  const h=host(t);
+  const tip=h.git('rev-parse','develop');
+  const records=['integration-tip.json','release-tip.json','remotes.json'].map(name=>[name,h.read(name)]);
+  rmSync(join(h.common,'hook-receipt.json'));rmSync(join(h.common,'hook-origin.json'));rmSync(join(h.common,'tip-acceptances'),{recursive:true});
+  h.git('config','--unset','core.hooksPath');
+  const plain=h.cli('install-hooks',h.root);
+  assert.equal(plain.code,2,plain.out);
+  assert.match(plain.out,/--accept-tip [a-f0-9]{40} --reason/u);
+  assert.equal(existsSync(join(h.common,'hook-receipt.json')),false);
+  assert.equal(h.sh('git',['config','--get','core.hooksPath'],h.root).code,1,'the refusal connected nothing');
+  const accepted=h.cli('install-hooks',h.root,'--accept-tip',tip,'--reason','every trace was removed, the records were checked');
+  assert.equal(accepted.code,0,accepted.out);
+  assert.equal(existsSync(join(h.common,'hook-receipt.json')),true);
+  const receipts=readdirSync(join(h.common,'tip-acceptances'));
+  assert.equal(receipts.length,1);
+  assert.doesNotMatch(receipts[0],/bootstrap/u,'a person named the tip: it is not a first install');
+  for (const [name,text] of records) if (name!=='integration-tip.json') assert.equal(h.read(name),text,name+' was kept');
+});
+
+test('a first install has no hook receipt and none of the three records: with the integration tip record and every trace gone but another record kept, it is refused',t=>{
+  const h=host(t);
+  rmSync(join(h.common,'integration-tip.json'));rmSync(join(h.common,'hook-receipt.json'));rmSync(join(h.common,'hook-origin.json'));rmSync(join(h.common,'tip-acceptances'),{recursive:true});
+  h.git('config','--unset','core.hooksPath');
+  const kept=h.read('remotes.json');
+  const plain=h.cli('install-hooks',h.root);
+  assert.equal(plain.code,2,plain.out);
+  assert.match(plain.out,/--accept-tip/u);
+  assert.equal(existsSync(join(h.common,'integration-tip.json')),false,'no tip was accepted as a first one');
+  assert.equal(h.read('remotes.json'),kept);
+  // Named by a person with a reason, the tip is accepted as an acceptance, not as a first install's bootstrap.
+  const accepted=h.cli('install-hooks',h.root,'--accept-tip',h.git('rev-parse','develop'),'--reason','the tip record and the traces were lost, the tip was checked');
+  assert.equal(accepted.code,0,accepted.out);
+  const receipts=readdirSync(join(h.common,'tip-acceptances'));
+  assert.equal(receipts.length,1);
+  assert.doesNotMatch(receipts[0],/bootstrap/u);
+  assert.match(readFileSync(join(h.common,'tip-acceptances',receipts[0]),'utf8'),/the tip record and the traces were lost/u);
 });

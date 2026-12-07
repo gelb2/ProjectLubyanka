@@ -28,6 +28,8 @@ const emptyBasisInstruction = {
   DECLARED:' The user approved this task as documentation only: the approved edits in product_documents are the whole deliverable. Reply with {"status":"PROPOSED","changes":[],"dissent":""} unless a file in scope.write must change for those edits to be true.'
 };
 const emptyReply = response => response?.status==='PROPOSED' && Array.isArray(response.changes) && response.changes.length===0;
+// Added when the other provider cannot give the second opinion and the same provider is asked once more.
+const sameProviderNote=' Your previous answer to this same input changed nothing. Confirm that no change is needed by replying with an empty changes array, or reply with the change.';
 const amendmentInstruction = ' The controller applies the entries marked amend. These files are read-only. When the basis contract is amended, the contract field holds the version from before this task.';
 
 // A long or multi-line note is recorded as one line. The candidate's files decide its fate.
@@ -166,13 +168,24 @@ async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emp
       takeAnswers(); takeCalls();
       // The second opinion has its own turns and its own wall-clock time, not what the first provider left.
       process.send?.({kind:'second'});
+      let sameProvider;
       try { final=await ask(other); }
       catch (error) {
         if (!(error instanceof Unavailable)) throw error;
-        // A provider that cannot answer is a provider failure whichever call it was: the class and the code stay.
-        throw Object.assign(new Unavailable('다른 제공자의 둘째 의견을 받지 못했습니다 · '+other+' · '+error.message),{code:error.code});
+        // The other provider cannot answer: that does not stop the order. The provider that answered is asked once more.
+        sameProvider={provider:first.provider,unavailable:other,code:error.code ?? null,reason:error.message.split('\n')[0].slice(0,300)};
+        takeAnswers(); takeCalls();
+        process.send?.({kind:'second'});
+        try { final=await ask(first.provider,sameProviderNote); }
+        catch (again) {
+          if (!(again instanceof Unavailable)) throw again;
+          // A provider that cannot answer is a provider failure whichever call it was: the class and the code stay.
+          throw Object.assign(new Unavailable('둘째 의견을 받지 못했습니다 · '+other+'과 같은 제공자 '+first.provider+' 모두 · '+again.message),{code:again.code});
+        }
+        empties[0].secondOpinion={...sameProvider,sameProvider:true};
       }
       if (emptyReply(final.response)) keep(final); else takeAnswers();
+      if (sameProvider && empties.length>1) empties.at(-1).secondOpinion=empties[0].secondOpinion;
       final={...final,preferred:first.preferred,calls:[...(first.calls ?? []),...(final.calls ?? [])]};
     }
     return {...final,emptyAnswers:empties};
@@ -180,10 +193,10 @@ async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emp
   if (!workspace) {
     if (fixture) return {provider:'fixture',response:sandbox(root,fixture,packet)};
     takeAnswers();
-    const ask=name=>{ const r=oneShot(name,prompt+bound,packet,[],undefined,call); const calls=takeCalls(); return {provider:name,response:r,executable:providerExecutable(name),...(calls.length?{calls}:{})}; };
+    const ask=(name,note='')=>{ const r=oneShot(name,prompt+bound+note,packet,[],undefined,call); const calls=takeCalls(); return {provider:name,response:r,executable:providerExecutable(name),...(calls.length?{calls}:{})}; };
     return afterEmpty(assign(preferred,name=>oneShot(name,prompt+bound,packet,[],undefined,call)),ask);
   }
-  async function drive(provider) {
+  async function drive(provider,note='') {
     process.send({kind:'checkpoint',provider,changes:[]});
     const space=workerSpace(root,workspace.tree,workspace.locked['scope.json'],workspace.locked,{origin:workspace.origin});
     const files=Object.fromEntries(Object.keys(packet.files).map(path=>[path,space.read(path)]));
@@ -198,7 +211,7 @@ async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emp
     for (;;) {
       await requestTurn();
       input.exchanges=exchanges;
-      const response=fixture ? sandbox(root,fixture,input) : oneShot(provider,prompt+tools+(input.measurement_stage ? measurementContract : '')+bound,input,[],undefined,call);
+      const response=fixture ? sandbox(root,fixture,input) : oneShot(provider,prompt+tools+(input.measurement_stage ? measurementContract : '')+bound+note,input,[],undefined,call);
       if (response.status!=='TOOLS') {
         if (response.status==='PROPOSED') {
           if (!Array.isArray(response.changes) || new Set(response.changes.map(c=>c.path)).size!==response.changes.length) throw Error('후보 변경 중복 또는 형식 오류');
@@ -215,8 +228,8 @@ async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emp
   }
   if (fixture) return {provider:'fixture',response:await drive('fixture')};
   takeCalls(); takeAnswers();
-  const run=async (provider,extra)=>({preferred,provider,...extra,response:await drive(provider),executable:providerExecutable(provider),calls:takeCalls()});
-  const ask=provider=>run(provider);
+  const run=async (provider,extra,note)=>({preferred,provider,...extra,response:await drive(provider,note),executable:providerExecutable(provider),calls:takeCalls()});
+  const ask=(provider,note)=>run(provider,undefined,note);
   let first;
   try { first=await run(preferred); }
   catch (error) {
@@ -224,7 +237,7 @@ async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emp
     takeAnswers();
     first=await run(otherProvider(preferred),{fallback:error.message});
   }
-  // Outside the fallback above: a second opinion that cannot be had is not a reason to ask the same provider again.
+  // Outside the fallback above: it asks the other provider, and the same one again when the other cannot answer.
   return afterEmpty(first,ask);
 }
 

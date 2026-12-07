@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { evaluateOracle } from './engine.mjs';
 import { audit, begin, finish, guardCommit, guardPush, guardReferences, permit, plan, reviewDraft, verify } from './gate.mjs';
-import { ensureConnected, hookWorktree, installHooks } from './hooks.mjs';
+import { ensureConnected, hookChainMarker, hookWorktree, installHooks } from './hooks.mjs';
 import { command } from './src/core/shared/lab.mjs';
 import { adopt, json } from './src/core/shared/project.mjs';
 import { validateGost, validateScope } from './pipeline-contract.mjs';
@@ -80,7 +80,9 @@ async function main() {
       else process.env[name] = value;
     }
     if (!prior) return 0;
-    if (!input) return command(prior, args, root, { stdio: ['ignore', 'inherit', 'inherit'] }).status ?? 1;
+    // A wrapper that finds this set is running inside the previous hook and does nothing more.
+    const chained = { ...process.env, [hookChainMarker]: '1' };
+    if (!input) return command(prior, args, root, { stdio: ['ignore', 'inherit', 'inherit'], env: chained }).status ?? 1;
 
     // A previous hook may exit successfully without reading Git's transaction.
     const directory = await mkdtemp(join(tmpdir(), 'lubyanka-hook-'));
@@ -89,7 +91,7 @@ async function main() {
       await writeFile(path, input, { mode: 0o600 });
       const transaction = await open(path, 'r');
       try {
-        return command(prior, args, root, { stdio: [transaction.fd, 'inherit', 'inherit'] }).status ?? 1;
+        return command(prior, args, root, { stdio: [transaction.fd, 'inherit', 'inherit'], env: chained }).status ?? 1;
       } finally {
         await transaction.close();
       }

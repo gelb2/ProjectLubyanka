@@ -5,7 +5,7 @@ import {amendmentKind} from '../sharashka/worker-space.mjs';
 import {registeredChecks,verifyGoalReferences} from '../shared/ports.mjs';
 import {admission,limits,retryBudget,validateHalts,cancelled} from '../control/halt.mjs';
 import {acceptsProtocol,policyFiles,portProtocol,protectedPath,requiresApproval} from '../shared/ports.mjs';
-import {begunUnderNewCode,floorProblem,stamp} from '../shared/formats.mjs';
+import {damagedLedger,damagedTask,firstOfRecord,floorProblem,legacyRecord,stamp} from '../shared/formats.mjs';
 import { dependencyGraph, selectTask } from './dispatch.mjs';
 import { projectInterface } from './interface-handoff.mjs';
 import { workerLimits } from '../sharashka/leash.mjs';
@@ -20,7 +20,7 @@ import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { command, git, gitText, hostLimitsOf, imageId, runLab } from '../shared/lab.mjs';
 import { readRegularFile } from '../shared/lifecycle.mjs';
-import { checkIntegrationTip, hasWorktreeChanges, hash, hasText, integrationTipRecorded, json, loadState, stateDir } from '../shared/project.mjs';
+import { checkIntegrationTip, configName, hasWorktreeChanges, hash, hasText, integrationTipRecorded, json, loadState, stateDir } from '../shared/project.mjs';
 import { pathsOverlap, repoPath, validateGost, validateScope } from '../shared/pipeline-contract.mjs';
 import { orderPaths, overlappingOwedPath, validateDefer } from './owed.mjs';
 
@@ -116,7 +116,10 @@ export async function publish(root, ledger, files = {}) {
       await mkdir(dirname(path), { recursive: true, mode: 0o700 });
       await writeFile(path, bytes, { mode: 0o400, flag: 'wx' });
     }
-    await writeFile(join(temp, 'ledger.json'), JSON.stringify(stamp('ledger', next), null, 2) + '\n', { mode: 0o400 });
+    // A ledger that opens a new order is first written now. Later revisions keep what the one before them said.
+    const first = next.inputRevision === next.revision ? undefined
+      : await readFile(join(recordDir(root, ledger.revision), 'ledger.json')).then(bytes => firstOfRecord(bytes.toString('utf8')), () => undefined);
+    await writeFile(join(temp, 'ledger.json'), JSON.stringify(stamp('ledger', next, first), null, 2) + '\n', { mode: 0o400 });
     try {
       const commit=()=>rename(temp,join(dir,revision(next.revision)));
       if (ledger.plan?.task) await admission(root,ledger.plan.task,commit);
@@ -159,6 +162,8 @@ export function baseFile(root, commit, path) {
 // its limits do not change halfway.
 export function settingsCommit(root, ledger) {
   if (ledger.settings?.commit) return ledger.settings.commit;
+  const damaged = damagedLedger(ledger);
+  if (damaged) throw new Error(damaged);
   return ledger.originHead ?? ledger.head;
 }
 const settingNames = ['lubyanka.json', ...policyFiles];
@@ -182,14 +187,16 @@ const changedKeys = (root, from, to) => {
 const settingsDiffer = (root, left, right) => settingNames.filter(name => blobAt(root, left, name) !== blobAt(root, right, name));
 // Returns {refuse}, {stop}, {warn} or {}.
 // The base commit of a work branch must carry the settings of the integration baseline. Returns the refusal text.
-export function settingsRefusal(root, head, baseline, integrationRef) {
+// `legacy` is for a task begun before stamps: it is not refused, and the text says what it does read.
+export function settingsRefusal(root, head, baseline, integrationRef, legacy = false) {
   integrationRef ??= (() => { try { return JSON.parse(baseFile(root, baseline, 'lubyanka.json')).integrationBranch; } catch { return undefined; } })();
   for (const name of settingNames) {
     const had = blobAt(root, head, name), now = blobAt(root, baseline, name);
     if (had !== now) {
       return '작업 브랜치의 기준 커밋이 가진 설정이 통합 기준과 다릅니다 · ' + name + '(' + (had && now ? changedKeys(root, had, now) : '(내용)') +
         ') · 기준 커밋 ' + head.slice(0, 12) + ' · 통합 기준 ' + baseline.slice(0, 12) + '(' + (integrationRef ?? '통합 브랜치') +
-        '). 워커가 보는 범위와 검사 한도는 통합 기준의 설정으로 정합니다. 다음: 통합 브랜치의 끝에서 작업 브랜치를 다시 만들어 begin부터 시작하세요.';
+        (legacy ? '). 이 지시는 설정을 봉인하는 판 이전에 시작해 이어 갑니다. 이미 연 원장은 그 원장이 시작한 기준 커밋의 설정을 그대로 읽고, 새로 여는 원장은 통합 기준의 설정을 읽습니다. 다음: 가능하면 통합 브랜치의 끝에서 작업 브랜치를 다시 만들어 begin부터 시작하세요.'
+          : '). 워커가 보는 범위와 검사 한도는 통합 기준의 설정으로 정합니다. 다음: 통합 브랜치의 끝에서 작업 브랜치를 다시 만들어 begin부터 시작하세요.');
     }
   }
 }
@@ -197,6 +204,9 @@ export async function settingsGuard(root, ledger, integrationRef) {
   const base = ledger.originHead ?? ledger.head;
   const tip = integrationRef ? branchHead(root, integrationRef) : undefined;
   if (tip) await checkIntegrationTip(root, tip);
+  // A ledger this version opened without its settings seal is damaged. Only an unstamped or pre-stamp ledger is older.
+  const damaged = damagedLedger(ledger);
+  if (damaged) return {refuse: damaged};
   if (ledger.settings) {
     const sealed = ledger.settings;
     const refusal = settingsRefusal(root, base, sealed.commit, integrationRef);
@@ -473,9 +483,11 @@ export async function prepare(root, control, replace = false, warnings = []) {
   const head = gitText(root, ['rev-parse', ref]);
   const originHead=owner.head;
   if (owner.baseline) {
-    const refusal = settingsRefusal(root, owner.head, owner.baseline);
-    // A task begun by 0.14.7 or earlier continues, and the output says what differs.
-    if (refusal && begunUnderNewCode(owner)) throw new Error(refusal);
+    const damaged = damagedTask(owner);
+    if (damaged) throw new Error(damaged);
+    const refusal = settingsRefusal(root, owner.head, owner.baseline, undefined, legacyRecord(owner));
+    // A task begun by 0.14.7 or earlier (an unstamped or pre-stamp record) continues, and the output says what differs.
+    if (refusal && !legacyRecord(owner)) throw new Error(refusal);
     if (refusal) warnings.push(refusal);
   }
   const approved = await approvedPlan(root,{head,originHead,ref,digests,tasks,intakeSeal:intake.seal});
@@ -657,6 +669,18 @@ export function observe(root, head, basis, scope, limits = {}) {
   return snapshot;
 }
 
+// The descriptor measurement channel has been run on the macOS runner only. Anywhere else a newly dispatched task keeps
+// the file channel, whose measurement a candidate can forge, and says so, until the host opts in with
+// "measurementChannel": "descriptor" in the configuration of the integration branch.
+export const descriptorPlatform = 'darwin';
+export function measurementChannelFor(config, platform = process.platform) {
+  const setting = config?.measurementChannel;
+  if (setting !== undefined && setting !== 'descriptor')
+    throw new Error('measurementChannel 설정 오류 · 원인: 값 ' + JSON.stringify(setting) + '은 지원하지 않습니다. "descriptor"만 지정할 수 있습니다 · 다음: 통합 브랜치의 ' + configName + '에서 측정 통로 설정을 지우거나 "descriptor"로 고치세요.');
+  if (platform === descriptorPlatform || setting === 'descriptor') return { channel: 'descriptor' };
+  return { channel: 'file', warning: '이 과업의 측정은 파일 통로로 봉인됩니다. 후보가 측정값을 위조할 수 있어 관측 기록에 forgeable 표시가 붙습니다 · 원인: 서술자 통로는 ' + descriptorPlatform + '에서만 시험했고 이 플랫폼은 ' + platform + '입니다 · 다음: 이 플랫폼에서 서술자 통로를 확인했다면 통합 브랜치의 ' + configName + '에 "measurementChannel": "descriptor"를 적어 켜세요.' };
+}
+
 export async function dispatch(root) {
   const ledger = await latest(root);
   if (!ledger) throw new Error('먼저 고스플란 원장을 준비하세요.');
@@ -727,6 +751,12 @@ export async function dispatch(root) {
     if (hash(bytes) !== task.priorRecord.digest) throw new Error('재시도 금지 조건 지문이 다릅니다.');
     files['anti_priors.json'] = bytes;
   }
+  const warnings = guard.warn ? [guard.warn] : [];
+  const channelFor = config => {
+    const decided = measurementChannelFor(config);
+    if (decided.warning && !warnings.includes(decided.warning)) warnings.push(decided.warning);
+    return decided.channel;
+  };
   if (inputs['checks.json']) {
     const checks = json(inputs['checks.json'], 'checks.json')[task.id];
     if (!checks || (!checks.image && !policy.verify_commands?.length)) throw new Error('태스크의 독립 검사 설정이 없습니다.');
@@ -739,12 +769,12 @@ export async function dispatch(root) {
       files['gate-rules.json'] = JSON.stringify(ruleSet(JSON.parse(baseFile(root,ledger.head,checks.gate_rules))));
     }
     const owner=json(baseFile(root,settingsAt,'lubyanka.json'),'기준 설정');
-    files['checks.json'] = JSON.stringify({...checks,image:checks.image && imageId(root,checks.image),measurementChannel:'descriptor',verifyTools:owner.verifyTools,checkTimeoutMs:owner.checkTimeoutMs});
+    files['checks.json'] = JSON.stringify({...checks,image:checks.image && imageId(root,checks.image),measurementChannel:channelFor(owner),verifyTools:owner.verifyTools,checkTimeoutMs:owner.checkTimeoutMs});
   }
   if (policy.verify_commands?.length) {
     const config=json(baseFile(root,settingsAt,'lubyanka.json'),'기준 설정');
     const checks=JSON.parse(files['checks.json'] ?? '{}');
-    files['checks.json']=JSON.stringify({...checks,image:checks.image ?? imageId(root,config.image),verifyAdapter:config.verifyAdapter,measurementChannel:'descriptor',verifyTools:config.verifyTools,checkTimeoutMs:config.checkTimeoutMs});
+    files['checks.json']=JSON.stringify({...checks,image:checks.image ?? imageId(root,config.image),verifyAdapter:config.verifyAdapter,measurementChannel:channelFor(config),verifyTools:config.verifyTools,checkTimeoutMs:config.checkTimeoutMs});
   }
   if (files['checks.json']) {
     // Which checks the order brought and which the policy registered: a later reader weighs them differently.
@@ -814,7 +844,7 @@ export async function dispatch(root) {
   const locks = Object.fromEntries(Object.entries(files).map(([name, bytes]) => ['lock/' + task.id + '/' + name, bytes]));
   if (gitText(root, ['rev-parse', ledger.ref]) !== ledger.head) throw new Error('관측 도중 기준 커밋이 변경되었습니다.');
   await publish(root, ledger, locks);
-  return { id: task.id, state: task.state, attempt: task.attempt, lockHash: task.lockHash, lock: taskLock(root, task), ...(guard.warn ? {warning: guard.warn} : {}) };
+  return { id: task.id, state: task.state, attempt: task.attempt, lockHash: task.lockHash, lock: taskLock(root, task), ...(guard.warn ? {warning: guard.warn} : {}), ...(warnings.length ? {warnings} : {}) };
 }
 
 export async function gosplan(root, action, control) {

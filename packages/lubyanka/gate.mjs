@@ -9,10 +9,10 @@ import { basename, dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { evaluateOracle, findUnresolved, phases, rulesForPhase } from './engine.mjs';
 import { command, git, gitText, imageId, runLab } from './src/core/shared/lab.mjs';
-import { requireHooks, unguardedWorktrees } from './hooks.mjs';
+import { requireHookReceipt, requireHooks, unguardedWorktrees } from './hooks.mjs';
 import { finish as documentReport, invalidReview, validateReview, readCodeReview, readRegularFile, resolveDocuments, start } from './src/core/shared/lifecycle.mjs';
-import { archive, checkIntegrationTip, checkReleaseTip, configName, hasText, hash, json, projectOracle, readProject, readState, recordedRemotes, recordIntegrationTips, recordReleaseTips, releaseBranchOf, save, stateDir } from './src/core/shared/project.mjs';
-import { begunUnderNewCode, read as readFormat } from './src/core/shared/formats.mjs';
+import { archive, checkIntegrationTip, checkReleaseTip, checkRemotesRecord, configName, hasText, hash, json, projectOracle, readProject, readState, recordedRemotes, recordIntegrationTips, recordReleaseTips, releaseBranchOf, save, stateDir } from './src/core/shared/project.mjs';
+import { damagedTask, legacyRecord, read as readFormat } from './src/core/shared/formats.mjs';
 import { checkFinishExtension, checkHarness, reportPolicy, verifyReport } from './report.mjs';
 import { auditMethod, methodAuditRegistered } from './method-audit.mjs';
 import { executeScenarioGate, scenarioContract } from './src/core/sharashka/sharashka.mjs';
@@ -89,6 +89,8 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
     const baseline = await anchored(root, docs.config.integrationBranch) ?? null;
     const branches = hostBranches(root, docs.config.integrationBranch, baseline ?? undefined);
     if (branches.releaseRef !== branches.integrationRef) await checkReleaseTip(root, branches.release, branchTip(root, branches.releaseRef));
+    await checkRemotesRecord(root);
+    await requireHookReceipt(root);
     const instruction = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(await readFile(requestFile));
     if (!hasText(instruction)) throw new Error('사용자 지시 원문이 필요합니다.');
     const unresolved = findUnresolved(docs.manifest);
@@ -112,9 +114,11 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
       : resume && prior?.head === head(root) ? prior.base : await startingPoint(root, docs, baseline);
     // A branch behind the tip is refused above first: its older settings are fixed by moving the branch.
     if (kind === 'development' && baseline) {
-      const refusal = settingsRefusal(root, head(root), baseline, docs.config.integrationBranch);
-      // A task begun by 0.14.7 or earlier continues, and the output says what differs.
-      if (refusal && resume && prior && !begunUnderNewCode(prior)) warnings.push(refusal);
+      const refusal = settingsRefusal(root, head(root), baseline, docs.config.integrationBranch, Boolean(resume && prior && legacyRecord(prior)));
+      const damaged = resume && prior ? damagedTask(prior) : undefined;
+      if (damaged) throw new Error(damaged);
+      // A task begun by 0.14.7 or earlier (an unstamped or pre-stamp record) continues, and the output says what differs.
+      if (refusal && resume && prior && legacyRecord(prior)) warnings.push(refusal);
       else if (refusal) throw new Error(refusal);
     }
     if (resume) {
@@ -250,6 +254,8 @@ async function featureEvidence(root, directory, state, source) {
 // the work lands. A task begun by 0.14.7 or earlier continues with a warning.
 async function checkBase(root, state, docs, target) {
   if (state.kind !== 'development') return;
+  const damaged=damagedTask(state);
+  if (damaged) throw new Error(damaged);
   const found=await unauditedBase(root, state.head, target);
   if (!found.count) return;
   const message=await unauditedMessage(root, found, target, docs.config.integrationBranch);
@@ -585,13 +591,15 @@ function heldByRemote(root, recorded, remote, name, next) {
 
 // Hooks linked by a version that kept no remote record cannot tell a pulled commit from a local one.
 async function unrecordedRemote(root) {
-  const recorded = await recordedRemotes(root) ?? {};
+  let recorded;
+  try { recorded = await recordedRemotes(root); } catch { recorded = null; }
   const names = command('git', ['remote'], root).stdout.toString().split('\n').filter(Boolean);
   const current = name => command('git', ['remote', 'get-url', name], root).stdout.toString().replace(/\n$/u, '');
+  if (!recorded) return names.length ? ' 원격에서 병합한 커밋을 받는 중이라면 원격 주소의 기록(remotes.json)이 없거나 읽을 수 없습니다. 주소를 확인한 뒤 터미널에서 lubyanka install-hooks <Git 루트> --accept-remotes --reason "<확인한 내용>"을 실행하세요.' : '';
   if (names.every(name => recorded[name] === current(name))) return '';
   const moved = names.filter(name => Object.hasOwn(recorded, name) && recorded[name] !== current(name));
   if (moved.length) return ' 원격에서 병합한 커밋을 받는 중이라면 원격 주소(' + moved.join(', ') + ')가 설치 때의 기록과 다릅니다. 주소를 확인한 뒤 터미널에서 lubyanka install-hooks <Git 루트> --accept-remotes --reason "<확인한 내용>"을 실행하세요.';
-  return ' 원격에서 병합한 커밋을 받는 중이라면 설치된 판의 install-hooks를 먼저 실행하세요. 연결된 훅에 지금의 원격 주소 기록이 없습니다.';
+  return ' 원격에서 병합한 커밋을 받는 중이라면 설치 뒤에 더한 원격(' + names.filter(name => !Object.hasOwn(recorded, name)).join(', ') + ')이 기록에 없습니다. 주소를 확인한 뒤 터미널에서 lubyanka install-hooks <Git 루트> --accept-remotes --reason "<확인한 내용>"을 실행하세요.';
 }
 
 // Only the local branch of the same name is pushed to the remote integration or release branch.

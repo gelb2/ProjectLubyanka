@@ -229,7 +229,15 @@ function currentRef(root) {
   return gitText(root,['symbolic-ref','HEAD']);
 }
 
-export async function settle(root,action,approvalFile) {
+// `warnings` is the caller's list: execute collects the warnings of its stages in it. Without one, the warnings of this
+// step go into the result of the step.
+export async function settle(root,action,approvalFile,warnings) {
+  const own=warnings ?? [];
+  const result=await settleStep(root,action,approvalFile,own);
+  return !warnings && own.length && result && typeof result==='object' ? {...result,warnings:[...new Set([...(result.warnings ?? []),...own])]} : result;
+}
+
+async function settleStep(root,action,approvalFile,warnings) {
   const ledger = await latest(root);
   if (!ledger) throw new Error('원장이 없습니다.');
   const cancellation=await cancelled(root,ledger?.plan?.task);
@@ -298,6 +306,7 @@ export async function settle(root,action,approvalFile) {
   if (!task.offer) {
     const guard = plan && await settingsGuard(root,ledger,plan.integrationRef);
     if (guard?.stop || guard?.refuse) return {status:'pending',id:task.id,state:task.state,reason:guard.stop ?? guard.refuse};
+    if (guard?.warn && !warnings.includes(guard.warn)) warnings.push(guard.warn);
     if (task.mergeCheck) {
       const previous=await signedRows(root,task.mergeCheck,'merge_check.json');
       if (previous.verdict==='REJECT') return rejectCandidates(root,ledger,task,[previous]);
@@ -317,7 +326,7 @@ export async function settle(root,action,approvalFile) {
     await publish(root,ledger,{'merge_check.json':body});
     git(root,['update-ref','refs/lubyanka/offers/' + task.token,merge]);
     if (action === 'offer') return {status:'ready',...task.offer};
-    return settle(root,'integrate');
+    return settleStep(root,'integrate',undefined,warnings);
   }
   if (action === 'offer') return {status:'ready',...task.offer};
   if (await hasWorktreeChanges(root, candidate.tree) || gitText(root,['rev-parse','--verify','HEAD']) !== task.head) throw new Error('기존 작업을 보존하기 위해 깨끗한 작업 트리가 필요합니다.');
@@ -332,7 +341,7 @@ export async function settle(root,action,approvalFile) {
     }
     throw error;
   }
-  return settle(root,'integrate');
+  return settleStep(root,'integrate',undefined,warnings);
 }
 
 function offerParents(root,task,commit,integrated) {

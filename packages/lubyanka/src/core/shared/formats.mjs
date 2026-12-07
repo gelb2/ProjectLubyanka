@@ -25,7 +25,7 @@ export const upgrades = Object.freeze(Object.fromEntries(Object.keys(kinds).map(
 
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const isStamp = format => isObject(format) && typeof format.kind === 'string' && Number.isSafeInteger(format.v) &&
-  format.v >= 1 && typeof format.by === 'string' && format.by.length > 0;
+  format.v >= 1 && typeof format.by === 'string' && format.by.length > 0 && (format.first === undefined || (typeof format.first === 'string' && format.first.length > 0));
 const stripped = value => { const {stamp, ...rest} = value; return rest; };
 
 export class FormatError extends Error {
@@ -37,16 +37,38 @@ export class FormatError extends Error {
 const origins = new WeakMap();
 export const originOf = value => (value && typeof value === 'object' ? origins.get(value) : undefined);
 
-export function stamp(kind, value) {
+// `first` is the version that first wrote the record, set once. A record this code creates carries the current
+// version. A record written before stamps (0.14.7 and earlier) that this code saves for the first time carries
+// `preStamp` and keeps it. The writer that rewrites a record passes what the file on disk said (firstOfRecord).
+export const preStamp = 'pre-stamp';
+export function stamp(kind, value, first) {
   if (!Object.hasOwn(kinds, kind)) throw Error('알 수 없는 기록 종류입니다 · ' + kind);
   if (!isObject(value)) throw Error('형식 표지는 객체 기록에만 적습니다 · ' + kind);
   const {stamp, ...rest} = value;
-  return {stamp: {kind, v: kinds[kind], by: packageVersion}, ...rest};
+  return {stamp: {kind, v: kinds[kind], by: packageVersion, first: first ?? packageVersion}, ...rest};
 }
 
-// A task counts as begun by this code only when its state carries the `base` record the new `begin` writes.
-// A stamp cannot tell: any save by this code stamps a task that an earlier version began.
-export const begunUnderNewCode = state => state?.base !== undefined && state?.base !== null;
+// What an existing record's bytes say about who first wrote it: preStamp for an unstamped record, its own `first`
+// for a stamped one, the writer's version for a stamp that predates `first`. Undefined when there is nothing to read.
+export function firstOfRecord(content) {
+  let value;
+  try { value = JSON.parse(content); } catch { return undefined; }
+  if (!isObject(value)) return undefined;
+  if (!isStamp(value.stamp)) return preStamp;
+  return value.stamp.first ?? value.stamp.by;
+}
+
+// Whether a record was begun before stamps. Only positive evidence says so: the record is unstamped, or its
+// stamp names preStamp as the first writer. A record this version created is never legacy, so a field deleted
+// from it is damage, not an older record.
+export function legacyRecord(record) {
+  const origin = originOf(record);
+  return origin !== undefined && (origin.v === 0 || origin.first === preStamp);
+}
+export const damagedTask = state => state?.kind === 'development' && state.baseline && !legacyRecord(state) && (state.base === undefined || state.base === null)
+  ? '이 과업의 상태(task.json)는 이 판이 만든 것인데 시작 기준(base)이 없습니다 · 기록이 훼손됐습니다. 기록은 바꾸지 않았습니다. 다음: 같은 지시로 새 과업을 begin하세요(--resume 없이).' : undefined;
+export const damagedLedger = ledger => ledger && !legacyRecord(ledger) && !ledger.settings
+  ? '이 원장은 이 판이 발령한 것인데 설정 봉인(settings)이 없습니다 · 원장이 훼손됐습니다. 원장은 바꾸지 않았습니다. 다음: 통합 브랜치의 끝에서 만든 브랜치에서 같은 원문으로 begin한 뒤 gosplan prepare로 지시를 다시 발령하세요.' : undefined;
 
 export function legacyShape(kind, value) {
   return legacyShapes[kind]?.(value);
@@ -78,7 +100,7 @@ export function read(kind, value, where = kind) {
     if (format.v > kinds[kind]) throw newerRefusal(where, kind, format);
     let result = stripped(value);
     for (const step of upgrades[kind]) if (step.from === format.v && Number.isInteger(step.from)) result = step.fn(result);
-    origins.set(result, {v: format.v, shape: kind + '/v' + format.v, by: format.by});
+    origins.set(result, {v: format.v, shape: kind + '/v' + format.v, by: format.by, first: format.first ?? format.by});
     return {value: result, origin: origins.get(result)};
   }
   const shape = legacyShape(kind, value);

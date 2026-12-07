@@ -9,13 +9,21 @@ import { politruk } from '../politruk/politruk.mjs';
 import {cancelled} from './halt.mjs';
 import { completedCampaign, recover, retry, settle } from './fallback.mjs';
 
+// The warnings of prepare, dispatch and settle (an older task's settings, a forgeable measurement) reach the output.
 export async function execute(root, control) {
+  const warnings = [];
+  const result = await executeLoop(root, control, warnings);
+  const all = [...new Set([...(result?.warnings ?? []), ...warnings])];
+  return all.length && result && typeof result === 'object' ? { ...result, warnings: all } : result;
+}
+
+async function executeLoop(root, control, warnings) {
   if (control) {
     const state=await loadState(stateDir(root));
     const cancellation=await cancelled(root,state.task);
     if (cancellation) return cancellation;
     await latest(root,{repairInvalidStop:true});
-    await prepare(root,control);
+    await prepare(root,control,false,warnings);
   }
   for (;;) {
     const ledger = await latest(root,{repairInvalidStop:true});
@@ -42,7 +50,7 @@ export async function execute(root, control) {
       continue;
     }
     if (task.worker?.status === 'FAILED') { await retry(root); continue; }
-    if (['PENDING','PURGED'].includes(task.state)) await dispatch(root);
+    if (['PENDING','PURGED'].includes(task.state)) warnings.push(...(await dispatch(root)).warnings ?? []);
     else if (task.state === 'IN_PROGRESS' && !task.worker) {
       try { await worker(root); }
       catch (error) {
@@ -55,7 +63,7 @@ export async function execute(root, control) {
     } else if (task.state === 'IN_PROGRESS' && !task.voenpred) await voenpred(root);
     else if (task.state === 'VOENPRED_PASS' && !task.politruk) await politruk(root);
     else if (task.state === 'POLITRUK_PASS') {
-      const result = await settle(root,'integrate');
+      const result = await settle(root,'integrate',undefined,warnings);
       if (result.status === 'pending' && result.state!=='QUARANTINED') return result;
     } else if (['IN_PROGRESS','VOENPRED_PASS'].includes(task.state)) {
       const result = await retry(root);

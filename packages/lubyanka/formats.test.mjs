@@ -6,7 +6,7 @@ import {cpSync,existsSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpat
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-import {FormatError,acceptedRuntimeSeal,algorithms,floorProblem,kindOfFile,kinds,legacyShape,originOf,peek,read,releasedRuntimeId,runtimeSeals,stamp} from './src/core/shared/formats.mjs';
+import {FormatError,acceptedRuntimeSeal,algorithms,damagedLedger,damagedTask,firstOfRecord,floorProblem,kindOfFile,kinds,legacyRecord,legacyShape,originOf,peek,preStamp,read,releasedRuntimeId,runtimeSeals,stamp} from './src/core/shared/formats.mjs';
 import {packageVersion} from './src/core/shared/version.mjs';
 import {readLedgerFile} from './src/core/shared/ledger-paths.mjs';
 import {loadState,save} from './src/core/shared/project.mjs';
@@ -45,7 +45,7 @@ test('every kind: an unstamped 0.14.x record is read as it was, a stamped newest
     assert.deepEqual(old.value,value,kind);
     assert.equal(old.origin.v,0);assert.equal(old.origin.by,null);assert.match(old.origin.shape,new RegExp('^'+kind+'/'));
     const written=stamp(kind,value);
-    assert.deepEqual(written.stamp,{kind,v:kinds[kind],by:packageVersion});
+    assert.deepEqual(written.stamp,{kind,v:kinds[kind],by:packageVersion,first:packageVersion});
     assert.equal(Object.keys(written)[0],'stamp');
     const current=read(kind,JSON.parse(JSON.stringify(written)),'/where/'+kind);
     assert.deepEqual(current.value,value,'the reader sees the shape it always saw: '+kind);
@@ -99,13 +99,15 @@ test('state files: an older task and ledger are read, saved in the newest shape 
     assert.deepEqual(await loadState(dir),unstamped.task);
     await save(dir,'task.json',{...unstamped.task,instruction:'y'});
     const after=JSON.parse(readFileSync(join(dir,'task.json'),'utf8'));
-    assert.deepEqual(after.stamp,{kind:'task',v:1,by:packageVersion});
+    // The record was written before stamps: its first writer is the fixed marker, and it stays so on every later save.
+    assert.deepEqual(after.stamp,{kind:'task',v:1,by:packageVersion,first:preStamp});
     const kept=join(dir,'pre-upgrade','task.json.task-L2');
     assert.deepEqual(JSON.parse(readFileSync(kept,'utf8')),unstamped.task);
     await save(dir,'task.json',{...unstamped.task,instruction:'z'});
     assert.deepEqual(JSON.parse(readFileSync(kept,'utf8')),unstamped.task,'the first copy is not replaced');
     assert.deepEqual(readdirSync(join(dir,'pre-upgrade')),['task.json.task-L2']);
     assert.equal((await loadState(dir)).instruction,'z');
+    assert.equal(JSON.parse(readFileSync(join(dir,'task.json'),'utf8')).stamp.first,preStamp,'the first writer does not change');
     // A state this version cannot place is kept as it was when a new one replaces it.
     writeFileSync(join(dir,'task.json'),JSON.stringify({something:'else'}));
     await save(dir,'task.json',unstamped.task);
@@ -190,7 +192,7 @@ test('a fingerprint a released version sealed is accepted from the table, one th
 test('policy pins and tip-acceptance receipts are written stamped, read through read, and have no unstamped form',()=>{
   for (const [kind,value] of Object.entries(unreleased)) {
     const written=stamp(kind,value);
-    assert.deepEqual(written.stamp,{kind,v:kinds[kind],by:packageVersion});
+    assert.deepEqual(written.stamp,{kind,v:kinds[kind],by:packageVersion,first:packageVersion});
     const back=read(kind,JSON.parse(JSON.stringify(written)),'/where/'+kind);
     assert.deepEqual(back.value,value,kind);
     assert.equal(back.origin.v,kinds[kind]);
@@ -213,5 +215,43 @@ test('save writes the policy pin records stamped',async()=>{
     assert.deepEqual(read('policy-pin',JSON.parse(text),'p').value,unreleased['policy-pin']);
     await save(dir,'policy-pin.pending.json',unreleased['policy-pin-pending']);
     assert.equal(JSON.parse(readFileSync(join(dir,'policy-pin.pending.json'),'utf8')).stamp.kind,'policy-pin-pending');
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+});
+
+test('an older record is told by positive evidence: no stamp, or a stamp whose first writer is the pre-stamp marker; a field missing from a new record is damage',async()=>{
+  const dir=scratch();
+  try {
+    const old={...unstamped.task,kind:'development',baseline:'a'.repeat(40)};
+    const oldLedger={...unstamped.ledger};
+    delete oldLedger.settings;
+    // Written by 0.14.7 or earlier: unstamped. Saved once by this version: the first writer stays the marker.
+    writeFileSync(join(dir,'task.json'),JSON.stringify(old));
+    assert.equal(legacyRecord(await loadState(dir)),true);
+    assert.equal(damagedTask(await loadState(dir)),undefined,'an older task without base is not damaged');
+    await save(dir,'task.json',old);
+    assert.equal(legacyRecord(await loadState(dir)),true,'still older after this version saved it');
+    assert.equal(firstOfRecord(readFileSync(join(dir,'task.json'),'utf8')),preStamp);
+    // A task this version created is new: its first writer is the current version, and a missing base is damage.
+    const fresh=join(dir,'fresh');mkdirSync(fresh);
+    await save(fresh,'task.json',{...old,base:{integration:'a'.repeat(40)}});
+    assert.equal(JSON.parse(readFileSync(join(fresh,'task.json'),'utf8')).stamp.first,packageVersion);
+    assert.equal(legacyRecord(await loadState(fresh)),false);
+    assert.equal(damagedTask(await loadState(fresh)),undefined);
+    const {base,...withoutBase}=await loadState(fresh);
+    await save(fresh,'task.json',withoutBase);
+    const damaged=damagedTask(await loadState(fresh));
+    assert.match(damaged,/base/u);assert.match(damaged,/begin/u);
+    // A stamp that was edited to say the pre-stamp marker is the same as an old record: the file on disk is the evidence,
+    // and a stamp written by this version never says it. The ledger side is the same.
+    const ledgerPath=join(dir,'000000000001');mkdirSync(ledgerPath);
+    writeFileSync(join(ledgerPath,'ledger.json'),JSON.stringify(oldLedger));
+    assert.equal(legacyRecord(await readLedgerFile(ledgerPath)),true);
+    assert.equal(damagedLedger(await readLedgerFile(ledgerPath)),undefined);
+    const newLedger={...oldLedger};
+    writeFileSync(join(ledgerPath,'ledger.json'),JSON.stringify(stamp('ledger',newLedger)));
+    assert.equal(legacyRecord(await readLedgerFile(ledgerPath)),false);
+    assert.match(damagedLedger(await readLedgerFile(ledgerPath)),/settings/u);
+    writeFileSync(join(ledgerPath,'ledger.json'),JSON.stringify(stamp('ledger',{...newLedger,settings:{commit:'b'.repeat(40),files:{}}})));
+    assert.equal(damagedLedger(await readLedgerFile(ledgerPath)),undefined);
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });
