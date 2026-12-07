@@ -10,6 +10,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 export class Unavailable extends Error {}
+// The code of a worker run that ended waiting for the other provider: no answer was usable and nobody is to blame.
+export const waitingForProvider = 'EMPTY_ANSWER_WAIT';
 export const otherProvider = name => name === 'codex' ? 'claude' : 'codex';
 
 // The ledger records which file answered as a provider. A substitute on PATH has another path and digest.

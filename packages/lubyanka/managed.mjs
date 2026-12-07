@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { evaluateOracle } from './engine.mjs';
 import { audit, begin, finish, guardCommit, guardPush, guardReferences, permit, plan, reviewDraft, verify } from './gate.mjs';
-import { ensureConnected, hookChainMarker, hookWorktree, installHooks } from './hooks.mjs';
+import { ensureConnected, hookWorktree, installHooks, previousHookSkipped } from './hooks.mjs';
 import { command } from './src/core/shared/lab.mjs';
 import { adopt, json } from './src/core/shared/project.mjs';
 import { validateGost, validateScope } from './pipeline-contract.mjs';
@@ -24,6 +24,7 @@ import {taskExecution,controlLease,completeCancellation,cancelled,cancellationPa
 import {loadState,readState,stateDir} from './src/core/shared/project.mjs';
 import { execute } from './execute.mjs';
 import { hookContext } from './src/core/shared/git.mjs';
+import { ensureInventory } from './src/core/shared/legacy-inventory.mjs';
 
 const usage = [
     'lubyanka <adopt|audit|install-hooks|session-install> <Git 루트>',
@@ -70,6 +71,8 @@ async function main() {
     const [, , , recorded, hook, branch, prior, ...args] = process.argv;
     // The working tree is the one Git names through GIT_DIR, not the one the wrapper was written for.
     const root = await hookWorktree(recorded);
+    // The first run of this code in a repository may be a hook an earlier version installed.
+    await ensureInventory(root);
     const input = ['reference-transaction', 'pre-push'].includes(hook) ? readFileSync(0) : undefined;
     if (hook === 'pre-commit') await guardCommit(root, branch);
     if (hook === 'pre-push') await guardPush(root, branch, input.toString());
@@ -79,10 +82,9 @@ async function main() {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
-    if (!prior) return 0;
-    // A wrapper that finds this set is running inside the previous hook and does nothing more.
-    const chained = { ...process.env, [hookChainMarker]: '1' };
-    if (!input) return command(prior, args, root, { stdio: ['ignore', 'inherit', 'inherit'], env: chained }).status ?? 1;
+    // The previous hook is not called when it is this wrapper or another one this package wrote: the chain ends there.
+    if (await previousHookSkipped(prior)) return 0;
+    if (!input) return command(prior, args, root, { stdio: ['ignore', 'inherit', 'inherit'], env: process.env }).status ?? 1;
 
     // A previous hook may exit successfully without reading Git's transaction.
     const directory = await mkdtemp(join(tmpdir(), 'lubyanka-hook-'));
@@ -91,7 +93,7 @@ async function main() {
       await writeFile(path, input, { mode: 0o600 });
       const transaction = await open(path, 'r');
       try {
-        return command(prior, args, root, { stdio: [transaction.fd, 'inherit', 'inherit'], env: chained }).status ?? 1;
+        return command(prior, args, root, { stdio: [transaction.fd, 'inherit', 'inherit'], env: process.env }).status ?? 1;
       } finally {
         await transaction.close();
       }
@@ -126,6 +128,8 @@ async function main() {
     return report({ status: 'valid', version: policy.version });
   }
   const root = await realpath(path);
+  // Before any task logic: what stands here now is what an earlier version left (decision 35).
+  await ensureInventory(root);
   if (action !== 'install-hooks') await ensureConnected(root);
   if (action==='session-run' && arg) {
     const {runControlled}=await import('./session-run.mjs');
@@ -199,5 +203,10 @@ try {
   process.exitCode = (await main()) ?? 0;
 } catch (error) {
   if (error.code==='CANCELLED' && error.receipt?.status==='cancelled') process.exitCode=report(error.receipt);
-  else { console.error(error.message); process.exitCode=1; }
+  else {
+    console.error(error.message);
+    // The warnings of the stages that ran before the refusal.
+    for (const warning of error.warnings ?? []) console.error(warning.startsWith('경고 ·') ? warning : '경고 · ' + warning);
+    process.exitCode=1;
+  }
 }

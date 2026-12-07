@@ -14,7 +14,7 @@ import { git,gitText } from '../shared/lab.mjs';
 import { hasWorktreeChanges, hash,stateDir } from '../shared/project.mjs';
 import { lockedPacket } from '../sharashka/worker.mjs';
 import { signedRows } from '../politruk/politruk.mjs';
-import { otherProvider } from '../shared/provider.mjs';
+import { otherProvider, waitingForProvider } from '../shared/provider.mjs';
 import { inspect } from '../voenpred/voenpred.mjs';
 
 const bans = {
@@ -142,6 +142,14 @@ export async function retry(root) {
       refutation_evidence:'ABORT_SCHEMA',hard_ban:'검증할 수 있는 구조화한 항명 근거가 필요하다.'},task.preferred ?? 'codex');
   }
   if (task.worker?.status === 'FAILED') {
+    // No second opinion could be had: the attempt is not spent and nothing is recorded against the worker. The run
+    // is cleared and the next execute asks again, so the other provider is asked when it is back.
+    if (task.worker.faultCode===waitingForProvider) {
+      const reason=task.worker.error;
+      clearRun(task);
+      await publish(root,ledger);
+      return {status:'pending',state:task.state,id:task.id,reason};
+    }
     if (task.worker.faultCode) {
       return workerFault(root,ledger,task,{code:task.worker.faultCode});
     }

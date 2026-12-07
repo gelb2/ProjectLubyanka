@@ -13,6 +13,7 @@ import {candidateTree,sourcePacket} from './worker.mjs';
 import {inspect} from './voenpred.mjs';
 import {hash} from './src/core/shared/project.mjs';
 import {read as readFormat,stamp as stampFormat} from './src/core/shared/formats.mjs';
+import {packageVersion as packageVersionOf} from './src/core/shared/version.mjs';
 import * as gosplanModule from './src/core/gosplan/gosplan.mjs';
 import {checkContent,checkPatterns,checkTamper} from './src/core/voenpred/voenpred.mjs';
 import {changedEntries,renderChanges,renderParts} from './src/core/shared/tree-delta.mjs';
@@ -760,8 +761,12 @@ test('a sealed order reads its settings from the commit it sealed; an order open
   const scope={read:[],write:['x.cjs'],snapshots:[],intentional_constraints:[]};
   const locked={'gost.json':{version:1,protected_paths:[]},'baseline.json':{baseline:{}}};
   const spaceAt=ledger=>workerSpace(repo,originHead,scope,locked,{origin:gosplanModule.settingsCommit(repo,ledger)});
-  // A ledger as 0.14.7 or earlier wrote it: unstamped, read through the format reader, which records that it is older.
-  const older=fields=>readFormat('ledger',{version:1,portProtocol:5,...fields},'older ledger').value;
+  // The inventory this code wrote when it first ran here listed the campaign of the ledger 0.14.7 left. Listing is the only
+  // thing that makes a ledger without its settings seal an older one; what the record says about itself is not looked at.
+  mkdirSync(join(repo,'.git','lubyanka'),{recursive:true});
+  writeFileSync(join(repo,'.git','lubyanka','legacy-inventory.json'),JSON.stringify(stampFormat('legacy-inventory',
+    {snapshot:{version:'0.14.8',at:'2026-01-01T00:00:00.000Z'},tasks:[],ledgers:[{campaign:'c-older',revision:1,sha256:'a'.repeat(64)}]})));
+  const older=fields=>readFormat('ledger',{version:1,portProtocol:5,campaign:'c-older',...fields},'older ledger').value;
   // An order opened by 0.14.7 or earlier reads settings where that version did, at its base commit, even though
   // the ledger recorded an integration tip: its worker space and limits do not change halfway.
   assert.equal(gosplanModule.settingsCommit(repo,older({originHead,integrationHead})),originHead);
@@ -769,11 +774,14 @@ test('a sealed order reads its settings from the commit it sealed; an order open
   // A sealed order reads the commit it sealed.
   assert.equal(gosplanModule.settingsCommit(repo,{originHead,integrationHead:'0'.repeat(40),settings:{commit:integrationHead,files:{}}}),integrationHead);
   assert.equal(gosplanModule.settingsCommit(repo,older({originHead})),originHead);
-  // A ledger this version wrote that lacks `settings` is damaged, not an older one: it is refused.
-  const written=readFormat('ledger',JSON.parse(JSON.stringify(stampFormat('ledger',{version:1,portProtocol:5,originHead,integrationHead}))),'new ledger').value;
-  assert.throws(()=>gosplanModule.settingsCommit(repo,written),/설정 봉인\(settings\)이 없습니다 · 원장이 훼손됐습니다/u);
-  // The same record with the stamp of a ledger a version before stamps first wrote is an older one.
-  const keptOld=readFormat('ledger',JSON.parse(JSON.stringify(stampFormat('ledger',{version:1,portProtocol:5,originHead,integrationHead},'pre-stamp'))),'saved older ledger').value;
+  // A ledger of a campaign the inventory does not list that lacks `settings` is damaged, not an older one: it is refused.
+  const written=readFormat('ledger',JSON.parse(JSON.stringify(stampFormat('ledger',{version:1,portProtocol:5,campaign:'c-new',originHead,integrationHead}))),'new ledger').value;
+  assert.throws(()=>gosplanModule.settingsCommit(repo,written),/설정 봉인\(settings\)이 없습니다 · 원인: .*훼손/u);
+  // A stamp that says `pre-stamp` does not list a campaign: only the inventory does.
+  const claimsOld=readFormat('ledger',JSON.parse(JSON.stringify(stampFormat('ledger',{version:1,portProtocol:5,campaign:'c-new',originHead,integrationHead},'pre-stamp'))),'saved ledger').value;
+  assert.throws(()=>gosplanModule.settingsCommit(repo,claimsOld),/설정 봉인\(settings\)이 없습니다/u);
+  // A stamped ledger of the listed campaign is the older one still.
+  const keptOld=readFormat('ledger',JSON.parse(JSON.stringify(stampFormat('ledger',{version:1,portProtocol:5,campaign:'c-older',originHead,integrationHead}))),'saved older ledger').value;
   assert.equal(gosplanModule.settingsCommit(repo,keptOld),originHead);
   assert.deepEqual(workerSpace(repo,originHead,scope,locked,{origin:originHead}).read('secret.cjs'),{text:'exports.key=1;\n'});
 });
@@ -1266,27 +1274,140 @@ test('layer 1: with hook-origin.json lost, install-hooks (also --accept-tip) nev
   assert.equal(h.git('config','--get','core.hooksPath'),join(h.common,'hooks'));
 });
 
-test('layer 2: a wrapper that runs inside a previous-hook call starts no package hook and calls no previous hook; the call it makes carries the marker',t=>{
+// Layer 2 (decision 37): no environment variable. At run time the wrapper does not call a previous hook that is the wrapper
+// itself, a link to it, or another wrapper this package wrote; every other previous hook is called as before.
+test('layer 2: a wrapper never calls a previous hook that is a package wrapper or itself, in the shell fallback and in the package process; a host hook is called',t=>{
   const h=host(t);
   const wrapper=readFileSync(join(h.common,'hooks','reference-transaction'),'utf8');
+  const ran=join(h.dir,'stub-ran');
   const script=(name,body)=>{ const path=join(h.dir,name); writeFileSync(path,'#!/bin/sh\n'+body+'\n',{mode:0o755}); return path; };
-  const ran=join(h.dir,'stub-ran'), seen=join(h.dir,'prior-saw');
-  const withFields=(file,fields)=>{
+  const textWith=fields=>{
     let text=wrapper;
     for (const [key,value] of Object.entries(fields)) text=text.replace(new RegExp('^'+key+'=.*$','mu'),key+"='"+value+"'");
-    const path=join(h.dir,file); writeFileSync(path,text,{mode:0o755}); return path;
+    return text;
   };
-  const run=(path,args,extra={},input='a b refs/heads/x\n')=>spawnSync('sh',[path,...args],{cwd:h.root,env:{...h.env,...extra},input,encoding:'utf8',timeout:20000});
-  // (a) The marker is checked on entry: set, the package process is not started; not set, it is.
-  const asNode=withFields('wrapper-node-stub',{node_recorded:script('stub-node.sh','echo ran > '+JSON.stringify(ran))});
-  assert.equal(run(asNode,['prepared'],{LUBYANKA_HOOK_CHAIN:'1'}).status,0);
-  assert.equal(existsSync(ran),false,'a wrapper inside a previous-hook call starts nothing');
-  assert.equal(run(asNode,['prepared']).status,0);
-  assert.equal(existsSync(ran),true,'without the marker the same wrapper starts the package hook');
-  // (b) The previous hook the package calls sees the marker, so a wrapper reached through it does nothing more.
-  const asPrior=withFields('wrapper-with-prior',{prior:script('prior.sh','echo "${LUBYANKA_HOOK_CHAIN-unset}" > '+JSON.stringify(seen))});
-  assert.equal(run(asPrior,['committed']).status,0);
-  assert.equal(readFileSync(seen,'utf8').trim(),'1');
+  const withFields=(file,fields)=>{ const path=join(h.dir,file); writeFileSync(path,textWith(fields),{mode:0o755}); return path; };
+  const run=(path,input='a b refs/heads/x\n')=>spawnSync('sh',[path,'committed'],{cwd:h.root,env:h.env,input,encoding:'utf8',timeout:20000});
+  const reset=()=>rmSync(ran,{force:true});
+  // A script that carries the package's marker line is a wrapper of this package, whatever else it holds.
+  const marked=script('marked.sh','# lubyanka-hook 2 · a wrapper of the package\necho ran > '+JSON.stringify(ran));
+  const hostHook=script('host.sh','cat >/dev/null; echo ran > '+JSON.stringify(ran));
+  const lost={entry_recorded:join(h.dir,'no-such-entry.mjs'),entry_relative:''};
+  for (const [label,fields] of [['shell fallback',lost],['package process',{}]]) {
+    const tag=label.replace(' ','-');
+    reset();
+    assert.equal(run(withFields('to-host-'+tag,{...fields,prior:hostHook})).status,0,label);
+    assert.equal(existsSync(ran),true,label+': a host hook is called');
+    reset();
+    assert.equal(run(withFields('to-marked-'+tag,{...fields,prior:marked})).status,0,label);
+    assert.equal(existsSync(ran),false,label+': a previous hook that carries the package marker is not called');
+    // The wrapper itself, by its own path and through a link: the call that would never end is not made.
+    const self=join(h.dir,'self-'+tag), link=join(h.dir,'link-'+tag);
+    writeFileSync(self,textWith({...fields,prior:self}),{mode:0o755});
+    const own=run(self);
+    assert.equal(own.status,0,label+': prior is the wrapper itself '+own.stderr);
+    symlinkSync(self,link);
+    writeFileSync(self,textWith({...fields,prior:link}),{mode:0o755});
+    const linked=run(self);
+    assert.equal(linked.status,0,label+': prior is a link to the wrapper itself '+linked.stderr);
+    // A previous hook that is not an executable file calls nothing.
+    assert.equal(run(withFields('to-none-'+tag,{...fields,prior:join(h.dir,'missing')})).status,0,label);
+  }
+});
+
+test('the old chain variable is not honoured: with it set, a commit on the integration branch and a reference update are still refused',t=>{
+  const h=host(t);
+  writeFileSync(join(h.root,'plain.txt'),'x\n');h.git('add','plain.txt');
+  const commit=h.sh('git',['commit','-qm','direct'],h.root,{LUBYANKA_HOOK_CHAIN:'1'});
+  assert.notEqual(commit.code,0,commit.out);
+  assert.match(commit.out,/begin|lubyanka|통합 브랜치|검증/u);
+  const before=h.git('rev-parse','develop');
+  const unreviewed=h.git('commit-tree','develop^{tree}','-p','develop','-m','unreviewed');
+  const moved=h.sh('git',['update-ref','refs/heads/develop',unreviewed],h.root,{LUBYANKA_HOOK_CHAIN:'1'});
+  assert.notEqual(moved.code,0,moved.out);
+  assert.equal(h.git('rev-parse','develop'),before);
+  assert.equal(h.cli('install-hooks',h.root).code,0);
+  assert.doesNotMatch(readFileSync(join(h.common,'hooks','reference-transaction'),'utf8'),/LUBYANKA_HOOK_CHAIN/u);
+});
+
+test('a host hook that runs Git itself: its nested reference update and its nested commit on the integration branch go through the package check',t=>{
+  const h=host(t);
+  const log=join(h.dir,'nested.log');
+  const unreviewed=h.git('commit-tree','develop^{tree}','-p','develop','-m','unreviewed');
+  writeFileSync(join(h.dir,'X'),unreviewed);
+  const hooks=join(h.root,'.git','hooks');
+  mkdirSync(hooks,{recursive:true});
+  writeFileSync(join(hooks,'reference-transaction'),`#!/bin/sh
+input=$(cat)
+case "$1:$input" in
+  committed:*refs/tags/nested-update-*) git update-ref refs/heads/develop "$(cat ${JSON.stringify(join(h.dir,'X'))})" 2>>${JSON.stringify(log)}; echo "update-ref exit $?" >> ${JSON.stringify(log)} ;;
+  committed:*refs/tags/nested-commit-*) git commit --allow-empty -qm nested 2>>${JSON.stringify(log)}; echo "commit exit $?" >> ${JSON.stringify(log)} ;;
+esac
+exit 0
+`,{mode:0o755});
+  assert.equal(h.cli('install-hooks',h.root).code,0);
+  const before=h.git('rev-parse','develop');
+  assert.equal(h.sh('git',['tag','nested-update-1'],h.root).code,0);
+  assert.match(readFileSync(log,'utf8'),/update-ref exit [1-9]/u,'the nested update was refused');
+  assert.equal(h.git('rev-parse','develop'),before,'the nested update moved nothing');
+  rmSync(log);
+  assert.equal(h.sh('git',['tag','nested-commit-1'],h.root).code,0);
+  const nested=readFileSync(log,'utf8');
+  assert.match(nested,/commit exit [1-9]/u,'the nested commit was refused');
+  assert.match(nested,/통합 브랜치|begin|검증/u,'by the package check: '+nested);
+  assert.equal(h.git('rev-parse','develop'),before,'the nested commit moved nothing');
+});
+
+test('the refusal that tells to run install-hooks names the exceptions of the release record, as the command makes them',async t=>{
+  const h=host(t);
+  h.git('config','--unset','core.hooksPath');
+  const {requireHooks}=await import(hooksModule);
+  await assert.rejects(()=>requireHooks(h.root,h.common),/배포 브랜치가 아직 없거나 설정의 배포 브랜치 이름이 바뀐 때에만 새로 씁니다/u);
+});
+
+// --- decision 38: the origin record of the host's hooks is rebuilt from the wrappers, never emptied --------------------
+for (const where of ['the default hooks folder','a core.hooksPath folder']) for (const damage of ['missing','unreadable']) {
+  test('with hook-origin.json '+damage+' and the host hooks in '+where+', install-hooks rebuilds the record from the wrappers and the host hooks keep running, in the same order',t=>{
+    const h=host(t);
+    const log=join(h.dir,'host.log');
+    const folder=where==='the default hooks folder' ? join(h.root,'.git','hooks') : join(h.root,'host-hooks');
+    mkdirSync(folder,{recursive:true});
+    if (where!=='the default hooks folder') h.git('config','core.hooksPath',folder);
+    writeFileSync(join(folder,'pre-commit'),'#!/bin/sh\necho "pre-commit" >> '+JSON.stringify(log)+'\n',{mode:0o755});
+    writeFileSync(join(folder,'reference-transaction'),'#!/bin/sh\ncat >/dev/null\necho "rt $1" >> '+JSON.stringify(log)+'\n',{mode:0o755});
+    assert.equal(h.cli('install-hooks',h.root).code,0);
+    const priors=()=>['pre-commit','reference-transaction'].map(name=>readFileSync(join(h.common,'hooks',name),'utf8').match(/^prior='(.*)'$/mu)?.[1]);
+    assert.deepEqual(priors(),[join(folder,'pre-commit'),join(folder,'reference-transaction')]);
+    const trace=name=>{ rmSync(log,{force:true}); assert.equal(h.sh('git',['tag',name],h.root).code,0); return readFileSync(log,'utf8').trim().split('\n'); };
+    const before=trace('before');
+    assert.deepEqual(before.slice(-2),['rt prepared','rt committed']);
+    if (damage==='missing') rmSync(join(h.common,'hook-origin.json')); else writeFileSync(join(h.common,'hook-origin.json'),'{');
+    const installed=h.cli('install-hooks',h.root);
+    assert.equal(installed.code,0,installed.out);
+    assert.match(installed.out,/hook-origin\.json/u,'the rebuild is said in the output');
+    assert.equal(JSON.parse(h.read('hook-origin.json')).previous,folder);
+    assert.deepEqual(priors(),[join(folder,'pre-commit'),join(folder,'reference-transaction')],'the wrappers still name the host hooks');
+    assert.deepEqual(trace('after'),before,'the host hook runs again, in the same order');
+  });
+}
+
+test('with hook-origin.json lost and no wrapper left either, install-hooks refuses with the cause and the next step, and writes nothing',t=>{
+  const h=host(t);
+  rmSync(join(h.common,'hook-origin.json'));
+  rmSync(join(h.common,'hooks'),{recursive:true,force:true});
+  const refused=h.cli('install-hooks',h.root);
+  assert.notEqual(refused.code,0,refused.out);
+  assert.match(refused.out,/hook-origin\.json/u);
+  assert.match(refused.out,/래퍼도 없어/u);
+  assert.match(refused.out,/다음: .*core\.hooksPath/u);
+  assert.equal(existsSync(join(h.common,'hook-origin.json')),false,'no record was written');
+  assert.equal(existsSync(join(h.common,'hooks')),false,'no wrapper was written');
+  // The next step works: naming the host's folder as the hooks path connects again and keeps its hooks.
+  const folder=join(h.dir,'host-hooks');
+  mkdirSync(folder);
+  h.git('config','core.hooksPath',folder);
+  assert.equal(h.cli('install-hooks',h.root).code,0);
+  assert.equal(JSON.parse(h.read('hook-origin.json')).previous,folder);
 });
 
 // --- N-1: a record that is gone once hooks were linked is lost, never silently written again --------------
@@ -1408,4 +1529,277 @@ test('a first install has no hook receipt and none of the three records: with th
   assert.equal(receipts.length,1);
   assert.doesNotMatch(receipts[0],/bootstrap/u);
   assert.match(readFileSync(join(h.common,'tip-acceptances',receipts[0]),'utf8'),/the tip record and the traces were lost/u);
+});
+
+// --- decision 35: the inventory of legacy state, and a task begun by a released 0.14.7 ------------------------------------
+const releasedTag='v0.14.7';
+const newWorkflow=pathToFileURL(fileURLToPath(new URL('../../verification/workflow-project.mjs',import.meta.url))).href;
+// The released package, taken from its tag with `git archive`: what 0.14.7 itself writes is the state under test.
+function released(t) {
+  if (spawnSync('git',['rev-parse','--verify','--quiet',releasedTag+'^{commit}'],{cwd:here}).status!==0) return undefined;
+  const dir=realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-released-')));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const archive=spawnSync('git',['archive',releasedTag,'packages/lubyanka','verification/workflow-project.mjs'],{cwd:join(here,'..','..'),maxBuffer:256*1024*1024});
+  assert.equal(archive.status,0,String(archive.stderr));
+  assert.equal(spawnSync('tar',['-x','-C',dir],{input:archive.stdout}).status,0);
+  return {bin:join(dir,'packages/lubyanka/managed.mjs'),workflow:pathToFileURL(join(dir,'verification/workflow-project.mjs')).href};
+}
+
+// A repository where 0.14.7 began (and planned) an order on a branch whose settings differ from the integration tip, and this
+// code continues it. `stage` is where 0.14.7 stopped: 'begin' or 'planned'.
+async function releasedRepository(t,old,stage,differ) {
+  const dir=realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-compat-')));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const env={PATH:process.env.PATH,HOME:dir,TMPDIR:dir,GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1',
+    GIT_AUTHOR_NAME:'Fixture',GIT_AUTHOR_EMAIL:'fixture@example.invalid',GIT_COMMITTER_NAME:'Fixture',GIT_COMMITTER_EMAIL:'fixture@example.invalid'};
+  const sh=(program,args,cwd,extra={})=>{
+    const r=spawnSync(program,args,{cwd,env:{...env,...extra},encoding:'utf8',timeout:300000});
+    return {code:r.status,out:(r.stdout??'')+(r.stderr??''),stdout:r.stdout??''};
+  };
+  const root=join(dir,'repo');mkdirSync(root);
+  const git=(...args)=>{ const r=sh('git',args,root); assert.equal(r.code,0,args.join(' ')+'\n'+r.out); return r.stdout.trim(); };
+  const oldWorkflow=await import(old.workflow), newWorkflow_=await import(newWorkflow);
+  const order='1. Return one from a.cjs.\n',next='1. Return two from b.cjs.\n';
+  git('init','-q','-b','develop');
+  oldWorkflow.configureWorkflow(root,old.bin,env,'native','develop',[order,next]);
+  writeFileSync(join(root,'contract.md'),'fixed\n');writeFileSync(join(root,'a.cjs'),'exports.value=()=>0;\n');writeFileSync(join(root,'b.cjs'),'exports.value=()=>0;\n');
+  git('add','.');git('commit','-qm','baseline');git('branch','main');
+  // The work branch starts here; then, when `differ`, the integration branch changes a setting the branch does not have.
+  git('branch','feature/x');
+  if (differ) {
+    const config=JSON.parse(readFileSync(join(root,'lubyanka.json'),'utf8'));
+    config.reconsiderPhrases=['reconsider this'];
+    writeFileSync(join(root,'lubyanka.json'),JSON.stringify(config));
+    git('commit','-qam','a setting changed on the integration branch');
+  }
+  assert.equal(sh(process.execPath,[old.bin,'install-hooks',root],root).code,0);
+  git('switch','-q','feature/x');
+  const providers=join(dir,'providers');mkdirSync(providers);
+  const shim='#!'+process.execPath+String.raw`
+const fs=require('node:fs'),path=require('node:path');
+const raw=fs.readFileSync(0,'utf8'), marker='without Markdown. Do not invoke tools.\n';
+const q=JSON.parse(raw.slice(raw.indexOf(marker)+marker.length));
+const file=q.scope?.write?.[0] ?? 'a.cjs', v=file==='b.cjs'?2:1;
+let r={status:'PROPOSED',changes:[{path:file,text:'exports.value=()=>'+v+';\n'}],dissent:''};
+if (q.diff) r={verdict:'PASS',category:'NONE',evidence:file+':1 - Returns as ordered.'};
+if(path.basename(process.argv[1])==='claude')console.log(JSON.stringify({subtype:'success',result:JSON.stringify(r)}));
+else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(r));console.log('{"type":"turn.completed"}');}
+`;
+  for (const name of ['codex','claude']) writeFileSync(join(providers,name),shim,{mode:0o755});
+  const run=(...args)=>sh(process.execPath,[bin,args[0],root,...args.slice(1)],root,{PATH:providers+':'+env.PATH});
+  const control=(name,text,file,value)=>{
+    const d=join(dir,name);mkdirSync(d);
+    const put=(n,v)=>writeFileSync(join(d,n),typeof v==='string'?v:JSON.stringify(v));
+    put('orders.md',text);put('basis.json',{contract:'contract.md'});put('intake.json',{kind:'change'});
+    put('gost.json',{version:1,method_locks:[],forbidden_shortcuts:[],protected_paths:['contract.md'],visual_tokens:{}});
+    put('scope.json',{'TASK-01':{read:[],write:[file],snapshots:[],intentional_constraints:[]}});
+    put('checks.json',{'TASK-01':{image:'native',build:['node','--check',file],oracle:{command:['node','-e',"console.log(JSON.stringify({value:require('./"+file+"').value()}))"],expected:{value}}}});
+    return d;
+  };
+  const first=control('control',order,'a.cjs',1);
+  // What 0.14.7 itself wrote, begun by the released code before this code ever ran in the repository.
+  let begun;
+  if (['planned','prepared'].includes(stage)) begun=oldWorkflow.approveWorkflow(root,old.bin,{...env,PATH:providers+':'+env.PATH},join(first,'orders.md'),join(first,'plan.json'));
+  else begun=JSON.parse(sh(process.execPath,[old.bin,'begin',root,join(first,'orders.md')],root).stdout);
+  // The ledger 0.14.7 opened: unstamped, with no settings seal.
+  if (stage==='prepared') assert.equal(sh(process.execPath,[old.bin,'gosplan',root,'prepare',first],root).code,0);
+  const file=join(root,'.git','lubyanka','task.json');
+  const released=JSON.parse(readFileSync(file,'utf8'));
+  assert.equal(released.stamp,undefined,'0.14.7 wrote no format stamp');
+  assert.equal(released.base,undefined,'0.14.7 recorded no start');
+  assert.equal(existsSync(join(root,'.git','lubyanka','legacy-inventory.json')),false,'this code has not run here yet');
+  const approve=()=>newWorkflow_.approveIntakeFixture(root,bin,{...env,PATH:providers+':'+env.PATH},first);
+  const plan=()=>{
+    const c=begun.selfCritique[0],quote=c.content.trim().split('\n').find(l=>l.trim());
+    writeFileSync(join(first,'plan.json'),JSON.stringify({instruction:begun.instruction,decisions:[{id:'CONTRACT',path:c.path,quote,decision:'Read contract.md',reason:'The public contract must survive the task.',falsifier:'The contract file is empty.'}]}));
+    return [run('plan',join(first,'plan.json')),run('verify','plan')];
+  };
+  const stateOf=()=>JSON.parse(readFileSync(file,'utf8'));
+  const inventory=()=>JSON.parse(readFileSync(join(root,'.git','lubyanka','legacy-inventory.json'),'utf8'));
+  const ledger=()=>{
+    const folder=join(root,'.git','lubyanka','gosplan'),last=readdirSync(folder).filter(n=>/^\d{12}$/u.test(n)).sort().at(-1);
+    return JSON.parse(readFileSync(join(folder,last,'ledger.json'),'utf8'));
+  };
+  const approveNew=folder=>newWorkflow_.approveWorkflow(root,bin,{...env,PATH:providers+':'+env.PATH},join(folder,'orders.md'),join(folder,'plan.json'));
+  return {dir,root,env,sh,git,run,control,first,begun,released,approve,approveNew,plan,stateOf,inventory,ledger,next};
+}
+
+const legacyWarned=/경고 · 이전 판\(0\.14\.7 이하\)이 시작한 과업이라 이어 갑니다/u;
+for (const [stage,differ] of [['planned',true],['begin',true],['planned',false]]) test('a task begun by the released 0.14.7 at "'+stage+'" continues under this code with a warning at every stage'+(differ ? ', also when the settings of its branch differ from the integration tip' : ', through the merge, and the next task is a new one'),async t=>{
+  const old=released(t);
+  if (!old) return t.skip('the tag '+releasedTag+' is not in this clone');
+  const r=await releasedRepository(t,old,stage,differ);
+  const warnings=[];
+  const note=result=>{ try { warnings.push(...(JSON.parse(result.stdout).warnings ?? [])); } catch { /* not JSON */ } warnings.push(...result.out.split('\n').filter(line=>line.startsWith('경고 ·'))); };
+  if (stage==='begin') {
+    const resumed=r.run('begin',join(r.first,'orders.md'),'--resume');
+    assert.equal(resumed.code,0,resumed.out);note(resumed);
+    assert.match(resumed.out,legacyWarned,'begin --resume');
+    if (differ) assert.match(resumed.out,/작업 브랜치의 기준 커밋이 가진 설정이 통합 기준과 다릅니다/u);
+    const scanned=r.run('intake','scan',r.first);
+    assert.ok([0,2].includes(scanned.code),scanned.out);note(scanned);
+    assert.match(scanned.out,legacyWarned,'intake scan');
+    r.approve();
+    for (const step of r.plan()) assert.equal(step.code,0,step.out);
+  }
+  // From here both stages are the same: the order is planned and the settings of the branch differ from the integration tip.
+  const executed=r.run('execute',r.first);
+  assert.equal(executed.code,0,executed.out);note(executed);
+  const out=JSON.parse(executed.stdout);
+  assert.equal(out.status,'done');
+  assert.match(out.warnings.join('\n'),legacyWarned,'gosplan prepare');
+  assert.match(out.warnings.join('\n'),/legacyGrace/u,'dispatch and settle: the ledger carries the proof, and every stage says so');
+  // The ledger this code opened for the old task seals the integration baseline's settings and says why.
+  const ledger=r.ledger(), inventory=r.inventory(), taskId=r.stateOf().legacyOf ?? r.stateOf().task;
+  assert.equal(ledger.settings.commit,r.git('rev-parse','develop'));
+  if (differ) assert.match(out.warnings.join('\n'),/작업 브랜치의 기준 커밋이 가진 설정이 통합 기준과 다릅니다/u,'the difference is said, not refused');
+  assert.deepEqual(Object.keys(ledger.legacyGrace).sort(),['inventoryHash','task']);
+  assert.equal(ledger.legacyGrace.task,taskId);
+  assert.equal(ledger.legacyGrace.inventoryHash,createHashSha('sha256').update(readFileSync(join(r.root,'.git','lubyanka','legacy-inventory.json'))).digest('hex'));
+  assert.ok(inventory.tasks.some(row=>row.task===taskId),'the inventory lists the task 0.14.7 began');
+  const written=readFileSync(join(r.root,'.git','lubyanka','legacy-inventory.json'),'utf8');
+  // With settings that differ, the merge candidate carries the integration branch's configuration: that is the order's own
+  // refusal, not the legacy path's, and 0.14.7 made it too. The rest of the way is checked where the settings agree.
+  if (differ) return;
+  const feature=r.run('verify','feature');
+  assert.equal(feature.code,0,feature.out);
+  const merge=r.run('verify','merge','feature/x');
+  assert.equal(merge.code,0,merge.out);
+  assert.match(merge.out,legacyWarned,'verify merge');
+  r.git('switch','-q','develop');
+  const merged=r.sh('git',['merge','--no-ff','-qm','Merge feature/x','feature/x'],r.root);
+  assert.equal(merged.code,0,merged.out);
+  // The next task is begun entirely by this code at the same path: it is a new task, never an old one.
+  r.git('switch','-qc','feature/y');
+  const second=r.control('control2','1. Return two from b.cjs.\n','b.cjs',2);
+  const begun=r.approveNew(second);
+  assert.equal(begun.warnings,undefined,'a new task is not a continued one');
+  const fresh=r.stateOf();
+  assert.notEqual(fresh.task,taskId);assert.ok(fresh.base,'a new task records where it started');assert.equal(fresh.legacyOf,undefined);
+  // (b) the new task without its base is damaged, whatever its stamp says; the unstamped file 0.14.7 left at that path counts for nothing.
+  const path=join(r.root,'.git','lubyanka','task.json');
+  const {base:_base,...withoutBase}=fresh;
+  for (const [label,edit] of [['base deleted',withoutBase],['base deleted and first set to the old marker',{...withoutBase,stamp:{...fresh.stamp,first:'pre-stamp'}}],
+    ['base and stamp deleted',(({stamp:_s,...rest})=>rest)(withoutBase)]]) {
+    writeFileSync(path,JSON.stringify(edit));
+    for (const args of [['gosplan','prepare',second],['intake','scan',second]]) {
+      const refused=r.run(...args);
+      assert.equal(refused.code,1,label+' '+args.join(' ')+'\n'+refused.out);
+      assert.match(refused.out,/시작 기준\(base\)이 없습니다 · 원인: .*훼손/u,label);
+      assert.match(refused.out,/다음: /u);
+      assert.doesNotMatch(refused.out,legacyWarned,label);
+    }
+    // The same damage to a resumed task is refused too.
+    const resumed=r.run('begin',join(second,'orders.md'),'--resume');
+    assert.equal(resumed.code,1,label+'\n'+resumed.out);
+    assert.match(resumed.out,/시작 기준\(base\)이 없습니다/u);
+  }
+  writeFileSync(path,JSON.stringify(fresh));
+  // (c) the inventory was written once: later runs, new tasks and a new ledger left it byte for byte as the first run made it.
+  assert.equal(readFileSync(join(r.root,'.git','lubyanka','legacy-inventory.json'),'utf8'),written);
+  assert.ok(warnings.length>0);
+});
+
+test('a ledger the released 0.14.7 opened continues under this code: every revision written for it records the grace, and each stage warns',async t=>{
+  const old=released(t);
+  if (!old) return t.skip('the tag '+releasedTag+' is not in this clone');
+  const r=await releasedRepository(t,old,'prepared',true);
+  const folder=join(r.root,'.git','lubyanka','gosplan');
+  const opened=JSON.parse(readFileSync(join(folder,'000000000001','ledger.json'),'utf8'));
+  assert.equal(opened.stamp,undefined,'0.14.7 stamped nothing');
+  assert.equal(opened.settings,undefined,'0.14.7 sealed no settings');
+  const executed=r.run('execute');
+  assert.equal(executed.code,0,executed.out);
+  const out=JSON.parse(executed.stdout);
+  assert.equal(out.status,'done');
+  assert.match(out.warnings.join('\n'),/설정을 하나로 봉인하는 판 이전에 시작해, 설정이 달라도 이어 갑니다 · lubyanka\.json/u);
+  const inventoryBytes=readFileSync(join(r.root,'.git','lubyanka','legacy-inventory.json'));
+  const inventoryHash=createHashSha('sha256').update(inventoryBytes).digest('hex');
+  const revisions=readdirSync(folder).filter(n=>/^\d{12}$/u.test(n)).sort();
+  assert.ok(revisions.length>2);
+  assert.deepEqual(JSON.parse(readFileSync(join(folder,revisions[0],'ledger.json'),'utf8')),opened,'the ledger 0.14.7 wrote is left as it was');
+  const later=JSON.parse(readFileSync(join(folder,revisions.at(-1),'ledger.json'),'utf8'));
+  assert.equal(later.settings,undefined,'a continued ledger is not given a seal it never had');
+  assert.deepEqual(later.legacyGrace,{campaign:opened.campaign,inventoryHash});
+  assert.ok(r.inventory().ledgers.some(row=>row.campaign===opened.campaign),'the inventory lists the campaign');
+  assert.equal(later.stamp.first,'pre-stamp','information only: the unstamped first writer of this campaign is remembered');
+});
+
+test('the inventory is written once by the first run, lists what stood there, and is never rewritten; a repository with no state gets an empty one',async t=>{
+  const h=host(t);
+  const path=join(h.common,'legacy-inventory.json');
+  const first=JSON.parse(readFileSync(path,'utf8'));
+  assert.deepEqual([first.stamp.kind,first.tasks,first.ledgers],['legacy-inventory',[],[]],'nothing stood there');
+  assert.equal(first.snapshot.version,packageVersionOf);
+  assert.match(first.snapshot.at,/^\d{4}-\d\d-\d\dT/u);
+  const bytes=readFileSync(path,'utf8');
+  // State that appears later is not listed, and a command that runs again does not take a new snapshot.
+  assert.equal(h.cli('begin',h.root,h.order).code,0);
+  assert.ok(JSON.parse(h.read('task.json')).task);
+  assert.equal(h.cli('install-hooks',h.root).code,0);
+  assert.equal(readFileSync(path,'utf8'),bytes,'never rewritten');
+  // An inventory that cannot be read lists nothing and is not repaired by a later run.
+  writeFileSync(path,'{');
+  const state=JSON.parse(h.read('task.json'));
+  const {base:_b,...damaged}=state;
+  writeFileSync(join(h.common,'task.json'),JSON.stringify(damaged));
+  const refused=h.cli('intake',h.root,'scan',join(h.dir));
+  assert.notEqual(refused.code,0);
+  assert.match(refused.out,/legacy-inventory\.json/u);
+  assert.equal(readFileSync(path,'utf8'),'{','a run does not repair the inventory');
+});
+
+// --- the warnings of execute reach the session (decision 35, F-8) --------------------------------------------------------------
+const sessionEntry=fileURLToPath(new URL('./session.mjs',import.meta.url));
+test('a stage that refuses after another warned still prints the warnings, in the output of execute',async t=>{
+  const old=released(t);
+  if (!old) return t.skip('the tag '+releasedTag+' is not in this clone');
+  const r=await releasedRepository(t,old,'planned',true);
+  // The branch moves after the order was approved: prepare has warned about the old task and its settings, and then refuses.
+  r.git('-c','core.hooksPath=/dev/null','commit','--allow-empty','-qm','the branch moved');
+  const refused=r.run('execute',r.first);
+  assert.equal(refused.code,1,refused.out);
+  assert.match(refused.out,/예심 기준 커밋이 이동했습니다/u,'the refusal itself');
+  assert.match(refused.out,legacyWarned,'the warning of the stage before it');
+  assert.match(refused.out,/작업 브랜치의 기준 커밋이 가진 설정이 통합 기준과 다릅니다/u);
+});
+
+test('the Stop hook that runs execute keeps its warnings with the submission and puts them in its refusal',async t=>{
+  const old=released(t);
+  if (!old) return t.skip('the tag '+releasedTag+' is not in this clone');
+  const r=await releasedRepository(t,old,'planned',true);
+  const taskId=r.stateOf().task;
+  const sessionId='session-under-test', session=createHashSha('sha256').update(sessionId).digest('hex');
+  const dir=join(r.root,'.git','lubyanka','sessions',session);
+  mkdirSync(dir,{recursive:true});
+  writeFileSync(join(dir,'prompt.json'),JSON.stringify({prompt:r.begun.instruction,submission:'submission-1'}));
+  writeFileSync(join(dir,'owner.json'),JSON.stringify({task:taskId}));
+  cpSync(r.first,join(dir,taskId),{recursive:true});
+  const stopped=spawnSync(process.execPath,[sessionEntry,'hook',r.root],{cwd:r.root,encoding:'utf8',timeout:300000,
+    env:{...r.env,PATH:join(r.dir,'providers')+':'+r.env.PATH},input:JSON.stringify({hook_event_name:'Stop',session_id:sessionId,cwd:r.root})});
+  assert.equal(stopped.status,0,stopped.stderr);
+  const decision=JSON.parse(stopped.stdout);
+  assert.equal(decision.decision,'block');
+  assert.match(decision.reason,/Warnings of this run: /u);
+  assert.match(decision.reason,legacyWarned);
+  assert.match(decision.reason,/legacyGrace/u);
+  const saved=JSON.parse(readFileSync(join(dir,'warnings.json'),'utf8'));
+  assert.equal(saved.submission,'submission-1');
+  assert.match(saved.warnings.join('\n'),legacyWarned);
+  // The ledger was settled by that execute: the order is done and the old task carried through it.
+  assert.equal(r.ledger().tasks[0].state,'DONE');
+});
+
+test('sessionOutcome returns the warnings kept for the submission it answers, and none kept for another',async t=>{
+  const h=host(t);
+  const {sessionOutcome}=await import(pathToFileURL(sessionEntry).href);
+  const session=createHashSha('sha256').update('outcome-session').digest('hex');
+  const dir=join(h.common,'sessions',session);
+  mkdirSync(dir,{recursive:true});
+  writeFileSync(join(dir,'prompt.json'),JSON.stringify({prompt:'x',submission:'s1',cancelError:'the cancel order was incomplete'}));
+  assert.deepEqual(await sessionOutcome(h.root,session),{status:'input_required',reason:'the cancel order was incomplete',submission:'s1'});
+  writeFileSync(join(dir,'warnings.json'),JSON.stringify({submission:'s1',warnings:['경고 · a']}));
+  assert.deepEqual((await sessionOutcome(h.root,session)).warnings,['경고 · a']);
+  writeFileSync(join(dir,'warnings.json'),JSON.stringify({submission:'s0',warnings:['경고 · old']}));
+  assert.equal((await sessionOutcome(h.root,session)).warnings,undefined,'warnings of an earlier submission are not this one\'s');
 });

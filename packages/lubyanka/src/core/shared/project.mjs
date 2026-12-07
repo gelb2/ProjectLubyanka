@@ -260,16 +260,18 @@ async function keepLegacy(dest) {
   catch (error) { if (error.code !== 'EEXIST') throw error; }
 }
 
-// Who first wrote the record now at `path`: kept when it is rewritten, so the first writer never changes.
-export async function firstOfFile(path) {
-  try { return firstOfRecord((await readFile(path)).toString('utf8')); } catch (error) { if (error.code === 'ENOENT') return undefined; throw error; }
+// Who first wrote the record now at `path`: kept when it is rewritten, so the first writer never changes. It is
+// information only; nothing decides on it.
+export async function firstOfFile(path, same) {
+  try { return firstOfRecord((await readFile(path)).toString('utf8'), same); } catch (error) { if (error.code === 'ENOENT') return undefined; throw error; }
 }
 
 export async function save(dir, name, value) {
   const dest = join(dir, name);
   const temp = `${dest}.new`;
   const kind = kindOfFile(name);
-  const first = kind ? await firstOfFile(dest) : undefined;
+  // A task state at this path that belongs to another task passes nothing on: `first` follows the task, not the file name.
+  const first = kind ? await firstOfFile(dest, kind === 'task' ? record => record.task === value?.task : undefined) : undefined;
   if (kind) await keepLegacy(dest);
   const content = JSON.stringify(kind ? stamp(kind, value, first) : value, null, 2) + '\n';
   await writeFile(temp, content, { mode: 0o600 });

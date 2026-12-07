@@ -222,7 +222,18 @@ export function selectedApproval(response,record,questions) {
 }
 
 // Only package-owned state may cross a reporting boundary. Model prose is never a receipt.
+// The warnings of the controller's stages (an older task continued, a measurement that can be forged) are kept with the
+// submission that ran them and returned with its outcome.
 export async function sessionOutcome(root,session) {
+  const outcome=await outcomeOf(root,session);
+  if (!outcome || typeof outcome!=='object') return outcome;
+  const dir=sessionDir(root,session);
+  const saved=await optionalRecord(join(dir,'warnings.json'));
+  const prompt=await optionalRecord(join(dir,'prompt.json'));
+  return saved?.warnings?.length && saved.submission===prompt?.submission ? {...outcome,warnings:saved.warnings} : outcome;
+}
+
+async function outcomeOf(root,session) {
   const dir=sessionDir(root,session);
   const prompt=await optionalRecord(join(dir,'prompt.json'));
   if (!prompt) return null;
@@ -328,6 +339,12 @@ async function stopDecision(root,session) {
       next = 'Task ' + state.task + ' is integrated. Use ' + action + ' for session ' + session + '. ' + hint;
     } else {
       const result=managed(root,'execute',join(dir,owner.task));
+      if (result.warnings?.length) {
+        const kept=await optionalRecord(join(dir,'warnings.json'));
+        const warnings=[...new Set([...(kept?.submission===prompt.submission ? kept.warnings ?? [] : []),...result.warnings])];
+        await atomic(join(dir,'warnings.json'),JSON.stringify({submission:prompt.submission,task:owner.task,warnings}));
+        next+=' Warnings of this run: '+result.warnings.join(' | ');
+      }
       if (result.status==='pending' && result.tree && result.token) {
         owner.offer={task:result.task,tree:result.tree,token:result.token,submission:prompt.submission};
         await atomic(join(dir,'owner.json'),JSON.stringify(owner));

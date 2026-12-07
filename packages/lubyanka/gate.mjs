@@ -12,7 +12,8 @@ import { command, git, gitText, imageId, runLab } from './src/core/shared/lab.mj
 import { requireHookReceipt, requireHooks, unguardedWorktrees } from './hooks.mjs';
 import { finish as documentReport, invalidReview, validateReview, readCodeReview, readRegularFile, resolveDocuments, start } from './src/core/shared/lifecycle.mjs';
 import { archive, checkIntegrationTip, checkReleaseTip, checkRemotesRecord, configName, hasText, hash, json, projectOracle, readProject, readState, recordedRemotes, recordIntegrationTips, recordReleaseTips, releaseBranchOf, save, stateDir } from './src/core/shared/project.mjs';
-import { damagedTask, legacyRecord, read as readFormat } from './src/core/shared/formats.mjs';
+import { read as readFormat } from './src/core/shared/formats.mjs';
+import { legacyTaskOf, legacyWarning, taskDamage } from './src/core/shared/legacy-inventory.mjs';
 import { checkFinishExtension, checkHarness, reportPolicy, verifyReport } from './report.mjs';
 import { auditMethod, methodAuditRegistered } from './method-audit.mjs';
 import { executeScenarioGate, scenarioContract } from './src/core/sharashka/sharashka.mjs';
@@ -113,13 +114,17 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
     const base = kind !== 'development' || !baseline ? undefined
       : resume && prior?.head === head(root) ? prior.base : await startingPoint(root, docs, baseline);
     // A branch behind the tip is refused above first: its older settings are fixed by moving the branch.
+    // A task the inventory lists (begun by 0.14.7 or earlier) continues with warnings; one it does not list that lacks
+    // its base is damaged. A resumed task is a new task id: it carries the listed id it came from.
+    const legacyId = resume && prior ? legacyTaskOf(root, prior) : undefined;
     if (kind === 'development' && baseline) {
-      const refusal = settingsRefusal(root, head(root), baseline, docs.config.integrationBranch, Boolean(resume && prior && legacyRecord(prior)));
-      const damaged = resume && prior ? damagedTask(prior) : undefined;
+      const refusal = settingsRefusal(root, head(root), baseline, docs.config.integrationBranch, legacyId !== undefined);
+      const damaged = resume && prior ? taskDamage(root, prior) : undefined;
       if (damaged) throw new Error(damaged);
-      // A task begun by 0.14.7 or earlier (an unstamped or pre-stamp record) continues, and the output says what differs.
-      if (refusal && resume && prior && legacyRecord(prior)) warnings.push(refusal);
-      else if (refusal) throw new Error(refusal);
+      if (legacyId !== undefined) {
+        warnings.push(legacyWarning('begin --resume'));
+        if (refusal) warnings.push(refusal);
+      } else if (refusal) throw new Error(refusal);
     }
     if (resume) {
       if (prior?.instruction.trim() !== instruction.trim() || prior.kind !== kind || prior.root !== root) {
@@ -149,7 +154,7 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
     }
     const owed = await latestOwedOutput(root);
     await save(directory, 'task.json', {
-      root, task, kind, intakeVersion:kind === 'development' ? 1 : undefined, resumed: resume, instruction, branch: gitText(root,['rev-parse','--abbrev-ref','HEAD']), head: head(root), baseline, base,
+      root, task, kind, ...(legacyId !== undefined ? {legacyOf: legacyId} : {}), intakeVersion:kind === 'development' ? 1 : undefined, resumed: resume, instruction, branch: gitText(root,['rev-parse','--abbrev-ref','HEAD']), head: head(root), baseline, base,
       hashes: docs.hashes, reconsiderPhrases:docs.config.reconsiderPhrases ?? [], reviewPath, receipts: {}, previousFailure, recoveryRequired,
     });
     const unguarded = await unguardedWorktrees(root);
@@ -254,13 +259,16 @@ async function featureEvidence(root, directory, state, source) {
 // the work lands. A task begun by 0.14.7 or earlier continues with a warning.
 async function checkBase(root, state, docs, target) {
   if (state.kind !== 'development') return;
-  const damaged=damagedTask(state);
+  const damaged=taskDamage(root, state);
   if (damaged) throw new Error(damaged);
   const found=await unauditedBase(root, state.head, target);
+  // Past the damage test, a task with no base is one the inventory lists.
+  if (!state.base) {
+    process.stderr.write(`${legacyWarning('verify merge')}${found.count ? ' · ' + await unauditedMessage(root, found, target, docs.config.integrationBranch) : ''}\n`);
+    return;
+  }
   if (!found.count) return;
-  const message=await unauditedMessage(root, found, target, docs.config.integrationBranch);
-  if (!state.base) { process.stderr.write(`경고 · 이전 판으로 시작한 과업이라 이어 갑니다 · ${message}\n`); return; }
-  throw new Error(message);
+  throw new Error(await unauditedMessage(root, found, target, docs.config.integrationBranch));
 }
 
 async function candidate(root, directory, phase, state, docs, source) {

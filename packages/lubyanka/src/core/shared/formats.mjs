@@ -12,7 +12,7 @@ export const kinds = Object.freeze({
   task: 1, ledger: 1, evidence: 1, report: 1, 'draft-recheck': 1,
   'hook-receipt': 1, 'hook-origin': 1, tips: 1, remotes: 1, cancel: 1,
   // No released version wrote these three: they have no unstamped form to recognise.
-  'policy-pin': 1, 'policy-pin-pending': 1, 'tip-acceptance': 1,
+  'policy-pin': 1, 'policy-pin-pending': 1, 'tip-acceptance': 1, 'legacy-inventory': 1,
 });
 
 // The oldest version whose unfinished state this version continues (rule 6).
@@ -37,9 +37,8 @@ export class FormatError extends Error {
 const origins = new WeakMap();
 export const originOf = value => (value && typeof value === 'object' ? origins.get(value) : undefined);
 
-// `first` is the version that first wrote the record, set once. A record this code creates carries the current
-// version. A record written before stamps (0.14.7 and earlier) that this code saves for the first time carries
-// `preStamp` and keeps it. The writer that rewrites a record passes what the file on disk said (firstOfRecord).
+// `first` is the version that first wrote the record. It is information for a person reading the file and decides
+// nothing: whether a task or a ledger is older than the stamps is told by the inventory of legacy state (below).
 export const preStamp = 'pre-stamp';
 export function stamp(kind, value, first) {
   if (!Object.hasOwn(kinds, kind)) throw Error('알 수 없는 기록 종류입니다 · ' + kind);
@@ -49,26 +48,41 @@ export function stamp(kind, value, first) {
 }
 
 // What an existing record's bytes say about who first wrote it: preStamp for an unstamped record, its own `first`
-// for a stamped one, the writer's version for a stamp that predates `first`. Undefined when there is nothing to read.
-export function firstOfRecord(content) {
+// for a stamped one, the writer's version for a stamp that predates `first`. Undefined when there is nothing to read,
+// and when `same` is given and refuses the record: a record of another task or campaign passes nothing on.
+export function firstOfRecord(content, same) {
   let value;
   try { value = JSON.parse(content); } catch { return undefined; }
   if (!isObject(value)) return undefined;
+  if (same && !same(value)) return undefined;
   if (!isStamp(value.stamp)) return preStamp;
   return value.stamp.first ?? value.stamp.by;
 }
 
-// Whether a record was begun before stamps. Only positive evidence says so: the record is unstamped, or its
-// stamp names preStamp as the first writer. A record this version created is never legacy, so a field deleted
-// from it is damage, not an older record.
-export function legacyRecord(record) {
-  const origin = originOf(record);
-  return origin !== undefined && (origin.v === 0 || origin.first === preStamp);
-}
-export const damagedTask = state => state?.kind === 'development' && state.baseline && !legacyRecord(state) && (state.base === undefined || state.base === null)
-  ? '이 과업의 상태(task.json)는 이 판이 만든 것인데 시작 기준(base)이 없습니다 · 기록이 훼손됐습니다. 기록은 바꾸지 않았습니다. 다음: 같은 지시로 새 과업을 begin하세요(--resume 없이).' : undefined;
-export const damagedLedger = ledger => ledger && !legacyRecord(ledger) && !ledger.settings
-  ? '이 원장은 이 판이 발령한 것인데 설정 봉인(settings)이 없습니다 · 원장이 훼손됐습니다. 원장은 바꾸지 않았습니다. 다음: 통합 브랜치의 끝에서 만든 브랜치에서 같은 원문으로 begin한 뒤 gosplan prepare로 지시를 다시 발령하세요.' : undefined;
+// The legacy inventory (decision 35): the task ids and ledger campaigns that stood in the repository when this
+// code first ran in it. `inventory` is what loadInventory returns, or null when the file is missing or cannot be
+// read. A task or ledger is older than this code only when its id is listed: a field missing from any other
+// record is damage, whatever the record says about itself.
+export const inventoryOf = value => {
+  if (!isObject(value) || !Array.isArray(value.tasks) || !Array.isArray(value.ledgers)) return null;
+  return {tasks: new Set(value.tasks.map(row => row?.task).filter(id => typeof id === 'string')),
+    ledgers: new Set(value.ledgers.map(row => row?.campaign).filter(id => typeof id === 'string'))};
+};
+// The id a listed task goes by: its own, or the listed task it was resumed from.
+export const legacyTaskId = (state, inventory) => {
+  if (!inventory || !isObject(state)) return undefined;
+  if (typeof state.task === 'string' && inventory.tasks.has(state.task)) return state.task;
+  return typeof state.legacyOf === 'string' && inventory.tasks.has(state.legacyOf) ? state.legacyOf : undefined;
+};
+export const legacyTask = (state, inventory) => legacyTaskId(state, inventory) !== undefined;
+export const legacyLedger = (ledger, inventory) => Boolean(inventory) && isObject(ledger) && typeof ledger.campaign === 'string' && inventory.ledgers.has(ledger.campaign);
+const inventoryName = 'legacy-inventory.json';
+export const damagedTask = (state, inventory) => state?.kind === 'development' && state.baseline && !legacyTask(state, inventory) && (state.base === undefined || state.base === null)
+  ? '이 과업의 상태(task.json)에 시작 기준(base)이 없습니다 · 원인: 이 과업은 이 판이 시작한 것이라 base가 있어야 하는데 없습니다(기록이 훼손됨). 이 판이 처음 돌 때 있던 옛 과업의 목록(' + inventoryName + ')에도 이 과업이 없습니다' +
+    (inventory ? '' : '(그 목록이 없거나 읽을 수 없습니다)') + '. 기록은 바꾸지 않았습니다. 다음: 같은 지시로 새 과업을 begin하세요(--resume 없이). begin이 같은 지시의 미해결 검증 기록 때문에 --resume을 요구하면, --resume은 이 훼손을 다시 거부하므로 지시 원문을 한 줄이라도 바꾼 새 지시 파일로 begin하세요.' : undefined;
+export const damagedLedger = (ledger, inventory) => ledger && !ledger.settings && !legacyLedger(ledger, inventory)
+  ? '이 원장에는 설정 봉인(settings)이 없습니다 · 원인: 이 원장은 이 판이 발령한 것이라 settings가 있어야 하는데 없고(원장이 훼손됨), 이 판이 처음 돌 때 있던 옛 원장의 목록(' + inventoryName + ')에도 없습니다' +
+    (inventory ? '' : '(그 목록이 없거나 읽을 수 없습니다)') + '. 원장은 바꾸지 않았습니다. 다음: 같은 브랜치·같은 기준 커밋에서는 같은 원문으로 begin·예심·계획을 다시 마치고 gosplan replace <지시 폴더>를 실행하세요. 통합 브랜치의 끝에서 새 브랜치를 만들었으면 같은 원문으로 begin·예심·계획을 마치고 gosplan prepare <지시 폴더>를 실행하세요. 어느 쪽이든 이 원장을 대신하는 새 원장이 발령됩니다.' : undefined;
 
 export function legacyShape(kind, value) {
   return legacyShapes[kind]?.(value);
@@ -139,6 +153,7 @@ export function kindOfFile(name) {
   if (base === 'hook-receipt.json') return 'hook-receipt';
   if (base === 'hook-origin.json') return 'hook-origin';
   if (base === 'integration-tip.json' || base === 'release-tip.json') return 'tips';
+  if (base === 'legacy-inventory.json') return 'legacy-inventory';
   if (base === 'remotes.json') return 'remotes';
   if (base === 'policy-pin.json') return 'policy-pin';
   if (base === 'policy-pin.pending.json') return 'policy-pin-pending';
@@ -219,7 +234,7 @@ export const runtimeSeals = Object.freeze([
       ['snapshot', '2c45876eb99b3bb9ca5498e17772a2c6632c2299c2e416115ecb77f459d59f51'],
       ['lab', '8c10244c444d6813d9e3fe7b5b77a7663f7948ec46ded0d6cd840b6f309f16b2'],
       ['razbor-sandbox', '2b65f4b8d554f1cbe9356bb736e71f157d7e2899e5bce3cf1a7d17cddeebdbfa'],
-      ['provider', '7117fb149b497a83d2e54fba8e98e53e46ecafd7354c4af54adf0b1ec45e13f1'],
+      ['provider', 'da3c3404b08d2bae6a4ca6f2f0d564bd8742c29c0efed3af9d5c9c43489c433c'],
       ['verify-adapter', '556dea5efcce876d507bf7c55fbd10925ae15db18bb95ed0cf7239ee74ffc503'],
       ['worker-processes', '044b58fc74e8d9fe8e14d835777d769c5d5f0daef21aa80f88f3f3ea06f696db'],
       ['macos/razbor', '0055f3de1f4ae41d71005f94f9a124efb92cd39e9184bbe0a0915dd4a9366bfe'],

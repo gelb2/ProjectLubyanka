@@ -6,7 +6,7 @@ import {cpSync,existsSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpat
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-import {FormatError,acceptedRuntimeSeal,algorithms,damagedLedger,damagedTask,firstOfRecord,floorProblem,kindOfFile,kinds,legacyRecord,legacyShape,originOf,peek,preStamp,read,releasedRuntimeId,runtimeSeals,stamp} from './src/core/shared/formats.mjs';
+import {FormatError,acceptedRuntimeSeal,algorithms,damagedLedger,damagedTask,firstOfRecord,floorProblem,inventoryOf,kindOfFile,kinds,legacyLedger,legacyShape,legacyTask,originOf,peek,preStamp,read,releasedRuntimeId,runtimeSeals,stamp} from './src/core/shared/formats.mjs';
 import {packageVersion} from './src/core/shared/version.mjs';
 import {readLedgerFile} from './src/core/shared/ledger-paths.mjs';
 import {loadState,save} from './src/core/shared/project.mjs';
@@ -35,6 +35,7 @@ const unstamped={
 const unreleased={
   'policy-pin':{policy:'a'.repeat(64),build:'b'.repeat(64),builds:['[\"npm\"]'],since:'2026-01-01T00:00:00.000Z',task:'t1'},
   'policy-pin-pending':{digest:'c'.repeat(64),pin:{policy:'a'.repeat(64),build:'b'.repeat(64),builds:[],since:'2026-01-01T00:00:00.000Z',task:'t1'},gost:'{}'},
+  'legacy-inventory':{snapshot:{version:'0.14.8',at:'2026-01-01T00:00:00.000Z'},tasks:[{task:'t1',where:'.',sha256:'a'.repeat(64)}],ledgers:[{campaign:'c1',revision:1,sha256:'b'.repeat(64)}]},
   'tip-acceptance':{kind:'integration',branch:'develop',previous:['d'.repeat(40)],accepted:'e'.repeat(40),commits:[],reason:'first install',entry:'cli',user:'u',pid:1,at:'2026-01-01T00:00:00.000Z'},
 };
 
@@ -218,40 +219,49 @@ test('save writes the policy pin records stamped',async()=>{
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });
 
-test('an older record is told by positive evidence: no stamp, or a stamp whose first writer is the pre-stamp marker; a field missing from a new record is damage',async()=>{
+test('an older task or ledger is one the inventory lists; any other record missing its field is damaged; `first` decides nothing',async()=>{
   const dir=scratch();
   try {
     const old={...unstamped.task,kind:'development',baseline:'a'.repeat(40)};
-    const oldLedger={...unstamped.ledger};
+    const oldLedger={...unstamped.ledger,campaign:'c-old'};
     delete oldLedger.settings;
-    // Written by 0.14.7 or earlier: unstamped. Saved once by this version: the first writer stays the marker.
+    const inventory=inventoryOf({tasks:[{task:old.task}],ledgers:[{campaign:'c-old'}]});
+    // A listed task continues without its base; the same record under any other id is damaged.
+    assert.equal(legacyTask(old,inventory),true);
+    assert.equal(damagedTask(old,inventory),undefined,'a listed task without base is not damaged');
+    assert.equal(legacyTask({...old,task:'t-new'},inventory),false);
+    assert.match(damagedTask({...old,task:'t-new'},inventory),/base/u);
+    assert.match(damagedTask({...old,task:'t-new'},inventory),/begin/u);
+    assert.equal(damagedTask({...old,task:'t-new',base:{integration:'a'.repeat(40)}},inventory),undefined);
+    // What a record says about itself is not evidence: a stamp edited to the old marker, or a stamp deleted, changes nothing.
+    assert.match(damagedTask({...old,task:'t-new',stamp:{kind:'task',v:1,by:packageVersion,first:preStamp}},inventory),/base/u);
+    // A resumed task goes by the listed id it came from, and only by a listed one.
+    assert.equal(legacyTask({...old,task:'t-resumed',legacyOf:old.task},inventory),true);
+    assert.match(damagedTask({...old,task:'t-resumed',legacyOf:'t-unlisted'},inventory),/base/u);
+    // An inventory that is missing or unreadable excuses nothing, and the refusal says so.
+    assert.equal(inventoryOf('garbage'),null);
+    assert.equal(legacyTask(old,null),false);
+    assert.match(damagedTask(old,null),/legacy-inventory\.json/u);
+    assert.equal(damagedTask({...old,base:{integration:'a'.repeat(40)}},null),undefined);
+    // `first` follows the task, not the file name: another task saved over a file keeps nothing of it.
     writeFileSync(join(dir,'task.json'),JSON.stringify(old));
-    assert.equal(legacyRecord(await loadState(dir)),true);
-    assert.equal(damagedTask(await loadState(dir)),undefined,'an older task without base is not damaged');
-    await save(dir,'task.json',old);
-    assert.equal(legacyRecord(await loadState(dir)),true,'still older after this version saved it');
-    assert.equal(firstOfRecord(readFileSync(join(dir,'task.json'),'utf8')),preStamp);
-    // A task this version created is new: its first writer is the current version, and a missing base is damage.
-    const fresh=join(dir,'fresh');mkdirSync(fresh);
-    await save(fresh,'task.json',{...old,base:{integration:'a'.repeat(40)}});
-    assert.equal(JSON.parse(readFileSync(join(fresh,'task.json'),'utf8')).stamp.first,packageVersion);
-    assert.equal(legacyRecord(await loadState(fresh)),false);
-    assert.equal(damagedTask(await loadState(fresh)),undefined);
-    const {base,...withoutBase}=await loadState(fresh);
-    await save(fresh,'task.json',withoutBase);
-    const damaged=damagedTask(await loadState(fresh));
-    assert.match(damaged,/base/u);assert.match(damaged,/begin/u);
-    // A stamp that was edited to say the pre-stamp marker is the same as an old record: the file on disk is the evidence,
-    // and a stamp written by this version never says it. The ledger side is the same.
+    assert.deepEqual(await loadState(dir),old);
+    await save(dir,'task.json',{...old,instruction:'y'});
+    assert.equal(JSON.parse(readFileSync(join(dir,'task.json'),'utf8')).stamp.first,preStamp,'the same task keeps its first writer');
+    await save(dir,'task.json',{...old,task:'t-new',base:{integration:'a'.repeat(40)}});
+    assert.equal(JSON.parse(readFileSync(join(dir,'task.json'),'utf8')).stamp.first,packageVersion,'another task starts at this version');
+    // Ledgers are listed by campaign. A ledger without its settings seal is damaged unless its campaign is listed.
+    assert.equal(legacyLedger(oldLedger,inventory),true);
+    assert.equal(damagedLedger(oldLedger,inventory),undefined);
+    assert.match(damagedLedger({...oldLedger,campaign:'c-new'},inventory),/settings/u);
+    assert.match(damagedLedger({...oldLedger,campaign:'c-new'},inventory),/gosplan replace/u);
+    assert.match(damagedLedger(oldLedger,null),/legacy-inventory\.json/u);
+    assert.equal(damagedLedger({...oldLedger,campaign:'c-new',settings:{commit:'b'.repeat(40),files:{}}},inventory),undefined);
     const ledgerPath=join(dir,'000000000001');mkdirSync(ledgerPath);
-    writeFileSync(join(ledgerPath,'ledger.json'),JSON.stringify(oldLedger));
-    assert.equal(legacyRecord(await readLedgerFile(ledgerPath)),true);
-    assert.equal(damagedLedger(await readLedgerFile(ledgerPath)),undefined);
-    const newLedger={...oldLedger};
-    writeFileSync(join(ledgerPath,'ledger.json'),JSON.stringify(stamp('ledger',newLedger)));
-    assert.equal(legacyRecord(await readLedgerFile(ledgerPath)),false);
-    assert.match(damagedLedger(await readLedgerFile(ledgerPath)),/settings/u);
-    writeFileSync(join(ledgerPath,'ledger.json'),JSON.stringify(stamp('ledger',{...newLedger,settings:{commit:'b'.repeat(40),files:{}}})));
-    assert.equal(damagedLedger(await readLedgerFile(ledgerPath)),undefined);
+    writeFileSync(join(ledgerPath,'ledger.json'),JSON.stringify(stamp('ledger',{...oldLedger,campaign:'c-new'})));
+    assert.match(damagedLedger(await readLedgerFile(ledgerPath),inventory),/settings/u);
+    writeFileSync(join(ledgerPath,'ledger.json'),JSON.stringify(stamp('ledger',oldLedger,preStamp)));
+    assert.equal(damagedLedger(await readLedgerFile(ledgerPath),inventory),undefined);
+    assert.match(damagedLedger(await readLedgerFile(ledgerPath),inventoryOf({tasks:[],ledgers:[]})),/settings/u,'listed by campaign, not by the stamp');
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });

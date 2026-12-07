@@ -12,7 +12,13 @@ import { completedCampaign, recover, retry, settle } from './fallback.mjs';
 // The warnings of prepare, dispatch and settle (an older task's settings, a forgeable measurement) reach the output.
 export async function execute(root, control) {
   const warnings = [];
-  const result = await executeLoop(root, control, warnings);
+  let result;
+  try { result = await executeLoop(root, control, warnings); }
+  catch (error) {
+    // A stage that refuses does not take the warnings of the stages before it along.
+    if (warnings.length && error && typeof error === 'object') error.warnings = [...new Set([...(error.warnings ?? []), ...warnings])];
+    throw error;
+  }
   const all = [...new Set([...(result?.warnings ?? []), ...warnings])];
   return all.length && result && typeof result === 'object' ? { ...result, warnings: all } : result;
 }
@@ -49,7 +55,11 @@ async function executeLoop(root, control, warnings) {
       if (judgment.status==='pending' && judgment.state!=='QUARANTINED') return judgment;
       continue;
     }
-    if (task.worker?.status === 'FAILED') { await retry(root); continue; }
+    if (task.worker?.status === 'FAILED') {
+      const result = await retry(root);
+      if (result.status === 'pending' && result.state!=='QUARANTINED') return result;
+      continue;
+    }
     if (['PENDING','PURGED'].includes(task.state)) warnings.push(...(await dispatch(root)).warnings ?? []);
     else if (task.state === 'IN_PROGRESS' && !task.worker) {
       try { await worker(root); }
@@ -57,7 +67,8 @@ async function executeLoop(root, control, warnings) {
         if (error.code==='CANCELLED') return error.receipt;
         const after = await latest(root);
         if (after.tasks.find(t=>t.id===task.id)?.worker?.status !== 'FAILED') throw error;
-        await retry(root);
+        const result = await retry(root);
+        if (result.status === 'pending' && result.state!=='QUARANTINED') return result;
         continue;
       }
     } else if (task.state === 'IN_PROGRESS' && !task.voenpred) await voenpred(root);

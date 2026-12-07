@@ -19,7 +19,7 @@ import { changedDocumentSpan, readProductDocument } from '../gosplan/product-doc
 import { runPacket,command, git, gitText, imageId } from '../shared/lab.mjs';
 import { hash, json,stateDir } from '../shared/project.mjs';
 import { runGit } from '../shared/git.mjs';
-import { providerExecutable, assign, oneShot, otherProvider, takeAnswers, takeCalls, Unavailable } from '../shared/provider.mjs';
+import { providerExecutable, assign, oneShot, otherProvider, takeAnswers, takeCalls, Unavailable, waitingForProvider } from '../shared/provider.mjs';
 
 const instruction = 'Use the approved edits in product_documents as the behavior specification for this order. Treat passages outside the approved edits as prior context. Only change product files. Implement the original order using only the supplied files. Reply with {"status":"PROPOSED","changes":[{"path":"exact writable path","text":"full new UTF-8 file contents"}],"dissent":""}. Use {"path":"...","remove":true} for deletion or {"path":"...","base64":"..."} for binary data. Use {"status":"ABORT","dissent":"one line"} if impossible. Do not claim that your own work passed.';
 // Added only where the dispatch decided that an answer with no change is the whole deliverable.
@@ -176,16 +176,19 @@ async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emp
         sameProvider={provider:first.provider,unavailable:other,code:error.code ?? null,reason:error.message.split('\n')[0].slice(0,300)};
         takeAnswers(); takeCalls();
         process.send?.({kind:'second'});
+        // Neither the other provider nor a second answer of this one is a second opinion: the run waits for the other
+        // provider. It spends no attempt and puts no blame on the worker (decision 39).
+        const wait=cause=>Object.assign(new Error('둘째 의견을 받지 못했습니다 · 다른 제공자 '+other+'가 응답하지 않았고(원인: '+sameProvider.reason+'), 같은 제공자 '+first.provider+'가 '+cause+
+          '. 시도 횟수를 쓰지 않았고 워커 탓으로 기록하지 않았습니다. 다음: 다른 제공자가 돌아오면 execute를 다시 실행하세요. 그러면 다른 제공자에게 둘째 의견을 묻습니다.'),{code:waitingForProvider});
         try { final=await ask(first.provider,sameProviderNote); }
         catch (again) {
           if (!(again instanceof Unavailable)) throw again;
-          // A provider that cannot answer is a provider failure whichever call it was: the class and the code stay.
-          throw Object.assign(new Unavailable('둘째 의견을 받지 못했습니다 · '+other+'과 같은 제공자 '+first.provider+' 모두 · '+again.message),{code:again.code});
+          throw wait('다시 응답하지 못했습니다 · '+again.message.split('\n')[0].slice(0,200));
         }
+        if (emptyReply(final.response)) throw wait('다시 변경 없는 답을 냈습니다');
         empties[0].secondOpinion={...sameProvider,sameProvider:true};
       }
       if (emptyReply(final.response)) keep(final); else takeAnswers();
-      if (sameProvider && empties.length>1) empties.at(-1).secondOpinion=empties[0].secondOpinion;
       final={...final,preferred:first.preferred,calls:[...(first.calls ?? []),...(final.calls ?? [])]};
     }
     return {...final,emptyAnswers:empties};

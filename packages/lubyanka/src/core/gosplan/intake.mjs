@@ -9,7 +9,8 @@ import { command, git, runPacket, gitText, imageId } from '../shared/lab.mjs';
 import { readRegularFile } from '../shared/lifecycle.mjs';
 import { current } from '../../../plan-authority.mjs';
 import { hash, hasText, json, save, stateDir } from '../shared/project.mjs';
-import { damagedTask, kindOfFile, legacyRecord, read as readFormat } from '../shared/formats.mjs';
+import { kindOfFile, read as readFormat } from '../shared/formats.mjs';
+import { isLegacyTask, legacyWarning, taskDamage } from '../shared/legacy-inventory.mjs';
 import { governs, sealDocuments, ssotVerificationFiles } from '../shared/ssot.mjs';
 import { approvalOf, archiveFor, basisOf, carriedRecord, carryVersion, eligible, replyFor, treeRows } from './carry.mjs';
 import { amendmentKind, askedReads, askedWrites, workerSpace } from '../sharashka/worker-space.mjs';
@@ -516,11 +517,13 @@ export async function intake(root, action, path) {
     const previous=state.intake;
     if (action==='status' && !path) return previous ?? {status:'pending',task:state.task};
     if (action==='scan' && path) {
-      const damaged=damagedTask(state);
+      const damaged=taskDamage(root,state);
       if (damaged) throw Error(damaged);
-      const refusal=settingsRefusal(root,state.head,state.baseline,undefined,legacyRecord(state));
-      // A task begun by 0.14.7 or earlier (an unstamped or pre-stamp record) continues, and the output says what differs.
-      if (refusal && !legacyRecord(state)) throw Error(refusal);
+      // A task the inventory lists (begun by 0.14.7 or earlier) continues, and the output says what differs.
+      const legacy=isLegacyTask(root,state);
+      const refusal=settingsRefusal(root,state.head,state.baseline,undefined,legacy);
+      if (refusal && !legacy) throw Error(refusal);
+      const notes=[...(legacy ? [legacyWarning('intake scan')] : []),...(refusal ? [refusal] : [])];
       const scanned=await (async()=>{
       const fingerprints=digestsFor(await inputFiles(root,state.head,path));
       // A draft that an earlier version failed for naming no assumptions is scouted again.
@@ -554,7 +557,7 @@ export async function intake(root, action, path) {
       if (made.basis) await writeCarry(directory,record.rawHash,archived ?? archiveFor({state,record,status:'pending',basis:made.basis}));
       return result;
       })();
-      return refusal && scanned && typeof scanned==='object' ? {...scanned,warnings:[...(scanned.warnings ?? []),refusal]} : scanned;
+      return notes.length && scanned && typeof scanned==='object' ? {...scanned,warnings:[...(scanned.warnings ?? []),...notes]} : scanned;
     }
     if (action==='approve' && path && previous && previous.status!=='fail') {
       if (previous.status==='pending' && previous.record.scopeValidation!==2) throw Error('봉인 전에 예심 범위를 다시 검사하세요.');
@@ -614,7 +617,7 @@ export function approvedIntake(state) {
       !isDeepStrictEqual(row.openRead,readOpeningPaths(row.record).length ? readOpeningPaths(row.record) : undefined) ||
       !isDeepStrictEqual(row.policyApproved,policyToken(row.record)) ||
       !isDeepStrictEqual(row.amend,amendmentTokens(row.record).length ? amendmentTokens(row.record) : undefined) ||
-      row.seal!==sealFor(row)) throw Error('현재 원문·범위에 승인된 고스플란 예심이 필요합니다.');
+      row.seal!==sealFor(row)) throw Error('현재 원문·범위에 승인된 고스플란 예심이 필요합니다 · 원인: 승인된 예심 기록이 없거나 승인 뒤 원문·범위·기준 커밋·승인 봉인 중 하나가 바뀌었습니다 · 다음: intake scan <지시 폴더>로 예심을 다시 열고 승인한 뒤 plan을 다시 실행하세요.');
   if (!isDeepStrictEqual(row.actions,approvedActions(row.record,row))) throw Error('현재 원문에 승인된 행위 선택이 필요합니다. 새 원문으로 착수해 예심에서 행위마다 선택하세요.');
   return row;
 }

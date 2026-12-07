@@ -394,6 +394,8 @@ test('예심 봉인은 과업별 열린 경로와 사용자가 승인한 정렬 
   for (const [list,parts] of [[open,legacy],[undefined,legacy],[wrong,[...legacy,wrong]]]) {
     const intake={...state.intake,open:list,seal:hash(JSON.stringify(parts))};
     assert.throws(()=>approvedIntake({...state,intake}),/승인된 고스플란 예심/u);
+    // The refusal says why and what to do next.
+    assert.throws(()=>approvedIntake({...state,intake}),/원인: .*다음: intake scan <지시 폴더>/u);
   }
   const {openings:_,...oldRecord}=record;
   const oldDigest=hash(JSON.stringify(oldRecord));

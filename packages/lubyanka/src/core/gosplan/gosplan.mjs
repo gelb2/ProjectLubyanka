@@ -5,7 +5,8 @@ import {amendmentKind} from '../sharashka/worker-space.mjs';
 import {registeredChecks,verifyGoalReferences} from '../shared/ports.mjs';
 import {admission,limits,retryBudget,validateHalts,cancelled} from '../control/halt.mjs';
 import {acceptsProtocol,policyFiles,portProtocol,protectedPath,requiresApproval} from '../shared/ports.mjs';
-import {damagedLedger,damagedTask,firstOfRecord,floorProblem,legacyRecord,stamp} from '../shared/formats.mjs';
+import {firstOfRecord,floorProblem,stamp} from '../shared/formats.mjs';
+import {graceFor,graceHolds,legacyWarning,ledgerDamage,ledgerGrace,taskDamage} from '../shared/legacy-inventory.mjs';
 import { dependencyGraph, selectTask } from './dispatch.mjs';
 import { projectInterface } from './interface-handoff.mjs';
 import { workerLimits } from '../sharashka/leash.mjs';
@@ -107,7 +108,9 @@ export async function publish(root, ledger, files = {}) {
   const dir = controllerDir(root);
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const temp = await mkdtemp(join(dir, '.prepare-'));
-  const next = { ...ledger, revision: ledger.revision + 1 };
+  // A ledger a released version opened is continued under the inventory; each revision written for it records that.
+  const carried = ledgerGrace(root, ledger);
+  const next = { ...ledger, ...(carried ? { legacyGrace: carried } : {}), revision: ledger.revision + 1 };
   let wake;
   try {
     wake = await sealRevision(root,ledger,files);
@@ -118,7 +121,7 @@ export async function publish(root, ledger, files = {}) {
     }
     // A ledger that opens a new order is first written now. Later revisions keep what the one before them said.
     const first = next.inputRevision === next.revision ? undefined
-      : await readFile(join(recordDir(root, ledger.revision), 'ledger.json')).then(bytes => firstOfRecord(bytes.toString('utf8')), () => undefined);
+      : await readFile(join(recordDir(root, ledger.revision), 'ledger.json')).then(bytes => firstOfRecord(bytes.toString('utf8'), value => value.campaign === next.campaign), () => undefined);
     await writeFile(join(temp, 'ledger.json'), JSON.stringify(stamp('ledger', next, first), null, 2) + '\n', { mode: 0o400 });
     try {
       const commit=()=>rename(temp,join(dir,revision(next.revision)));
@@ -162,7 +165,7 @@ export function baseFile(root, commit, path) {
 // its limits do not change halfway.
 export function settingsCommit(root, ledger) {
   if (ledger.settings?.commit) return ledger.settings.commit;
-  const damaged = damagedLedger(ledger);
+  const damaged = ledgerDamage(root, ledger);
   if (damaged) throw new Error(damaged);
   return ledger.originHead ?? ledger.head;
 }
@@ -195,7 +198,7 @@ export function settingsRefusal(root, head, baseline, integrationRef, legacy = f
     if (had !== now) {
       return '작업 브랜치의 기준 커밋이 가진 설정이 통합 기준과 다릅니다 · ' + name + '(' + (had && now ? changedKeys(root, had, now) : '(내용)') +
         ') · 기준 커밋 ' + head.slice(0, 12) + ' · 통합 기준 ' + baseline.slice(0, 12) + '(' + (integrationRef ?? '통합 브랜치') +
-        (legacy ? '). 이 지시는 설정을 봉인하는 판 이전에 시작해 이어 갑니다. 이미 연 원장은 그 원장이 시작한 기준 커밋의 설정을 그대로 읽고, 새로 여는 원장은 통합 기준의 설정을 읽습니다. 다음: 가능하면 통합 브랜치의 끝에서 작업 브랜치를 다시 만들어 begin부터 시작하세요.'
+        (legacy ? '). 이 지시는 설정을 봉인하는 판 이전에 시작해 이어 갑니다. 이미 연 원장은 그 원장이 시작한 기준 커밋의 설정을 그대로 읽고, 새로 여는 원장은 통합 기준의 설정을 봉인하며 그 원장이 옛 지시를 위해 열렸다는 사실(legacyGrace)을 남겨 발령부터 정산까지 경고로 이어 갑니다. 다음: 가능하면 통합 브랜치의 끝에서 작업 브랜치를 다시 만들어 begin부터 시작하세요.'
           : '). 워커가 보는 범위와 검사 한도는 통합 기준의 설정으로 정합니다. 다음: 통합 브랜치의 끝에서 작업 브랜치를 다시 만들어 begin부터 시작하세요.');
     }
   }
@@ -204,26 +207,34 @@ export async function settingsGuard(root, ledger, integrationRef) {
   const base = ledger.originHead ?? ledger.head;
   const tip = integrationRef ? branchHead(root, integrationRef) : undefined;
   if (tip) await checkIntegrationTip(root, tip);
-  // A ledger this version opened without its settings seal is damaged. Only an unstamped or pre-stamp ledger is older.
-  const damaged = damagedLedger(ledger);
+  // A ledger without its settings seal is older than the seal only when the inventory lists its campaign. Any other is damaged.
+  const damaged = ledgerDamage(root, ledger);
   if (damaged) return {refuse: damaged};
   if (ledger.settings) {
     const sealed = ledger.settings;
+    // A ledger this code opened for a task the inventory lists carries the proof of it (legacyGrace): what would
+    // refuse or stop a new order is a warning here, from dispatch through settlement.
+    const grace = graceHolds(root, ledger);
     const refusal = settingsRefusal(root, base, sealed.commit, integrationRef);
-    if (refusal) return {refuse: refusal};
+    if (refusal) return grace ? {warn: refusal.replace(/ 다음: .*$/u, '') + ' · 이 지시는 설정을 봉인하는 판 이전에 시작했고 원장이 그 사실(legacyGrace)을 담고 있어 이어 갑니다. 워커 공간과 한도는 원장이 봉인한 통합 기준의 설정을 씁니다. 다음: 가능하면 통합 브랜치의 끝에서 새로 시작하세요.'} : {refuse: refusal};
     if (tip) for (const name of Object.keys(sealed.files)) {
       const now = blobAt(root, tip, name);
-      if (now !== sealed.files[name]) return {stop: '통합 브랜치의 설정이 이 지시를 발령한 뒤 바뀌었습니다 · ' + name + '(' +
-        (now ? changedKeys(root, sealed.files[name], now) : '(내용)') + ') · 발령 때 ' + sealed.files[name].slice(0, 12) + ' · 지금 ' + (now ?? '없음').slice(0, 12) +
-        '(' + tip.slice(0, 12) + '). 바뀐 설정으로 워커 공간과 검사를 다시 정해야 해서 멈춥니다. 다음: 통합 브랜치의 끝에서 작업 브랜치를 다시 만들어 같은 지시로 begin부터 시작하세요. 설정이 바뀌어 예심의 입력이 달라지므로 승인은 새로 받습니다.'};
+      if (now !== sealed.files[name]) {
+        const text = '통합 브랜치의 설정이 이 지시를 발령한 뒤 바뀌었습니다 · ' + name + '(' +
+          (now ? changedKeys(root, sealed.files[name], now) : '(내용)') + ') · 발령 때 ' + sealed.files[name].slice(0, 12) + ' · 지금 ' + (now ?? '없음').slice(0, 12) +
+          '(' + tip.slice(0, 12) + ').';
+        if (grace) return {warn: text + ' 이 지시는 설정을 봉인하는 판 이전에 시작했고 원장이 그 사실(legacyGrace)을 담고 있어 발령 때 봉인한 설정으로 이어 갑니다. 다음: 가능하면 통합 브랜치의 끝에서 새로 시작하세요.'};
+        return {stop: text + ' 바뀐 설정으로 워커 공간과 검사를 다시 정해야 해서 멈춥니다. 다음: 통합 브랜치의 끝에서 작업 브랜치를 다시 만들어 같은 지시로 begin부터 시작하세요. 설정이 바뀌어 예심의 입력이 달라지므로 승인은 새로 받습니다.'};
+      }
     }
-    return {};
+    return grace ? {warn: legacyWarning('원장 · legacyGrace')} : {};
   }
   // Started by 0.14.7 or earlier: continue, and say what differs.
   const seen = settingsCommit(root, ledger);
   const differing = [...new Set([...settingsDiffer(root, base, seen), ...(tip ? settingsDiffer(root, seen, tip) : [])])];
-  return differing.length ? {warn: '이 지시는 설정을 하나로 봉인하는 판 이전에 시작해, 설정이 달라도 이어 갑니다 · ' + differing.join(', ') +
-    ' · 기준 커밋 ' + base.slice(0, 12) + ' · 통합 기준 ' + (tip ?? seen).slice(0, 12) + '. 워커 공간과 한도는 이 지시가 발령된 때 읽던 기준 커밋의 설정을 그대로 씁니다. 다음: 가능하면 통합 브랜치의 끝에서 새로 시작하세요.'} : {};
+  return {warn: differing.length ? '이 지시는 설정을 하나로 봉인하는 판 이전에 시작해, 설정이 달라도 이어 갑니다 · ' + differing.join(', ') +
+    ' · 기준 커밋 ' + base.slice(0, 12) + ' · 통합 기준 ' + (tip ?? seen).slice(0, 12) + '. 워커 공간과 한도는 이 지시가 발령된 때 읽던 기준 커밋의 설정을 그대로 씁니다. 다음: 가능하면 통합 브랜치의 끝에서 새로 시작하세요.'
+    : legacyWarning('원장 · 설정 봉인 없음')};
 }
 
 function verifyTarget(root, head, name) {
@@ -339,8 +350,11 @@ function branchHead(root, ref) {
 
 // What is left of a ledger is quarantined, or waits behind a quarantined task and cannot start: nothing can
 // run. Returns the tasks that are left, or null when something can still run or nothing is quarantined.
-function stalled(ledger) {
+function stalled(ledger, root) {
   const open = ledger.tasks.filter(task => task.state !== 'DONE');
+  // A ledger that lost its settings seal is refused by every command that would run it: its order is open too, and the
+  // refusal names the way out (the same order issued again).
+  if (open.length && ledger.plan && root && ledgerDamage(root, ledger)) return open;
   // A ledger older than the floor is not continued by this version, so nothing in it can run: its order is open,
   // and issuing the same order again is the way out that its refusal names.
   if (open.length && ledger.plan && !acceptsProtocol(ledger.portProtocol) && floorProblem({...ledger,version:1})) return open;
@@ -360,8 +374,9 @@ async function cleanIntegrationBase(root, owner, ref, integrationRef, tip) {
 // The order's branch is gone, and with it the place to continue or replace the order. The same order, as it
 // was or with something added, is issued again from the integration tip. It is not closed: it goes on.
 async function reissuedAfterLoss(root, previous, owner, ref, integrationRef, tip) {
-  const belowFloor = Boolean(previous.plan && !acceptsProtocol(previous.portProtocol) && floorProblem({...previous,version:1}));
-  if ((!previous.intakeSeal && !belowFloor) || !previous.plan?.task || previous.plan.task === owner.task || !stalled(previous)) return false;
+  // A ledger below the floor, and one damaged beyond running, count the same: neither is continued.
+  const belowFloor = Boolean(previous.plan && ((!acceptsProtocol(previous.portProtocol) && floorProblem({...previous,version:1})) || ledgerDamage(root, previous)));
+  if ((!previous.intakeSeal && !belowFloor) || !previous.plan?.task || previous.plan.task === owner.task || !stalled(previous, root)) return false;
   // A ledger below the floor counts as one whose branch is gone, whether or not the branch still exists.
   if (previous.ref === ref || (!belowFloor && branchHead(root, previous.ref) !== undefined)) return false;
   if (!await cleanIntegrationBase(root, owner, ref, integrationRef, tip)) return false;
@@ -381,7 +396,7 @@ async function reissuedAfterLoss(root, previous, owner, ref, integrationRef, tip
 // targets as they were, and stays owed: it continues by an amended order or a replacement.
 async function settledElsewhere(root, previous, owner, tip) {
   if (!previous.plan?.task || previous.plan.task === owner.task) return false;
-  const open = stalled(previous);
+  const open = stalled(previous, root);
   if (!open) return false;
   if (!tip || tip !== owner.head || !await integrationTipRecorded(root, tip)) return false;
   // The change must come after every point the order itself reached: the integration tip when its ledger
@@ -482,12 +497,15 @@ export async function prepare(root, control, replace = false, warnings = []) {
   const held = !activeEnded && previous?.tasks.find(t=>t.state !== 'DONE');
   const head = gitText(root, ['rev-parse', ref]);
   const originHead=owner.head;
+  // A task the inventory lists (begun by 0.14.7 or earlier) continues: the ledger opened for it seals the integration
+  // baseline's settings and says why (legacyGrace), and the output carries the warnings. Another task without its base is damaged.
+  const grace = owner.baseline ? graceFor(root, owner) : undefined;
   if (owner.baseline) {
-    const damaged = damagedTask(owner);
+    const damaged = taskDamage(root, owner);
     if (damaged) throw new Error(damaged);
-    const refusal = settingsRefusal(root, owner.head, owner.baseline, undefined, legacyRecord(owner));
-    // A task begun by 0.14.7 or earlier (an unstamped or pre-stamp record) continues, and the output says what differs.
-    if (refusal && !legacyRecord(owner)) throw new Error(refusal);
+    const refusal = settingsRefusal(root, owner.head, owner.baseline, undefined, grace !== undefined);
+    if (grace) warnings.push(legacyWarning('gosplan prepare'));
+    if (refusal && grace === undefined) throw new Error(refusal);
     if (refusal) warnings.push(refusal);
   }
   const approved = await approvedPlan(root,{head,originHead,ref,digests,tasks,intakeSeal:intake.seal});
@@ -530,7 +548,7 @@ export async function prepare(root, control, replace = false, warnings = []) {
       throw blockedBy(Error('통합 브랜치나 배포 브랜치에서 발령한 원장은 미룰 수 없습니다.'));
     }
     if (!previous.intakeSeal) throw blockedBy(Error('예심 없이 발령한 원장은 미룰 수 없습니다.'));
-    deferTasks = stalled(previous);
+    deferTasks = stalled(previous, root);
     if (!deferTasks) throw blockedBy(Error('실행할 수 있는 과업이 남은 원장은 미룰 수 없습니다.'));
     try { await validateHalts(root, previous); }
     catch (error) { throw blockedBy(error); }
@@ -644,7 +662,7 @@ export async function prepare(root, control, replace = false, warnings = []) {
   }
   const revision = active?.revision ?? 0;
   return publish(root, { version: 1, portProtocol, retryVersion:replace ? retryBudget(previous.retryVersion).version : limits.version, revision, inputRevision: revision + 1,
-    campaign:files['defer.json'] ? hash(JSON.stringify(digests)) : campaign, ref, head, originHead, integrationHead, ...(owner.baseline ? {settings:sealSettings(root,owner.baseline)} : {}), dependencies,settlements:[],carry,plan:approved.binding, intakeSeal:intake.seal, digests, tasks,
+    campaign:files['defer.json'] ? hash(JSON.stringify(digests)) : campaign, ref, head, originHead, integrationHead, ...(owner.baseline ? {settings:sealSettings(root,owner.baseline)} : {}),...(grace ? {legacyGrace:grace} : {}), dependencies,settlements:[],carry,plan:approved.binding, intakeSeal:intake.seal, digests, tasks,
     invariants:active?.invariants ?? [], supersedes:replace || amended || settled || reissued ? previous.campaign : activeHalted ? active.campaign : undefined,
     settledElsewhere:settled || undefined, reissued:reissued || undefined, ...(owed ? {owed} : {}) }, files);
 }
