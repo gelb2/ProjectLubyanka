@@ -122,7 +122,7 @@ export function inspectAudit(config,payload) {
     files:payload.attempts.flatMap(a=>(a.candidates ?? []).map(c=>({attempt:a.attempt,id:c.id,bounds:c.coords}))),
   };
   const guide=' Copy exactly ONE reports[].gate_log_ref as gate_log_ref, or use the empty string. Never join refs or add a sentence. If documents is empty, doc_coord MUST be the empty string even when editing a policy target. For other optional coordinates also use the empty string if unsure. No array or null values for coordinates.';
-  return assign(config.provider,name=>oneShot(name,instruction+guide,{...payload,coordinates},[],config));
+  return assign(config.provider,name=>oneShot(name,instruction+guide,{...payload,coordinates},[],config),{lead:'사후 감사를 마칠 수 없습니다',again:'같은 명령을 다시 실행하세요'});
 }
 
 async function auditEvent(root,config,log,task,kind,batchTasks) {

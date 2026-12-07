@@ -211,7 +211,7 @@ function scout(root,config,prompt,packet) {
     return json(result.stdout,'정찰기 출력');
   }
   useProviderModels(config);
-  return assign('codex',provider=>oneShot(provider,prompt,packet)).response;
+  return assign('codex',provider=>oneShot(provider,prompt,packet),{lead:'정찰을 마칠 수 없습니다',again:'같은 명령을 다시 실행하세요'}).response;
 }
 
 async function markAppliedAmendments(root,targets) {
@@ -419,7 +419,7 @@ async function makeDraft(root,state,control,attempt) {
     if (!documents && !Object.values(targets).every(rows=>!rows.length)) useProviderModels(config);
     const proposed=documents ?? (Object.values(targets).every(rows=>!rows.length) ? targets : assign('codex',provider=>oneShot(provider,documentPrompt,{
       orders:mapped.parts,documentTargets:targets,...(Object.keys(amendmentTargets).length ? {instruction:state.instruction} : {})
-    })).response.documents);
+    }),{lead:'문서 초안을 마칠 수 없습니다',again:'같은 명령을 다시 실행하세요'}).response.documents);
     const amendments={};
     const edits=documentEdits(targets,proposed,state.instruction,amendments);
     const {actions,...ordinary}=draft;
@@ -592,7 +592,7 @@ export async function intake(root, action, path) {
         const documentPrompt=documentInstruction+(amend.length ? amendmentInstruction : '');
         const proposal=scout(root,config,documentPrompt,packet);
         useProviderModels(config);
-        const edits=proposal.documents ?? assign('codex',provider=>oneShot(provider,documentPrompt,packet)).response.documents;
+        const edits=proposal.documents ?? assign('codex',provider=>oneShot(provider,documentPrompt,packet),{lead:'문서 초안을 마칠 수 없습니다',again:'같은 명령을 다시 실행하세요'}).response.documents;
         const amendments={};
         documents=documentEdits(targets,edits,state.instruction,amendments);
         if (amend.length) {

@@ -282,7 +282,9 @@ async function outcomeOf(root,session) {
   const active=selectTask(ledger);
   // The turn that found the task waiting for a provider, or stopped by one that is not coming back, ends on it
   // (decision 40): the reason is the outcome, and nothing runs the worker again for this submission.
-  const stopped=active && !active.worker && (active.waiting ?? active.providerRefusal);
+  // A hold from a step after the worker (an audit, an abort review) belongs to a task that still has its run.
+  const stoppedBy=active?.waiting ?? active?.providerRefusal;
+  const stopped=stoppedBy && (!active.worker || stoppedBy.stage);
   if (stopped) {
     const noted=await optionalRecord(join(dir,'wait.json'));
     if (noted?.submission===prompt.submission && noted.task===state.task) return active.waiting
@@ -815,6 +817,8 @@ async function workflow(root, args) {
         return {status:'stop_probe_required',task:state.task,instruction:'End this turn now. The native Stop hook will dispatch the approved task.'};
     }
     const result = managed(root, 'execute', control);
+    // The agent has been told of the wait or the refusal: the first stop of this turn ends on it without asking a provider again.
+    if (result.waiting || result.refused) await atomic(join(dir,'wait.json'),JSON.stringify({submission:prompt.submission,task:state.task}));
     if (result.status === 'pending' && result.token && result.tree) {
       const { task, token, tree } = result;
       if (current.offer?.token !== token || current.offer.tree !== tree) {

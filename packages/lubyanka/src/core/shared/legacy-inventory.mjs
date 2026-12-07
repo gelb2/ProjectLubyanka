@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { link, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 import { gitText } from './lab.mjs';
-import { damagedLedger, damagedTask, instructionDigest, inventoryOf, legacyLedger, legacyTask, legacyTaskId, read as readFormat, stamp } from './formats.mjs';
+import { damagedLedger, damagedTask, instructionDigest, inventoryOf, legacyLedger, legacyTask, legacyTaskId, read as readFormat, stamp, takenOverTask } from './formats.mjs';
 import { packageVersion } from './version.mjs';
 
 // The inventory of what stood in a repository when this code first ran in it (decision 35 and 42). A task or a ledger
@@ -109,6 +109,7 @@ export function loadInventory(root) {
 export const isLegacyTask = (root, state) => legacyTask(state, loadInventory(root));
 export const legacyTaskOf = (root, state) => legacyTaskId(state, loadInventory(root));
 export const isLegacyLedger = (root, ledger) => legacyLedger(ledger, loadInventory(root));
+export const isTakenOverTask = (root, state) => takenOverTask(state, loadInventory(root));
 export const taskDamage = (root, state) => damagedTask(state, loadInventory(root), root);
 export const ledgerDamage = (root, ledger) => damagedLedger(ledger, loadInventory(root));
 // The seal a ledger carries when this code opens it for a task the inventory lists (decision 36): it names the listed

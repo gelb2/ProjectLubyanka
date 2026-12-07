@@ -13,7 +13,7 @@ import { requireHookReceipt, requireHooks, unguardedWorktrees } from './hooks.mj
 import { finish as documentReport, invalidReview, validateReview, readCodeReview, readRegularFile, resolveDocuments, start } from './src/core/shared/lifecycle.mjs';
 import { archive, checkIntegrationTip, checkReleaseTip, checkRemotesRecord, configName, hasText, hash, json, projectOracle, readProject, readState, recordedRemotes, recordIntegrationTips, recordReleaseTips, releaseBranchOf, save, stateDir } from './src/core/shared/project.mjs';
 import { read as readFormat } from './src/core/shared/formats.mjs';
-import { legacyTaskOf, legacyWarning, restartFromTip, taskDamage } from './src/core/shared/legacy-inventory.mjs';
+import { isTakenOverTask, legacyTaskOf, legacyWarning, restartFromTip, taskDamage } from './src/core/shared/legacy-inventory.mjs';
 import { checkFinishExtension, checkHarness, reportPolicy, verifyReport } from './report.mjs';
 import { auditMethod, methodAuditRegistered } from './method-audit.mjs';
 import { executeScenarioGate, scenarioContract } from './src/core/sharashka/sharashka.mjs';
@@ -111,20 +111,24 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
     // A resumed task on the same commit keeps what its first start recorded; a task begun by 0.14.7 or
     // earlier has no record and continues.
     const warnings = [];
+    // A task a released version wrote that this code does not list (begun after this code was installed, or its list is lost)
+    // is taken over as a task of this code: its start is recorded now by the same rules as a new task (decision 48).
+    const takenOver = resume && prior && kind === 'development' && prior.kind === kind && isTakenOverTask(root, prior);
     const base = kind !== 'development' || !baseline ? undefined
-      : resume && prior?.head === head(root) ? prior.base : await startingPoint(root, docs, baseline);
+      : resume && prior?.head === head(root) && !takenOver ? prior.base : await startingPoint(root, docs, baseline);
     // A branch behind the tip is refused above first: its older settings are fixed by moving the branch.
     // A task the inventory lists (begun by 0.14.7 or earlier) continues with warnings; one it does not list that lacks
     // its base is damaged. A resumed task is a new task id: it is the listed one only where it shows the listed task's
     // instruction, branch and review record again and records no start of its own.
     const branchName = gitText(root,['rev-parse','--abbrev-ref','HEAD']);
-    const priorDamage = resume && prior ? taskDamage(root, prior) : undefined;
+    const priorDamage = resume && prior && !takenOver ? taskDamage(root, prior) : undefined;
     if (priorDamage) throw new Error(priorDamage);
     const legacyId = resume && prior && kind === 'development' && !base
       ? legacyTaskOf(root, {task, instruction, branch: branchName, reviewPath: prior.reviewPath, base}) : undefined;
     if (resume && prior && kind === 'development' && prior.kind === kind && prior.instruction.trim() === instruction.trim() && baseline && !base && legacyId === undefined) {
       throw new Error('이어받을 과업이 시작 기준(base) 없이 이어질 수 없습니다 · 원인: 이 과업은 시작 기준 없이 이어받을 수 있는 옛 과업(0.14.7 이하)의 목록 항목과 지시·브랜치·검토 기록이 모두 같아야 하는데 현재 브랜치(' + branchName + ')와 기록이 맞지 않습니다. 다음: 과업을 시작한 브랜치에서 begin --resume을 실행하거나, 통합 브랜치의 끝에서 새 브랜치를 만들고 그 브랜치에서 begin --resume을 실행하세요(새 시작 기준이 기록됩니다).');
     }
+    if (takenOver) warnings.push('이 과업은 0.14.7이 이 판의 설치 뒤에 시작했거나 옛 과업 목록에 없어, 이 판의 새 과업으로 이어받았습니다 · 옛 과업 유예 없이 새 규칙(시작 기준 기록, 통합 기준의 설정)을 적용합니다.');
     if (kind === 'development' && baseline) {
       const refusal = settingsRefusal(root, head(root), baseline, docs.config.integrationBranch, legacyId !== undefined);
       if (legacyId !== undefined) {

@@ -1054,6 +1054,37 @@ test('a second opinion gets its own turns and its own wall-clock time, not what 
   await assert.rejects(run({ first: 0, again: 0, wait: 800 }, { max_turns: 3, wall_clock_timeout: 600 }), error => error.code === 'ETIMEDOUT');
 });
 
+test('a call the provider did not answer is not a turn of the worker',{skip:process.platform==='win32'},async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'lubyanka-leash-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // A worker session that asks for `first` turns, has `failed` calls the provider did not answer (each told to the parent as a refund,
+  // the way the worker does it), and asks for `more` turns after that.
+  const session = join(dir, 'session.mjs');
+  writeFileSync(session, [
+    "const turn=()=>new Promise(resolve=>{process.once('message',resolve);process.send({kind:'turn'});});",
+    "process.once('message',async({input})=>{",
+    "  for (let i=0;i<input.first;i++) await turn();",
+    "  for (let i=0;i<input.failed;i++) { await turn(); process.send({kind:'refund'}); }",
+    "  for (let i=0;i<input.more;i++) await turn();",
+    "  process.send({kind:'result',value:{provider:'fake',response:{status:'PROPOSED',changes:[],dissent:''}}});",
+    "});"].join('\n'));
+  let n = 0;
+  const run = (input, limits) => {
+    const slot = join(dir, 'slot' + n++);
+    mkdirSync(slot);
+    return supervised(pathToFileURL(session), input, limits, performance.now() + limits.wall_clock_timeout, slot);
+  };
+  const limits = { max_turns: 3, wall_clock_timeout: 5000 };
+  // Two turns, three calls nobody answered, one more turn: three answered turns fit a budget of three, because the calls that failed
+  // were refunded. Without the refund the second failed call would find the budget spent.
+  const done = await run({ first: 2, failed: 3, more: 1 }, limits);
+  assert.equal(done.provider, 'fake');
+  assert.equal(done.turns, 3, 'the count is what was answered');
+  // A call that was answered stays a turn: a fourth answered turn is refused.
+  await assert.rejects(run({ first: 3, failed: 0, more: 1 }, limits), /MAX_TURNS/u);
+  await assert.rejects(run({ first: 2, failed: 1, more: 2 }, limits), /MAX_TURNS/u);
+});
+
 test('a color setting in the repository itself does not reach what runGit prints', () => {
   const r = inspectionRepo({ 'a.js': 'ok\n' });
   try {
@@ -1671,12 +1702,14 @@ const fs=require('node:fs'),path=require('node:path');
 const raw=fs.readFileSync(0,'utf8'), marker='without Markdown. Do not invoke tools.\n';
 const q=JSON.parse(raw.slice(raw.indexOf(marker)+marker.length));
 const file=q.scope?.write?.[0] ?? 'a.cjs', v=file==='b.cjs'?2:1;
+fs.appendFileSync(CALLS,path.basename(process.argv[1])+'\n');
 let r={status:'PROPOSED',changes:[{path:file,text:'exports.value=()=>'+v+';\n'}],dissent:''};
 if (q.diff) r={verdict:'PASS',category:'NONE',evidence:file+':1 - Returns as ordered.'};
 if(path.basename(process.argv[1])==='claude')console.log(JSON.stringify({subtype:'success',result:JSON.stringify(r)}));
 else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(r));console.log('{"type":"turn.completed"}');}
-`;
+`.replace('CALLS',JSON.stringify(join(dir,'provider-calls.log')));
   for (const name of ['codex','claude']) writeFileSync(join(providers,name),shim,{mode:0o755});
+  const providerCalls=()=>existsSync(join(dir,'provider-calls.log')) ? readFileSync(join(dir,'provider-calls.log'),'utf8').trim().split('\n').length : 0;
   const run=(...args)=>sh(process.execPath,[bin,args[0],root,...args.slice(1)],root,{PATH:providers+':'+env.PATH});
   const control=(name,text,file,value)=>{
     const d=join(dir,name);mkdirSync(d);
@@ -1690,10 +1723,11 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
   const first=control('control',order,'a.cjs',1);
   // What 0.14.7 itself wrote, begun by the released code before this code ever ran in the repository.
   let begun;
-  if (['planned','prepared'].includes(stage)) begun=oldWorkflow.approveWorkflow(root,old.bin,{...env,PATH:providers+':'+env.PATH},join(first,'orders.md'),join(first,'plan.json'));
+  if (['planned','prepared','dispatched'].includes(stage)) begun=oldWorkflow.approveWorkflow(root,old.bin,{...env,PATH:providers+':'+env.PATH},join(first,'orders.md'),join(first,'plan.json'));
   else begun=JSON.parse(sh(process.execPath,[old.bin,'begin',root,join(first,'orders.md')],root).stdout);
   // The ledger 0.14.7 opened: unstamped, with no settings seal.
-  if (stage==='prepared') assert.equal(sh(process.execPath,[old.bin,'gosplan',root,'prepare',first],root).code,0);
+  if (['prepared','dispatched'].includes(stage)) assert.equal(sh(process.execPath,[old.bin,'gosplan',root,'prepare',first],root).code,0);
+  if (stage==='dispatched') assert.equal(sh(process.execPath,[old.bin,'gosplan',root,'dispatch'],root).code,0);
   const file=join(root,'.git','lubyanka','task.json');
   const released=JSON.parse(readFileSync(file,'utf8'));
   assert.equal(released.stamp,undefined,'0.14.7 wrote no format stamp');
@@ -1712,7 +1746,7 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     return JSON.parse(readFileSync(join(folder,last,'ledger.json'),'utf8'));
   };
   const approveNew=folder=>newWorkflow_.approveWorkflow(root,bin,{...env,PATH:providers+':'+env.PATH},join(folder,'orders.md'),join(folder,'plan.json'));
-  return {dir,root,env,sh,git,run,control,first,begun,released,approve,approveNew,plan,stateOf,inventory,ledger,next};
+  return {dir,root,env,sh,git,run,control,first,begun,released,approve,approveNew,plan,stateOf,inventory,ledger,next,providerCalls};
 }
 
 const legacyWarned=/경고 · 이전 판\(0\.14\.7 이하\)이 시작한 과업이라 이어 갑니다/u;
@@ -1816,10 +1850,19 @@ for (const [stage,differ] of [['planned',true],['begin',true],['planned',false]]
       assert.match(refused.out,/다음: /u);
       assert.doesNotMatch(refused.out,legacyWarned,label);
     }
-    // The same damage to a resumed task is refused too.
+    // The same damage to a resumed task: a record this version stamped is refused as damaged. A record whose stamp was deleted too
+    // cannot be told from one a released version wrote after this code was installed, so begin --resume takes it over as a task
+    // of this version (decision 48): its start is recorded now by the rules of a new task, and it never becomes an old task.
     const resumed=r.run('begin',join(second,'orders.md'),'--resume');
-    assert.equal(resumed.code,1,label+'\n'+resumed.out);
-    assert.match(resumed.out,/시작 기준\(base\)이 없습니다/u);
+    if (label==='base and stamp deleted') {
+      assert.equal(resumed.code,0,label+'\n'+resumed.out);
+      assert.doesNotMatch(resumed.out,legacyWarned,label+': no old-task excuse');
+      assert.match(resumed.out,/이 판의 새 과업으로 이어받았습니다/u);
+      assert.ok(r.stateOf().base,'its start is recorded now');
+    } else {
+      assert.equal(resumed.code,1,label+'\n'+resumed.out);
+      assert.match(resumed.out,/시작 기준\(base\)이 없습니다/u);
+    }
   }
   writeFileSync(path,JSON.stringify(fresh));
   // (c) the inventory was written once: later runs, new tasks and a new ledger left it byte for byte as the first run made it.
@@ -1829,7 +1872,7 @@ for (const [stage,differ] of [['planned',true],['begin',true],['planned',false]]
 
 test('a ledger the released 0.14.7 opened continues under this code: every revision written for it records the grace, and each stage warns',async t=>{
   const old=released(t);
-  const r=await releasedRepository(t,old,'prepared',true);
+  const r=await releasedRepository(t,old,'prepared',false);
   const folder=join(r.root,'.git','lubyanka','gosplan');
   const opened=JSON.parse(readFileSync(join(folder,'000000000001','ledger.json'),'utf8'));
   assert.equal(opened.stamp,undefined,'0.14.7 stamped nothing');
@@ -1838,7 +1881,7 @@ test('a ledger the released 0.14.7 opened continues under this code: every revis
   assert.equal(executed.code,0,executed.out);
   const out=JSON.parse(executed.stdout);
   assert.equal(out.status,'done');
-  assert.match(out.warnings.join('\n'),/설정을 하나로 봉인하는 판 이전에 시작해, 설정이 달라도 이어 갑니다 · lubyanka\.json/u);
+  assert.match(out.warnings.join('\n'),/이전 판\(0\.14\.7 이하\)이 시작한 과업이라 이어 갑니다 · 원장 · 설정 봉인 없음/u);
   const inventoryBytes=readFileSync(join(r.root,'.git','lubyanka','legacy-inventory.json'));
   const inventoryHash=createHashSha('sha256').update(inventoryBytes).digest('hex');
   const revisions=readdirSync(folder).filter(n=>/^\d{12}$/u.test(n)).sort();
@@ -1849,6 +1892,49 @@ test('a ledger the released 0.14.7 opened continues under this code: every revis
   assert.deepEqual(later.legacyGrace,{campaign:opened.campaign,inventoryHash});
   assert.ok(r.inventory().ledgers.some(row=>row.campaign===opened.campaign),'the inventory lists the campaign');
   assert.equal(later.stamp.first,'pre-stamp','information only: the unstamped first writer of this campaign is remembered');
+});
+
+// Decision 47: a ledger the released 0.14.7 opened (prepared, and separately dispatched) on a branch whose settings differ from the
+// integration tip is refused before any worker runs, and the way out it names ends in a merge that passes.
+for (const stage of ['prepared','dispatched']) test('a ledger the released 0.14.7 opened ('+stage+') on a branch whose settings differ is refused before a worker runs; the stated way out reaches a merge that passes',async t=>{
+  const old=released(t);
+  const r=await releasedRepository(t,old,stage,true);
+  assert.equal(r.ledger().settings,undefined,'0.14.7 opened this ledger');
+  const state=()=>{ const task=r.ledger().tasks[0]; return {state:task.state,worker:task.worker?.status}; };
+  const before=state();
+  const refused=r.run('execute',r.first);
+  assert.equal(refused.code,1,refused.out);
+  assert.match(refused.out,/병합 검증을 통과할 수 없어 워커를 돌리기 전에 멈춥니다 · 원인: 0\.14\.7이 시작한 과업이고 작업 브랜치의 lubyanka\.json가 통합 브랜치\(develop\) 끝의 것과 다릅니다/u);
+  assert.match(refused.out,/다음: git switch -c <새 브랜치 이름> develop 으로 통합 브랜치 끝에서 새 브랜치를 만들고, 그 브랜치에서 같은 지시 파일로 lubyanka begin <Git 루트> <지시 파일> --resume 을 실행/u);
+  assert.doesNotMatch(refused.out,/설정이 달라도 이어 갑니다/u,'it does not say it goes on');
+  assert.equal(r.providerCalls(),0,'no worker, measurement or audit was asked a provider');
+  assert.deepEqual(state(),before,'the task did not move');
+  // The dispatch of the ledger gives the same refusal, with the same next step.
+  if (stage==='prepared') {
+    const dispatched=r.run('gosplan','dispatch');
+    assert.equal(dispatched.code,1,dispatched.out);
+    assert.match(dispatched.out,/병합 검증을 통과할 수 없어 워커를 돌리기 전에 멈춥니다/u);
+    assert.match(dispatched.out,/다음: git switch -c <새 브랜치 이름> develop/u);
+    assert.equal(r.providerCalls(),0);
+  }
+  // Follow the commands it names.
+  r.git('switch','-qc','feature/z','develop');
+  const resumed=r.run('begin',join(r.first,'orders.md'),'--resume');
+  assert.equal(resumed.code,0,resumed.out);
+  assert.doesNotMatch(resumed.out,legacyWarned);
+  assert.ok(r.stateOf().base);
+  assert.ok([0,2].includes(r.run('intake','scan',r.first).code));
+  r.approve();
+  for (const step of r.plan()) assert.equal(step.code,0,step.out);
+  const again=r.run('execute',r.first);
+  assert.equal(again.code,0,again.out);
+  assert.equal(JSON.parse(again.stdout).status,'done');
+  assert.equal(r.run('verify','feature').code,0);
+  const merge=r.run('verify','merge','feature/z');
+  assert.equal(merge.code,0,merge.out);
+  r.git('switch','-q','develop');
+  const merged=r.sh('git',['merge','--no-ff','-qm','Merge feature/z','feature/z'],r.root);
+  assert.equal(merged.code,0,merged.out);
 });
 
 test('the inventory is written once by the first run, lists what stood there, and is never rewritten; a repository with no state gets an empty one',async t=>{
@@ -1930,24 +2016,43 @@ test('sessionOutcome returns the warnings kept for the submission it answers, an
 // --- a provider that cannot give the second opinion (decisions 40 and 41), through the real Stop hook ----------------------
 // A repository whose order this code planned. codex answers with no change; claude answers as the file `claude-mode` says
 // ('quota', 'overload', 'login' or 'ok'), or is not installed when its stand-in is taken away.
-async function providerRepository(t) {
+async function providerRepository(t,options={}) {
   const dir=realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-provider-')));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const env={PATH:process.env.PATH,HOME:dir,TMPDIR:dir,GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1',
     GIT_AUTHOR_NAME:'Fixture',GIT_AUTHOR_EMAIL:'fixture@example.invalid',GIT_COMMITTER_NAME:'Fixture',GIT_COMMITTER_EMAIL:'fixture@example.invalid'};
   const providers=join(dir,'providers');mkdirSync(providers);
-  const calls=join(dir,'calls.log'),mode=join(dir,'claude-mode');
-  writeFileSync(mode,'quota');
+  const calls=join(dir,'calls.log'),mode=join(dir,'claude-mode'),codexMode=join(dir,'codex-mode');
+  writeFileSync(mode,'quota');writeFileSync(codexMode,'ok');
   const shim='#!'+process.execPath+String.raw`
 const fs=require('node:fs'),path=require('node:path');
 const named=path.basename(process.argv[1]);
 const raw=fs.readFileSync(0,'utf8'), marker='without Markdown. Do not invoke tools.\n';
 let q={}; try { q=JSON.parse(raw.slice(raw.indexOf(marker)+marker.length)); } catch {}
-fs.appendFileSync(CALLS, named+(q.diff?' inspect':' work')+'\n');
+fs.appendFileSync(CALLS, named+(q.diff?' inspect':q.claim?' review':' work')+'\n');
 const state=fs.readFileSync(MODE,'utf8');
-const at=process.argv.indexOf('--model'), used=at>=0?process.argv[at+1]:'default';
+const at=Math.max(process.argv.indexOf('--model'),process.argv.indexOf('-m')), used=at>=0?process.argv[at+1]:'default';
 fs.appendFileSync(MODELS, named+':'+used+'\n');
-const refuse=text=>{ console.log(JSON.stringify({is_error:true,result:text})); process.exit(1); };
+const refuse=text=>{ console.log(JSON.stringify(named==='claude' ? {is_error:true,result:text} : {type:'error',message:text})); process.exit(1); };
+const answer=r=>{ if(named==='claude')console.log(JSON.stringify({subtype:'success',result:JSON.stringify(r)})); else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(r));console.log('{"type":"turn.completed"}');} process.exit(0); };
+const proposal={status:'PROPOSED',changes:[{path:'a.cjs',text:'exports.value=()=>1;\n'}],dissent:''};
+const abortClaim={status:'ABORT',abort_reason:'UNDER_SCOPED',blocking_coord:'a.cjs:1',minimal_proof:'the scope does not reach what the order needs'};
+if (named==='codex') {
+  const cstate=fs.readFileSync(CODEXMODE,'utf8'), inspect=Boolean(q.diff), claim=Boolean(q.claim), exchanges=q.exchanges?.length ?? 0;
+  if (cstate==='login') refuse('Not logged in · Please run /login');
+  if (cstate==='quota') refuse("You've hit your usage limit");
+  if (cstate==='login-inspect' && inspect) refuse('Not logged in · Please run /login');
+  if (cstate==='quota-inspect' && inspect) refuse("You've hit your usage limit");
+  const late=/^tools:(\d+):quota$/u.exec(cstate);
+  if (late && !inspect && !claim) {
+    // The default model reads the files K times and is then at its quota; any other model reads them K times too and then answers.
+    if (exchanges<+late[1]) answer({status:'TOOLS',calls:[{tool:'read',path:'a.cjs'}]});
+    if (used==='default') refuse("You've hit your usage limit");
+    answer(proposal);
+  }
+  if (cstate==='propose' && !inspect && !claim) answer(proposal);
+  if (cstate==='abort' && !inspect && !claim) answer(abortClaim);
+}
 if (named==='claude' && state==='quota') refuse("You've hit your usage limit");
 if (named==='claude' && state==='default-quota' && used==='default') refuse("You've hit your usage limit");
 if (named==='claude' && state==='overload') refuse('server overloaded');
@@ -1955,9 +2060,9 @@ if (named==='claude' && state==='login') refuse('Not logged in · Please run /lo
 let r={status:'PROPOSED',changes:[],dissent:''};
 if (named==='claude') r={status:'PROPOSED',changes:[{path:'a.cjs',text:'exports.value=()=>1;\n'}],dissent:''};
 if (q.diff) r={verdict:'PASS',category:'NONE',evidence:'a.cjs:1 - Returns as ordered.'};
-if(named==='claude')console.log(JSON.stringify({subtype:'success',result:JSON.stringify(r)}));
-else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(r));console.log('{"type":"turn.completed"}');}
-`.replace('CALLS',JSON.stringify(calls)).replace('MODE',JSON.stringify(mode)).replace('MODELS',JSON.stringify(join(dir,'models.log')));
+if (q.claim) r={verdict:'FAKE_ABORT',coord:q.claim.blocking_coord,evidence:'a.cjs:1 - the scope reaches it'};
+answer(r);
+`.replace('CALLS',JSON.stringify(calls)).replace('MODELS',JSON.stringify(join(dir,'models.log'))).replace('CODEXMODE',JSON.stringify(codexMode)).replace('MODE',JSON.stringify(mode));
   for (const name of ['codex','claude']) writeFileSync(join(providers,name),shim,{mode:0o755});
   const pathWith=()=>providers+':'+env.PATH;
     const sh=(program,args,cwd,extra={},input)=>{
@@ -1970,6 +2075,7 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
   git('init','-q','-b','develop');
   const order='1. Return one from a.cjs.\n';
   workflow.configureWorkflow(root,bin,env,'native','develop',[order]);
+  if (options.config) writeFileSync(join(root,'lubyanka.json'),JSON.stringify({...JSON.parse(readFileSync(join(root,'lubyanka.json'),'utf8')),...options.config}));
   writeFileSync(join(root,'contract.md'),'fixed\n');writeFileSync(join(root,'a.cjs'),'exports.value=()=>0;\n');
   git('add','.');git('commit','-qm','baseline');git('branch','main');
   assert.equal(sh(process.execPath,[bin,'install-hooks',root],root).code,0);
@@ -1989,6 +2095,7 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
   };
   const providerCalls=()=>existsSync(calls)?readFileSync(calls,'utf8').trim().split('\n').length:0;
   const setClaude=state=>writeFileSync(mode,state);
+  const setCodex=state=>writeFileSync(codexMode,state);
   // The session of that task, and a real Stop hook of it.
   const sessionId='session-provider-'+dir.slice(-6),session=createHashSha('sha256').update(sessionId).digest('hex');
   const sessionDirectory=join(root,'.git','lubyanka','sessions',session);
@@ -2002,6 +2109,13 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     assert.equal(r.status,0,r.stderr);
     return JSON.parse(r.stdout);
   };
+  const without=name=>{
+    // Only the other provider, node and git are on this path: the command `name` is not installed.
+    const folder=join(dir,'without-'+name);mkdirSync(folder,{recursive:true});writeFileSync(join(folder,name==='claude'?'codex':'claude'),shim,{mode:0o755});
+    for (const place of ['/usr/bin','/bin']) for (const entry of readdirSync(place)) { try { symlinkSync(join(place,entry),join(folder,entry)); } catch { /* the first one found stays */ } }
+    try { symlinkSync(process.execPath,join(folder,'node')); } catch { /* a node already on the system path */ }
+    return folder;
+  };
   const withoutClaude=()=>{
     // Only codex, node and git are on this path: the command `claude` is not installed.
     const folder=join(dir,'without');mkdirSync(folder,{recursive:true});writeFileSync(join(folder,'codex'),shim,{mode:0o755});
@@ -2010,7 +2124,7 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     return folder;
   };
   const models=()=>existsSync(join(dir,'models.log'))?readFileSync(join(dir,'models.log'),'utf8').trim().split('\n'):[];
-  return {dir,root,models,defaultPath:pathWith(),session,sessionDirectory,control,begun,cli,cliOn,ledger,providerCalls,setClaude,stop,withoutClaude,git};
+  return {dir,root,models,defaultPath:pathWith(),session,sessionDirectory,control,begun,cli,cliOn,ledger,providerCalls,callLog:()=>existsSync(calls)?readFileSync(calls,'utf8').trim().split('\n'):[],setClaude,setCodex,stop,withoutClaude,without,git,pathWith};
 }
 
 test('the Stop hook ends the turn on a wait for the other provider: no refusal, no new worker run, the reason in the outcome and the message',async t=>{
@@ -2112,6 +2226,153 @@ for (const [label,prepare,cause,class_] of [
   }
 });
 
+// --- decisions 49, 50 and 51 through the real execute: a lost login or a missing command never moves a call; a quota everywhere
+// is a wait; a move inside a worker run starts with a fresh budget of turns ----------------------------------------------------
+const nothingAgainstTheWorker=(r,said)=>{
+  const task=r.ledger().tasks[0];
+  assert.equal(task.attempt,1,'no attempt spent');
+  assert.deepEqual((task.decisions??[]).map(row=>row.action),[],'nothing is recorded against the worker');
+  assert.notEqual(task.state,'QUARANTINED',JSON.stringify(said));
+  assert.equal(task.halt_proof,undefined);
+  return task;
+};
+const executed=(r,onPath=r.defaultPath)=>{ const out=r.cliOn(onPath,'execute',r.control); let said={}; try { said=JSON.parse(out.stdout); } catch { /* not JSON */ } return {out,said}; };
+
+test('first assignment: a lost login or a missing command of the first provider is a refusal with its cause; the other provider is not asked and no attempt is spent',async t=>{
+  for (const kind of ['login','missing']) {
+    const r=await providerRepository(t);
+    if (kind==='login') r.setCodex('login');
+    const {out,said}=executed(r,kind==='missing' ? r.without('codex') : r.defaultPath);
+    assert.equal(out.code,2,kind+'\n'+out.out);
+    assert.ok(said.refused,out.out);assert.equal(said.waiting,undefined);
+    assert.match(said.reason,/^첫 배정을 마칠 수 없습니다 · 원인: /u);
+    assert.match(said.reason,kind==='login' ? /codex 로그인이 풀렸습니다/u : /codex 명령을 실행할 수 없습니다\(설치되어 있지 않습니다\)/u);
+    assert.match(said.reason,/사용자에게 이 사실을 알려야 합니다/u);
+    assert.match(said.reason,/execute를 다시 실행하세요/u);
+    assert.equal(r.callLog().some(row=>row.startsWith('claude')),false,'claude was not asked');
+    assert.match(nothingAgainstTheWorker(r,said).providerRefusal.reason,/첫 배정/u);
+    // Once the provider is back the same command goes on.
+    r.setCodex('propose');r.setClaude('ok');
+    const done=executed(r);
+    assert.equal(done.out.code,0,done.out.out);
+  }
+});
+
+test('first assignment: the first provider at its quota and the second with a lost login is a refusal naming the second; its next model is not asked',async t=>{
+  const r=await providerRepository(t);
+  r.setCodex('quota');r.setClaude('login');
+  const {out,said}=executed(r);
+  assert.equal(out.code,2,out.out);
+  assert.ok(said.refused,out.out);
+  assert.match(said.reason,/claude 로그인이 풀렸습니다/u);
+  assert.equal(r.callLog().filter(row=>row.startsWith('claude')).length,1,'claude was asked once, and its next model was not tried');
+  nothingAgainstTheWorker(r,said);
+});
+
+test('first assignment: every model and provider at its quota is a wait, never a quarantine; the next execute goes on',async t=>{
+  const r=await providerRepository(t);
+  r.setCodex('quota');r.setClaude('quota');
+  const {out,said}=executed(r);
+  assert.equal(out.code,2,out.out);
+  assert.ok(said.waiting,out.out);assert.equal(said.refused,undefined);
+  assert.match(said.reason,/^첫 배정을 마칠 수 없습니다 · 원인: 응답하지 않았습니다/u);
+  assert.match(said.reason,/다음: 제공자가 돌아오면 execute를 다시 실행하세요/u);
+  const task=nothingAgainstTheWorker(r,said);
+  assert.ok(task.waiting.since);
+  const again=executed(r);
+  assert.equal(again.out.code,2,again.out.out);
+  assert.equal(r.ledger().tasks[0].waiting.since,task.waiting.since,'a wait that goes on keeps its first start');
+  r.setCodex('propose');r.setClaude('ok');
+  const done=executed(r);
+  assert.equal(done.out.code,0,done.out.out);
+  assert.equal(r.ledger().tasks[0].waiting,undefined);
+});
+
+for (const [label,author,judge] of [['codex','codex','claude'],['claude','claude','codex']]) for (const kind of ['quota','login']) test('audit: a candidate written by '+label+' is judged by '+judge+' only; '+(kind==='quota' ? 'a quota there is a wait' : 'a lost login there is a refusal')+', '+author+' never audits it, and no attempt is spent',async t=>{
+  const r=await providerRepository(t);
+  // codex writes (proposal) or, with an empty answer, claude writes as the second opinion.
+  if (author==='codex') { r.setCodex('propose'); r.setClaude(kind); }
+  else { r.setCodex(kind==='quota' ? 'quota-inspect' : 'login-inspect'); r.setClaude('ok'); }
+  const {out,said}=executed(r);
+  assert.equal(out.code,2,out.out);
+  assert.ok(kind==='quota' ? said.waiting : said.refused,out.out);
+  assert.match(said.reason,/^감찰을 마칠 수 없습니다 · 원인: /u);
+  assert.match(said.reason,kind==='quota' ? /응답하지 않았습니다/u : new RegExp(judge+' 로그인이 풀렸습니다','u'));
+  assert.equal(r.callLog().some(row=>row===author+' inspect'),false,author+' did not audit its own candidate');
+  const task=nothingAgainstTheWorker(r,said);
+  assert.equal(task.state,'VOENPRED_PASS','the worker run is kept; only the audit is asked again');
+  assert.equal((task.waiting ?? task.providerRefusal).stage,'audit');
+  // The hold ends with the provider: the audit is asked again, by the same judge, and the task is done.
+  if (author==='codex') r.setClaude('ok'); else r.setCodex('ok');
+  const done=executed(r);
+  assert.equal(done.out.code,0,done.out.out);
+  assert.equal(r.callLog().some(row=>row===author+' inspect'),false,author+' never audited its own candidate');
+  assert.equal(r.ledger().tasks[0].waiting,undefined);assert.equal(r.ledger().tasks[0].providerRefusal,undefined);
+});
+
+for (const kind of ['quota','login']) test('abort review: the judge of an abort claim is never its author; '+(kind==='quota' ? 'a quota is a wait' : 'a lost login is a refusal')+' that keeps the claim and blames no worker',async t=>{
+  const r=await providerRepository(t);
+  r.setCodex('abort');r.setClaude(kind);
+  const {out,said}=executed(r);
+  assert.equal(out.code,2,out.out);
+  assert.ok(kind==='quota' ? said.waiting : said.refused,out.out);
+  assert.match(said.reason,/^실행 불가 심사를 마칠 수 없습니다 · 원인: /u);
+  assert.equal(r.callLog().includes('codex review'),false,'the author of the claim did not judge it');
+  const task=nothingAgainstTheWorker(r,said);
+  assert.equal(task.worker.status,'ABORT_REVIEW','the claim waits for its review');
+  assert.equal((task.waiting ?? task.providerRefusal).stage,'abort');
+});
+
+test('a quota in the middle of a worker run: the next model gets a fresh budget of turns and the run completes (4 turns)',async t=>{
+  const r=await providerRepository(t,{config:{providerModels:{codex:['','codex-b']},workerLimits:{standard:{max_turns:4,wall_clock_timeout:300000}}}});
+  r.setCodex('tools:3:quota');r.setClaude('ok');
+  const {out,said}=executed(r);
+  assert.equal(out.code,0,out.out);
+  assert.equal(said.status,'done');
+  const task=nothingAgainstTheWorker(r,said);
+  assert.equal(task.state,'DONE');
+  const used=r.models().filter(row=>row.startsWith('codex'));
+  assert.deepEqual([...new Set(used)],['codex:default','codex:codex-b']);
+  assert.equal(r.callLog().includes('claude work'),false,'claude was not needed for the work (it audits what codex wrote)');
+});
+
+test('every model at its quota with 3 turns is a wait: no purge, no blame on the worker, and the run completes when a provider is back',async t=>{
+  const r=await providerRepository(t,{config:{providerModels:{codex:['','codex-b'],claude:['','claude-opus-5-5']},workerLimits:{standard:{max_turns:3,wall_clock_timeout:300000}}}});
+  r.setCodex('quota');r.setClaude('quota');
+  const {out,said}=executed(r);
+  assert.equal(out.code,2,out.out);
+  assert.ok(said.waiting,out.out);
+  assert.deepEqual(r.models(),['codex:default','codex:codex-b','claude:default','claude:claude-opus-5-5'],'every model was asked once');
+  nothingAgainstTheWorker(r,said);
+  r.setCodex('propose');r.setClaude('ok');
+  const done=executed(r);
+  assert.equal(done.out.code,0,done.out.out);
+  assert.equal(JSON.parse(done.out.stdout).status,'done');
+});
+
+test('the wait that the agent got through workflow execute is the end of the turn: the first stop calls no provider',async t=>{
+  const r=await providerRepository(t);
+  // The agent calls the workflow tool: its ticket (issued by the PreToolUse hook), the stop probe, then the tool itself.
+  const session=r.session,sessionId='session-provider-'+r.dir.slice(-6);
+  writeFileSync(join(r.root,'.git','lubyanka','session-owner.json'),JSON.stringify({task:r.begun.task,session}));
+  writeFileSync(join(r.sessionDirectory,'stop.json'),JSON.stringify({session,submission:'submission-1'}));
+  const args={session,action:'execute'};
+  const canonical=JSON.stringify({action:'execute',session});
+  writeFileSync(join(r.sessionDirectory,'tool-'+createHashSha('sha256').update(canonical).digest('hex')+'.json'),JSON.stringify({submission:'submission-1',issued:Date.now()}));
+  const called=spawnSync(process.execPath,[sessionEntry,'serve',r.root],{cwd:r.root,encoding:'utf8',timeout:300000,env:{...process.env,PATH:r.defaultPath,HOME:r.dir,TMPDIR:r.dir},
+    input:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'workflow',arguments:args}})+'\n'});
+  const reply=JSON.parse(called.stdout.trim().split('\n').at(-1));
+  assert.equal(reply.result.isError,undefined,called.stdout+called.stderr);
+  const said=JSON.parse(reply.result.content[0].text);
+  assert.ok(said.waiting,'the agent was told of the wait');
+  const calls=r.providerCalls();
+  assert.ok(calls>0);
+  const stop=r.stop();
+  assert.equal(stop.decision,undefined);
+  assert.match(stop.systemMessage,/대기/u);
+  assert.equal(r.providerCalls(),calls,'the first stop asked no provider again');
+});
+
 // --- the old-task verdict cannot be forged, and what it excuses is bounded (decisions 42 and 45) ----------------------------------
 const inventoryFile=r=>join(r.root,'.git','lubyanka','legacy-inventory.json');
 const lastLedgerFile=r=>{ const folder=join(r.root,'.git','lubyanka','gosplan'),last=readdirSync(folder).filter(n=>/^\d{12}$/u.test(n)).sort().at(-1); return join(folder,last,'ledger.json'); };
@@ -2199,7 +2460,7 @@ test('one listed 0.14.7 task is continued by one order only: the second task tha
   assert.equal(r.ledger().campaign,claimed,'no second ledger was opened');
 });
 
-test('a task a released 0.14.7 began after this code first ran is refused as that, naming the working tree to upgrade',async t=>{
+test('a task a released 0.14.7 began after this code first ran is refused by the commands that continue it, naming the working tree to upgrade, and begin --resume takes it over as a task of this version',async t=>{
   const old=released(t);
   const r=await releasedRepository(t,old,'begin',false);
   // The first run of this code, in the main working tree, lists the one task 0.14.7 began there.
@@ -2212,12 +2473,86 @@ test('a task a released 0.14.7 began after this code first ran is refused as tha
   const begun=r.sh(process.execPath,[old.bin,'begin',linked,join(r.first,'orders.md')],linked);
   assert.equal(begun.code,0,begun.out);
   const there=args=>r.sh(process.execPath,[bin,args[0],linked,...args.slice(1)],linked,{PATH:join(r.dir,'providers')+':'+r.env.PATH});
-  for (const args of [['intake','scan',r.first],['begin',join(r.first,'orders.md'),'--resume']]) {
+  for (const args of [['intake','scan',r.first]]) {
     const out=there(args);
     assert.equal(out.code,1,args.join(' ')+'\n'+out.out);
     assert.match(out.out,/새 판이 설치된 뒤 0\.14\.7이 시작하거나 재개한 과업/u,args.join(' '));
     assert.ok(out.out.includes(linked),'it names the working tree to upgrade: '+out.out);
+    assert.match(out.out,/begin --resume을 실행하면 이 과업을 새 판의 과업으로 이어받/u,'it names the way on');
     assert.doesNotMatch(out.out,/옛 과업 목록이 없어졌습니다/u,'the list is there; this task is not in it');
   }
+  // `begin --resume` is that way (decision 48): the task is taken over under the rules of this version, with its start recorded now
+  // and no old-task grace.
+  const resumed=there(['begin',join(r.first,'orders.md'),'--resume']);
+  assert.equal(resumed.code,0,resumed.out);
+  assert.match(resumed.out,/이 판의 새 과업으로 이어받았습니다 · 옛 과업 유예 없이 새 규칙/u);
+  assert.doesNotMatch(resumed.out,legacyWarned,'no old-task grace');
+  const taken=JSON.parse(readFileSync(join(r.git('-C',linked,'rev-parse','--absolute-git-dir'),'lubyanka','task.json'),'utf8'));
+  assert.ok(taken.base,'its start is recorded by this version');
+  assert.ok(taken.stamp,'and it is stamped as a record of this version');
   assert.equal(r.inventory().tasks.length,1,'the list was written once and is not extended');
+});
+
+// Decision 48: every refusal of `begin` and `begin --resume` that a person can reach, followed by the next step it states, leads out. No
+// message sends the person back to the other one.
+const unresolvedRecord=/같은 요청의 미해결 검증 기록이 있습니다\. begin --resume으로 이어 가세요\./u;
+for (const [label,damage] of [
+  ['an unresolved verification record',state=>({...state,failed:{task:state.task,phase:'feature',filename:'evidence-lost.json',evidenceHash:'0'.repeat(64)}})],
+  ['a recovery phrase',state=>({...state,recoveryRequired:true})]]) {
+  for (const [where,setup] of [
+    ['mixed versions: begun by 0.14.7 in a working tree after the list was taken',async (r,old)=>{
+      r.run('gosplan','status');
+      const linked=join(r.dir,'wt b');
+      r.git('worktree','add','-q','-b','feature/b',linked,'develop');
+      assert.equal(r.sh(process.execPath,[old.bin,'install-hooks',linked],linked).code,0);
+      assert.equal(r.sh(process.execPath,[old.bin,'begin',linked,join(r.first,'orders.md')],linked).code,0);
+      return linked;
+    }],
+    ['the list of old tasks lost',async r=>{ r.run('gosplan','status'); rmSync(join(r.root,'.git','lubyanka','legacy-inventory.json')); return r.root; }],
+    ['a new branch at the integration tip',async r=>{ r.run('gosplan','status'); rmSync(join(r.root,'.git','lubyanka','legacy-inventory.json')); r.git('switch','-qc','feature/y','develop'); return r.root; }]]) {
+    test('begin and begin --resume lead out after '+label+' ('+where+'): the stated next step of each refusal is followed to a task that begins',async t=>{
+      const old=released(t);
+      const r=await releasedRepository(t,old,'begin',false);
+      const place=await setup(r,old);
+      const stateFile=join(r.git('-C',place,'rev-parse','--absolute-git-dir'),'lubyanka','task.json');
+      writeFileSync(stateFile,JSON.stringify(damage(JSON.parse(readFileSync(stateFile,'utf8')))));
+      const orders=join(r.first,'orders.md');
+      const at=args=>r.sh(process.execPath,[bin,args[0],place,...args.slice(1)],place,{PATH:join(r.dir,'providers')+':'+r.env.PATH});
+      const said=[];
+      // A plain begin finds the record and states the next step: --resume.
+      const plain=at(['begin',orders]);
+      said.push(plain.out);
+      assert.equal(plain.code,1,plain.out);
+      assert.match(plain.out,unresolvedRecord);
+      // Following it ends in a task, not in a message that points back.
+      const resumed=at(['begin',orders,'--resume']);
+      said.push(resumed.out);
+      assert.equal(resumed.code,0,'the next step of the first refusal must lead out\n'+said.join('\n--\n'));
+      assert.doesNotMatch(resumed.out,/\(--resume 없이\)/u,'no message sends the person back to begin without --resume');
+      assert.ok(JSON.parse(readFileSync(stateFile,'utf8')).base,'the task records its start');
+      assert.equal(existsSync(join(r.root,'.git','lubyanka','legacy-inventory.json')),where==='mixed versions: begun by 0.14.7 in a working tree after the list was taken','a lost list is not taken again');
+    });
+  }
+}
+
+test('a record this version stamped that lost its start is damaged: begin --resume refuses it with a way out that does not lead back, and the way out begins a task',async t=>{
+  const h=host(t);
+  assert.equal(h.cli('begin',h.root,h.order).code,0);
+  const file=join(h.common,'task.json'),state=JSON.parse(readFileSync(file,'utf8'));
+  assert.ok(state.stamp,'a record of this version is stamped');
+  const {base:_base,...withoutBase}=state;
+  writeFileSync(file,JSON.stringify({...withoutBase,failed:{task:state.task,phase:'feature',filename:'evidence-lost.json',evidenceHash:'0'.repeat(64)}}));
+  const plain=h.cli('begin',h.root,h.order);
+  assert.equal(plain.code,1,plain.out);
+  assert.match(plain.out,unresolvedRecord);
+  const resumed=h.cli('begin',h.root,h.order,'--resume');
+  assert.equal(resumed.code,1,resumed.out);
+  assert.match(resumed.out,/이 판이 시작한 것이라 base가 있어야 하는데 없습니다\(기록이 훼손됨\)/u);
+  assert.match(resumed.out,/지시 원문을 한 줄이라도 바꾼 새 지시 파일로 begin하세요/u,'it states the way out');
+  // The way out it states: an order changed by a line, begun without --resume.
+  const changed=join(h.dir,'order-changed.txt');
+  writeFileSync(changed,'Change something.\nAnd say so in a second line.\n');
+  const out=h.cli('begin',h.root,changed);
+  assert.equal(out.code,0,out.out);
+  assert.ok(JSON.parse(readFileSync(file,'utf8')).base);
 });

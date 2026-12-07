@@ -86,6 +86,12 @@ export const legacyEntryOf = (state, inventory) => {
   return found.length === 1 ? found[0] : undefined;
 };
 export const legacyTaskId = (state, inventory) => legacyEntryOf(state, inventory)?.task;
+// A task a released version wrote after this code was installed here, or one whose list is gone: no stamp, no start record,
+// not listed. `begin --resume` takes it over as a task of this code (decision 48): the new rules apply (a start recorded
+// now, the settings of the integration baseline) and no old-task grace. A record this code stamped without its start
+// is damaged, not this.
+export const takenOverTask = (state, inventory) => Boolean(state?.kind === 'development' && state.baseline && !legacyTask(state, inventory) &&
+  (state.base === undefined || state.base === null) && originOf(state)?.v === 0);
 export const legacyTask = (state, inventory) => legacyEntryOf(state, inventory) !== undefined;
 export const legacyLedger = (ledger, inventory) => Boolean(inventory) && isObject(ledger) && typeof ledger.campaign === 'string' && inventory.ledgers.has(ledger.campaign);
 const inventoryName = 'legacy-inventory.json';
@@ -97,9 +103,9 @@ export const damagedTask = (state, inventory, where) => {
   const head = '이 과업의 상태(task.json)에 시작 기준(base)이 없습니다 · 원인: ';
   const unwritten = originOf(state)?.v === 0;
   if (unwritten && !inventory) return head + '이 과업의 기록에는 형식 표지가 없어 0.14.7 이하가 쓴 것인데, 이 판이 이 저장소에서 이미 돌았고 옛 과업 목록(' + inventoryName + ')이 없거나 읽을 수 없어 옛 과업으로 인정할 수 없습니다(표지와 base를 지운 훼손된 기록일 수도 있습니다). ' + inventoryLost +
-    '. 기록은 바꾸지 않았습니다. 다음: 통합 브랜치의 끝에서 새 브랜치를 만들고 지시 원문으로 새 과업을 begin하세요(--resume 없이). 목록은 다시 만들지 않습니다.';
+    '. 기록은 바꾸지 않았습니다. 다음: 같은 지시 파일로 begin --resume을 실행하면 이 과업을 새 판의 과업으로 이어받습니다(옛 과업 유예 없이 새 규칙으로 시작 기준을 새로 기록합니다). 통합 브랜치의 끝에서 새 브랜치를 만들고 지시 원문으로 새 과업을 begin해도 됩니다. 목록은 다시 만들지 않습니다.';
   if (unwritten) return head + '이 과업의 기록에는 형식 표지가 없고 옛 과업 목록(' + inventoryName + ')에도 없습니다. 새 판이 설치된 뒤 0.14.7이 시작하거나 재개한 과업이거나(섞인 판의 다른 작업 사본), 표지와 base를 지운 훼손된 기록입니다. 기록은 바꾸지 않았습니다. 다음: ' +
-    (where ? '0.14.7이 도는 작업 사본이면 그 사본(' + where + ')의 패키지를 이 판으로 올린 뒤, ' : '이 과업을 0.14.7이 시작했다면 그 작업 사본의 패키지를 이 판으로 올린 뒤, ') + '통합 브랜치의 끝에서 새 브랜치를 만들고 지시 원문으로 새 과업을 begin하세요(--resume 없이). 이 과업을 옛 과업으로 받아들이는 길은 없습니다.';
+    (where ? '0.14.7이 도는 작업 사본이면 그 사본(' + where + ')의 패키지를 이 판으로 올린 뒤, ' : '이 과업을 0.14.7이 시작했다면 그 작업 사본의 패키지를 이 판으로 올린 뒤, ') + '같은 지시 파일로 begin --resume을 실행하면 이 과업을 새 판의 과업으로 이어받고(옛 과업 유예 없이 새 규칙으로 시작 기준을 새로 기록합니다), 통합 브랜치의 끝에서 새 브랜치를 만들어 새 과업을 begin해도 됩니다. 이 과업을 옛 과업으로 받아들이는 길은 없습니다.';
   return head + '이 과업은 이 판이 시작한 것이라 base가 있어야 하는데 없습니다(기록이 훼손됨). 이 판이 처음 돌 때 있던 옛 과업의 목록(' + inventoryName + ')에도 이 과업이 없습니다' +
     (inventory ? '' : '(그 목록이 없거나 읽을 수 없습니다. ' + inventoryLost + ')') + '. 기록은 바꾸지 않았습니다. 다음: 같은 지시로 새 과업을 begin하세요(--resume 없이). begin이 같은 지시의 미해결 검증 기록 때문에 --resume을 요구하면, --resume은 이 훼손을 다시 거부하므로 지시 원문을 한 줄이라도 바꾼 새 지시 파일로 begin하세요.';
 };
@@ -257,7 +263,7 @@ export const runtimeSeals = Object.freeze([
       ['snapshot', '2c45876eb99b3bb9ca5498e17772a2c6632c2299c2e416115ecb77f459d59f51'],
       ['lab', '8c10244c444d6813d9e3fe7b5b77a7663f7948ec46ded0d6cd840b6f309f16b2'],
       ['razbor-sandbox', '2b65f4b8d554f1cbe9356bb736e71f157d7e2899e5bce3cf1a7d17cddeebdbfa'],
-      ['provider', '396b38c20e8e8c734736b498c806f31f8113ce97bf1cdf5e92fc0797ea631ef3'],
+      ['provider', '137bcd1f82ece83c4f8afe41e3302b83be25f2d939d7fb327cf623523b1e30eb'],
       ['verify-adapter', '556dea5efcce876d507bf7c55fbd10925ae15db18bb95ed0cf7239ee74ffc503'],
       ['worker-processes', '044b58fc74e8d9fe8e14d835777d769c5d5f0daef21aa80f88f3f3ea06f696db'],
       ['macos/razbor', '0055f3de1f4ae41d71005f94f9a124efb92cd39e9184bbe0a0915dd4a9366bfe'],

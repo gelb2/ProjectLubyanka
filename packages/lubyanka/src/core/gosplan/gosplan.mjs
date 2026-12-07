@@ -6,7 +6,7 @@ import {registeredChecks,verifyGoalReferences} from '../shared/ports.mjs';
 import {admission,limits,retryBudget,validateHalts,cancelled} from '../control/halt.mjs';
 import {acceptsProtocol,policyFiles,portProtocol,protectedPath,requiresApproval} from '../shared/ports.mjs';
 import {firstOfRecord,floorProblem,instructionDigest,stamp} from '../shared/formats.mjs';
-import {graceFor,graceHolds,legacyWarning,ledgerDamage,ledgerGrace,restartFromTip,taskDamage} from '../shared/legacy-inventory.mjs';
+import {graceFor,graceHolds,isLegacyLedger,legacyWarning,ledgerDamage,ledgerGrace,restartFromTip,taskDamage} from '../shared/legacy-inventory.mjs';
 import { dependencyGraph, selectTask } from './dispatch.mjs';
 import { projectInterface } from './interface-handoff.mjs';
 import { workerLimits } from '../sharashka/leash.mjs';
@@ -249,6 +249,26 @@ function unmergeablePaths(root, owner) {
   }).map(([path]) => path);
 }
 
+// The refusal for a task that cannot be merged from its branch, with the way out.
+function unmergeableRefusal(root, owner, differing) {
+  let integration; try { integration = JSON.parse(baseFile(root, owner.baseline, 'lubyanka.json')).integrationBranch; } catch { /* named without it */ }
+  return '이 지시는 이 브랜치로 병합 검증을 통과할 수 없어 워커를 돌리기 전에 멈춥니다 · 원인: 0.14.7이 시작한 과업이고 작업 브랜치의 ' + differing.join(', ') +
+    '가 통합 브랜치' + (integration ? '(' + integration + ')' : '') + ' 끝의 것과 다릅니다. 병합 후보는 통합 브랜치 끝의 정본을 가지므로 verify merge가 "시험 후보에서 정본이나 정답지가 달라졌습니다"로 거부합니다(0.14.7도 같습니다). ' + restartFromTip(integration);
+}
+
+// A ledger a released version opened, or one this code opened for a listed task, is held to the same test as a new order
+// (decision 47): refused before any worker runs when its branch cannot pass the merge check.
+export async function legacyMergeRefusal(root, ledger) {
+  if (!ledger?.plan?.task) return undefined;
+  const legacy = ledger.settings ? await holdsGrace(root, ledger) : isLegacyLedger(root, ledger);
+  if (!legacy) return undefined;
+  let owner;
+  try { owner = await loadState(stateDir(root)); } catch { return undefined; }
+  if (owner?.task !== ledger.plan.task || !owner.baseline) return undefined;
+  const differing = unmergeablePaths(root, owner);
+  return differing.length ? unmergeableRefusal(root, owner, differing) : undefined;
+}
+
 export async function settingsGuard(root, ledger, integrationRef) {
   const base = ledger.originHead ?? ledger.head;
   const tip = integrationRef ? branchHead(root, integrationRef) : undefined;
@@ -256,6 +276,8 @@ export async function settingsGuard(root, ledger, integrationRef) {
   // A ledger without its settings seal is older than the seal only when the inventory lists its campaign. Any other is damaged.
   const damaged = ledgerDamage(root, ledger);
   if (damaged) return {refuse: damaged};
+  const unmergeable = await legacyMergeRefusal(root, ledger);
+  if (unmergeable) return {refuse: unmergeable};
   if (ledger.settings) {
     const sealed = ledger.settings;
     // A ledger this code opened for a task the inventory lists carries the proof of it (legacyGrace): what would
@@ -396,8 +418,16 @@ function branchHead(root, ref) {
 
 // What is left of a ledger is quarantined, or waits behind a quarantined task and cannot start: nothing can
 // run. Returns the tasks that are left, or null when something can still run or nothing is quarantined.
+// A ledger a released version opened that no worker has run for: nothing in it has been spent, and the way out that
+// the refusal of an unmergeable branch names (the same order, issued again from a branch at the integration tip) replaces it.
+function unrunLegacy(ledger, root) {
+  return Boolean(root && ledger.plan && !ledger.settings && isLegacyLedger(root, ledger) &&
+    ledger.tasks.every(task => task.state === 'PENDING' || task.state === 'PURGED' || (task.state === 'IN_PROGRESS' && !task.worker && task.attempt <= 1)));
+}
+
 function stalled(ledger, root) {
   const open = ledger.tasks.filter(task => task.state !== 'DONE');
+  if (open.length && unrunLegacy(ledger, root)) return open;
   // A ledger that lost its settings seal is refused by every command that would run it: its order is open too, and the
   // refusal names the way out (the same order issued again).
   if (open.length && ledger.plan && root && ledgerDamage(root, ledger)) return open;
@@ -421,7 +451,7 @@ async function cleanIntegrationBase(root, owner, ref, integrationRef, tip) {
 // was or with something added, is issued again from the integration tip. It is not closed: it goes on.
 async function reissuedAfterLoss(root, previous, owner, ref, integrationRef, tip) {
   // A ledger below the floor, and one damaged beyond running, count the same: neither is continued.
-  const belowFloor = Boolean(previous.plan && ((!acceptsProtocol(previous.portProtocol) && floorProblem({...previous,version:1})) || ledgerDamage(root, previous)));
+  const belowFloor = Boolean(previous.plan && ((!acceptsProtocol(previous.portProtocol) && floorProblem({...previous,version:1})) || ledgerDamage(root, previous))) || unrunLegacy(previous, root);
   if ((!previous.intakeSeal && !belowFloor) || !previous.plan?.task || previous.plan.task === owner.task || !stalled(previous, root)) return false;
   // A ledger below the floor counts as one whose branch is gone, whether or not the branch still exists.
   if (previous.ref === ref || (!belowFloor && branchHead(root, previous.ref) !== undefined)) return false;
@@ -551,11 +581,7 @@ export async function prepare(root, control, replace = false, warnings = []) {
     if (damaged) throw new Error(damaged);
     if (grace) {
       const differing = unmergeablePaths(root, owner);
-      if (differing.length) {
-        let integration; try { integration = JSON.parse(baseFile(root, owner.baseline, 'lubyanka.json')).integrationBranch; } catch { /* named without it */ }
-        throw new Error('이 지시는 이 브랜치로 병합 검증을 통과할 수 없어 워커를 돌리기 전에 멈춥니다 · 원인: 0.14.7이 시작한 과업이고 작업 브랜치의 ' + differing.join(', ') +
-          '가 통합 브랜치' + (integration ? '(' + integration + ')' : '') + ' 끝의 것과 다릅니다. 병합 후보는 통합 브랜치 끝의 정본을 가지므로 verify merge가 "시험 후보에서 정본이나 정답지가 달라졌습니다"로 거부합니다(0.14.7도 같습니다). ' + restartFromTip(integration));
-      }
+      if (differing.length) throw new Error(unmergeableRefusal(root, owner, differing));
       // The order this one replaces, or the same task prepared again, is no second claim; any other earlier order is.
       await refuseSecondClaim(root, grace, replace || active?.plan?.task === owner.task ? active : undefined);
     }

@@ -2,7 +2,7 @@ import { partialSummary, selectTask } from '../gosplan/dispatch.mjs';
 import { status as auditStatus } from '../razbor/razbor.mjs';
 import { gitText } from '../shared/lab.mjs';
 import { loadState, stateDir } from '../shared/project.mjs';
-import { dispatch, latest, owedOutput, prepare } from '../gosplan/gosplan.mjs';
+import { dispatch, latest, legacyMergeRefusal, owedOutput, prepare } from '../gosplan/gosplan.mjs';
 import { worker } from '../sharashka/worker.mjs';
 import { voenpred } from '../voenpred/voenpred.mjs';
 import { politruk } from '../politruk/politruk.mjs';
@@ -31,12 +31,19 @@ async function executeLoop(root, control, warnings) {
     await latest(root,{repairInvalidStop:true});
     await prepare(root,control,false,warnings);
   }
+  let mergeable=false;
   for (;;) {
     const ledger = await latest(root,{repairInvalidStop:true});
     if (!ledger) throw new Error('먼저 지시 폴더를 지정하세요.');
     const cancellation=await cancelled(root,ledger.plan?.task);
     if (cancellation) return cancellation;
     const task = selectTask(ledger);
+    // A ledger a released version opened is refused, before any worker runs, when its branch cannot pass the merge check (decision 47).
+    if (task && task.state!=='QUARANTINED' && !mergeable) {
+      const refusal=await legacyMergeRefusal(root,ledger);
+      if (refusal) throw new Error(refusal);
+      mergeable=true;
+    }
     if (!task) {
       if (ledger.dependencies && ledger.tasks.some(t=>t.state!=='DONE')) return partialSummary(ledger,await auditStatus(root));
       const state = await loadState(stateDir(root));

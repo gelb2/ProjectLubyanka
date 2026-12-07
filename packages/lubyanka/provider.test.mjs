@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { validateReviews } from './politruk.mjs';
 import { antiPrior } from './fallback.mjs';
-import { assign, comesBack, oneShot, providerModelsOf, refusalCause, Unavailable, unavailable, useProviderModels, waitedWords, withModels } from './src/core/shared/provider.mjs';
+import { alternateAfter, assign, comesBack, oneShot, providerModelsOf, refusalCause, refusedByProvider, stopAfter, Unavailable, unavailable, useProviderModels, waitedWords, waitingForProvider, withModels } from './src/core/shared/provider.mjs';
+import { auditCandidate } from './politruk.mjs';
+import { readFileSync as readSource } from 'node:fs';
 
 test('역할 배정은 서비스 실행 불가에서만 바뀐다', () => {
   for (const [primary, alternate] of [['codex','claude'],['claude','codex']]) {
@@ -103,7 +105,7 @@ test('a wait is told with how long it has lasted', () => {
 });
 
 // Stand-in provider commands on PATH: a model named in `rules` answers as the rule says ('ok' or the text of a failure).
-async function standIns(rules) {
+async function standIns(rules, {missing = []} = {}) {
   const {mkdtempSync,writeFileSync,chmodSync,realpathSync,readFileSync,existsSync} = await import('node:fs');
   const {tmpdir} = await import('node:os');
   const {join} = await import('node:path');
@@ -124,9 +126,10 @@ if (rule==='ok') {
   process.exit(1);
 }
 `;
-  for (const name of ['claude','codex']) { writeFileSync(join(dir,name),body(name)); chmodSync(join(dir,name),0o755); }
+  for (const name of ['claude','codex'].filter(row => !missing.includes(row))) { writeFileSync(join(dir,name),body(name)); chmodSync(join(dir,name),0o755); }
   const prior = process.env.PATH;
-  process.env.PATH = dir + ':' + prior;
+  // A command that is missing is one that is on no folder of the path.
+  process.env.PATH = missing.length ? dir : dir + ':' + prior;
   return {dir, calls: () => existsSync(log) ? readFileSync(log,'utf8').trim().split('\n').filter(Boolean).map(row=>JSON.parse(row)) : [],
     async done() { process.env.PATH = prior; useProviderModels({}); (await import('node:fs')).rmSync(dir,{recursive:true,force:true}); }};
 }
@@ -169,8 +172,11 @@ test('when the models of a provider are used up the other provider answers; when
   try {
     let caught;
     try { assign('claude', name => oneShot(name,'instruction',{})); } catch (error) { caught = error; }
-    assert.ok(caught instanceof Unavailable);
-    assert.equal(comesBack(caught),true);
+    // The end state, not only the class of the error: every model and provider out of reach for a quota ends in a wait (decision 51).
+    assert.equal(caught.code,waitingForProvider);
+    assert.equal(caught instanceof Unavailable,false);
+    assert.match(caught.message,/시도 횟수를 쓰지 않았고/u);
+    assert.match(caught.message,/다음: 제공자가 돌아오면 execute를 다시 실행하세요/u);
     assert.equal(none.calls().length,3);
   } finally { await none.done(); }
 });
@@ -231,3 +237,81 @@ test('an overload of the default model moves to the next model as a quota does, 
     assert.deepEqual(result.move,{from:'default',reason:'service'});
   } finally { await fake.done(); }
 });
+
+// --- decision 49: a lost login or a missing command never moves a call; the audit and the abort review keep their independence ---
+const login = 'Not logged in · Please run /login';
+for (const [label, rules, options, cause] of [
+  ['a lost login', {claude:{default:login,'claude-opus-5-5':'ok'},codex:{default:'ok'}}, {}, /claude 로그인이 풀렸습니다/u],
+  ['a command that is not installed', {codex:{default:'ok'}}, {missing:['claude']}, /claude 명령을 실행할 수 없습니다\(설치되어 있지 않습니다\)/u]]) {
+  test('assign ends in a refusal that names the cause for ' + label + ': the other provider and the next model are not asked, and no attempt is spent', async () => {
+    const fake = await standIns(rules, options);
+    try {
+      let caught;
+      try { assign('claude', name => oneShot(name,'instruction',{}), {lead:'첫 배정을 마칠 수 없습니다'}); } catch (error) { caught = error; }
+      assert.equal(caught?.code, refusedByProvider);
+      assert.match(caught.message, /^첫 배정을 마칠 수 없습니다 · 원인: /u);
+      assert.match(caught.message, cause);
+      assert.match(caught.message, /시도 횟수를 쓰지 않았고/u);
+      assert.match(caught.message, /사용자에게 이 사실을 알려야 합니다/u);
+      assert.match(caught.message, /다음: claude/u);
+      assert.match(caught.message, /execute를 다시 실행하세요/u);
+      assert.deepEqual(fake.calls().map(row => row.provider + ':' + row.model), options.missing ? [] : ['claude:default'], 'codex and the next claude model were never called');
+    } finally { await fake.done(); }
+  });
+}
+
+test('every call that asks a provider says which call it is and who may not answer it', () => {
+  // Each site of `assign` names itself in what the user reads (lead); the audit and the abort review also name the provider
+  // that wrote the candidate (not). A site added without them would fall back to a bare message or to the author as judge.
+  const sites = {
+    'src/core/sharashka/worker.mjs': 1, 'src/core/politruk/politruk.mjs': 1, 'src/core/sharashka/abort-review.mjs': 1,
+    'src/core/gosplan/intake.mjs': 3, 'src/core/razbor/razbor.mjs': 1,
+  };
+  for (const [file, count] of Object.entries(sites)) {
+    const source = readSource(new URL(file, import.meta.url), 'utf8');
+    assert.equal(source.match(/(?<![.\w])assign\(/gu)?.length ?? 0, count, file);
+    assert.ok((source.match(/lead:/gu)?.length ?? 0) >= count, file + ' names each call');
+  }
+  assert.match(readSource(new URL('src/core/politruk/politruk.mjs', import.meta.url), 'utf8'), /not:candidate\.provider/u);
+  assert.match(readSource(new URL('src/core/sharashka/abort-review.mjs', import.meta.url), 'utf8'), /not:provider,/u);
+});
+
+test('alternateAfter and stopAfter decide: refuse a login, wait for a quota, never hand the judging to the author', () => {
+  const coded = code => Object.assign(new Unavailable('x'), {code});
+  assert.throws(() => alternateAfter('codex', coded('PROVIDER_AUTHENTICATION'), {lead:'감찰을 마칠 수 없습니다'}), error => error.code === refusedByProvider && /^감찰을 마칠 수 없습니다 · 원인: codex 로그인이 풀렸습니다/u.test(error.message));
+  assert.throws(() => alternateAfter('codex', coded('ENOENT'), {}), error => error.code === refusedByProvider);
+  assert.equal(alternateAfter('codex', coded('PROVIDER_QUOTA'), {}), 'claude');
+  assert.equal(alternateAfter('codex', new Unavailable('plain'), {}), 'claude', 'an unclassified failure keeps moving on');
+  // The other provider wrote the candidate: a quota is a wait, anything else a refusal.
+  assert.throws(() => alternateAfter('claude', coded('PROVIDER_QUOTA'), {not:'codex'}), error => error.code === waitingForProvider && /후보를 쓴 제공자라 맡을 수 없습니다/u.test(error.message));
+  assert.throws(() => alternateAfter('claude', coded('PROVIDER_MODEL'), {not:'codex'}), error => error.code === refusedByProvider);
+  assert.throws(() => stopAfter(['claude', coded('PROVIDER_QUOTA')], ['codex', coded('ETIMEDOUT')], {}), error => error.code === waitingForProvider);
+  assert.throws(() => stopAfter(['claude', coded('PROVIDER_QUOTA')], ['codex', coded('PROVIDER_AUTHENTICATION')], {}), error => error.code === refusedByProvider);
+  const plain = new Unavailable('both');
+  assert.throws(() => stopAfter(['claude', new Unavailable('one')], ['codex', plain], {}), error => error === plain);
+});
+
+for (const [author, judge] of [['codex', 'claude'], ['claude', 'codex']]) {
+  const packet = {measurements:{paths:['a.js']}, scope:{read:[]}};
+  test('a candidate written by ' + author + ' is audited by ' + judge + ' and by no one else: a quota is a wait, a lost login a refusal, and ' + author + ' is never asked', async () => {
+    for (const [rule, expected, cause] of [[quota, waitingForProvider, /응답하지 않았습니다/u], [login, refusedByProvider, new RegExp(judge + ' 로그인이 풀렸습니다', 'u')]]) {
+      const fake = await standIns({[judge]:{default:rule,'claude-opus-5-5':rule}, [author]:{default:'ok'}});
+      try {
+        let caught;
+        try { auditCandidate('/nowhere', {provider:author}, packet); } catch (error) { caught = error; }
+        assert.equal(caught?.code, expected, rule);
+        assert.match(caught.message, /^감찰을 마칠 수 없습니다 · 원인: /u);
+        assert.match(caught.message, cause);
+        assert.equal(fake.calls().some(row => row.provider === author), false, author + ' did not audit its own candidate');
+      } finally { await fake.done(); }
+    }
+    // With the judge answering, the judge is the one on record.
+    const fake = await standIns({[judge]:{default:'ok'}, [author]:{default:'ok'}});
+    try {
+      let caught;
+      try { auditCandidate('/nowhere', {provider:author}, packet); } catch (error) { caught = error; }
+      assert.equal(caught.assignment.provider, judge);
+      assert.equal(fake.calls().every(row => row.provider === judge), true);
+    } finally { await fake.done(); }
+  });
+}

@@ -6,7 +6,7 @@ import {cpSync,existsSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpat
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-import {FormatError,acceptedRuntimeSeal,algorithms,damagedLedger,damagedTask,firstOfRecord,floorProblem,instructionDigest,inventoryLost,inventoryOf,kindOfFile,kinds,legacyEntryOf,legacyLedger,legacyShape,legacyTask,originOf,peek,preStamp,read,releasedRuntimeId,runtimeSeals,stamp} from './src/core/shared/formats.mjs';
+import {FormatError,acceptedRuntimeSeal,algorithms,damagedLedger,damagedTask,firstOfRecord,floorProblem,instructionDigest,inventoryLost,inventoryOf,kindOfFile,kinds,legacyEntryOf,legacyLedger,legacyShape,legacyTask,originOf,peek,preStamp,read,releasedRuntimeId,runtimeSeals,stamp,takenOverTask} from './src/core/shared/formats.mjs';
 import {packageVersion} from './src/core/shared/version.mjs';
 import {readLedgerFile} from './src/core/shared/ledger-paths.mjs';
 import {loadState,save} from './src/core/shared/project.mjs';
@@ -256,6 +256,19 @@ test('an older task or ledger is one the inventory lists; any other record missi
     assert.match(damagedTask(unwritten,inventory,'/w/second'),/\/w\/second/u,'it names the working tree to upgrade');
     assert.match(damagedTask(unwritten,null),new RegExp(inventoryLost,'u'));
     assert.doesNotMatch(damagedTask(unrelated,inventory),/새 판이 설치된 뒤/u,'a record with a stamp is not one a released version wrote');
+    // `begin --resume` takes over what has no stamp, no start and is not listed (decision 48), with or without the list; a record
+    // with a stamp that lost its start is damaged and never taken over; and the refusals of the commands that cannot take it over
+    // name begin --resume as the way on, not the other way round.
+    assert.equal(takenOverTask(unwritten,inventory),true);
+    assert.equal(takenOverTask(unwritten,null),true,'also when the list is lost');
+    assert.equal(takenOverTask({...unwritten,base:{integration:'a'.repeat(40)}},inventory),false,'a task that records its start needs no taking over');
+    assert.equal(takenOverTask(read('task',{...old},'/w/task.json').value,inventory),false,'a listed task continues as an old one');
+    assert.equal(takenOverTask({...unrelated,stamp:{kind:'task',v:1,by:packageVersion,first:packageVersion}},inventory),false,'a stamped record without its start is damaged, not taken over');
+    for (const message of [damagedTask(unwritten,inventory,'/w/second'),damagedTask(unwritten,null)]) {
+      assert.match(message,/begin --resume을 실행하면 이 과업을 새 판의 과업으로 이어받/u);
+      assert.doesNotMatch(message,/\(--resume 없이\)/u);
+    }
+    assert.doesNotMatch(damagedTask(unrelated,inventory),/이어받습니다/u,'a damaged record of this version is not taken over by --resume');
     // An inventory that is missing or unreadable excuses nothing, and the refusal says so.
     assert.equal(inventoryOf('garbage'),null);
     assert.equal(legacyTask(old,null),false);

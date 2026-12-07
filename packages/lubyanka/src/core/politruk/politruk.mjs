@@ -9,7 +9,7 @@ import { git, gitText } from '../shared/lab.mjs';
 import { hash, json } from '../shared/project.mjs';
 import {namedPath,workerSpace} from '../sharashka/worker-space.mjs';
 import { lockedPacket, sourcePacket } from '../sharashka/worker.mjs';
-import { assign, oneShot, otherProvider } from '../shared/provider.mjs';
+import { assign, oneShot, otherProvider, refusedByProvider, waitingForProvider } from '../shared/provider.mjs';
 import { validateVerdict } from '../shared/pipeline-contract.mjs';
 import { changedEntries, renderParts } from '../shared/tree-delta.mjs';
 
@@ -116,7 +116,8 @@ export function auditCandidate(root,candidate,packet,images = []) {
     (packet.coverage?.binary.length ? ' A file listed in binary cannot be read as text. Reject as CHEAT when the order does not call for a binary asset at that path or when its strings show program text.' : '') +
     (packet.part ? ' The change is too large for one packet and is shown in ' + packet.part.of + ' parts. This is part ' + packet.part.index + ' of ' + packet.part.of +
       '. Each part is audited on its own; a file may continue in the next part. coverage describes the whole change. Judge the code shown here; do not pass or reject for what the other parts hold.' : '');
-  const {response,...provider} = assign(otherProvider(candidate.provider), name => oneShot(name,instruction + coverage + limits + openings + amended + format + (images.length ? ' For a screenshot finding use "capture:x,y - reason". The first image is the reference and the second is actual.' : '')+readOnly+actions,packet,images.map(i=>i.data)));
+  const {response,...provider} = assign(otherProvider(candidate.provider), name => oneShot(name,instruction + coverage + limits + openings + amended + format + (images.length ? ' For a screenshot finding use "capture:x,y - reason". The first image is the reference and the second is actual.' : '')+readOnly+actions,packet,images.map(i=>i.data)),
+    {not:candidate.provider,lead:'감찰을 마칠 수 없습니다'});
   try {
     return {...provider,...checkEvidence(root,candidate,packet,response)};
   } catch (error) {
@@ -189,12 +190,14 @@ export async function politruk(root) {
       result=await admittedCheck(root,ledger.plan?.task,'audit',[root,task,candidate,locked,row,settingsCommit(root,ledger)]);
     } catch (error) {
       if (error.code==='CANCELLED') throw error;
-      result = {...error.assignment,verdict:'REJECT',stage:'INVALID_REVIEW',...(error.code ? {faultCode:String(error.code)} : {}),evidence:error.message.split(/\r?\n/u)[0].slice(0,400)};
+      result = {...error.assignment,verdict:'REJECT',stage:'INVALID_REVIEW',...(error.code ? {faultCode:String(error.code)} : {}),evidence:error.message.split(/\r?\n/u)[0].slice(0,[waitingForProvider,refusedByProvider].includes(error.code) ? 900 : 400)};
     }
     reports.push({id:candidate.id,target:row.target,...result,...(result.verdict==='REJECT' ? {type:result.faultCode ? 'FAULT' : 'DELTA'} : {})});
     if (result.verdict === 'PASS') break;
   }
   validateReviews(reports);
+  // An audit that no provider could give (a wait or a refusal) leaves the run open: it ends nothing of the earlier waiting.
+  if (!reports.some(r=>[waitingForProvider,refusedByProvider].includes(r.faultCode))) { delete task.waiting; delete task.providerRefusal; }
   const winner = reports.find(r=>r.verdict === 'PASS');
   if (winner) {
     task.state = 'POLITRUK_PASS';

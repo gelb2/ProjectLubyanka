@@ -15,6 +15,8 @@ import { hasWorktreeChanges, hash,stateDir } from '../shared/project.mjs';
 import { lockedPacket } from '../sharashka/worker.mjs';
 import { signedRows } from '../politruk/politruk.mjs';
 import { otherProvider, refusedByProvider, waitedWords, waitingForProvider } from '../shared/provider.mjs';
+
+const providerStops = [waitingForProvider, refusedByProvider];
 import { inspect } from '../voenpred/voenpred.mjs';
 
 const bans = {
@@ -45,6 +47,19 @@ async function quarantine(root,ledger,task,reason,files) {
   task.hold = reason;
   await publish(root,ledger,files);
   return {status:'pending',state:task.state,id:task.id,reason,halt_proof:task.halt_proof,razbor:task.razborTerminal?.id};
+}
+
+// The task stays where it is, no attempt is spent and nothing is recorded against the worker: a wait (a quota, an overload
+// or a timeout that comes back) or a refusal (a login or a command the user has to fix). `stage` marks a hold that comes
+// from a step after the worker (an audit, an abort review), where the task still has its run.
+async function holdForProvider(root,ledger,task,code,reason,stage,files={}) {
+  const waiting=code===waitingForProvider, key=waiting ? 'waiting' : 'providerRefusal';
+  const since=task[key]?.since ?? new Date().toISOString();
+  delete task[waiting ? 'providerRefusal' : 'waiting'];
+  task[key]={reason,since,...(stage ? {stage} : {})};
+  await publish(root,ledger,files);
+  return waiting ? {status:'pending',state:task.state,id:task.id,reason:reason+' · '+waitedWords(since),waiting:{reason,since}}
+    : {status:'pending',state:task.state,id:task.id,reason,refused:{reason,since}};
 }
 
 function clearRun(task) {
@@ -95,9 +110,16 @@ export async function retry(root) {
         results.push({id:entry.id,...assessAbort(root,ledger,task,locked,entry.claim,entry.provider)});
       }
     } catch (error) {
+      // No provider could judge the abort: the claim stays for the next execute to judge again. It is no fault of the worker.
+      if (providerStops.includes(error.code)) {
+        task.worker.status='ABORT_REVIEW';
+        delete task.worker.pid;
+        return holdForProvider(root,reserved,task,error.code,error.message,'abort');
+      }
       return purge(root,reserved,task,locked,{attempt:task.attempt,rejected_prior:'INVALID_ABORT_REVIEW',
         refutation_evidence:'ABORT_REVIEW',hard_ban:'독립 감찰로 검증 가능한 항명 근거를 제공한다.'},task.preferred ?? 'codex');
     }
+    delete task.waiting; delete task.providerRefusal;
     const body=JSON.stringify({task:task.id,head:task.head,attempt:task.attempt,lockHash:task.lockHash,results});
     (task.abortReviews ??= []).push({revision:reserved.revision+1,digest:hash(body)});
     const audit={'abort-review.json':body};
@@ -148,22 +170,14 @@ export async function retry(root) {
     // the worker again until the user's next instruction or an explicit execute (decision 40).
     if (task.worker.faultCode===waitingForProvider) {
       const reason=task.worker.error;
-      const since=task.waiting?.since ?? new Date().toISOString();
       clearRun(task);
-      delete task.providerRefusal;
-      task.waiting={reason,since};
-      await publish(root,ledger);
-      return {status:'pending',state:task.state,id:task.id,reason:reason+' · '+waitedWords(since),waiting:{reason,since}};
+      return holdForProvider(root,ledger,task,waitingForProvider,reason);
     }
     // A provider that is not installed or not logged in is not a wait: the cause goes to the user, no attempt is spent (decision 41).
     if (task.worker.faultCode===refusedByProvider) {
       const reason=task.worker.error;
-      const since=task.providerRefusal?.since ?? new Date().toISOString();
       clearRun(task);
-      delete task.waiting;
-      task.providerRefusal={reason,since};
-      await publish(root,ledger);
-      return {status:'pending',state:task.state,id:task.id,reason,refused:{reason,since}};
+      return holdForProvider(root,ledger,task,refusedByProvider,reason);
     }
     if (task.worker.faultCode) {
       return workerFault(root,ledger,task,{code:task.worker.faultCode});
@@ -184,6 +198,11 @@ async function rejectCandidates(root,ledger,task,rows,files={}) {
   if (!candidate || row.target.head!==task.head || row.target.lockHash!==task.lockHash || row.target.attempt!==task.attempt ||
       row.target.token!==task.token || row.target.tree!==candidate.tree) throw Error('반려 후보·시도 결합 오류');
   const details={tree:candidate.tree,reportHash:hash(JSON.stringify(row))};
+  // No audit could be had: the audit is asked again by the next execute. No attempt is spent and no fault is recorded.
+  if (row.type==='FAULT' && providerStops.includes(row.faultCode)) {
+    delete task.politruk;
+    return holdForProvider(root,ledger,task,row.faultCode,row.evidence,'audit',files);
+  }
   if (row.type==='FAULT' && row.faultCode) {
     const used=(task.decisions ?? []).filter(ref=>ref.action==='REMEASURE').length;
     if (used < (retryBudget(ledger.retryVersion).remeasurements ?? 0) && await canRemeasure(root,task,row.faultCode)) {

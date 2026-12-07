@@ -80,6 +80,9 @@ export function supervised(module,input,limits,deadline,slot) {
         until=performance.now()+limits.wall_clock_timeout;
         clearTimeout(timer);
         timer=setTimeout(()=>finish(Object.assign(Error('WALL_CLOCK_TIMEOUT'),{code:'ETIMEDOUT'})),limits.wall_clock_timeout);
+      } else if (event.kind==='refund') {
+        // The provider did not answer (quota, overload, timeout, a model it refused): that call is not a turn.
+        turns=Math.max(0,turns-1);
       } else if (event.kind==='checkpoint') checkpoint=event;
       else if (event.kind==='result') finish(null,event.value);
       else if (event.kind==='error') finish(Object.assign(Error(event.reason),{code:event.code}));

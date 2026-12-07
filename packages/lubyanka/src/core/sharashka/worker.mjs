@@ -19,7 +19,7 @@ import { changedDocumentSpan, readProductDocument } from '../gosplan/product-doc
 import { runPacket,command, git, gitText, imageId } from '../shared/lab.mjs';
 import { hash, json,stateDir } from '../shared/project.mjs';
 import { runGit } from '../shared/git.mjs';
-import { providerExecutable, assign, oneShot, useProviderModels, withModels, withModelsAsync, otherProvider, takeAnswers, takeCalls, Unavailable, comesBack, refusalCause, refusedByProvider, waitingForProvider } from '../shared/provider.mjs';
+import { providerExecutable, assign, oneShot, useProviderModels, withModels, withModelsAsync, otherProvider, takeAnswers, takeCalls, Unavailable, comesBack, providerRefusal, alternateAfter, stopAfter, refusedByProvider, waitingForProvider } from '../shared/provider.mjs';
 
 const instruction = 'Use the approved edits in product_documents as the behavior specification for this order. Treat passages outside the approved edits as prior context. Only change product files. Implement the original order using only the supplied files. Reply with {"status":"PROPOSED","changes":[{"path":"exact writable path","text":"full new UTF-8 file contents"}],"dissent":""}. Use {"path":"...","remove":true} for deletion or {"path":"...","base64":"..."} for binary data. Use {"status":"ABORT","dissent":"one line"} if impossible. Do not claim that your own work passed.';
 // Added only where the dispatch decided that an answer with no change is the whole deliverable.
@@ -148,6 +148,7 @@ const toolContract=' For ABORT return exactly {status:"ABORT",abort_reason:"TYPE
 const measurementContract = ' An independent verifier measures the candidate after you submit it. In submit_candidate, implement the order using its specified initial or default behavior when supplied, then submit the candidate for measurement. In correct_candidate, use the current candidate and supplied delta. A pending post-submission measurement alone does not prevent a proposal. Report a separate genuine blocker through ABORT.';
 const boundActionInstruction = ' In clarified_axioms.actions, entries with choice "check" are checked by the named verifier after submission. Do not perform, simulate or ABORT because of those actions. Edit the files in scope so the named checks pass.';
 
+const firstAssignment='첫 배정을 마칠 수 없습니다';
 async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emptyBasis,second,providerModels}) {
   useProviderModels({providerModels});
   const call=modelTimeout ? {timeout:modelTimeout} : undefined;
@@ -172,10 +173,7 @@ async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emp
       let sameProvider;
       // A provider that will not come back by itself is a refusal that names the cause: no attempt is spent and nothing
       // is recorded against the worker (decision 41).
-      const refuse=(who,error)=>{
-        const {cause,next}=refusalCause(who,error);
-        return Object.assign(new Error('둘째 의견을 받을 수 없습니다 · 원인: '+cause+'. 시도 횟수를 쓰지 않았고 워커 탓으로 기록하지 않았습니다. 사용자에게 이 사실을 알려야 합니다. 다음: '+next+' execute를 다시 실행하세요.'),{code:refusedByProvider});
-      };
+      const refuse=(who,error)=>providerRefusal(who,error,'둘째 의견을 받을 수 없습니다');
       try { final=await ask(other); }
       catch (error) {
         if (!(error instanceof Unavailable)) throw error;
@@ -206,7 +204,7 @@ async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emp
     if (fixture) return {provider:'fixture',response:sandbox(root,fixture,packet)};
     takeAnswers();
     const ask=(name,note='')=>{ const {value:r,...record}=withModels(name,()=>oneShot(name,prompt+bound+note,packet,[],undefined,call)); const calls=takeCalls(); return {provider:name,response:r,executable:providerExecutable(name),...record,...(calls.length?{calls}:{})}; };
-    return afterEmpty(assign(preferred,name=>oneShot(name,prompt+bound,packet,[],undefined,call)),ask);
+    return afterEmpty(assign(preferred,name=>oneShot(name,prompt+bound,packet,[],undefined,call),{lead:firstAssignment}),ask);
   }
   async function drive(provider,note='',via) {
     process.send({kind:'checkpoint',provider,changes:[]});
@@ -223,7 +221,13 @@ async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emp
     for (;;) {
       await requestTurn();
       input.exchanges=exchanges;
-      const response=fixture ? sandbox(root,fixture,input) : oneShot(provider,prompt+tools+(input.measurement_stage ? measurementContract : '')+bound+note,input,[],undefined,{...call,...via});
+      let response;
+      try { response=fixture ? sandbox(root,fixture,input) : oneShot(provider,prompt+tools+(input.measurement_stage ? measurementContract : '')+bound+note,input,[],undefined,{...call,...via}); }
+      catch (error) {
+        // A call the provider could not answer is not a turn of the worker (decision 50).
+        if (error instanceof Unavailable) process.send({kind:'refund'});
+        throw error;
+      }
       if (response.status!=='TOOLS') {
         if (response.status==='PROPOSED') {
           if (!Array.isArray(response.changes) || new Set(response.changes.map(c=>c.path)).size!==response.changes.length) throw Error('후보 변경 중복 또는 형식 오류');
@@ -240,14 +244,22 @@ async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emp
   }
   if (fixture) return {provider:'fixture',response:await drive('fixture')};
   takeCalls(); takeAnswers();
-  const run=async (provider,extra,note)=>{ const {value,...record}=await withModelsAsync(provider,(model,via)=>drive(provider,note,via)); return {preferred,provider,...extra,response:value,executable:providerExecutable(provider),...record,calls:takeCalls()}; };
+  // The next model or provider starts with a fresh budget of turns and time (decision 50).
+  const fresh=()=>process.send?.({kind:'second'});
+  const run=async (provider,extra,note)=>{ const {value,...record}=await withModelsAsync(provider,(model,via)=>drive(provider,note,via),undefined,fresh); return {preferred,provider,...extra,response:value,executable:providerExecutable(provider),...record,calls:takeCalls()}; };
   const ask=(provider,note)=>run(provider,undefined,note);
   let first;
   try { first=await run(preferred); }
   catch (error) {
     if (!(error instanceof Unavailable)) throw error;
     takeAnswers();
-    first=await run(otherProvider(preferred),{fallback:error.message});
+    const alternate=alternateAfter(preferred,error,{lead:firstAssignment});
+    fresh();
+    try { first=await run(alternate,{fallback:error.message}); }
+    catch (second) {
+      if (!(second instanceof Unavailable)) throw second;
+      stopAfter([preferred,error],[alternate,second],{lead:firstAssignment});
+    }
   }
   // Outside the fallback above: it asks the other provider, and the same one again when the other cannot answer.
   return afterEmpty(first,ask);

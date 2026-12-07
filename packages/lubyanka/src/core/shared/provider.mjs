@@ -18,11 +18,42 @@ export const refusedByProvider = 'PROVIDER_REFUSED';
 // Only a quota or rate limit, an overload or a connection that did not answer, and a timeout come back on their own.
 const waitingCodes = ['PROVIDER_QUOTA', 'PROVIDER_SERVICE', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH'];
 export const comesBack = error => waitingCodes.includes(error?.code);
+// A lost login or a command that is missing or may not run never moves a call to another provider or model (decision 49):
+// it ends in a refusal that names the cause and asks the user to act.
+export const refusesToMove = error => error?.code === 'PROVIDER_AUTHENTICATION' || ['ENOENT', 'EACCES'].includes(error?.code);
 // The words for a provider that is not coming back, as they go to the person who has to act.
 export function refusalCause(provider, error) {
   if (error?.code === 'PROVIDER_AUTHENTICATION') return { cause: provider + ' 로그인이 풀렸습니다', next: provider + '에 다시 로그인한 뒤' };
   if (['ENOENT', 'EACCES'].includes(error?.code)) return { cause: provider + ' 명령을 실행할 수 없습니다(' + (error.code === 'ENOENT' ? '설치되어 있지 않습니다' : '실행 권한이 없습니다') + ')', next: provider + ' 명령을 설치하고 실행할 수 있게 한 뒤' };
   return { cause: provider + '를 쓸 수 없습니다(' + String(error?.message ?? '알 수 없는 원인').split('\n')[0].slice(0, 200) + ')', next: provider + '를 쓸 수 있게 고친 뒤' };
+}
+// The refusal a call ends in when a provider cannot be used and nothing comes back by itself. No attempt is spent.
+export function providerRefusal(provider, error, lead = '모델 호출을 마칠 수 없습니다', again = 'execute를 다시 실행하세요') {
+  const {cause, next} = refusalCause(provider, error);
+  return Object.assign(new Error(lead + ' · 원인: ' + cause + '. 시도 횟수를 쓰지 않았고 워커 탓으로 기록하지 않았습니다. 사용자에게 이 사실을 알려야 합니다. 다음: ' + next + ' ' + again + '.'), {code: refusedByProvider});
+}
+// The wait a call ends in when every provider it may use did not answer for a quota, an overload or a timeout.
+// `tried` lists [provider, error] in the order they were asked.
+export function providerWaiting(lead, tried, note = '', again = 'execute를 다시 실행하세요') {
+  lead ??= '모델 호출을 마칠 수 없습니다';
+  const said = tried.map(([provider, error]) => provider + '(' + String(error?.message ?? '').split('\n')[0].slice(0, 120) + ')').join(', ');
+  return Object.assign(new Error(lead + ' · 원인: 응답하지 않았습니다 · ' + said + (note ? ' · ' + note : '') +
+    '. 시도 횟수를 쓰지 않았고 워커 탓으로 기록하지 않았습니다. 다음: 제공자가 돌아오면 ' + again + '.'), {code: waitingForProvider});
+}
+// Where a call goes after `provider` was unavailable: the other provider, unless the cause is a login or a command that
+// is not there (a refusal), or the other provider is `not` (the one that wrote what is judged: that is a wait).
+export function alternateAfter(provider, error, {not, lead, again} = {}) {
+  if (refusesToMove(error)) throw providerRefusal(provider, error, lead, again);
+  const alternate = otherProvider(provider);
+  if (alternate !== not) return alternate;
+  if (comesBack(error)) throw providerWaiting(lead, [[provider, error]], alternate + '는 후보를 쓴 제공자라 맡을 수 없습니다', again);
+  throw providerRefusal(provider, error, lead, again);
+}
+// What ends a call when the other provider did not answer either.
+export function stopAfter(first, second, {lead, again} = {}) {
+  if (refusesToMove(second[1])) throw providerRefusal(second[0], second[1], lead, again);
+  if (comesBack(first[1]) || comesBack(second[1])) throw providerWaiting(lead, [first, second], '', again);
+  throw second[1];
 }
 // How long a wait has lasted, in the words a person reads: '방금 대기를 시작했습니다' or '2026-… 부터 3분째 대기 중'.
 export function waitedWords(since, now = Date.now()) {
@@ -43,9 +74,9 @@ export function providerModelsOf(config) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('lubyanka.json의 providerModels는 {"claude":[...],"codex":[...]} 형태의 객체여야 합니다. 다음: 모델 이름 문자열의 배열을 제공자 이름 아래에 적으세요.');
   const order = structuredClone(defaultModels);
   for (const [name, list] of Object.entries(value)) {
-    if (!Object.hasOwn(defaultModels, name)) throw new Error('lubyanka.json의 providerModels에 알 수 없는 제공자 ' + JSON.stringify(name) + '가 있습니다. claude와 codex만 쓸 수 있습니다.');
+    if (!Object.hasOwn(defaultModels, name)) throw new Error('lubyanka.json의 providerModels에 알 수 없는 제공자 ' + JSON.stringify(name) + '가 있습니다. claude와 codex만 쓸 수 있습니다. 다음: 통합 브랜치의 lubyanka.json에서 providerModels를 고치거나 지우세요.');
     if (!Array.isArray(list) || !list.length || !list.every(row => typeof row === 'string' && modelName.test(row)) || new Set(list).size !== list.length) {
-      throw new Error('lubyanka.json의 providerModels.' + name + '는 겹치지 않는 모델 이름 문자열의 비어 있지 않은 배열이어야 합니다(빈 문자열은 명령의 기본 모델, 이름은 영문자·숫자로 시작하고 영문자·숫자와 . _ : / - 만 씁니다).');
+      throw new Error('lubyanka.json의 providerModels.' + name + '는 겹치지 않는 모델 이름 문자열의 비어 있지 않은 배열이어야 합니다(빈 문자열은 명령의 기본 모델, 이름은 영문자·숫자로 시작하고 영문자·숫자와 . _ : / - 만 씁니다). 다음: 통합 브랜치의 lubyanka.json에서 providerModels를 고치거나 지우세요.');
     }
     order[name] = [...list];
   }
@@ -89,11 +120,12 @@ export function withModels(provider, invoke, models) {
   }
 }
 // The same walk for a caller that waits: `invoke(model, via)` gets what `oneShot` takes as options.
-export async function withModelsAsync(provider, invoke, models) {
+// `onMove` runs before each next model: the caller gives the run its fresh budget there (decision 50).
+export async function withModelsAsync(provider, invoke, models, onMove) {
   const walk = modelWalk(provider, models);
   for (;;) {
     try { return {value: await invoke(walk.model, {model: walk.model, moved: walk.moved}), ...walk.record()}; }
-    catch (error) { if (!(error instanceof Unavailable) || !walk.failed(error)) throw error; }
+    catch (error) { if (!(error instanceof Unavailable) || !walk.failed(error)) throw error; onMove?.(); }
   }
 }
 export const otherProvider = name => name === 'codex' ? 'claude' : 'codex';
@@ -127,7 +159,10 @@ function keepReply(provider, text) {
 }
 const counted = (target, key, value) => { if (Number.isFinite(value)) target[key] = value; };
 
-export function assign(preferred, invoke) {
+// A quota, an overload or a timeout moves the call to the other provider, unless that one is `not` (the provider that wrote
+// the candidate a review judges). Every provider out of reach for those causes ends in a wait; a lost login or a missing
+// command ends in a refusal at once (decisions 49 and 51). `lead` names the call in what the user reads.
+export function assign(preferred, invoke, {not, lead = '모델 호출을 마칠 수 없습니다', again} = {}) {
   if (!['codex', 'claude'].includes(preferred)) throw new Error('지원하지 않는 모델 제공자입니다.');
   takeCalls();
   const recorded = result => { const calls = takeCalls(); return calls.length ? { ...result, calls } : result; };
@@ -136,8 +171,12 @@ export function assign(preferred, invoke) {
     return recorded({ preferred, ...answered(preferred) });
   } catch (error) {
     if (!(error instanceof Unavailable)) throw error;
-    const alternate = otherProvider(preferred);
-    return recorded({ preferred, fallback: error.message, ...answered(alternate) });
+    const alternate = alternateAfter(preferred, error, {not, lead, again});
+    try { return recorded({ preferred, fallback: error.message, ...answered(alternate) }); }
+    catch (second) {
+      if (!(second instanceof Unavailable)) throw second;
+      return stopAfter([preferred, error], [alternate, second], {lead, again});
+    }
   }
 }
 
