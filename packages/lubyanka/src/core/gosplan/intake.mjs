@@ -1,5 +1,5 @@
 import {cancelled,withProjectLock} from '../control/halt.mjs';
-import {amendmentInstruction,documentEdits,documentInstruction,documentTargets,readProductDocument} from './product-documents.mjs';
+import {amendmentInstruction,documentEdits,documentInstruction,expectedDocumentPaths,expectedDocumentsInstruction,documentTargets,readProductDocument} from './product-documents.mjs';
 import {policyFiles,registeredChecks,validateCheckOwnership,verifyGoalReferences} from '../shared/ports.mjs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -175,12 +175,12 @@ export function approveAmendments(record,reply) {
   return amend;
 }
 
-// A documentsOnly record is part of what the user approved: it joins the seal when there is one, so that a task
-// state edited afterwards no longer matches its seal.
-export const sealFor = ({digest,decisions,documents,open,amend,openRead,actions,policyApproved,documentsOnly}) =>
+// A documentsOnly record and the documents filled as unchanged by the order are part of what the user approved: each joins the seal
+// when there is one, so that a task state edited afterwards no longer matches its seal.
+export const sealFor = ({digest,decisions,documents,open,amend,openRead,actions,policyApproved,documentsOnly,unchangedDocuments}) =>
   hash(JSON.stringify([digest,decisions,...(documents ? [documents] : []),...(open ? [open] : []),...(amend?.length ? [amend] : []),
     ...(openRead?.length ? [openRead] : []),...(actions && Object.keys(actions).length ? [actions] : []),...(policyApproved ? [{policy:policyApproved}] : []),
-    ...(documentsOnly?.length ? [{documentsOnly}] : [])]));
+    ...(documentsOnly?.length ? [{documentsOnly}] : []),...(unchangedDocuments && Object.keys(unchangedDocuments).length ? [{unchangedDocuments}] : [])]));
 
 export function approvedActions(record,reply) {
   const actions=record.actions;
@@ -213,6 +213,9 @@ function scout(root,config,prompt,packet) {
   useProviderModels(config);
   return assign('codex',provider=>oneShot(provider,prompt,packet),{lead:'정찰을 마칠 수 없습니다',again:'같은 명령을 다시 실행하세요'}).response;
 }
+
+const askDocuments=(prompt,packet)=>assign('codex',provider=>oneShot(provider,prompt,packet),
+  {lead:'문서 초안을 마칠 수 없습니다',again:'같은 명령을 다시 실행하세요'}).response.documents;
 
 async function markAppliedAmendments(root,targets) {
   const amended=Object.values(targets).flat().filter(target=>target.amend);
@@ -417,19 +420,49 @@ async function makeDraft(root,state,control,attempt) {
     if (draft.unassumed && extraction===1) continue;
     // Existing host scouts can keep their original five-axis protocol.
     if (!documents && !Object.values(targets).every(rows=>!rows.length)) useProviderModels(config);
-    const proposed=documents ?? (Object.values(targets).every(rows=>!rows.length) ? targets : assign('codex',provider=>oneShot(provider,documentPrompt,{
+    const proposed=documents ?? (Object.values(targets).every(rows=>!rows.length) ? targets : askDocuments(documentPrompt,{
       orders:mapped.parts,documentTargets:targets,...(Object.keys(amendmentTargets).length ? {instruction:state.instruction} : {})
-    }),{lead:'문서 초안을 마칠 수 없습니다',again:'같은 명령을 다시 실행하세요'}).response.documents);
-    const amendments={};
-    const edits=documentEdits(targets,proposed,state.instruction,amendments);
+    }));
+    const asked=await documentProposal(targets,proposed,{
+      again:()=>{
+        const expected=expectedDocumentsInstruction(targets);
+        const retry=scout(root,config,instruction+' '+documentPrompt+expected+actionInstruction,
+          {...packet,extraction,documentsRetry:true,expectedDocuments:expectedDocumentPaths(targets)});
+        return retry.documents ?? askDocuments(documentPrompt+expected,{
+          orders:mapped.parts,documentTargets:targets,expectedDocuments:expectedDocumentPaths(targets),
+          ...(Object.keys(amendmentTargets).length ? {instruction:state.instruction} : {})
+        });
+      },raw:state.instruction});
+    const {edits,amendments,unchanged,warnings}=asked;
     const {actions,...ordinary}=draft;
-    return {basis:carryBasis,record:{task:state.task,head:state.head,rawHash:hash(state.instruction),inputs:digestsFor(files),mapped,draft:ordinary,documents:edits,extraction,scopeValidation:2,
+    return {basis:carryBasis,warnings,record:{task:state.task,head:state.head,rawHash:hash(state.instruction),inputs:digestsFor(files),mapped,draft:ordinary,documents:edits,extraction,scopeValidation:2,
+      ...(Object.keys(unchanged).length ? {unchangedDocuments:unchanged} : {}),
       ...(pinned && pinned.pinned!=='same' ? {policy:pinned} : {}),
       ...(actions ? {actions:recordActions(actions,state.instruction,keys,mapped.parts,taskChecks)} : {}),
       ...(Object.keys(readOpenings).length ? {readOpenings} : {}),
       ...(Object.keys(openings).length ? {openings} : {}),...(Object.keys(amendments).length ? {amendments} : {})}};
   }
 }
+
+// The scout's document proposal for the draft. A path or count that does not match is asked once more with the expected
+// paths stated; a document still missing then is filled as unchanged by this order unless it is an amendment.
+async function documentProposal(targets,proposed,{again,raw}) {
+  const attempt=(proposal,fill)=>{
+    const amendments={}, unchanged={}, warnings=[];
+    const edits=documentEdits(targets,proposal,raw,amendments,{fill,unchanged,warnings});
+    return {edits,amendments,unchanged,warnings};
+  };
+  try { return attempt(proposed,false); }
+  catch (error) {
+    if (!error.documentMismatch) throw error;
+    return attempt(await again(),true);
+  }
+}
+
+// The documents the scout left out and the draft filled as unchanged by this order, one line for the scan output.
+export const unchangedWarnings = record => Object.keys(record?.unchangedDocuments ?? {}).length
+  ? ['정찰이 변경안을 내지 않아 "이 지시로 바뀌지 않음"으로 채운 제품 문서 · '+Object.entries(record.unchangedDocuments).map(([id,paths])=>id+': '+paths.join(', ')).join(' / ')+' · 승인하면 이 문서들은 바뀌지 않습니다.']
+  : [];
 
 // What the approve step checks in a reply, for the user's answer and for an approval that is written again.
 function checkApproval(previous,reply) {
@@ -453,13 +486,14 @@ function checkApproval(previous,reply) {
   return {openRead,open,amend,actions,priorDecision,decisions,policy};
 }
 
-function approvedResult(previous,{decisions,documents,open,amend,openRead,actions,policy}) {
+function approvedResult(previous,{decisions,documents,open,amend,openRead,actions,policy,unchanged=previous.record.unchangedDocuments}) {
   // The reason of a draft that was written again belongs to the wait, not to the approval. Any other
   // reason stays on the record as it did before.
   const {reason:waited,...rest}=previous;
   const kept=waited==='AMENDMENT_RESCOUTED' ? rest : previous;
   const result={...kept,status:'approved',decisions,documents,...(open.length ? {open} : {}),...(amend.length ? {amend} : {}),
-    ...(openRead.length ? {openRead} : {}),...(actions ? {actions} : {}),...(policy ? {policyApproved:policy} : {})};
+    ...(openRead.length ? {openRead} : {}),...(actions ? {actions} : {}),...(policy ? {policyApproved:policy} : {}),
+    ...(unchanged && Object.keys(unchanged).length ? {unchangedDocuments:unchanged} : {})};
   result.seal=sealFor(result);
   return result;
 }
@@ -534,6 +568,7 @@ export async function intake(root, action, path) {
       if (previous?.status==='approved' && previous.record.scopeValidation===2) throw Error('확정된 입력을 변경하려면 새 원문 지시로 착수하세요.');
       const draftOf=made=>({status:'pending',record:made.record,digest:hash(JSON.stringify(made.record)),...(made.record.draft.unassumed ? {reason:'NO_ASSUMPTIONS'} : {})});
       let made=await makeDraft(root,state,path,carryAttempt(root,directory,state,fingerprints,previous===undefined));
+      notes.push(...(made.warnings ?? []));
       let result=draftOf(made);
       let archived=made.carry && archiveFor({state,record:made.record,status:'pending',basis:made.basis,via:made.carry.via});
       if (made.carry) {
@@ -550,6 +585,7 @@ export async function intake(root, action, path) {
           } catch {
             // An approval that does not pass again carries nothing: the order is scouted and asked again.
             made=await makeDraft(root,state,path);
+            notes.push(...(made.warnings ?? []));
             result=draftOf(made);
             archived=undefined;
           }
@@ -560,7 +596,9 @@ export async function intake(root, action, path) {
       if (made.basis) await writeCarry(directory,record.rawHash,archived ?? archiveFor({state,record,status:'pending',basis:made.basis}));
       return result;
       })();
-      return notes.length && scanned && typeof scanned==='object' ? {...scanned,warnings:[...(scanned.warnings ?? []),...notes]} : scanned;
+      const unchanged=unchangedWarnings(scanned?.record);
+      const all=[...notes,...unchanged];
+      return all.length && scanned && typeof scanned==='object' ? {...scanned,warnings:[...(scanned.warnings ?? []),...all]} : scanned;
     }
     if (action==='approve' && path && previous && previous.status!=='fail') {
       if (previous.status==='pending' && previous.record.scopeValidation!==2) throw Error('봉인 전에 예심 범위를 다시 검사하세요.');
@@ -572,7 +610,7 @@ export async function intake(root, action, path) {
         if (!isDeepStrictEqual(previous.actions,actions)) throw Error('확정한 행위 선택이 다릅니다. 선택을 바꾸려면 새 원문으로 착수하세요.');
         return approvedIntake(state);
       }
-      let documents=previous.record.documents;
+      let documents=previous.record.documents, unchanged;
       if (priorDecision && !isDeepStrictEqual(decisions,decide(previous.record.draft,priorDecision)))
         throw Error('다시 정찰한 변경안을 승인할 때는 확정한 질문 답변을 사용하세요.');
       if (!priorDecision && documents && (amend.length || Object.values(documents).some(rows=>rows.length)) &&
@@ -595,8 +633,12 @@ export async function intake(root, action, path) {
         const edits=proposal.documents ?? assign('codex',provider=>oneShot(provider,documentPrompt,packet),{lead:'문서 초안을 마칠 수 없습니다',again:'같은 명령을 다시 실행하세요'}).response.documents;
         const amendments={};
         documents=documentEdits(targets,edits,state.instruction,amendments);
+        // A document that was filled as unchanged stays so only while the new text still is the old text.
+        unchanged=Object.fromEntries(Object.entries(previous.record.unchangedDocuments ?? {}).map(([id,paths])=>[id,
+          paths.filter(path=>documents[id]?.some(row=>row.path===path && row.old_text===row.new_text))]).filter(([,paths])=>paths.length));
         if (amend.length) {
-          const record={...previous.record,documents,amendments,amendmentDecision:reply.decision,
+          const {unchangedDocuments:_,...rest}=previous.record;
+          const record={...rest,...(Object.keys(unchanged).length ? {unchangedDocuments:unchanged} : {}),documents,amendments,amendmentDecision:reply.decision,
             ...(actions ? {amendmentActions:actions} : {})};
           const result={status:'pending',record,digest:hash(JSON.stringify(record)),reason:'AMENDMENT_RESCOUTED'};
           await save(directory,'task.json',{...state,intake:result,plan:undefined,receipts:{}});
@@ -604,7 +646,7 @@ export async function intake(root, action, path) {
         }
       }
       await commitPolicyPin(root,previous.record);
-      const result=approvedResult(previous,{decisions,documents,open,amend,openRead,actions,policy});
+      const result=approvedResult(previous,{decisions,documents,open,amend,openRead,actions,policy,...(unchanged ? {unchanged} : {})});
       await save(directory,'task.json',{...state,intake:result,plan:undefined,receipts:{}});
       await archiveApproval(directory,state,result,await sessionApproval(directory,state,reply));
       return result;

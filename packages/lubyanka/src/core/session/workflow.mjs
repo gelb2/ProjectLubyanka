@@ -66,7 +66,17 @@ const rescanned='사용자 응답을 기다리던 예심을 다시 정찰해 물
 const intakeQuestions=record=>record?.amendmentDecision ? [] : record?.draft?.questions;
 const approvalActions=record=>record?.amendmentActions ? [] : record?.actions ?? [];
 const readTokens=record=>readOpeningPaths(record).map(path=>'read:'+path);
+// The documents the scout left out and the draft filled as unchanged by the order: the user approves them with the rest.
+const unchangedNote=record=>{
+  const rows=Object.entries(record?.unchangedDocuments ?? {}).filter(([,paths])=>paths.length);
+  return rows.length ? '정찰이 변경안을 내지 않아 다음 제품 문서는 "이 지시로 바뀌지 않음"으로 채웠습니다. 승인하면 바뀌지 않습니다 · '+
+    rows.map(([id,paths])=>id+': '+paths.join(', ')).join(' / ')+'. ' : '';
+};
 export function awaited(record,owner) {
+  const text=awaitedText(record,owner), note=unchangedNote(record);
+  return note ? note+(text ?? '진행하려면 승인이라고 답하세요.') : text;
+}
+function awaitedText(record,owner) {
   const open=openingPaths(record), amend=amendmentTokens(record), draft=record?.draft;
   const reads=readTokens(record), actions=approvalActions(record);
   if (reads.length || actions.length) {

@@ -509,3 +509,56 @@ test('a documentsOnly record joins the intake seal when there is one: a task sta
   for (const edited of [{...declared,documentsOnly:['TASK-01','TASK-02']},{...declared,documentsOnly:['TASK-02']},(({documentsOnly,...rest})=>rest)(declared)])
     assert.throws(()=>approvedIntake({...state,intake:edited}),/승인된 고스플란 예심/u);
 });
+
+test('a document proposal that does not match names the paths and fills only what can stay unchanged',async()=>{
+  const {documentEdits,expectedDocumentsInstruction}=await import('./src/core/gosplan/product-documents.mjs');
+  const targets={'TASK-01':[{path:'a.md',governs:['a.cjs'],current:'Alpha.\n'},{path:'b.md',governs:['b.cjs'],current:'Beta.\n'}]};
+  const row=(path,text)=>({path,old_text:text,new_text:text+'More.'});
+  const both=[row('a.md','Alpha.'),row('b.md','Beta.')];
+  // A missing document refuses with the expected, received and missing paths, and says that asking again can help.
+  assert.throws(()=>documentEdits(targets,{"TASK-01":[both[0]]}),error=>{
+    assert.match(error.message,/TASK-01 · 제품 문서 누락 또는 추가/u);
+    assert.match(error.message,/기대 경로: a\.md, b\.md/u); assert.match(error.message,/받은 경로: a\.md/u); assert.match(error.message,/빠진 경로: b\.md/u);
+    assert.deepEqual(error.documentMismatch['TASK-01'],{expected:['a.md','b.md'],received:['a.md'],missing:['b.md'],extra:[]});
+    assert.equal(error.refillable,true);
+    return true;
+  });
+  // An extra path is dropped with a warning, and the rest still stands.
+  const warnings=[];
+  const dropped=documentEdits(targets,{'TASK-01':[...both,row('stray.md','x')]},'',{},{warnings});
+  assert.deepEqual(dropped['TASK-01'].map(r=>r.path),['a.md','b.md']);
+  assert.match(warnings.join('\n'),/버렸습니다 · stray\.md/u);
+  // An extra path in place of a missing one is a mismatch that names both.
+  assert.throws(()=>documentEdits(targets,{'TASK-01':[both[0],row('stray.md','x')]}),/빠진 경로: b\.md.*더해졌거나 겹친 경로: stray\.md/su);
+  // A missing task is a mismatch for that task, not a different error.
+  assert.throws(()=>documentEdits(targets,{}),error=>Boolean(error.documentMismatch?.['TASK-01']));
+  // Filled: the missing document is the current text, listed.
+  const unchanged={};
+  const filled=documentEdits(targets,{'TASK-01':[both[0]]},'',{},{fill:true,unchanged});
+  assert.deepEqual(unchanged,{'TASK-01':['b.md']});
+  assert.deepEqual(filled['TASK-01'][1],{path:'b.md',old_text:'Beta.\n',new_text:'Beta.\n',governs:['b.cjs']});
+  assert.deepEqual(documentEdits(targets,{'TASK-01':both},'',{},{fill:true,unchanged:{}})['TASK-01'].map(r=>r.path),['a.md','b.md']);
+  // A new document or an amendment target is not filled: the refusal keeps its path.
+  for (const target of [{path:'new.md',governs:['n.cjs'],current:''},{path:'AGENTS.md',amend:'instruction',current:'Guide.\n'}]) {
+    const own={'TASK-01':[targets['TASK-01'][0],target]};
+    assert.throws(()=>documentEdits(own,{'TASK-01':[both[0]]},'',{},{fill:true,unchanged:{}}),error=>{
+      assert.match(error.message,new RegExp('채울 수 없습니다 · '+target.path.replace('.','\\.'),'u'));
+      assert.equal(error.refillable,false);
+      return true;
+    });
+  }
+  assert.match(expectedDocumentsInstruction(targets),/TASK-01: a\.md, b\.md/u);
+});
+
+test('documents filled as unchanged are shown in the waiting text and join the seal only when present',()=>{
+  const plain={digest:'draft',decisions:[],documents:{'TASK-01':[]}};
+  const unchangedDocuments={'TASK-01':['b.md']};
+  assert.equal(sealFor({...plain,unchangedDocuments:{}}),sealFor(plain));
+  assert.notEqual(sealFor({...plain,unchangedDocuments}),sealFor(plain));
+  assert.notEqual(sealFor({...plain,unchangedDocuments}),sealFor({...plain,unchangedDocuments:{'TASK-01':['c.md']}}));
+  const record={draft:{questions:[]},documents:{'TASK-01':[]}};
+  assert.equal(awaited(record),undefined);
+  const waiting=awaited({...record,unchangedDocuments});
+  assert.match(waiting,/이 지시로 바뀌지 않음.*TASK-01: b\.md/su);
+  assert.match(waiting,/승인/u);
+});

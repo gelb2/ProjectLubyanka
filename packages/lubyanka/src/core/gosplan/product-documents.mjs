@@ -132,18 +132,52 @@ export function changedDocumentSpan(current,text) {
   return [at,at];
 }
 
-export function documentEdits(targets,proposal,raw,amendments={}) {
-  if (!proposal || Object.keys(proposal).sort().join()!==Object.keys(targets).sort().join()) throw Error('태스크별 제품 문서 변경안을 예심에 포함하세요.');
+// What the scout was told to return, per task: the paths the request names again when the scout is asked once more.
+export const expectedDocumentPaths = targets => Object.fromEntries(Object.entries(targets).map(([id,rows])=>[id,rows.map(row=>row.path)]));
+export const expectedDocumentsInstruction = targets => ' Return documents for exactly these paths, each once per task, and no other path: '+
+  Object.entries(expectedDocumentPaths(targets)).map(([id,paths])=>id+': '+(paths.join(', ') || '(none)')).join(' / ')+'.';
+
+// `options.fill`: a missing document that is not an amendment is taken as unchanged by this order, listed in
+// `options.unchanged`. `options.warnings` collects what was dropped. A path or count that does not match throws an
+// error that carries `documentMismatch` (what was expected, received, missing and extra, per task) and `refillable`.
+export function documentEdits(targets,proposal,raw,amendments={},options={}) {
+  if (!proposal || typeof proposal!=='object') throw Error('태스크별 제품 문서 변경안을 예심에 포함하세요.');
+  const wrong=[], filled={}, kept={};
+  const mismatch={};
+  let refillable=true;
+  for (const [id,expected] of Object.entries(targets)) {
+    const rows=Array.isArray(proposal[id]) ? proposal[id] : [];
+    const paths=expected.map(row=>row.path);
+    const got=rows.map(row=>typeof row?.path==='string' ? row.path : '(경로 없음)');
+    const extra=[...new Set(got.filter(path=>!paths.includes(path)))];
+    const repeated=[...new Set(got.filter((path,i)=>paths.includes(path) && got.indexOf(path)!==i))];
+    const missing=paths.filter(path=>!got.includes(path));
+    if (extra.length) options.warnings?.push(id+' · 기대 목록에 없는 제품 문서 경로를 버렸습니다 · '+extra.join(', '));
+    kept[id]=rows.filter(row=>paths.includes(row?.path));
+    if (!missing.length && !repeated.length) continue;
+    mismatch[id]={expected:paths,received:got,missing,extra:[...extra,...repeated]};
+    const unfillable=expected.filter(row=>missing.includes(row.path) && (row.amend || !row.current));
+    if (repeated.length || !options.fill || unfillable.length) {
+      if (options.fill) refillable=false;
+      wrong.push(id+' · 제품 문서 누락 또는 추가 · 기대 경로: '+(paths.join(', ') || '없음')+' · 받은 경로: '+(got.join(', ') || '없음')+
+        (missing.length ? ' · 빠진 경로: '+missing.join(', ') : '')+(extra.length || repeated.length ? ' · 더해졌거나 겹친 경로: '+[...extra,...repeated].join(', ') : '')+
+        (unfillable.length ? ' · 지침·계약 변경 대상이나 새 문서는 "이 지시로 바뀌지 않음"으로 채울 수 없습니다 · '+unfillable.map(row=>row.path+(row.amend ? ' (지침·계약 변경 대상)' : ' (새 문서: 본문을 써야 함)')).join(', ')+
+        ' · 다음: intake scan을 다시 실행하면 정찰에 다시 묻습니다. 계속 빠지면 지시 원문에 그 문서의 경로와 쓸 내용을 적으세요' : ''));
+    } else filled[id]=missing;
+  }
+  if (wrong.length) throw Object.assign(Error(wrong.join('\n')+'\n다음: 정찰이 위 기대 경로마다 변경안을 한 번씩 내도록 지시문을 고치거나, 정찰기를 확인한 뒤 intake scan을 다시 실행하세요.'),
+    {documentMismatch:mismatch,refillable});
   const result={};
   const projected=new Map();
   for (const [id,expected] of Object.entries(targets)) {
-    const rows=proposal[id];
-    if (!Array.isArray(rows) || rows.length!==expected.length) throw Error(id+' · 제품 문서 누락 또는 추가');
+    const rows=kept[id];
     result[id]=expected.flatMap(({path,current,governs,amend,alreadyApplied,protected:guarded})=>{
-      const edit=rows.find(r=>r?.path===path);
-      if (!edit || Object.keys(edit).sort().join()!=='new_text,old_text,path') throw Error('제품 문서 변경안 경로·형식 오류 · '+path);
       const before=projected.get(path) ?? current;
+      const fill=filled[id]?.includes(path);
+      const edit=fill ? {path,old_text:before,new_text:before} : rows.find(r=>r?.path===path);
+      if (!edit || Object.keys(edit).sort().join()!=='new_text,old_text,path') throw Error('제품 문서 변경안 경로·형식 오류 · '+path);
       const text=applyDocumentEdit(before,edit);
+      if (fill) (options.unchanged[id] ??= []).push(path);
       if (amend) {
         validateAmendment(path,amend,current,text,before,alreadyApplied);
         (amendments[id] ??= []).push({path,text,sha256:hash(text),verbatim:raw.includes(edit.new_text),...(guarded ? {protected:true} : {})});
