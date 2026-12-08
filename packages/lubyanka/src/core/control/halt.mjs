@@ -48,12 +48,29 @@ export async function cancelled(root,task) {
 }
 
 // The operating system reuses process IDs. A lease names its owner by ID and start time.
-function processStart(pid) {
+export function processStart(pid) {
   // A sandboxed caller may not be allowed to run ps. Its lease then follows the ID-only rule.
   try {
     const row=command('/bin/ps',['-o','lstart=','-p',String(pid)],'/',{env:{...process.env,LC_ALL:'C',TZ:'UTC'}});
     return row.status===0 ? row.stdout.toString().trim() : '';
   } catch { return ''; }
+}
+
+// The reservation a run writes for itself: its process ID, and the start time that tells it from a later process that reuses the ID.
+export function ownLease() {
+  const started=processStart(process.pid);
+  return started ? {pid:process.pid,started} : {pid:process.pid};
+}
+
+// Whether the process a reservation names is still the one that made it: 'alive', 'gone' (no such process, or another one holds the ID now),
+// or 'unknown' (this caller may not look: another user's process, or ps is not allowed). A reservation written before the start time was
+// recorded is judged by the ID alone.
+export function leaseProcess(pid,started) {
+  const now=typeof started==='string' && started ? processStart(pid) : '';
+  if (now) return now===started ? 'alive' : 'gone';
+  try { process.kill(pid,0); }
+  catch (error) { return error.code==='ESRCH' ? 'gone' : 'unknown'; }
+  return started ? 'unknown' : 'alive';
 }
 
 // Git compare-and-swap prevents competing recoverers from deleting a replacement lease.
@@ -80,7 +97,10 @@ export async function controlLease(root,purpose,action) {
         process.kill(pid,0);
         await new Promise(resolve=>setTimeout(resolve,50));
         continue;
-      } catch (error) { if (error.code!=='ESRCH') throw error; }
+      } catch (error) {
+        if (error.code==='EPERM') throw Error('실행 예약을 가진 프로세스(pid '+pid+')를 확인할 권한이 없습니다 · 원인: 다른 사용자의 프로세스가 이 번호를 쓰고 있어 예약의 주인인지 알 수 없습니다. 다음: 그 프로세스가 이 저장소의 실행인지 확인하고, 아니면 같은 사용자 권한으로 다시 실행하세요.');
+        if (error.code!=='ESRCH') throw error;
+      }
     }
     const result=command('git',['update-ref',ref,oid,prior],root);
     if (result.status===0) {
@@ -351,6 +371,31 @@ async function eventsFor(root,ledger,task,files) {
   return events;
 }
 
+// The rejections a replacement counts from the ledger it replaced are not taken from the number it stored: they are read again from that
+// ledger's own record. A task whose order is unchanged counts every ban its predecessor made; one whose order gained lines counts none
+// (its bans are carried, its attempts are not).
+async function carriedRejections(root,ledger,task) {
+  const stored=task.carriedPurges ?? 0;
+  if (!task.carriedFromTask) {
+    if (stored!==0) throw invalid();
+    return 0;
+  }
+  const source=ledger.carriedFrom;
+  if (!Number.isSafeInteger(source?.revision) || source.revision<1 || source.revision>=ledger.inputRevision) throw invalid();
+  const file=join(recordDir(root,source.revision),'ledger.json');
+  if (hash(await readFile(file))!==source.digest) throw invalid();
+  const before=(await ledgerAt(recordDir(root,source.revision))).tasks?.find(row=>row.id===task.carriedFromTask);
+  if (!before) throw invalid();
+  let expected=0;
+  if (before.rawHash===task.rawHash && before.priorRecord) {
+    const bytes=await readFile(join(recordDir(root,before.priorRecord.revision),'anti_priors.json'));
+    if (hash(bytes)!==before.priorRecord.digest) throw invalid();
+    expected=JSON.parse(bytes).length;
+  }
+  if (stored!==expected) throw invalid();
+  return expected;
+}
+
 export async function makeHaltProof(root,ledger,task,reason,files) {
   const budget=await readFile(join(taskLock(root,task),'retry-budget.json'));
   const policy=retryBudget(ledger.retryVersion);
@@ -363,7 +408,7 @@ export async function makeHaltProof(root,ledger,task,reason,files) {
     const local=reason==='CORRECTIONS_EXHAUSTED';
     if (local && policy.version!==1) throw invalid();
     const uses=events.filter(row=>row.action===(local?'CORRECT':'PURGE'));
-    if (uses.length+(local ? 0 : task.carriedPurges ?? 0)!==(local?policy.corrections:policy.purges) ||
+    if (uses.length+(local ? 0 : await carriedRejections(root,ledger,task))!==(local?policy.corrections:policy.purges) ||
         new Set(uses.map(row=>row.session)).size!==uses.length ||
         (local ? event.action!=='EXHAUSTED' || uses.some(row=>row.session===event.session) : event.action!=='PURGE')) throw invalid();
   } else if (reason==='VALID_ABORT') {

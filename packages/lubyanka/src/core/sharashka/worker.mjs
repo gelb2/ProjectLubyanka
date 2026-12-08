@@ -1,4 +1,4 @@
-import {admission} from '../control/halt.mjs';
+import {admission,ownLease} from '../control/halt.mjs';
 import { selectTask } from '../gosplan/dispatch.mjs';
 import { abortClaim } from './abort-review.mjs';
 import { performance } from 'node:perf_hooks';
@@ -329,7 +329,7 @@ export async function worker(root, fixturePath) {
   const session = randomUUID();
   const limits=locked['worker-limits.json'];
   const deadline=limits ? performance.now()+limits.wall_clock_timeout : null;
-  task.worker = { session, status:'RUNNING', pid:process.pid, candidates: [], ...(limits?{limits,reservedAt:Date.now(),processes:{version:1,slots:count}}:{}) };
+  task.worker = { session, status:'RUNNING', ...ownLease(), candidates: [], ...(limits?{limits,reservedAt:Date.now(),processes:{version:1,slots:count}}:{}) };
   // This run restarts a ledger that waited: the wait ends here, and a run that is alive is no resting ledger (decision 65).
   resumeRun(task);
   const slots=limits?workerSlots(stateDir(root),task.worker,{create:true}):[];

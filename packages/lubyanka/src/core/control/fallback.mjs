@@ -1,4 +1,4 @@
-import {admission,cancelled,retryBudget,recoverableWorker,canRemeasure,recordDecision,makeHaltProof} from './halt.mjs';
+import {admission,cancelled,retryBudget,recoverableWorker,canRemeasure,recordDecision,makeHaltProof,leaseProcess,ownLease} from './halt.mjs';
 import {workerSlots,drainSlot} from '../sharashka/worker-processes.mjs';
 import {acceptsProtocol} from '../shared/ports.mjs';
 import {read as readFormat} from '../shared/formats.mjs';
@@ -124,7 +124,7 @@ export async function retry(root) {
     if (gitText(root,['rev-parse',ledger.ref])!==task.head) throw Error('항명 심사 기준 HEAD가 이동했습니다.');
     const locked=await lockedPacket(root,task);
     task.worker.status='CHECKING_ABORT';
-    task.worker.pid=process.pid;
+    Object.assign(task.worker,ownLease());
     resumeRun(task);
     const reserved=await publish(root,ledger);
     const results=[];
@@ -138,6 +138,7 @@ export async function retry(root) {
       if (providerStops.includes(error.code)) {
         task.worker.status='ABORT_REVIEW';
         delete task.worker.pid;
+        delete task.worker.started;
         return holdStage(root,reserved,task,error.code,error.message,'abort');
       }
       return purge(root,reserved,task,locked,{attempt:task.attempt,rejected_prior:'INVALID_ABORT_REVIEW',
@@ -307,7 +308,10 @@ export async function exhaustionNote(root,task) {
 
 async function finishPurge(root,ledger,task,priors) {
   for (const id of task.obsolete) git(root,['update-ref','-d','refs/lubyanka/candidates/' + id]);
-  if (priors.length>=retryBudget(ledger.retryVersion).purges) {
+  // The bans a replacement carried count as rejections only where it also carried the attempts (carriedPurges); a task whose order gained
+  // lines reads them and starts its rejections new.
+  const counted=priors.length-(task.carriedBans ?? task.carriedPurges ?? 0)+(task.carriedPurges ?? 0);
+  if (counted>=retryBudget(ledger.retryVersion).purges) {
     const result=await quarantine(root,ledger,task,'PURGES_EXHAUSTED',{});
     return {...result,...await exhaustionNote(root,task),priors};
   }
@@ -577,10 +581,11 @@ export async function recover(root) {
   if (!['RUNNING','CHECKING_ABORT'].includes(reservation?.status) || !Number.isSafeInteger(reservation.pid) || reservation.pid<1)
     throw Error('회수할 실행 예약이 없습니다 · 원인: 과업 ' + task.id + '은(는) ' + (task.waiting ? '다른 제공자의 응답을 기다리는 중이고(' + waitedWords(task.waiting.since) + ')' : task.providerRefusal ? '제공자를 쓸 수 없어 멈춰 있고(' + String(task.providerRefusal.reason ?? '').replace(/\s+/gu,' ').slice(0,300) + ')' : '상태 ' + task.state + '이며') +
       ' 실행 중인 워커나 감찰이 없습니다. 다음: ' + (task.waiting || task.providerRefusal ? (task.waiting ? 'execute를 다시 실행해 이어 가세요(제공자가 돌아온 뒤).' : 'execute를 다시 실행해 이어 가세요(사용자가 원인을 고친 뒤).') : 'gosplan status로 상태를 확인하고, 이어 갈 일이면 execute를 실행하세요.'));
-  try { process.kill(reservation.pid,0); }
-  catch (error) {
-    if (error.code!=='ESRCH') throw error;
-    return workerFault(root,ledger,task,{code:'ESRCH',pid:reservation.pid});
+  const found=leaseProcess(reservation.pid,reservation.started);
+  if (found!=='alive') {
+    const fault=await workerFault(root,ledger,task,{code:'ESRCH',pid:reservation.pid});
+    // Where the process cannot be looked at (another user's, or ps is not allowed) it does not count as running (decision 74).
+    return found==='unknown' && fault && typeof fault==='object' ? {...fault,warnings:['과업 '+task.id+'의 실행 예약(pid '+reservation.pid+')이 지금도 도는지 확인할 수 없어(다른 사용자의 프로세스이거나 ps를 쓸 수 없음) 실행 중으로 보지 않았습니다.']} : fault;
   }
-  return {status:'pending',id:task.id,state:task.state,reason:'실행 프로세스가 활성 상태입니다.'};
+  return {status:'pending',id:task.id,state:task.state,reason:'실행 프로세스가 활성 상태입니다 · 원인: 과업 '+task.id+'의 워커나 감찰(pid '+reservation.pid+')이 지금 돌고 있습니다. 다음: 그 실행이 끝나기를 기다린 뒤 execute를 다시 실행하세요. 멈춘 프로세스이면 그 프로세스를 직접 끝낸 뒤 다시 실행하세요.'};
 }

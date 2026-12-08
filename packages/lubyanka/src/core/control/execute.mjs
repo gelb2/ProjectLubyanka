@@ -2,7 +2,7 @@ import { partialSummary, selectTask } from '../gosplan/dispatch.mjs';
 import { status as auditStatus, unavailableAudits } from '../razbor/razbor.mjs';
 import { gitText } from '../shared/lab.mjs';
 import { loadState, stateDir } from '../shared/project.mjs';
-import { dispatch, latest, legacyMergeRefusal, owedOutput, prepare } from '../gosplan/gosplan.mjs';
+import { dispatch, latest, legacyMergeRefusal, owedOutput, prepare, rebindLedger } from '../gosplan/gosplan.mjs';
 import { worker } from '../sharashka/worker.mjs';
 import { voenpred } from '../voenpred/voenpred.mjs';
 import { politruk } from '../politruk/politruk.mjs';
@@ -24,7 +24,10 @@ export async function execute(root, control) {
 }
 
 async function executeLoop(root, control, warnings) {
-  if (control) {
+  const rebound=await rebindLedger(root);
+  if (rebound) warnings.push('이 브랜치의 지시로 다시 시작한 과업을 원장 '+rebound.campaign.slice(0,12)+'에 다시 묶고 이어 갑니다(앞 과업 '+rebound.reboundFrom.task.slice(0,8)+').');
+  // The ledger an order was issued as is its identity: after a rebinding there is nothing to prepare again.
+  if (control && !rebound) {
     const state=await loadState(stateDir(root));
     const cancellation=await cancelled(root,state.task);
     if (cancellation) return cancellation;
@@ -60,6 +63,7 @@ async function executeLoop(root, control, warnings) {
     if (task.state==='QUARANTINED') return {status:'pending',state:task.state,id:task.id,halt_proof:task.halt_proof,razbor:task.razborTerminal?.id,...await exhaustionNote(root,task)};
     if (task.state==='PURGING' || ['RUNNING','CHECKING_ABORT'].includes(task.worker?.status) || task.politruk?.status === 'RUNNING') {
       const recovered=await recover(root);
+      warnings.push(...(recovered.warnings ?? []));
       if (recovered.status==='pending' && recovered.state!=='QUARANTINED') return recovered;
       continue;
     }

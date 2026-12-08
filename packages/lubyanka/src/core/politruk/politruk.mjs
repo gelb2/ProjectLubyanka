@@ -1,4 +1,4 @@
-import {admission,admittedCheck,cancelled} from '../control/halt.mjs';
+import {admission,admittedCheck,cancelled,ownLease} from '../control/halt.mjs';
 import {collectVisualEvidence} from './visual-evidence.mjs';
 import { selectTask } from '../gosplan/dispatch.mjs';
 import { requireDispatchPlan } from '../../../plan-authority.mjs';
@@ -179,7 +179,7 @@ export async function politruk(root) {
   const locked = await lockedPacket(root,task);
   const rows = await signedRows(root,task.voenpred,'voenpred_report.json');
   if (!rows.some(row=>row.verdict === 'PASS')) throw new Error('통과한 검측 기록이 없습니다.');
-  task.politruk = {status:'RUNNING',pid:process.pid};
+  task.politruk = {status:'RUNNING',...ownLease()};
   resumeRun(task);
   const reserved = await admission(root,ledger.plan?.task,()=>publish(root,ledger));
   const reports = [];

@@ -23,7 +23,7 @@ try {
   assert.deepEqual(declared(scripts.test),all);
   assert.deepEqual([...declared(scripts['test:unit']),'snapshot.test.mjs'].sort(),all);
   // The snapshot suite starts its own OS sandbox and Git repositories on this host.
-  const outside=spawnSync('npm',['test','--offline'],{cwd:installed,env:{...env,LUBYANKA_SOURCE_REPO:src},encoding:'utf8',timeout:1800000,maxBuffer:64*1024*1024});
+  const outside=spawnSync('npm',['test','--offline'],{cwd:installed,env:{...env,LUBYANKA_SOURCE_REPO:src},encoding:'utf8',timeout:2700000,maxBuffer:64*1024*1024});
   assert.equal(outside.status,0,outside.stderr+outside.stdout);
   assert.match(outside.stdout,/^# fail 0$/mu);
   assert.match(outside.stdout,/^ok \d+ - default lab runs the sealed Git candidate/mu);

@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {orderDependencies,selectTask} from './dispatch.mjs';
 import {overlappingOwedPath} from './src/core/gosplan/owed.mjs';
-import {descriptorPlatform,measurementChannelFor,restingLedger,resumeRun,runningTask,unmergeableRefusal,workerRan} from './src/core/gosplan/gosplan.mjs';
-import {spawnSync} from 'node:child_process';
+import {descriptorPlatform,measurementChannelFor,restingLedger,resumeRun,runningTask,sectionFollows,unmergeableRefusal,workerRan} from './src/core/gosplan/gosplan.mjs';
+import {leaseProcess,ownLease,processStart} from './src/core/control/halt.mjs';
+import {spawn,spawnSync} from 'node:child_process';
 
 test('owed writes and expansions reserve normalized paths and both directions of ancestry', () => {
   const owed = {tasks:[{id:'TASK-01',write:['Lib/café.cjs'],expanded:[]},
@@ -92,6 +93,46 @@ test('a ledger whose worker, abort review or audit is alive does not rest, whate
   assert.equal((await restingLedger(undefined,ledger({...held,worker:{status:'RUNNING',pid:gone}}))).kind,'waiting');
   assert.equal(runningTask({worker:{status:'RUNNING'}}),false,'a reservation without a process is not alive');
   assert.equal(runningTask({worker:{status:'FAILED',pid:process.pid}}),false);
+});
+
+// Decision 74: a reservation names its process by number and by the time it started.
+test('a process number that another process holds is not the run: the start time is compared with the recorded one, and what cannot be compared does not count and warns',async t=>{
+  const holder=spawn('/bin/sleep',['600'],{stdio:'ignore'});
+  t.after(()=>holder.kill('SIGKILL'));
+  await new Promise(resolve=>holder.once('spawn',resolve));
+  const real=processStart(holder.pid);
+  if (real) {
+    assert.match(real,/\d{4}/u,'ps tells when a process started');
+    assert.equal(runningTask({worker:{status:'RUNNING',pid:holder.pid,started:real}}),true,'the same process');
+    assert.equal(runningTask({worker:{status:'RUNNING',pid:holder.pid,started:'Mon Jan  1 00:00:00 2001'}}),false,'another process under the number');
+    assert.equal(leaseProcess(holder.pid,'Mon Jan  1 00:00:00 2001'),'gone');
+  } else {
+    // A caller that may not run ps (a sandboxed check) cannot compare: the recorded time is not confirmed, so it is no run, and it is told.
+    const told=[];
+    assert.equal(runningTask({id:'TASK-01',worker:{status:'RUNNING',pid:holder.pid,started:'Mon Jan  1 00:00:00 2001'}},text=>told.push(text)),false);
+    assert.equal(told.length,1);
+    assert.equal(leaseProcess(holder.pid,'Mon Jan  1 00:00:00 2001'),'unknown');
+  }
+  assert.equal(runningTask({worker:{status:'RUNNING',pid:holder.pid}}),true,'a reservation written before the start time was recorded is judged by the number');
+  assert.equal(runningTask({worker:{status:'RUNNING',...ownLease()}}),true,'a reservation this process writes names this process');
+  assert.deepEqual(Object.keys(ownLease()).slice(0,1),['pid']);
+  // A process of another user cannot be signalled: it is not looked at, it does not count as running, and the caller is told.
+  let visible=true;
+  try { process.kill(1,0); } catch { visible=false; }
+  const told=[];
+  assert.equal(runningTask({id:'TASK-01',worker:{status:'RUNNING',pid:1}},text=>told.push(text)),visible);
+  assert.equal(told.length,visible ? 0 : 1);
+  if (!visible) assert.match(told[0],/^과업 TASK-01의 실행 예약\(pid 1\)이 지금도 도는지 확인할 수 없어/u);
+});
+
+test('a piece of an order is followed by itself or by itself with lines added from the next line on',()=>{
+  assert.equal(sectionFollows('1. Return one.\n','1. Return one.\n'),true);
+  assert.equal(sectionFollows('1. Return one.\n','1. Return one.'),true,'white space at the end does not count');
+  assert.equal(sectionFollows('1. Return one.\n','1. Return one.\nKeep it short.\n'),true);
+  assert.equal(sectionFollows('1. Return one.\n','1. Return one.  \nKeep it short.\n'),true);
+  assert.equal(sectionFollows('1. Return one.\n','1. Return one, then two.\n'),false,'a word added to the line is another order');
+  assert.equal(sectionFollows('1. Return one.\n','1. Return zero.\n'),false);
+  assert.equal(sectionFollows('','x\n'),false);
 });
 
 test('restarting a waiting ledger ends the wait and keeps what the wait counted',()=>{
