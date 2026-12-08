@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { dryPatch, validateECN, ruleSet, matchesRule } from './ecn.mjs';
+import { dryPatch, validateECN, ruleSet, matchesRule, impactOf, explicitClasses } from './ecn.mjs';
 import { trigger } from './src/core/razbor/razbor-evidence.mjs';
 import { unavailableAudits } from './src/core/razbor/razbor.mjs';
 import { readFileSync } from 'node:fs';
@@ -81,4 +81,29 @@ test('a post-run audit no provider could make is told in the output of the comma
   assert.deepEqual(unavailableAudits(later),[{event:'e1',audit:'e1/batch',reason},{event:'e2',audit:'e2/task',reason}]);
   // The end of a run puts them in its output.
   assert.match(readFileSync(new URL('./src/core/control/execute.mjs',import.meta.url),'utf8'),/post_audit_unavailable:unavailable/u);
+});
+
+test('a proposal records how it changes what the checks guard, and a weakening is marked',()=>{
+  const guarded={...gost,protected_paths:['docs/guide.md','verification/**']};
+  const policy={...target,text:JSON.stringify(guarded,null,2),layer:'GOST',path:'gost.json'};
+  const edit=(action,patch)=>({...item,target_layer:'GOST',target_path:'gost.json',action,concrete_patch:{kind:'json',...patch}});
+  const [weakened]=validateECN(reply(edit('DELETE',{pointer:'/protected_paths/0',old:'docs/guide.md'})),packet,[policy],{});
+  assert.equal(weakened.impact.class,'weakens');
+  assert.deepEqual(weakened.impact.weakens.map(row=>[row.kind,row.at,row.before]),[['removed-entry','/protected_paths','docs/guide.md']]);
+  assert.match(weakened.impact.digest,/^[0-9a-f]{64}$/u);
+  assert.ok(explicitClasses.includes(weakened.impact.class));
+  // The same proposal under a stricter edit is not a weakening.
+  const [added]=validateECN(reply(edit('ADD',{pointer:'/protected_paths/-',value:'tools/**'})),packet,[policy],{});
+  assert.equal(added.impact.class,'adds');
+  assert.deepEqual(added.impact.weakens,[]);
+  assert.notEqual(added.impact.digest,weakened.impact.digest);
+  // Text: deleting or shortening removes text; a same-length edit does not. A rule file only adds.
+  assert.equal(validateECN(reply(item),packet,[target],{})[0].impact.class,'edits-text');
+  const shorter={...item,concrete_patch:{...item.concrete_patch,old_text:'Old',new_text:'O'}};
+  assert.equal(validateECN(reply(shorter),packet,[target],{})[0].impact.class,'removes-text');
+  const gone={...item,action:'DELETE',concrete_patch:{...item.concrete_patch,new_text:''}};
+  assert.equal(validateECN(reply(gone),packet,[target],{})[0].impact.class,'removes-text');
+  assert.equal(impactOf({concrete_patch:{kind:'source',symbol:'f',old_text:'a',new_text:'b'}},'a','b').class,'source');
+  // A policy that cannot be read is explicit too, not silent.
+  assert.equal(impactOf({concrete_patch:{kind:'json'}},undefined,'{}').class,'weakens');
 });

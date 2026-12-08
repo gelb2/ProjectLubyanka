@@ -1,14 +1,14 @@
 import { section } from '../shared/ssot.mjs';
-import { createPublicKey, randomUUID, verify } from 'node:crypto';
+import { createHash, createPrivateKey, createPublicKey, randomUUID, verify } from 'node:crypto';
 import { mkdir, readFile, realpath, readdir, lstat } from 'node:fs/promises';
 import { join, isAbsolute, dirname, basename } from 'node:path';
 import { auditDir, terminalPacket, trigger } from './razbor-evidence.mjs';
 import { atomicFile, exclusive, journal, pending } from './razbor-store.mjs';
 import { baseFile, controllerDir, recordDir, useModelsAt } from '../gosplan/gosplan.mjs';
-import { command, gitText, imageId } from '../shared/lab.mjs';
+import { command, git, gitText, imageId } from '../shared/lab.mjs';
 import { hash } from '../shared/project.mjs';
 import { readLedgerFile } from '../shared/ledger-paths.mjs';
-import { layers, validateECN } from './ecn.mjs';
+import { explicitClasses, impactOf, layers, validateECN } from './ecn.mjs';
 import { repoPath } from '../shared/pipeline-contract.mjs';
 import { sealAuditProviders } from '../../../razbor-sandbox.mjs';
 import { oneShot, assign } from '../shared/provider.mjs';
@@ -31,10 +31,26 @@ const instruction = [
 function safeRef(ref) {
   return typeof ref==='string' && ref.startsWith('refs/heads/') && !ref.startsWith('refs/heads/razbor/');
 }
+const privateKeyMessage='라즈보르 공개키 자리에 개인키가 들어 있습니다. 공개키(SPKI PEM)만 등록하세요. 이 개인키는 에이전트가 읽을 수 있는 곳에 놓였던 것으로 보고 새 키를 만드세요.';
+const isPrivateKey=value=>{
+  if (typeof value!=='string') return false;
+  if (/PRIVATE KEY/u.test(value)) return true;
+  try { createPrivateKey(value); return true; } catch { return false; }
+};
+// A private key is not accepted in the place of the public key (createPublicKey derives one from it). Only the text
+// that the public key exports as is stored.
+function publicKeyText(value) {
+  if (isPrivateKey(value)) throw Error(privateKeyMessage);
+  let key;
+  try { key=createPublicKey(value); } catch { throw Error('라즈보르 제어 설정 오류'); }
+  if (key.asymmetricKeyType!=='ed25519') throw Error('라즈보르 제어 설정 오류');
+  return key.export({type:'spki',format:'pem'});
+}
 async function validateControl(root,input) {
   if (!input || !['claude','codex'].includes(input.provider) ||
       ![input.batch,input.recent].every(n=>Number.isSafeInteger(n) && n>0 && n<=10000) ||
-      !Array.isArray(input.targets) || createPublicKey(input.publicKey).asymmetricKeyType!=='ed25519') throw Error('라즈보르 제어 설정 오류');
+      !Array.isArray(input.targets)) throw Error('라즈보르 제어 설정 오류');
+  const publicKey=publicKeyText(input.publicKey);
   const paths=new Set();
   const targets=[];
   for (const t of input.targets) {
@@ -48,7 +64,7 @@ async function validateControl(root,input) {
     paths.add(t.path);
     targets.push({...t,owner});
   }
-  return {provider:input.provider,image:imageId(root,input.image),providers:sealAuditProviders(),publicKey:input.publicKey,recent:input.recent,batch:input.batch,targets};
+  return {provider:input.provider,image:imageId(root,input.image),providers:sealAuditProviders(),publicKey,recent:input.recent,batch:input.batch,targets};
 }
 
 export async function configure(root,path) {
@@ -58,10 +74,15 @@ export async function configure(root,path) {
   // Changing a trust root is a separate control-plane operation.
   return exclusive(root,async()=>{
     const prior=await configFor(root);
-    const changed = prior && JSON.stringify(prior)!==JSON.stringify(config);
+    // The same key written in another form is the same registration.
+    const normal=value=>{ try { return {...value,publicKey:publicKeyText(value.publicKey)}; } catch { return value; } };
+    const changed = prior && JSON.stringify(normal(prior))!==JSON.stringify(config);
     if (changed) {
-      if (input.image!=='native' || !/^sha256:[0-9a-f]{64}$/u.test(prior.image) ||
-          JSON.stringify({...prior,image:config.image,providers:undefined})!==JSON.stringify({...config,providers:undefined})) throw Error('다른 감사 제어 설정이 이미 등록되었습니다.');
+      const {rotation,...rest}=input;
+      const signed=rotation!==undefined && rotationSigned(prior,await readFile(join(auditDir(root),'control.json')),rest,rotation);
+      if (!signed && (input.image!=='native' || !/^sha256:[0-9a-f]{64}$/u.test(prior.image) ||
+          JSON.stringify({...normal(prior),image:config.image,providers:undefined})!==JSON.stringify({...config,providers:undefined})))
+        throw Error('다른 감사 제어 설정이 이미 등록되었습니다. 키나 대상을 바꾸려면 기존 키로 서명한 rotation을 설정에 넣으세요.');
       // Save the exact previous registration before replacing it. Retrying the same transition is idempotent.
       const dir=join(auditDir(root),'registrations');
       await mkdir(dir,{recursive:true,mode:0o700});
@@ -70,6 +91,18 @@ export async function configure(root,path) {
     await atomicFile(auditDir(root),'control.json',JSON.stringify(config));
     return {status:'configured',targets:config.targets.length,...(changed && {previousRuntime:prior.image,runtime:config.image})};
   });
+}
+
+// The registered key signs the change of the key or the targets: the digest of the registration it replaces and the
+// digest of the new settings without the rotation.
+export function rotationMessage(priorBytes,settings) {
+  const digest=value=>createHash('sha256').update(value).digest('hex');
+  return JSON.stringify(['razbor-control/1',digest(priorBytes),digest(JSON.stringify(settings))]);
+}
+function rotationSigned(prior,priorBytes,settings,rotation) {
+  if (!rotation || typeof rotation.signature!=='string' || isPrivateKey(prior.publicKey)) return false;
+  try { return verify(null,Buffer.from(rotationMessage(priorBytes,settings)),prior.publicKey,Buffer.from(rotation.signature,'base64')); }
+  catch { return false; }
 }
 
 async function configFor(root) {
@@ -110,9 +143,25 @@ function historyFor(rows,packet) {
   return {counts,symptoms,due};
 }
 
+// The impact is computed again from the bytes of the proposal, not read from the journal: a proposal that 0.14.7 stored
+// has none, and the record is not what the owner's signature rests on.
+export function impactFor(p) {
+  let before;
+  if (p.item?.concrete_patch?.kind==='json') {
+    try { before=git(p.owner,['cat-file','blob',p.blob]).toString(); } catch { before=undefined; }
+  }
+  return impactOf(p.item,before,p.content);
+}
+const impactSummary=impact=>({class:impact.class,digest:impact.digest,weakens:impact.weakens.map(w=>({at:w.at,kind:w.kind}))});
 function summary(row) {
   return {id:row.id,kind:row.kind,status:row.status,tags:row.tags,reason:row.reason,
-    proposals:row.proposals?.map(p=>({id:p.id,code:p.item.defect_code,action:p.item.action,path:p.item.target_path}))};
+    proposals:row.proposals?.map(p=>({id:p.id,code:p.item.defect_code,action:p.item.action,path:p.item.target_path,...(p.impact && {impact:impactSummary(p.impact)})}))};
+}
+// A pending proposal as the owner sees it: its impact with the before and after of every weakening, and for a
+// document or a source patch the old and new text (the first 2000 characters of each).
+function pendingView(p) {
+  const impact=impactFor(p),patch=p.item.concrete_patch;
+  return {...p,impact,...(['text','source'].includes(patch?.kind) && {change:{old_text:patch.old_text.slice(0,2000),new_text:patch.new_text.slice(0,2000)}})};
 }
 
 export function inspectAudit(config,payload) {
@@ -208,8 +257,9 @@ export async function status(root) {
     const names=(await readdir(join(auditDir(root),'entries'))).filter(s=>/^\d{12}\.json$/u.test(s)).sort();
     for (const name of names) rows.push(JSON.parse(await readFile(join(auditDir(root),'entries',name))));
   } catch (error) { if (error.code!=='ENOENT') throw error; }
-  return {configured:!!config,events:tasks.map(t=>({id:t.razborTerminal.id,task:t.id,state:t.state,reason:t.hold,
-    audits:rows.filter(r=>r.event===t.razborTerminal.id).map(summary)})),pending:pending(rows)};
+  return {configured:!!config,...(config && isPrivateKey(config.publicKey) && {control:'private-key-stored'}),
+    events:tasks.map(t=>({id:t.razborTerminal.id,task:t.id,state:t.state,reason:t.hold,
+    audits:rows.filter(r=>r.event===t.razborTerminal.id).map(summary)})),pending:pending(rows).map(pendingView)};
 }
 
 // The post-run audits that could not be made (a provider that is not installed or signed in, a quota): the command that
@@ -224,6 +274,22 @@ export function unavailableAudits(audit) {
 
 export function decisionMessage(p,action,reason) {
   return JSON.stringify(['razbor/1',p.id,p.fingerprint,p.owner,p.ref,p.base,p.blob,action,reason]);
+}
+// Version 2 names the impact: a proposal that weakens a policy, removes text or changes source is ratified only by a
+// signature over this message.
+export function decisionMessageV2(p,action,reason,impact=impactFor(p)) {
+  return JSON.stringify(['razbor/2',p.id,p.fingerprint,p.owner,p.ref,p.base,p.blob,action,reason,impact.class,impact.digest]);
+}
+// The message to sign for this decision.
+export const signingMessage=(p,action,reason)=>{
+  const impact=impactFor(p);
+  return action==='ratify' && explicitClasses.includes(impact.class) ? decisionMessageV2(p,action,reason,impact) : decisionMessage(p,action,reason);
+};
+const impactHeads={weakens:'정책을 약하게 합니다','removes-text':'문서의 문장을 지웁니다',source:'소스를 바꿉니다'};
+function explicitRefusal(p,impact) {
+  const what=impact.class==='weakens' ? impact.weakens.map(w=>w.kind+' '+w.at).join(', ') : p.item.target_path;
+  return Error('이 변경안은 '+impactHeads[impact.class]+' · '+what+'. 약화를 명시한 서명이 필요합니다. razbor status에서 이 변경안의 impact와 전후를 확인한 뒤 판 2 메시지("razbor/2", …, "'+
+    impact.class+'", "'+impact.digest+'")에 이유와 함께 서명하세요.');
 }
 
 async function deliver(p) {
@@ -253,10 +319,20 @@ export async function decide(root,decision,path) {
   if (!config) throw Error('감사 제어 설정 누락');
   return exclusive(root,async()=>{
     const log=await journal(root);
+    if (isPrivateKey(config.publicKey)) throw Error('등록된 감사 키가 개인키로 저장돼 있어 서명을 믿을 수 없습니다. .git/lubyanka/razbor/control.json을 지우고 새 공개키로 razbor configure를 다시 실행하세요. 대기 중인 변경안은 남습니다.');
     const p=log.rows.flatMap(r=>r.proposals ?? []).find(p=>p.id===permit.id);
     const reason=permit.reason;
-    if (!p || typeof reason!=='string' || (decision==='reject' && !reason.trim()) ||
-        !verify(null,Buffer.from(decisionMessage(p,decision,reason)),config.publicKey,Buffer.from(permit.signature,'base64'))) throw Error('사용자 비준 서명 오류');
+    const signed=message=>{ try { return verify(null,Buffer.from(message),config.publicKey,Buffer.from(permit.signature,'base64')); } catch { return false; } };
+    if (!p || typeof reason!=='string' || (decision==='reject' && !reason.trim())) throw Error('사용자 비준 서명 오류');
+    const impact=decision==='ratify' ? impactFor(p) : undefined;
+    if (impact && explicitClasses.includes(impact.class)) {
+      // An explicit class takes the version 2 signature and a reason. The version 1 signature of the same proposal
+      // is told apart from a wrong one so that the owner is told what to sign.
+      if (!reason.trim() || !signed(decisionMessageV2(p,decision,reason,impact))) {
+        if (signed(decisionMessage(p,decision,reason))) throw explicitRefusal(p,impact);
+        throw Error('사용자 비준 서명 오류');
+      }
+    } else if (!signed(decisionMessage(p,decision,reason))) throw Error('사용자 비준 서명 오류');
     const prior=log.rows.find(r=>r.id===p.id && r.decision);
     if (prior) {
       if (prior.decision!==decision || prior.reason!==reason) throw Error('이미 다른 결정이 기록되었습니다.');

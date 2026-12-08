@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtemp, readFile, realpath, rm, writeFile, mkdir } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, realpath, rm, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { validateECN } from '../packages/lubyanka/ecn.mjs';
 import { auditDir } from '../packages/lubyanka/razbor-evidence.mjs';
-import { decisionMessage, decide } from '../packages/lubyanka/razbor.mjs';
+import { decisionMessage, decisionMessageV2, decide, configure, status, rotationMessage } from '../packages/lubyanka/razbor.mjs';
 import { exclusive, journal, pending } from '../packages/lubyanka/razbor-store.mjs';
 import { hash } from '../packages/lubyanka/project.mjs';
 
@@ -71,4 +71,107 @@ test('journal repairs a partial projection, serializes writers and requires an e
   await (await journal(root)).append({id:'stale/task',proposals:[stale]});
   git('-c','user.email=t@example.invalid','-c','user.name=Test','commit','--allow-empty','-qm','moved');
   assert.equal((await submit(stale,'ratify','')).status,'STALE');
+});
+
+const guarded={version:1,method_locks:[],forbidden_shortcuts:[],visual_tokens:{},protected_paths:['docs/guide.md','verification/**']};
+const policyTarget={path:'gost.json',layer:'GOST',text:JSON.stringify(guarded,null,2)+'\n',owner:'owner',blob:'blob'};
+const edit=(action,patch)=>({target_layer:'GOST',defect_code:'GATE_GAP',evidence:item.evidence,root_cause:'The guard is wider than the host wants.',
+  action,target_path:'gost.json',concrete_patch:{kind:'json',...patch},recurrence_count:1});
+
+async function auditedRepository(t,patches,{legacy=false}={}) {
+  const root=await realpath(await mkdtemp(join(tmpdir(),'ecn-impact-')));
+  t.after(()=>rm(root,{force:true,recursive:true}));
+  const git=(...args)=>execFileSync('git',['-C',root,...args],{encoding:'utf8'}).trim();
+  git('init','-q','-b','develop');
+  await writeFile(join(root,'gost.json'),policyTarget.text);
+  git('add','.');git('-c','user.email=t@example.invalid','-c','user.name=Test','commit','-qm','base');
+  const {privateKey,publicKey}=generateKeyPairSync('ed25519');
+  const dir=auditDir(root);
+  await mkdir(dir,{recursive:true});
+  await writeFile(join(dir,'control.json'),JSON.stringify({publicKey:publicKey.export({type:'spki',format:'pem'})}));
+  const log=await journal(root);
+  const base=git('rev-parse','HEAD'),blob=git('rev-parse','HEAD:gost.json');
+  const proposals=validateECN(reply(...patches),packet,[{...policyTarget,owner:root,blob}],{}).map((p,i)=>({...p,id:hash('p'+i),base,ref:'refs/heads/develop',event:'event'}));
+  if (legacy) for (const p of proposals) delete p.impact;
+  await log.append({id:'event/task',proposals});
+  const permit=join(dir,'decision.json');
+  const submit=async(p,act,reason,message,key=privateKey)=>{
+    await writeFile(permit,JSON.stringify({id:p.id,reason,signature:sign(null,Buffer.from(message),key).toString('base64')}));
+    return decide(root,act,permit);
+  };
+  return {root,dir,proposals,submit,privateKey,publicKey,git};
+}
+
+test('a proposal that weakens the policy is ratified only by a signature that names the weakening',async(t)=>{
+  const {root,proposals:[weakening,stricter],submit}=await auditedRepository(t,[
+    edit('DELETE',{pointer:'/protected_paths/0',old:'docs/guide.md'}),edit('ADD',{pointer:'/protected_paths/-',value:'tools/**'})]);
+  assert.equal(weakening.impact.class,'weakens');
+  assert.equal(stricter.impact.class,'adds');
+  // The pending view carries the impact with the before and after of every row.
+  const view=(await status(root)).pending.find(p=>p.id===weakening.id);
+  assert.deepEqual(view.impact.weakens.map(row=>[row.kind,row.at,row.before]),[['removed-entry','/protected_paths','docs/guide.md']]);
+  // The signature of version 1 is told apart from a wrong one, and what to sign is told.
+  await assert.rejects(submit(weakening,'ratify','narrowing the guard',decisionMessage(weakening,'ratify','narrowing the guard')),
+    error=>/정책을 약하게 합니다 · removed-entry \/protected_paths\./u.test(error.message) && error.message.includes('"razbor/2"') && error.message.includes(weakening.impact.digest));
+  // Version 2 without a reason, with a signature of another class or digest, or of another key is refused.
+  await assert.rejects(submit(weakening,'ratify','',decisionMessageV2(weakening,'ratify','')),/서명/u);
+  await assert.rejects(submit(weakening,'ratify','r',JSON.stringify(['razbor/2',weakening.id,weakening.fingerprint,weakening.owner,weakening.ref,weakening.base,weakening.blob,'ratify','r','adds',weakening.impact.digest])),/서명/u);
+  await assert.rejects(submit(weakening,'ratify','r',decisionMessageV2(weakening,'ratify','r'),generateKeyPairSync('ed25519').privateKey),/서명/u);
+  assert.equal(JSON.stringify(JSON.parse(await readFile(join(root,'gost.json'),'utf8')).protected_paths),JSON.stringify(guarded.protected_paths));
+  const signed=await submit(weakening,'ratify','narrowing the guard',decisionMessageV2(weakening,'ratify','narrowing the guard'));
+  assert.equal(signed.status,'RATIFIED');
+  assert.deepEqual(JSON.parse(await readFile(join(signed.worktree,'gost.json'),'utf8')).protected_paths,['verification/**']);
+  // A proposal that only adds keeps the version 1 message, and a version 2 message does not stand in for it.
+  await assert.rejects(submit(stricter,'ratify','',decisionMessageV2(stricter,'ratify','')),/서명/u);
+  assert.equal((await submit(stricter,'ratify','',decisionMessage(stricter,'ratify',''))).status,'RATIFIED');
+});
+
+test('a rejection keeps the version 1 message, and a proposal stored without an impact is classified when it is read',async(t)=>{
+  // What 0.14.7 stored has no impact.
+  const {proposals:[stored],submit,root}=await auditedRepository(t,[edit('DELETE',{pointer:'/protected_paths/1',old:'verification/**'})],{legacy:true});
+  assert.equal(stored.impact,undefined);
+  assert.equal((await status(root)).pending[0].impact.class,'weakens');
+  await assert.rejects(submit(stored,'ratify','r',decisionMessage(stored,'ratify','r')),/약화를 명시한 서명이 필요합니다/u);
+  assert.equal((await submit(stored,'reject','not now',decisionMessage(stored,'reject','not now'))).status,'REJECTED');
+});
+
+test('a private key in the place of the public key is refused, and a stored one stops the decisions',async(t)=>{
+  const {root,dir,proposals:[proposal],submit,privateKey}=await auditedRepository(t,[edit('ADD',{pointer:'/protected_paths/-',value:'tools/**'})]);
+  const secret=privateKey.export({type:'pkcs8',format:'pem'});
+  const settings=join(dir,'settings.json');
+  const input={provider:'claude',image:'native',batch:5,recent:5,targets:[],publicKey:secret};
+  await writeFile(settings,JSON.stringify(input));
+  await assert.rejects(configure(root,settings),/공개키 자리에 개인키가 들어 있습니다/u);
+  // The stored registration holds the key that the public key exports, in one form.
+  const {publicKey}=generateKeyPairSync('ed25519');
+  await rm(join(dir,'control.json'));
+  await writeFile(settings,JSON.stringify({...input,publicKey:publicKey.export({type:'spki',format:'pem'})}));
+  assert.equal((await configure(root,settings)).status,'configured');
+  assert.equal(JSON.parse(await readFile(join(dir,'control.json'),'utf8')).publicKey,publicKey.export({type:'spki',format:'pem'}));
+  // A registration that an earlier version stored with a private key is not trusted.
+  await writeFile(join(dir,'control.json'),JSON.stringify({publicKey:secret}));
+  assert.equal((await status(root)).control,'private-key-stored');
+  await assert.rejects(submit(proposal,'reject','r',decisionMessage(proposal,'reject','r')),/개인키로 저장돼 있어 서명을 믿을 수 없습니다/u);
+});
+
+test('the registered key signs the change of the key; a change without it is refused with the way',async(t)=>{
+  const {root,dir}=await auditedRepository(t,[edit('ADD',{pointer:'/protected_paths/-',value:'tools/**'})]);
+  const settings=join(dir,'settings.json');
+  const first=generateKeyPairSync('ed25519');
+  const input={provider:'claude',image:'native',batch:5,recent:5,targets:[],publicKey:first.publicKey.export({type:'spki',format:'pem'})};
+  await rm(join(dir,'control.json'));
+  await writeFile(settings,JSON.stringify(input));
+  await configure(root,settings);
+  const second=generateKeyPairSync('ed25519');
+  const moved={...input,publicKey:second.publicKey.export({type:'spki',format:'pem'})};
+  await writeFile(settings,JSON.stringify(moved));
+  await assert.rejects(configure(root,settings),/다른 감사 제어 설정이 이미 등록되었습니다\. 키나 대상을 바꾸려면 기존 키로 서명한 rotation을 설정에 넣으세요\./u);
+  const priorBytes=await readFile(join(dir,'control.json'));
+  const signedBy=key=>sign(null,Buffer.from(rotationMessage(priorBytes,moved)),key).toString('base64');
+  await writeFile(settings,JSON.stringify({...moved,rotation:{signature:signedBy(second.privateKey)}}));
+  await assert.rejects(configure(root,settings),/rotation/u);
+  await writeFile(settings,JSON.stringify({...moved,rotation:{signature:signedBy(first.privateKey)}}));
+  assert.equal((await configure(root,settings)).status,'configured');
+  assert.equal(JSON.parse(await readFile(join(dir,'control.json'),'utf8')).publicKey,moved.publicKey);
+  assert.equal((await readdir(join(dir,'registrations'))).length,1);
 });
