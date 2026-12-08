@@ -770,13 +770,13 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
   const defer = {campaign:stuck.campaign,reason:'The second order is time-sensitive.'};
   const legacy = /^미완료 원장이 있어 새 지시 묶음을 열 수 없습니다\./u;
   // The head is kept; what follows names the ledger that holds the order back (decision 59): its campaign, branch and state, why it rests, and what to do.
-  const legacyOnly = new RegExp(legacy.source+' 원인: 원장 [0-9a-f]{12}\\(브랜치 feature/first, TASK-01 QUARANTINED\\)가 멈춰 있습니다 · 격리 · 과업 TASK-01 · PURGES_EXHAUSTED\\. 다음: \\(1\\) .*gosplan replace.*\\(2\\) .*defer\\.json','u');
+  const legacyOnly = new RegExp(legacy.source+' · 원인: 원장 [0-9a-f]{12}\\(브랜치 feature/first, TASK-01 QUARANTINED\\)가 멈춰 있습니다 · 격리 · 과업 TASK-01 · PURGES_EXHAUSTED\\. · 다음: \\(1\\) .*gosplan replace.*\\(2\\) .*defer\\.json','u');
   const debtBranch = /미루는 지시의 브랜치에서는 다른 지시를 열 수 없습니다\./u;
   const releaseBranch = /배포 브랜치에서는 열 수 없습니다\./u;
   const cleanBranch = /통합 브랜치의 끝에서 만든 깨끗한 브랜치에서 여세요\./u;
   const overlap = /빚진 과업의 쓰기 경로와 겹칩니다/u;
-  const mustContinue = new RegExp(legacy.source+' 빚진 지시가 있습니다 · '+defer.campaign.slice(0,12)+
-    ' · 그 지시를 이어 가려면 그 지시의 브랜치\\('+orderA+'\\)에서 gosplan replace <지시 폴더>를 실행하고, 미루려면 지시 폴더에 defer\\.json 으로 그 campaign 과 이유를 적으세요(?: · 다음: .*)?$','su');
+  const mustContinue = new RegExp(legacy.source+' · 원인: 빚진 지시가 있습니다 · '+defer.campaign.slice(0,12)+
+    '(?: · .*)? · 다음: 그 지시를 이어 가려면 그 지시의 브랜치\\('+orderA+'\\)에서 gosplan replace <지시 폴더>를 실행하고, 미루려면 지시 폴더에 defer\\.json 으로 그 campaign 과 이유를 적으세요\\.$','su');
   const prepare = () => value('gosplan','prepare',control);
   if (mode==='damaged-original') {
     // The order lost its branch, and its sealed original no longer matches. The reason is named after the
@@ -788,7 +788,7 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
     withChangedFile(record(stuck.inputRevision,'original.txt'),'Tampered.\n',()=>{
       refused(/^격리된 원문의 지문이 다릅니다\.(?: · .*)?$/su);
       put('defer.json',defer);
-      refused(new RegExp(legacy.source+' 격리된 원문의 지문이 다릅니다\\.(?: · 다음: .*)?$','su'),damaged);
+      refused(new RegExp(legacy.source+' · 원인: 격리된 원문의 지문이 다릅니다\\.(?: · .*)?$','su'),damaged);
       rmSync(join(control,'defer.json'));
     });
     assert.equal(value('gosplan','status').revision,stuck.revision);
@@ -798,7 +798,7 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
     branch('feature/second');
     staged(second,b);
     put('defer.json',defer);
-    refused(new RegExp(legacy.source+' 통합 브랜치나 배포 브랜치에서 발령한 원장은 미룰 수 없습니다\\.(?: · 다음: .*)?$','su'));
+    refused(new RegExp(legacy.source+' · 원인: 통합 브랜치나 배포 브랜치에서 발령한 원장은 미룰 수 없습니다\\.(?: · .*)?$','su'));
     assert.equal(value('gosplan','status').revision,stuck.revision);
     return;
   }
@@ -853,9 +853,9 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
       refused(/^ILLEGAL_HALT/u,undefined,'replace');
     });
     withChangedFile(ledgerPath,JSON.stringify({...pendingA,revision:stuck.revision}),()=>
-      refused(new RegExp(legacy.source+' 실행할 수 있는 과업이 남은 원장은 미룰 수 없습니다 · 원인: 원장 [0-9a-f]{12}의 워커나 감찰이 돌고 있거나 이어 갈 수 있는 상태입니다\\. 다음: 그 브랜치에서 execute로 이어 가거나 실행이 끝나기를 기다린 뒤 다시 하세요\\.(?: · 다음: .*)?$','su')));
+      refused(new RegExp(legacy.source+' · 원인: 실행할 수 있는 과업이 남은 원장은 미룰 수 없습니다 · 원장 [0-9a-f]{12}의 워커나 감찰이 돌고 있거나 이어 갈 수 있는 상태입니다\\. · 다음: 그 브랜치에서 execute로 이어 가거나 실행이 끝나기를 기다린 뒤 다시 하세요\\.$','su')));
     withChangedFile(ledgerPath,JSON.stringify({...stuck,intakeSeal:undefined}),()=>
-      refused(new RegExp(legacy.source+' 예심 없이 발령한 원장은 미룰 수 없습니다\\.(?: · 다음: .*)?$','su')));
+      refused(new RegExp(legacy.source+' · 원인: 예심 없이 발령한 원장은 미룰 수 없습니다\\.(?: · .*)?$','su')));
     for (const path of [a,'SRC/A.cjs','SRC']) {
       staged(second,path);
       refused(legacy,overlap);
@@ -895,11 +895,11 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
     refused(legacy,new RegExp('이미 미뤄 둔 지시가 있습니다 · '+defer.campaign.slice(0,12),'u'));
     rmSync(deferPath);
     const unfinishedCarrier = '미뤄 둔 지시를 진 원장이 끝나지 않았습니다 · '+current.campaign.slice(0,12);
-    refused(new RegExp(legacy.source+' '+unfinishedCarrier+'(?: · 다음: .*)?$','su'));
+    refused(new RegExp(legacy.source+' · 원인: '+unfinishedCarrier+'(?: · .*)?$','su'));
     ok(p.git('switch','-q',orderA),'return to A while B is unfinished');
     staged(continued,a);
-    refused(new RegExp(legacy.source+' '+unfinishedCarrier+'(?: · 다음: .*)?$','su'));
-    refused(new RegExp('^기존 작업과 같은 브랜치와 기준에서 재발령하세요\\. '+unfinishedCarrier+'(?: · 다음: .*)?$','su'),undefined,'replace');
+    refused(new RegExp(legacy.source+' · 원인: '+unfinishedCarrier+'(?: · .*)?$','su'));
+    refused(new RegExp('^기존 작업과 같은 브랜치와 기준에서 재발령하세요\\. · 원인: .*'+unfinishedCarrier+'(?: · .*)?$','su'),undefined,'replace');
     ok(p.git('branch','-D','feature/second'),'B lost its branch');
     for (const [name,reason] of [[orderA,debtBranch],['main',releaseBranch]]) {
       ok(p.git('switch','-q',name),name);
@@ -1084,11 +1084,11 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
       refused(mustContinue);
       put('defer.json',carryDefer);
       withChangedFile(originalPath,'Tampered.\n',()=>
-        refused(new RegExp(legacy.source+' 격리된 원문의 지문이 다릅니다\\.(?: · 다음: .*)?$','su')));
+        refused(new RegExp(legacy.source+' · 원인: 격리된 원문의 지문이 다릅니다\\.(?: · .*)?$','su')));
       const damaged = structuredClone(stuck);
       delete damaged.tasks[0].halt_proof;
       withChangedFile(record(stuck.revision,'ledger.json'),JSON.stringify(damaged),()=>
-        refused(new RegExp(legacy.source+' ILLEGAL_HALT','u')));
+        refused(new RegExp(legacy.source+' · 원인: ILLEGAL_HALT','u')));
       staged(third,a);
       refused(legacy,overlap);
       staged(third,c);

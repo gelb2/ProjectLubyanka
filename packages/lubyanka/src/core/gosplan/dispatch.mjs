@@ -2,6 +2,7 @@ import {acceptsProtocol} from '../shared/ports.mjs';
 import {floorProblem,floorRefusal} from '../shared/formats.mjs';
 import { pathsOverlap } from '../shared/pipeline-contract.mjs';
 import { sourceImports, trackedPaths } from '../../../source-analysis.mjs';
+import { refusal, SAME } from '../shared/refusal.mjs';
 
 function declared(scope,order) {
   const dependencies=[...(scope.depends_on ?? [])];
@@ -41,7 +42,7 @@ export function orderDependencies(tasks,scopes,orders,sets) {
   for (const [index,task] of tasks.entries()) {
     const scope=scopes[task.id], order=orders[index];
     const deps=declared(scope,order), mine=sets.get(task.id);
-    for (const id of deps) if (!ids.has(id) || id===task.id) throw Error('태스크 의존 ID가 유효하지 않습니다 · '+id);
+    for (const id of deps) if (!ids.has(id) || id===task.id) throw refusal('DISPATCH-DEPENDENCY-ID', 'INPUT', `태스크 의존 ID가 유효하지 않습니다 · ${id}`, {cause: '과업의 의존 목록이 없는 과업 번호를 가리킵니다.', next: '지시 폴더의 scope.json에서 의존 과업 번호를 고친 뒤 같은 명령을 다시 실행하세요.'});
     for (const prior of tasks.slice(0,index)) {
       const earlier=sets.get(prior.id);
       if (overlaps(earlier.writes,mine.reach) || overlaps(mine.writes,earlier.reach) ||
@@ -51,7 +52,7 @@ export function orderDependencies(tasks,scopes,orders,sets) {
   }
   const visited=new Set(), active=new Set();
   function visit(id) {
-    if (active.has(id)) throw Error('태스크 의존 순환 · '+id);
+    if (active.has(id)) throw refusal('DISPATCH-DEPENDENCY-CYCLE', 'INPUT', `태스크 의존 순환 · ${id}`, {cause: '과업의 의존이 서로를 가리켜 순서를 정할 수 없습니다.', next: '지시 폴더의 scope.json에서 순환하는 의존을 끊은 뒤 같은 명령을 다시 실행하세요.'});
     if (visited.has(id)) return;
     active.add(id);
     for (const dep of edges[id]) visit(dep);
@@ -66,7 +67,7 @@ export function selectTask(ledger) {
   if (ledger.plan && !acceptsProtocol(ledger.portProtocol) && ledger.tasks.some(t=>t.state!=='DONE')) {
     const before=floorProblem({...ledger,version:1});
     if (before) throw floorRefusal(before, '원장 판본 ' + ledger.revision);
-    throw Error('이전 배차의 판정 정책이 다릅니다. 발령 당시 버전에서 마치거나 새 예심·계획으로 gosplan replace를 실행하세요.');
+    throw refusal('DISPATCH-POLICY-DIFFERS', 'STATE', '이전 배차의 판정 정책이 다릅니다. 발령 당시 버전에서 마치거나 새 예심·계획으로 gosplan replace를 실행하세요.', {cause: SAME, next: '발령 당시 버전에서 마치거나 새 예심·계획으로 gosplan replace를 실행하세요.'});
   }
   if (!ledger.dependencies) return ledger.tasks.find(task=>task.state!=='DONE');
   const leased=ledger.tasks.filter(task=>['IN_PROGRESS','VOENPRED_PASS','POLITRUK_PASS','PURGING'].includes(task.state));

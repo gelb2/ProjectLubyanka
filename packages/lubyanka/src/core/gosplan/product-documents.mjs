@@ -7,10 +7,10 @@ import {globPattern,pathMatches,protectedPath} from '../shared/ports.mjs';
 export function readProductDocument(root, tree, path, amend) {
   const entry=gitText(root,['--literal-pathspecs','ls-tree',tree,'--',path]);
   if (!entry) return '';
-  if (!entry.startsWith('100644 blob ') && !(amend && entry.startsWith('100755 blob '))) throw Error('제품 문서에는 일반 텍스트 파일이 필요합니다 · '+path);
+  if (!entry.startsWith('100644 blob ') && !(amend && entry.startsWith('100755 blob '))) throw refusal('PRODDOC-PLAIN-TEXT', 'INPUT', `제품 문서에는 일반 텍스트 파일이 필요합니다 · ${path}`, {cause: '제품 문서로 등록한 경로가 일반 텍스트 파일이 아닙니다.', next: 'lubyanka.json의 productDocuments에서 그 경로를 일반 텍스트 파일로 고치거나 뺀 뒤 같은 명령을 다시 실행하세요.'});
   const bytes=git(root,['show',tree+':'+path]);
   const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
-  if ((!amend && !text.trim()) || text.includes('\0')) throw Error('빈 문서 또는 바이너리 문서 · '+path);
+  if ((!amend && !text.trim()) || text.includes('\0')) throw refusal('PRODDOC-EMPTY-OR-BINARY', 'INPUT', `빈 문서 또는 바이너리 문서 · ${path}`, {cause: '제품 문서가 비어 있거나 텍스트가 아닙니다.', next: '그 문서에 텍스트 내용을 채우거나 productDocuments에서 뺀 뒤 같은 명령을 다시 실행하세요.'});
   return text;
 }
 
@@ -19,14 +19,14 @@ export function readProductDocument(root, tree, path, amend) {
 export function documentTargets(root,tree,config,policy,basis,scopes,opened={},amendments={}) {
   const folder=behaviorFolder(config);
   const configured=config.productDocuments === undefined ? [] : config.productDocuments;
-  if (!Array.isArray(configured)) throw Error('productDocuments 배열이 필요합니다.');
+  if (!Array.isArray(configured)) throw refusal('PRODDOC-ARRAY', 'POLICY', 'productDocuments 배열이 필요합니다.', {cause: 'lubyanka.json의 productDocuments가 배열이 아닙니다.', next: '통합 브랜치의 lubyanka.json에서 productDocuments를 배열로 고쳐 반영한 뒤 lubyanka preflight <루트>로 확인하세요.'});
   const reserved=[basis.contract,config.contract,config.oracle,config.selfCritique,config.methodAudit,config.scenarioInventory,
     ...Object.values(scopes).flatMap(s=>[...s.read,...s.write,...s.snapshots]),...(config.checkSources ?? []),
     ...(config.pathCritiques ?? []),...(policy.ssot_docs ?? []).map(d=>d.path)].filter(Boolean);
   const names=new Set();
   for (const row of configured) {
     if (!row || !repoPath(row.path) || !Array.isArray(row.governs) || !row.governs.length || !row.governs.every(p=>globPattern(p)) ||
-        names.has(row.path.normalize('NFC').toLowerCase())) throw Error('제품 문서 등록 오류 또는 중복');
+        names.has(row.path.normalize('NFC').toLowerCase())) throw refusal('PRODDOC-REGISTRATION', 'POLICY', '제품 문서 등록 오류 또는 중복', {cause: 'productDocuments의 항목이 형식에 맞지 않거나 같은 경로가 두 번 있습니다.', next: '통합 브랜치의 lubyanka.json에서 productDocuments의 항목을 고쳐 반영한 뒤 lubyanka preflight <루트>로 확인하세요.'});
     names.add(row.path.normalize('NFC').toLowerCase());
   }
   const result={};
@@ -51,14 +51,12 @@ export function documentTargets(root,tree,config,policy,basis,scopes,opened={},a
         const why=shape ? '제품 문서 경로는 숨김 폴더 밖의 .md 파일이어야 합니다'
           : guarded ? '보호 경로(protected_paths)나 숨김 경로(containment.hidden_paths)와 겹칩니다'
           : '과업의 읽기·쓰기 범위나 정본·검사 자료 경로와 겹칩니다';
-        throw Error('제품 문서와 보호·작업 경로 충돌 · '+path+' · '+why+(source
-          ? ' · 쓰기 대상 '+source+'를 관할하는 제품 문서가 없어 자동으로 배정한 경로입니다. 통합 브랜치 lubyanka.json의 behaviorDocuments 폴더('+folder+')를 바꾸거나 productDocuments에서 기존 제품 문서의 governs에 '+source+'를 등록하세요'
-          : ''));
+        throw refusal('PRODDOC-PATH-CONFLICT', 'INPUT', `제품 문서와 보호·작업 경로 충돌 · ${path}`, {cause: `${why}`, next: '지시 폴더의 scope.json이나 gost.json에서 충돌하는 경로를 고친 뒤 같은 명령을 다시 실행하세요.'});
       }
       for (let parent=path;parent.includes('/');) {
         parent=parent.slice(0,parent.lastIndexOf('/'));
         const entry=gitText(root,['--literal-pathspecs','ls-tree',tree,'--',parent]);
-        if (entry && !entry.startsWith('040000 tree ')) throw Error('문서 상위 경로 충돌 · '+parent);
+        if (entry && !entry.startsWith('040000 tree ')) throw refusal('PRODDOC-PARENT-CONFLICT', 'INPUT', `문서 상위 경로 충돌 · ${parent}`, {cause: '제품 문서의 상위 경로가 일반 디렉터리가 아니거나 다른 경로와 겹칩니다.', next: '지시 폴더의 scope.json에서 그 상위 경로를 고친 뒤 같은 명령을 다시 실행하세요.'});
       }
       return {path,...(amend ? {amend,...(protectedDocument ? {protected:true} : {})} : {governs}),current:readProductDocument(root,tree,path,amend)};
     });
@@ -68,11 +66,12 @@ export function documentTargets(root,tree,config,policy,basis,scopes,opened={},a
 
 export const documentInstruction='For each task and every listed documentTargets path return documents:{TASK_ID:[{path,old_text,new_text}]}. Return an empty array for a task with no document targets. Write observable product behavior for readers, in the language of the project. Preserve unrelated statements. For an existing document replace a unique passage, or append a new paragraph with empty old_text. For a new file write a Markdown heading and concrete behavior. For behavior already accurately documented, old_text and new_text may be the same unique, nonempty passage. Do not copy private conversation or credentials.';
 export const amendmentInstruction=' For targets marked amend, write the requested instruction or contract text. Use the exact wording from the order when supplied. To insert it at the top, replace a unique leading passage with the new text followed by that passage. A target whose amend is agents or agents-contract is the root AGENTS.md: it must contain exactly one '+managedMarker+' marker, and its package-managed instruction lines stay byte for byte. Do not add that marker to any other file. Preserve unrelated statements. Contract text must be nonempty and cannot add '+contractPendingMarker+'. Every amendment must change the file unless the target is marked alreadyApplied and the current text fulfills the order. In that case, quote the same unique, nonempty passage as old_text and new_text.';
+import { refusal, SAME } from '../shared/refusal.mjs';
 
 export function validateAmendment(path,kind,current,text,before=current,alreadyApplied=false) {
-  if (text===before && !(alreadyApplied && text===current)) throw Error('지침·계약 변경안이 파일을 바꾸지 않습니다 · '+path);
+  if (text===before && !(alreadyApplied && text===current)) throw refusal('PRODDOC-AMENDMENT-NOOP', 'INPUT', `지침·계약 변경안이 파일을 바꾸지 않습니다 · ${path}`, {cause: '지침·계약 변경안의 최종 본문이 기준 커밋의 파일과 같습니다.', next: '변경안의 최종 본문을 바꾸거나 그 변경안을 뺀 뒤 같은 명령을 다시 실행하세요.'});
   if (typeof text!=='string' || text.includes('\0') || Buffer.from(text).toString()!==text)
-    throw Error('지침·계약 변경안의 최종 본문은 유효한 UTF-8이어야 합니다 · '+path);
+    throw refusal('PRODDOC-AMENDMENT-UTF8', 'INPUT', `지침·계약 변경안의 최종 본문은 유효한 UTF-8이어야 합니다 · ${path}`, {cause: '지침·계약 변경안의 최종 본문이 유효한 UTF-8이 아닙니다.', next: '변경안의 최종 본문을 UTF-8 텍스트로 고친 뒤 같은 명령을 다시 실행하세요.'});
   if (kind==='agents' || kind==='agents-contract') {
     const line = value => value.replace(/\r?\n$/u,'');
     const runs=[];
@@ -85,19 +84,19 @@ export function validateAmendment(path,kind,current,text,before=current,alreadyA
     if (text.split(managedMarker).length!==2 || runs.some(block=>block.endsWith('\n')
       ? !('\n'+text).includes('\n'+block)
       : !('\n'+text+'\n').includes('\n'+block+'\n') && !('\n'+text).includes('\n'+block+'\r\n')))
-      throw Error('AGENTS.md 관리 표시와 기본 지침 줄을 보존하세요 · '+path);
+      throw refusal('PRODDOC-AGENTS-MARKS', 'INPUT', `AGENTS.md 관리 표시와 기본 지침 줄을 보존하세요 · ${path}`, {cause: 'AGENTS.md 변경안이 관리 표시나 기본 지침 줄을 지웠습니다.', next: '변경안에서 AGENTS.md의 관리 표시와 기본 지침 줄을 되살린 뒤 같은 명령을 다시 실행하세요.'});
   }
   if ((kind==='contract' || kind==='agents-contract') &&
       (!hasText(text) || text.split(contractPendingMarker).length>before.split(contractPendingMarker).length))
-    throw Error('계약 본문이 비었거나 미확정 표시가 추가되었습니다 · '+path);
+    throw refusal('PRODDOC-CONTRACT-BODY', 'INPUT', `계약 본문이 비었거나 미확정 표시가 추가되었습니다 · ${path}`, {cause: '계약 변경안의 본문이 비었거나 미확정 표시가 들어 있습니다.', next: '변경안의 계약 본문을 채우고 미확정 표시를 지운 뒤 같은 명령을 다시 실행하세요.'});
 }
 
 export function editedDocument(current,edit) {
-  if (typeof edit.old_text!=='string' || !hasText(edit.new_text) || edit.new_text.includes('\0')) throw Error('제품 문서의 변경 전후 본문이 필요합니다 · '+edit.path);
+  if (typeof edit.old_text!=='string' || !hasText(edit.new_text) || edit.new_text.includes('\0')) throw refusal('PRODDOC-EDIT-BEFORE-AFTER', 'INPUT', `제품 문서의 변경 전후 본문이 필요합니다 · ${edit.path}`, {cause: '제품 문서 변경안에 변경 전 본문이나 변경 후 본문이 없습니다.', next: '변경안에 변경 전·후 본문을 모두 적은 뒤 같은 명령을 다시 실행하세요.'});
   let before,passage,after;
   if (edit.old_text) {
     const index=current.indexOf(edit.old_text);
-    if (index<0 || current.indexOf(edit.old_text,index+1)>=0) throw Error('문서 원문이 사라졌거나 중복됩니다 · '+edit.path);
+    if (index<0 || current.indexOf(edit.old_text,index+1)>=0) throw refusal('PRODDOC-EDIT-ANCHOR', 'INPUT', `문서 원문이 사라졌거나 중복됩니다 · ${edit.path}`, {cause: '변경안의 변경 전 본문이 문서에 없거나 둘 이상입니다.', next: '변경안의 변경 전 본문을 문서에 한 번만 있는 구절로 고친 뒤 같은 명령을 다시 실행하세요.'});
     before=current.slice(0,index);
     passage=edit.new_text;
     after=current.slice(index+edit.old_text.length);
@@ -141,7 +140,7 @@ export const expectedDocumentsInstruction = targets => ' Return documents for ex
 // `options.unchanged`. `options.warnings` collects what was dropped. A path or count that does not match throws an
 // error that carries `documentMismatch` (what was expected, received, missing and extra, per task) and `refillable`.
 export function documentEdits(targets,proposal,raw,amendments={},options={}) {
-  if (!proposal || typeof proposal!=='object') throw Error('태스크별 제품 문서 변경안을 예심에 포함하세요.');
+  if (!proposal || typeof proposal!=='object') throw refusal('PRODDOC-EDITS-MISSING', 'INPUT', '태스크별 제품 문서 변경안을 예심에 포함하세요.', {cause: SAME, next: '정찰이 과업마다 제품 문서 변경안을 내도록 한 뒤 intake scan부터 다시 하세요.'});
   const wrong=[], filled={}, kept={};
   const mismatch={};
   let refillable=true;
@@ -175,7 +174,7 @@ export function documentEdits(targets,proposal,raw,amendments={},options={}) {
       const before=projected.get(path) ?? current;
       const fill=filled[id]?.includes(path);
       const edit=fill ? {path,old_text:before,new_text:before} : rows.find(r=>r?.path===path);
-      if (!edit || Object.keys(edit).sort().join()!=='new_text,old_text,path') throw Error('제품 문서 변경안 경로·형식 오류 · '+path);
+      if (!edit || Object.keys(edit).sort().join()!=='new_text,old_text,path') throw refusal('PRODDOC-EDIT-FORM', 'INPUT', `제품 문서 변경안 경로·형식 오류 · ${path}`, {cause: '제품 문서 변경안의 경로나 형식이 규칙에 맞지 않습니다.', next: '변경안의 경로와 형식을 고쳐 같은 명령을 다시 실행하세요.'});
       const text=applyDocumentEdit(before,edit);
       if (fill) (options.unchanged[id] ??= []).push(path);
       if (amend) {

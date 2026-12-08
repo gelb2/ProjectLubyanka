@@ -4,6 +4,9 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from './vendor/acorn/acorn.mjs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { SAME, isRefusal, kinds, refusal, unclassified } from './src/core/shared/refusal.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
@@ -172,7 +175,7 @@ test('the lint rejects a STATE refusal without next, a bad code and an unregiste
 test('refusal() builds "머리말 · 원인 · 다음" and refuses a STATE refusal without next', () => {
   const error = refusal('TEST-CASE', 'INPUT', '머리말', { cause: '이유', next: '고치세요.', data: { n: 1 } });
   assert.equal(error.message, '머리말 · 원인: 이유 · 다음: 고치세요.');
-  assert.deepEqual([error.code, error.kind, error.head, error.causeText, error.next, error.data], ['TEST-CASE', 'INPUT', '머리말', '이유', '고치세요.', { n: 1 }]);
+  assert.deepEqual([error.refusalCode, error.kind, error.head, error.causeText, error.next, error.data], ['TEST-CASE', 'INPUT', '머리말', '이유', '고치세요.', { n: 1 }]);
   assert.ok(isRefusal(error) && error instanceof Error);
   assert.equal(refusal('TEST-CASE', 'ENVIRONMENT', '머리말', { cause: SAME }).message.startsWith('머리말 · 다음: 원인을 해결한 뒤'), true);
   assert.equal(refusal('TEST-CASE', 'INPUT', '머리말', { cause: SAME, name: 'orders.md' }).next, 'orders.md을 고친 뒤 같은 명령을 다시 실행하세요.');
@@ -184,11 +187,20 @@ test('refusal() builds "머리말 · 원인 · 다음" and refuses a STATE refus
   assert.equal(isRefusal(new Error('x')), false);
 });
 
+test('refusal() sets .refusalCode and leaves .code unset unless the caller passes the code an older caller compares', () => {
+  const plain = refusal('TEST-CASE', 'INPUT', '머리말', { cause: SAME, next: 'x' });
+  assert.equal(plain.refusalCode, 'TEST-CASE');
+  assert.equal('code' in plain, false, 'a fault classifier that reads error.code sees no code');
+  const carried = refusal('TEST-CASE', 'INPUT', '머리말', { cause: SAME, next: 'x', code: 'CANCELLED' });
+  assert.equal(carried.code, 'CANCELLED');
+  assert.equal(carried.refusalCode, 'TEST-CASE');
+});
+
 test('unclassified() keeps the original message and adds a next step', () => {
   const original = Object.assign(new Error('boom\nsecond line'), { code: 'ENOENT', warnings: ['경고 하나'] });
   const wrapped = unclassified(original);
   assert.ok(wrapped.message.startsWith('boom\nsecond line · 다음: 패키지가 분류하지 못한 실행 오류입니다.'));
-  assert.deepEqual([wrapped.code, wrapped.kind, wrapped.cause, wrapped.data.originalCode, wrapped.warnings], ['UNCLASSIFIED', 'ENVIRONMENT', original, 'ENOENT', ['경고 하나']]);
+  assert.deepEqual([wrapped.refusalCode, wrapped.kind, wrapped.cause, wrapped.data.originalCode, wrapped.warnings], ['UNCLASSIFIED', 'ENVIRONMENT', original, 'ENOENT', ['경고 하나']]);
   assert.equal(unclassified(wrapped), wrapped);
   const planned = refusal('TEST-CASE', 'INPUT', '머리말', { cause: SAME, next: 'x' });
   assert.equal(unclassified(planned), planned);
@@ -210,4 +222,29 @@ test('the top-level catch of managed.mjs and oracle.mjs wraps unclassified error
 test('refusals.snapshot.json names only registered kinds', () => {
   for (const entry of readJson(snapshotPath).refusals) assert.ok(kinds.includes(entry.kind) && (codePattern.test(entry.code) || fixedCodes.includes(entry.code)));
   assert.equal(relative(root, join(root, refusalHome)), refusalHome);
+});
+
+test('a refusal that reaches the verdict classifier is classified as a plain Error was in 0.14.7: DELTA without a faultCode, and runtimeCode still wins', async () => {
+  const { inspect } = await import('./src/core/voenpred/voenpred.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'refusal-class-'));
+  try {
+    const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 'x', GIT_AUTHOR_EMAIL: 'x@example.invalid', GIT_COMMITTER_NAME: 'x', GIT_COMMITTER_EMAIL: 'x@example.invalid' } }).trim();
+    git('init', '-q'); git('commit', '-q', '--allow-empty', '-m', 'c');
+    const head = git('rev-parse', 'HEAD'), tree = git('rev-parse', 'HEAD^{tree}');
+    git('update-ref', 'refs/lubyanka/candidates/c1', tree);
+    const task = { id: 'T', attempt: 1, token: 't', head, lockHash: 'h' };
+    const candidate = { id: 'c1', head, attempt: 1, lockHash: 'h', tree };
+    // The check reads the locked packet after the binding check: whatever it throws is the failure of the candidate.
+    const run = failure => inspect(dir, task, candidate, new Proxy({}, { get: (_, key) => { if (key === 'protected_hashes.json') throw failure(); } }));
+    for (const make of [() => new Error('plain'), () => refusal('TEST-CLASS', 'INPUT', '머리말', { cause: SAME, next: 'x' })]) {
+      const verdict = run(make);
+      assert.equal(verdict.verdict, 'REJECT');
+      assert.equal(verdict.type, 'DELTA', JSON.stringify(verdict));
+      assert.equal('faultCode' in verdict, false);
+    }
+    const faulted = run(() => Object.assign(refusal('TEST-CLASS', 'INPUT', '머리말', { cause: SAME, next: 'x' }), { runtimeCode: 'MEASURE_PROTOCOL' }));
+    assert.deepEqual([faulted.type, faulted.faultCode], ['FAULT', 'MEASURE_PROTOCOL']);
+    const coded = run(() => refusal('TEST-CLASS', 'INPUT', '머리말', { cause: SAME, next: 'x', code: 'CANCELLED' }));
+    assert.deepEqual([coded.type, coded.faultCode], ['FAULT', 'CANCELLED']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

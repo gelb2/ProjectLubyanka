@@ -5,6 +5,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { providerWaiting } from '../shared/provider.mjs';
+import { refusal } from '../shared/refusal.mjs';
 
 const defaults = {
   simple:{max_turns:4,wall_clock_timeout:180000},
@@ -16,13 +17,13 @@ export function workerLimits(config,scope) {
   const limits=config.workerLimits?.[difficulty] ?? defaults[difficulty];
   if (!limits || !Number.isSafeInteger(limits.max_turns) || limits.max_turns<1 ||
       !Number.isSafeInteger(limits.wall_clock_timeout) || limits.wall_clock_timeout<1 ||
-      limits.wall_clock_timeout>2147483647) throw Error('워커의 양의 정수 턴·시간 한도가 필요합니다.');
+      limits.wall_clock_timeout>2147483647) throw refusal('LEASH-LIMITS', 'POLICY', '워커의 양의 정수 턴·시간 한도가 필요합니다.', {cause: 'workerLimits의 max_turns나 wall_clock_timeout이 양의 정수(시간은 2147483647 이하)가 아닙니다.', next: '통합 브랜치의 lubyanka.json workerLimits에서 max_turns와 wall_clock_timeout을 양의 정수로 고쳐 반영한 뒤 lubyanka preflight <루트>로 확인하세요.'});
   // A host with large files may allow one model call more than the default three minutes.
   if (limits.model_timeout!==undefined && (!Number.isSafeInteger(limits.model_timeout) || limits.model_timeout<1000 ||
-      limits.model_timeout>limits.wall_clock_timeout)) throw Error('모델 호출 시간 한도는 1초 이상이고 워커 시간 한도 이하여야 합니다.');
+      limits.model_timeout>limits.wall_clock_timeout)) throw refusal('LEASH-MODEL-TIMEOUT', 'POLICY', '모델 호출 시간 한도는 1초 이상이고 워커 시간 한도 이하여야 합니다.', {cause: 'workerLimits의 model_timeout이 1000 미만이거나 wall_clock_timeout보다 큽니다.', next: '통합 브랜치의 lubyanka.json workerLimits에서 model_timeout을 1000 이상 wall_clock_timeout 이하의 정수(ms)로 고쳐 반영한 뒤 lubyanka preflight <루트>로 확인하세요.'});
   // The audit and the abort review are one call each, with their own time (default 180 seconds; decision 61).
   if (limits.audit_timeout!==undefined && (!Number.isSafeInteger(limits.audit_timeout) || limits.audit_timeout<1000 ||
-      limits.audit_timeout>2147483647)) throw Error('감찰 호출 시간 한도 audit_timeout은 1000 이상 2147483647 이하의 정수(ms)여야 합니다. 다음: 통합 브랜치의 lubyanka.json에서 workerLimits.'+difficulty+'.audit_timeout을 고치거나 지우세요.');
+      limits.audit_timeout>2147483647)) throw refusal('LEASH-AUDIT-TIMEOUT', 'POLICY', '감찰 호출 시간 한도 audit_timeout은 1000 이상 2147483647 이하의 정수(ms)여야 합니다.', {cause: 'workerLimits의 audit_timeout이 1000 이상 2147483647 이하의 정수(ms)가 아닙니다.', next: `통합 브랜치의 lubyanka.json에서 workerLimits.${difficulty}.audit_timeout을 고치거나 지우세요.`});
   return {difficulty,max_turns:limits.max_turns,wall_clock_timeout:limits.wall_clock_timeout,
     ...(limits.model_timeout!==undefined ? {model_timeout:limits.model_timeout} : {}),
     ...(limits.audit_timeout!==undefined ? {audit_timeout:limits.audit_timeout} : {})};

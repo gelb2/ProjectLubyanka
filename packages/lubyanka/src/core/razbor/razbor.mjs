@@ -58,7 +58,7 @@ function publicKeyText(value) {
 async function validateControl(root,input) {
   if (!input || !['claude','codex'].includes(input.provider) ||
       ![input.batch,input.recent].every(n=>Number.isSafeInteger(n) && n>0 && n<=10000) ||
-      !Array.isArray(input.targets)) throw Error('라즈보르 제어 설정 오류');
+      !Array.isArray(input.targets)) throw refusal('RAZBOR-CONFIG-SHAPE', 'INPUT', '라즈보르 제어 설정 오류', {cause: '제어 설정의 provider·batch·recent·targets가 형식에 맞지 않습니다.', next: 'razbor configure에 넘긴 설정 파일의 provider(claude·codex), batch·recent(1~10000), targets 배열을 고친 뒤 같은 명령을 다시 실행하세요.'});
   const publicKey=publicKeyText(input.publicKey);
   const paths=new Set();
   const targets=[];
@@ -66,9 +66,9 @@ async function validateControl(root,input) {
     const owner=await realpath(t.owner || root);
     if (!isAbsolute(owner) || gitText(owner,['rev-parse','--show-toplevel'])!==owner ||
         !safeRef(t.ref) || command('git',['check-ref-format',t.ref],owner).status!==0 ||
-        !repoPath(t.path) || paths.has(t.path) || !layers.includes(t.layer)) throw Error('감사 대상 중복·소유권·브랜치 오류');
+        !repoPath(t.path) || paths.has(t.path) || !layers.includes(t.layer)) throw refusal('RAZBOR-TARGET', 'INPUT', '감사 대상 중복·소유권·브랜치 오류', {cause: '감사 대상의 owner·ref·path·layer가 형식에 맞지 않거나 path가 겹칩니다.', next: 'razbor configure에 넘긴 설정 파일의 targets에서 그 대상을 고친 뒤 같은 명령을 다시 실행하세요.'});
     const host=JSON.parse(baseFile(owner,t.ref,'lubyanka.json'));
-    if (t.ref!=='refs/heads/'+host.integrationBranch) throw Error('소유 프로젝트의 통합 브랜치를 지정하세요.');
+    if (t.ref!=='refs/heads/'+host.integrationBranch) throw refusal('RAZBOR-TARGET-REF', 'INPUT', '소유 프로젝트의 통합 브랜치를 지정하세요.', {cause: '감사 대상의 ref가 소유 프로젝트의 통합 브랜치가 아닙니다.', next: 'razbor configure에 넘긴 설정 파일의 targets에서 ref를 소유 프로젝트의 통합 브랜치(refs/heads/<통합 브랜치>)로 고친 뒤 같은 명령을 다시 실행하세요.'});
     baseFile(owner,t.ref,t.path);
     paths.add(t.path);
     targets.push({...t,owner});
@@ -91,7 +91,7 @@ export async function configure(root,path) {
       const signed=rotation!==undefined && rotationSigned(prior,await readFile(join(auditDir(root),'control.json')),rest,rotation);
       if (!signed && (input.image!=='native' || !/^sha256:[0-9a-f]{64}$/u.test(prior.image) ||
           JSON.stringify({...normal(prior),image:config.image,providers:undefined})!==JSON.stringify({...config,providers:undefined})))
-        throw Error('다른 감사 제어 설정이 이미 등록되었습니다. 키나 대상을 바꾸려면 기존 키로 서명한 rotation을 설정에 넣으세요.');
+        throw refusal('RAZBOR-CONFIG-REGISTERED', 'STATE', '다른 감사 제어 설정이 이미 등록되었습니다. 키나 대상을 바꾸려면 기존 키로 서명한 rotation을 설정에 넣으세요.', {cause: SAME, next: 'razbor <루트> configure에 기존 키로 서명한 rotation을 넣은 설정을 주어 다시 실행하세요.'});
       // Save the exact previous registration before replacing it. Retrying the same transition is idempotent.
       const dir=join(auditDir(root),'registrations');
       await mkdir(dir,{recursive:true,mode:0o700});
@@ -297,7 +297,7 @@ export const signingMessage=(p,action,reason)=>{
 const impactHeads={weakens:'정책을 약하게 합니다','removes-text':'문서의 문장을 지웁니다',source:'소스를 바꿉니다'};
 function explicitRefusal(p,impact) {
   const what=impact.class==='weakens' ? impact.weakens.map(w=>w.kind+' '+w.at).join(', ') : p.item.target_path;
-  return refusal('RAZBOR-EXPLICIT-SIGNATURE', 'POLICY', `이 변경안은 ${impactHeads[impact.class]} · ${what}`, {
+  return refusal('RAZBOR-EXPLICIT-SIGNATURE', 'POLICY', `이 변경안은 ${impactHeads[impact.class]} · ${what}.`, {
     cause: '약화를 명시한 서명이 필요합니다.',
     next: 'razbor status에서 이 변경안의 impact와 전후를 확인한 뒤 판 2 메시지("razbor/2", …, "'+impact.class+'", "'+impact.digest+'")에 이유와 함께 서명하세요.',
   });
@@ -312,12 +312,12 @@ async function deliver(p) {
   const existing=command('git',['rev-parse','--verify','--quiet',ref],p.owner);
   if (existing.status===1) gitText(p.owner,['worktree','add','-b',branch,dir,p.base]);
   if (gitText(dir,['rev-parse','--show-toplevel'])!==dir || gitText(dir,['symbolic-ref','HEAD'])!==ref ||
-      gitText(dir,['rev-parse','HEAD'])!==p.base) throw Error('비준 전용 작업 트리 불일치');
+      gitText(dir,['rev-parse','HEAD'])!==p.base) throw refusal('RAZBOR-RATIFY-WORKTREE', 'ENVIRONMENT', '비준 전용 작업 트리 불일치', {cause: '비준 전용 작업 트리의 위치·브랜치·기준 커밋이 기대와 다릅니다.', next: '비준 전용 작업 트리를 확인해 기대한 브랜치와 기준 커밋으로 되돌린 뒤 같은 명령을 다시 실행하세요.'});
   const file=join(dir,p.item.target_path);
-  if (await realpath(file)!==file || !(await lstat(file)).isFile()) throw Error('비준 파일 경계 오류');
+  if (await realpath(file)!==file || !(await lstat(file)).isFile()) throw refusal('RAZBOR-RATIFY-FILE', 'ENVIRONMENT', '비준 파일 경계 오류', {cause: '비준 대상 파일이 비준 작업 트리 안의 일반 파일이 아닙니다.', next: '비준 대상 경로가 일반 파일인지 확인한 뒤 같은 명령을 다시 실행하세요.'});
   const old=await readFile(file);
   if (!old.equals(Buffer.from(p.content))) {
-    if (!old.equals(baseFile(p.owner,p.base,p.item.target_path))) throw Error('비준 작업 파일이 이미 변경되었습니다.');
+    if (!old.equals(baseFile(p.owner,p.base,p.item.target_path))) throw refusal('RAZBOR-RATIFY-CHANGED', 'ENVIRONMENT', '비준 작업 파일이 이미 변경되었습니다.', {cause: '비준 작업 트리의 대상 파일이 기준 커밋의 것도 변경안도 아닙니다.', next: '비준 전용 작업 트리의 그 파일 변경을 확인해 되돌린 뒤 같은 명령을 다시 실행하세요.'});
     await atomicFile(dirname(file),basename(file),p.content,(await lstat(file)).mode & 0o777);
   }
   if (gitText(p.owner,['rev-parse',p.ref])!==p.base) return {stale:true,worktree:dir};
@@ -327,7 +327,7 @@ async function deliver(p) {
 export async function decide(root,decision,path) {
   const permit=JSON.parse(await readFile(path));
   const config=await configFor(root);
-  if (!config) throw Error('감사 제어 설정 누락');
+  if (!config) throw refusal('RAZBOR-CONFIG-MISSING', 'STATE', '감사 제어 설정 누락', {cause: '이 저장소에 감사 제어 설정이 등록되어 있지 않습니다.', next: 'razbor <루트> configure <설정 파일>로 설정을 등록한 뒤 같은 명령을 다시 실행하세요.'});
   return exclusive(root,async()=>{
     const log=await journal(root);
     if (isPrivateKey(config.publicKey)) throw refusal('RAZBOR-STORED-PRIVATE-KEY', 'INTEGRITY', '등록된 감사 키가 개인키로 저장돼 있어 서명을 믿을 수 없습니다.', {
@@ -348,7 +348,7 @@ export async function decide(root,decision,path) {
     } else if (!signed(decisionMessage(p,decision,reason))) throw signatureRefusal();
     const prior=log.rows.find(r=>r.id===p.id && r.decision);
     if (prior) {
-      if (prior.decision!==decision || prior.reason!==reason) throw Error('이미 다른 결정이 기록되었습니다.');
+      if (prior.decision!==decision || prior.reason!==reason) throw refusal('RAZBOR-DECISION-RECORDED', 'STATE', '이미 다른 결정이 기록되었습니다.', {cause: '그 변경안에는 다른 결정(비준·거부)이나 다른 사유가 이미 기록되어 있습니다.', next: 'razbor <루트> status로 기록된 결정을 확인하세요. 결정은 바꿀 수 없으므로 같은 결정과 사유로만 다시 실행할 수 있습니다.'});
       return prior;
     }
     const delivery=decision==='ratify' ? await deliver(p) : {};
@@ -363,5 +363,5 @@ export async function razbor(root,action,path) {
   if (action==='status' && !path) return status(root);
   if (action==='drain' && !path) return drain(root);
   if (['ratify','reject'].includes(action) && path) return decide(root,action,path);
-  throw Error('razbor <root> configure 설정 | status | drain | ratify 서명 | reject 서명');
+  throw refusal('RAZBOR-USAGE', 'INPUT', 'razbor <root> configure 설정 | status | drain | ratify 서명 | reject 서명', {cause: SAME, next: '위 사용법대로 인수를 고쳐 같은 명령을 다시 실행하세요.'});
 }
