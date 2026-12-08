@@ -1,0 +1,43 @@
+// The one place that builds a refusal: "<머리말> · 원인: <원인> · 다음: <할 일>".
+// A test (refusals.test.mjs) keeps every other file from throwing a bare Error.
+export const SAME = Symbol('lubyanka.refusal.same');
+export const kinds = ['STATE', 'INPUT', 'POLICY', 'TREE', 'ENVIRONMENT', 'INTEGRITY', 'INTERNAL'];
+const marker = Symbol.for('lubyanka.refusal');
+
+const defaults = {
+  ENVIRONMENT: () => '원인을 해결한 뒤 같은 명령을 다시 실행하세요. 과업 상태와 시도 횟수는 바뀌지 않았습니다.',
+  INTEGRITY: () => '패키지 기록이 발령 때와 다릅니다. 백업이 있으면 되돌리세요. 되돌릴 수 없으면 lubyanka status <루트>가 보여 주는 이 지시의 출구(통합 브랜치의 끝에서 같은 지시로 다시 발령)를 쓰세요.',
+  INTERNAL: () => '패키지 결함입니다. lubyanka status <루트>의 출력과 이 문구를 함께 보고하세요. 과업은 status가 보여 주는 출구로 이어 갈 수 있습니다.',
+  INPUT: ({ name }) => name && `${name}을 고친 뒤 같은 명령을 다시 실행하세요.`,
+  POLICY: ({ file, key }) => file && key && `통합 브랜치의 ${file}에서 ${key}를 고쳐 반영한 뒤 lubyanka preflight <루트>로 확인하세요.`,
+  TREE: ({ commit, path }) => commit && path && `기준 커밋 ${String(commit).slice(0, 8)}의 ${path}를 확인하세요. 지시 폴더의 범위가 틀렸으면 고쳐 intake scan부터, 파일이 틀렸으면 통합 브랜치에 반영한 뒤 그 끝에서 다시 착수하세요.`,
+};
+
+export function refusal(code, kind, head, options = {}) {
+  const { cause, next, data, ...rest } = options;
+  const text = value => typeof value === 'string' && value.trim() !== '';
+  if (!text(code) || !kinds.includes(kind) || !text(head)) throw new TypeError('refusal(code, kind, head, {cause, next}): 인자가 틀렸습니다.');
+  if (cause !== SAME && !text(cause)) throw new TypeError(`refusal ${code}: cause가 필요합니다(머리말이 곧 원인이면 SAME).`);
+  const action = text(next) ? next : kind === 'STATE' ? undefined : defaults[kind]({ ...rest, ...data });
+  if (!text(action)) throw new TypeError(`refusal ${code}: ${kind} 거부는 next가 필요합니다.`);
+  const message = cause === SAME ? `${head} · 다음: ${action}` : `${head} · 원인: ${cause} · 다음: ${action}`;
+  return Object.assign(new Error(message), {
+    code, kind, head, causeText: cause === SAME ? head : cause, next: action, ...(data === undefined ? {} : { data }), [marker]: true,
+  });
+}
+
+export const isRefusal = error => error instanceof Error && error[marker] === true;
+
+// Any error that is not a refusal (thrown by Node, Git or a not-yet-converted site) keeps its message and gets a next step.
+export function unclassified(error) {
+  if (isRefusal(error)) return error;
+  const original = error instanceof Error ? error : new Error(String(error));
+  const wrapped = refusal('UNCLASSIFIED', 'ENVIRONMENT', String(original.message || original.name || original), {
+    cause: SAME,
+    next: '패키지가 분류하지 못한 실행 오류입니다. 과업 상태는 이 오류로 바뀌지 않았습니다. lubyanka status <루트>로 지금 상태와 할 수 있는 명령을 확인하세요.',
+    data: { originalCode: original.code },
+  });
+  wrapped.cause = original;
+  if (original.warnings) wrapped.warnings = original.warnings;
+  return wrapped;
+}

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { findUnresolved } from './engine.mjs';
 import { finish, readRegularFile, resolveDocument, resolveDocuments, start } from './src/core/shared/lifecycle.mjs';
+import { unclassified } from './src/core/shared/refusal.mjs';
 
 const manifestName = 'lubyanka-oracle.json';
 const procedureName = 'LUBYANKA-ORACLE.md';
@@ -124,6 +125,6 @@ async function main(args) {
 try {
   process.exitCode = (await main(process.argv.slice(2))) ?? 0;
 } catch (error) {
-  console.error(error.message);
+  console.error(unclassified(error).message);
   process.exitCode = 1;
 }

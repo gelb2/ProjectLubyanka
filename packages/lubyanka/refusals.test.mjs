@@ -1,0 +1,210 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parse } from './vendor/acorn/acorn.mjs';
+import { SAME, isRefusal, kinds, refusal, unclassified } from './src/core/shared/refusal.mjs';
+
+const root = fileURLToPath(new URL('.', import.meta.url));
+const codePattern = /^[A-Z][A-Z0-9]*(-[A-Z0-9]+)+$/u;
+// Codes older than the pattern. Callers compare some of them; do not add to this list.
+const fixedCodes = ['UNCLASSIFIED', 'CANCELLED', 'REVIEW_CONFLICT', 'RUNTIME_CHANGED', 'INVALID_CLAIM', 'CAPTURE_EVIDENCE'];
+const bareErrors = new Set(['Error', 'TypeError', 'RangeError']);
+const refusalHome = 'src/core/shared/refusal.mjs';
+// The files that held a bare Error( in 0.14.7. refusals.pending.json may only name files from this set,
+// so adding a file to the pending list means editing this test too.
+const pendingCeiling = new Set([
+  'adapters/followup-0.8.0.mjs', 'adapters/javascript/analysis.mjs', 'adapters/macos/razbor.mjs',
+  'adapters/macos/verify.mjs', 'adapters/native/harness.mjs', 'adapters/native/verify.mjs',
+  'engine.mjs', 'gate.mjs', 'hooks.mjs',
+  'managed.mjs', 'method-audit.mjs', 'native-runtime.mjs',
+  'oracle.mjs', 'plan-authority.mjs', 'report.mjs',
+  'session-install.mjs', 'session-run.mjs', 'session.mjs',
+  'source-analysis.mjs', 'src/core/control/execute.mjs', 'src/core/control/fallback.mjs',
+  'src/core/control/halt.mjs', 'src/core/gosplan/dispatch.mjs', 'src/core/gosplan/gosplan.mjs',
+  'src/core/gosplan/intake.mjs', 'src/core/gosplan/interface-handoff.mjs', 'src/core/gosplan/owed.mjs',
+  'src/core/gosplan/product-documents.mjs', 'src/core/politruk/politruk.mjs', 'src/core/politruk/visual-evidence.mjs',
+  'src/core/razbor/ecn.mjs', 'src/core/razbor/razbor-evidence.mjs', 'src/core/razbor/razbor-store.mjs',
+  'src/core/razbor/razbor.mjs', 'src/core/sharashka/abort-review.mjs', 'src/core/sharashka/leash.mjs',
+  'src/core/sharashka/sharashka.mjs', 'src/core/sharashka/worker-processes.mjs', 'src/core/sharashka/worker-space.mjs',
+  'src/core/sharashka/worker.mjs', 'src/core/shared/formats.mjs', 'src/core/shared/git.mjs',
+  'src/core/shared/lab.mjs', 'src/core/shared/ledger-paths.mjs', 'src/core/shared/lifecycle.mjs',
+  'src/core/shared/pipeline-contract.mjs', 'src/core/shared/ports.mjs', 'src/core/shared/project.mjs',
+  'src/core/shared/provider.mjs', 'src/core/shared/snapshot.mjs', 'src/core/shared/ssot.mjs',
+  'src/core/shared/tree-delta.mjs', 'src/core/voenpred/voenpred.mjs', 'verify-adapter.mjs',
+]);
+
+function shippedFiles() {
+  const names = readdirSync(root, { recursive: true }).map(name => name.split('\\').join('/'));
+  return names.filter(name => name.endsWith('.mjs') && !name.endsWith('.test.mjs')
+    && !name.startsWith('vendor/') && !name.includes('node_modules/')).sort();
+}
+function sourcesOnDisk() {
+  return Object.fromEntries(shippedFiles().map(name => [name, readFileSync(join(root, name), 'utf8')]));
+}
+
+function walk(node, visit) {
+  if (!node || typeof node.type !== 'string') return;
+  visit(node);
+  for (const [key, value] of Object.entries(node)) {
+    if (key === 'type' || typeof value !== 'object' || value === null) continue;
+    for (const child of Array.isArray(value) ? value : [value]) walk(child, visit);
+  }
+}
+const literalText = (node, source) => node?.type === 'Literal' && typeof node.value === 'string' ? node.value
+  : node?.type === 'TemplateLiteral' ? node.quasis.map(part => part.value.cooked).join('<…>') : undefined;
+const property = (object, name) => object?.type === 'ObjectExpression'
+  ? object.properties.find(entry => entry.type === 'Property' && (entry.key.name ?? entry.key.value) === name) : undefined;
+
+// Reads {file: source} and returns the bare Error sites, the refusal() calls and the rule violations.
+export function scan(sources) {
+  const bare = {};
+  const calls = [];
+  const problems = [];
+  for (const [file, source] of Object.entries(sources)) {
+    const tree = parse(source, { ecmaVersion: 'latest', sourceType: 'module', allowAwaitOutsideFunction: true, allowHashBang: true });
+    walk(tree, node => {
+      if ((node.type === 'CallExpression' || node.type === 'NewExpression') && node.callee.type === 'Identifier') {
+        const name = node.callee.name;
+        const line = source.slice(0, node.start).split('\n').length;
+        if (bareErrors.has(name) && file !== refusalHome) bare[file] = (bare[file] ?? 0) + 1;
+        if (name !== 'refusal' || node.type !== 'CallExpression') return;
+        const [code, kind, head, options] = node.arguments;
+        const where = `${file}:${line}`;
+        const codeText = literalText(code);
+        if (codeText === undefined || !(codePattern.test(codeText) || fixedCodes.includes(codeText))) problems.push(`${where} refusal의 code가 규칙에 맞는 문자열 리터럴이 아닙니다`);
+        const kindText = literalText(kind);
+        if (!kinds.includes(kindText)) problems.push(`${where} refusal의 kind가 일곱 가운데 하나의 리터럴이 아닙니다`);
+        let headText = literalText(head);
+        if (headText === undefined && codeText === 'UNCLASSIFIED') headText = '<원래 오류 문구>';
+        if (headText === undefined || headText.trim() === '') problems.push(`${where} refusal의 머리말이 문자열 리터럴이 아닙니다`);
+        const next = property(options, 'next');
+        if (kindText === 'STATE' && !next) problems.push(`${where} STATE 거부에 next가 없습니다`);
+        const cause = property(options, 'cause');
+        if (!cause) problems.push(`${where} refusal에 cause가 없습니다(머리말이 곧 원인이면 SAME)`);
+        for (const [key, entry] of [['next', next], ['cause', cause]]) {
+          if (entry?.value.type === 'Literal' && String(entry.value.value).trim() === '') problems.push(`${where} ${key}가 빈 문자열입니다`);
+        }
+        if (cause && !(cause.value.type === 'Identifier' && cause.value.name === 'SAME') && literalText(cause.value) === undefined
+          && cause.value.type !== 'Identifier' && cause.value.type !== 'MemberExpression' && cause.value.type !== 'CallExpression') {
+          problems.push(`${where} cause가 문자열·템플릿·SAME이 아닙니다`);
+        }
+        calls.push({ code: codeText, kind: kindText, head: headText, cause: cause ? (cause.value.name === 'SAME' ? 'SAME' : 'text') : undefined, next: next ? 'given' : 'default', where });
+      }
+    });
+  }
+  const heads = new Map();
+  for (const call of calls) {
+    if (heads.has(call.code) && heads.get(call.code) !== call.head) problems.push(`${call.where} 같은 code ${call.code}에 다른 머리말이 있습니다`);
+    heads.set(call.code, call.head);
+  }
+  const list = [...new Map(calls.map(({ code, kind, head }) => [`${code}\u0000${head}`, { code, kind, head }])).values()]
+    .sort((a, b) => a.code < b.code ? -1 : a.code > b.code ? 1 : 0);
+  return { bare, calls, problems, list };
+}
+
+const pendingPath = join(root, 'refusals.pending.json');
+const snapshotPath = join(root, 'refusals.snapshot.json');
+const readJson = path => JSON.parse(readFileSync(path, 'utf8'));
+const pendingFiles = () => readJson(pendingPath).files;
+function bareProblems(bare, pending) {
+  const out = [];
+  for (const [file, count] of Object.entries(pending)) {
+    if (!pendingCeiling.has(file)) out.push(`${file}: 대기 목록에 더할 수 없는 파일입니다`);
+    if ((bare[file] ?? 0) !== count) out.push(`${file}: Error( ${bare[file] ?? 0}곳, 목록 ${count}곳 — 새 거부는 refusal()로 만들고, 옮긴 만큼 refusals.pending.json을 줄이세요`);
+  }
+  for (const [file, count] of Object.entries(bare)) if (!(file in pending)) out.push(`${file}: 목록에 없는 파일에 Error( ${count}곳이 있습니다. refusal()을 쓰세요`);
+  return out;
+}
+
+test('no source file outside refusal.mjs holds a bare Error( beyond the pending list', () => {
+  const { bare } = scan(sourcesOnDisk());
+  if (process.env.LUBYANKA_REFUSALS_UPDATE === '1') {
+    const files = Object.fromEntries(Object.entries(bare).filter(([file]) => pendingCeiling.has(file)));
+    // The update only writes files of the 0.14.7 set (the ceiling above): it cannot add a new file to the list.
+    writeFileSync(pendingPath, JSON.stringify({ v: 1, files }, null, 2) + '\n');
+  }
+  assert.deepEqual(bareProblems(bare, pendingFiles()), []);
+});
+
+test('the lint catches a scratch copy with a new bare Error( and a pending list that grows', () => {
+  const sources = sourcesOnDisk();
+  const base = scan(sources);
+  assert.deepEqual(bareProblems(base.bare, pendingFiles()), []);
+  const target = 'src/core/shared/version.mjs';
+  assert.ok(!(target in pendingFiles()));
+  const added = scan({ ...sources, [target]: sources[target] + "\nexport function broken() { throw Error('x'); }\n" });
+  assert.equal(bareProblems(added.bare, pendingFiles()).length, 1);
+  const grown = scan({ ...sources, 'managed.mjs': sources['managed.mjs'] + "\nexport const more = () => new Error('x');\n" });
+  assert.equal(bareProblems(grown.bare, pendingFiles()).length, 1);
+  assert.equal(bareProblems(base.bare, { ...pendingFiles(), 'scratch.mjs': 1 }).length, 2);
+  assert.equal(Object.keys(pendingFiles()).filter(file => !pendingCeiling.has(file)).length, 0);
+});
+
+test('refusal() calls follow the rules and match the checked-in snapshot', () => {
+  const { problems, list } = scan(sourcesOnDisk());
+  assert.deepEqual(problems, []);
+  assert.ok(list.some(entry => entry.code === 'UNCLASSIFIED'));
+  if (process.env.LUBYANKA_REFUSALS_UPDATE === '1') writeFileSync(snapshotPath, JSON.stringify({ v: 1, refusals: list }, null, 2) + '\n');
+  assert.deepEqual(readJson(snapshotPath).refusals, list, '거부를 더하거나 바꿨으면 LUBYANKA_REFUSALS_UPDATE=1 node --test refusals.test.mjs로 refusals.snapshot.json을 다시 만드세요');
+});
+
+test('the lint rejects a STATE refusal without next, a bad code and an unregistered refusal', () => {
+  const sources = sourcesOnDisk();
+  const withCall = call => scan({ ...sources, 'scratch.mjs': `import { refusal, SAME } from './src/core/shared/refusal.mjs';\nexport const e = () => ${call};\n` });
+  assert.deepEqual(withCall("refusal('SCRATCH-ONE', 'STATE', '머리말', { cause: SAME, next: 'lubyanka status' })").problems, []);
+  assert.equal(withCall("refusal('SCRATCH-ONE', 'STATE', '머리말', { cause: SAME })").problems.length, 1);
+  assert.equal(withCall("refusal('SCRATCH-ONE', 'INPUT', '머리말', { cause: '' , next: 'x' })").problems.length, 1);
+  assert.equal(withCall("refusal('scratch', 'INPUT', '머리말', { cause: SAME, next: 'x' })").problems.length, 1);
+  assert.equal(withCall("refusal('SCRATCH-ONE', 'NOPE', '머리말', { cause: SAME, next: 'x' })").problems.length, 1);
+  // A new refusal is not in the snapshot until the snapshot is regenerated.
+  const added = withCall("refusal('SCRATCH-ONE', 'INPUT', '머리말', { cause: SAME, next: 'x' })");
+  assert.notDeepEqual(readJson(snapshotPath).refusals, added.list);
+  // The same code with another head is rejected.
+  const twin = scan({ ...sources, 'a.mjs': "refusal('SCRATCH-TWO','INPUT','가',{cause:SAME,next:'x'});", 'b.mjs': "refusal('SCRATCH-TWO','INPUT','나',{cause:SAME,next:'x'});" });
+  assert.equal(twin.problems.length, 1);
+});
+
+test('refusal() builds "머리말 · 원인 · 다음" and refuses a STATE refusal without next', () => {
+  const error = refusal('TEST-CASE', 'INPUT', '머리말', { cause: '이유', next: '고치세요.', data: { n: 1 } });
+  assert.equal(error.message, '머리말 · 원인: 이유 · 다음: 고치세요.');
+  assert.deepEqual([error.code, error.kind, error.head, error.causeText, error.next, error.data], ['TEST-CASE', 'INPUT', '머리말', '이유', '고치세요.', { n: 1 }]);
+  assert.ok(isRefusal(error) && error instanceof Error);
+  assert.equal(refusal('TEST-CASE', 'ENVIRONMENT', '머리말', { cause: SAME }).message.startsWith('머리말 · 다음: 원인을 해결한 뒤'), true);
+  assert.equal(refusal('TEST-CASE', 'INPUT', '머리말', { cause: SAME, name: 'orders.md' }).next, 'orders.md을 고친 뒤 같은 명령을 다시 실행하세요.');
+  assert.throws(() => refusal('TEST-CASE', 'STATE', '머리말', { cause: SAME }), /next가 필요/u);
+  assert.throws(() => refusal('TEST-CASE', 'STATE', '머리말', { cause: SAME, next: '  ' }), /next가 필요/u);
+  assert.throws(() => refusal('TEST-CASE', 'INPUT', '머리말', { cause: '', next: 'x' }), /cause/u);
+  assert.throws(() => refusal('TEST-CASE', 'INPUT', '머리말', { cause: SAME }), /next가 필요/u);
+  assert.throws(() => refusal('TEST-CASE', 'WRONG', '머리말', { cause: SAME, next: 'x' }), /인자/u);
+  assert.equal(isRefusal(new Error('x')), false);
+});
+
+test('unclassified() keeps the original message and adds a next step', () => {
+  const original = Object.assign(new Error('boom\nsecond line'), { code: 'ENOENT', warnings: ['경고 하나'] });
+  const wrapped = unclassified(original);
+  assert.ok(wrapped.message.startsWith('boom\nsecond line · 다음: 패키지가 분류하지 못한 실행 오류입니다.'));
+  assert.deepEqual([wrapped.code, wrapped.kind, wrapped.cause, wrapped.data.originalCode, wrapped.warnings], ['UNCLASSIFIED', 'ENVIRONMENT', original, 'ENOENT', ['경고 하나']]);
+  assert.equal(unclassified(wrapped), wrapped);
+  const planned = refusal('TEST-CASE', 'INPUT', '머리말', { cause: SAME, next: 'x' });
+  assert.equal(unclassified(planned), planned);
+  assert.match(unclassified('plain string').message, /^plain string · 다음: /u);
+});
+
+test('the top-level catch of managed.mjs and oracle.mjs wraps unclassified errors', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const run = (file, args) => spawnSync(process.execPath, [join(root, file), ...args], { encoding: 'utf8' });
+  for (const [file, args] of [['managed.mjs', ['status', join(root, 'no-such-root-for-refusals-test')]], ['oracle.mjs', ['check', join(root, 'no-such-root-for-refusals-test')]]]) {
+    const result = run(file, args);
+    assert.equal(result.status, 1, `${file}: ${result.stdout}${result.stderr}`);
+    assert.match(result.stderr, / · 다음: /u, `${file}: ${result.stderr}`);
+  }
+  const fromManaged = run('managed.mjs', ['status', join(root, 'no-such-root-for-refusals-test')]).stderr;
+  assert.match(fromManaged, /패키지가 분류하지 못한 실행 오류입니다/u);
+});
+
+test('refusals.snapshot.json names only registered kinds', () => {
+  for (const entry of readJson(snapshotPath).refusals) assert.ok(kinds.includes(entry.kind) && (codePattern.test(entry.code) || fixedCodes.includes(entry.code)));
+  assert.equal(relative(root, join(root, refusalHome)), refusalHome);
+});

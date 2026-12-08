@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "refusals": [
+    {
+      "code": "UNCLASSIFIED",
+      "kind": "ENVIRONMENT",
+      "head": "<원래 오류 문구>"
+    }
+  ]
+}
