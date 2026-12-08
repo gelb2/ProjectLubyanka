@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import {fileURLToPath} from 'node:url';
 import { rulesForPhase } from './engine.mjs';
 import { command, git, gitText, runLab } from './src/core/shared/lab.mjs';
+import { changedEntries } from './src/core/shared/tree-delta.mjs';
 import { readRegularFile, resolveDocument } from './src/core/shared/lifecycle.mjs';
 import { configName, hasText, hash, json, projectOracle } from './src/core/shared/project.mjs';
 
@@ -202,7 +203,7 @@ export async function verifyReport(root, docs, state, review, receipt, { failed 
     if (!failed && state.kind === 'development' &&
         (!hasText(recovery.path) || Object.hasOwn(docs.hashes, recovery.path) ||
           !claims.some(claim => claim.evidence.some(item => item.kind === 'source' && item.path === recovery.path)) ||
-          command('git', ['diff', '--quiet', state.head, tree, '--', `:(literal)${recovery.path}`], root).status !== 1)) {
+          !changedEntries(root, state.head, tree).some(entry => entry.path === recovery.path || entry.path.startsWith(recovery.path + '/')))) {
       throw rejectedClaim('교정 후 정본과 별개의 실제 변경 소스를 현재 후보에서 다시 검사하세요.');
     }
   }

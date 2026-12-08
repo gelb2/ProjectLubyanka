@@ -4,8 +4,9 @@ import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { baseFile, controllerDir, recordDir } from '../../../gosplan.mjs';
-import { git, gitText } from '../shared/lab.mjs';
+import { gitText } from '../shared/lab.mjs';
 import { hash } from '../shared/project.mjs';
+import { additions, changedEntries, renderChanges } from '../shared/tree-delta.mjs';
 import { lockedPacket } from '../../../worker.mjs';
 import { governs } from '../../../ssot.mjs';
 
@@ -13,8 +14,8 @@ export const auditDir = root => join(controllerDir(root),'..','razbor');
 const terminal = state => ['DONE','QUARANTINED'].includes(state);
 
 function candidateProof(root, c, scope, files) {
-  const args = ['diff','--no-ext-diff','--no-textconv','--no-renames'];
-  const paths = git(root,[...args,'--name-only','-z',c.head,c.tree,'--']).toString().split('\0').filter(Boolean);
+  const entries = changedEntries(root,c.head,c.tree);
+  const paths = entries.map(entry=>entry.path);
   const coords = {};
   for (const path of new Set([...paths,...scope.read])) {
     const tree = gitText(root,['--literal-pathspecs','ls-tree',c.tree,'--',path]) ? c.tree : c.head;
@@ -26,8 +27,9 @@ function candidateProof(root, c, scope, files) {
       coords[path] = {digest,lines:text.replace(/\n$/u,'').split('\n').length};
     }
   }
-  const diff = git(root,[...args,c.head,c.tree,'--']).toString();
-  return {id:c.id, tree:c.tree, paths, coords, diff, dissent:c.dissent};
+  const diff = renderChanges(root,c.head,c.tree,entries).diff;
+  const added = entries.flatMap(entry=>additions(root,entry)).map(({path,line,text})=>({path,line,text}));
+  return {id:c.id, tree:c.tree, paths, coords, diff, additions:added, dissent:c.dissent};
 }
 
 // Attach evidence to the same immutable revision that first observes it.

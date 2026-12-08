@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { evaluateOracle } from './engine.mjs';
 import { audit, begin, finish, guardCommit, guardPush, guardReferences, permit, plan, reviewDraft, verify } from './gate.mjs';
-import { installHooks } from './hooks.mjs';
+import { ensureConnected, hookDepthVariable, hookLoopMessage, hookWorktree, installHooks, nextHookDepth, previousHookSkipped } from './hooks.mjs';
 import { command } from './src/core/shared/lab.mjs';
 import { adopt, json } from './src/core/shared/project.mjs';
 import { validateGost, validateScope } from './pipeline-contract.mjs';
@@ -21,11 +21,16 @@ import { voenpred } from './voenpred.mjs';
 import { politruk } from './politruk.mjs';
 import { recover, retry, settle } from './fallback.mjs';
 import {taskExecution,controlLease,completeCancellation,cancelled,cancellationPath} from './src/core/control/halt.mjs';
-import {loadState,stateDir} from './src/core/shared/project.mjs';
+import {loadState,readState,stateDir} from './src/core/shared/project.mjs';
 import { execute } from './execute.mjs';
+import { hookContext } from './src/core/shared/git.mjs';
+import { ensureInventory } from './src/core/shared/legacy-inventory.mjs';
 
 const usage = [
     'lubyanka <adopt|audit|install-hooks|session-install> <Git 루트>',
+    'lubyanka install-hooks <Git 루트> --accept-tip <전체 커밋> --reason <확인한 내용>',
+    'lubyanka install-hooks <Git 루트> --accept-release-tip <전체 커밋> --reason <확인한 내용>',
+    'lubyanka install-hooks <Git 루트> --accept-remotes --reason <확인한 내용>',
     'lubyanka session-run <Git 루트> <지시 파일> [승인 대기 중인 세션 ID]',
     'lubyanka session-install <Git 루트> [--workspace 세션폴더] [--allow-workflow]',
     'lubyanka contract <gost.json> [scope.json]',
@@ -62,7 +67,16 @@ async function main() {
     return report(result);
   }
   if (process.argv[2] === '_hook') {
-    const [, , , root, hook, branch, prior, ...args] = process.argv;
+    hookContext();
+    const [, , , recorded, hook, branch, prior, ...args] = process.argv;
+    // A hook that is entered again and again through the host's own hooks ends in a refusal, never in a skipped check.
+    const depth = nextHookDepth(process.env[hookDepthVariable]);
+    if (depth === undefined) { console.error(hookLoopMessage(prior || '(없음)')); return 1; }
+    process.env[hookDepthVariable] = String(depth);
+    // The working tree is the one Git names through GIT_DIR, not the one the wrapper was written for.
+    const root = await hookWorktree(recorded);
+    // The first run of this code in a repository may be a hook an earlier version installed.
+    await ensureInventory(root);
     const input = ['reference-transaction', 'pre-push'].includes(hook) ? readFileSync(0) : undefined;
     if (hook === 'pre-commit') await guardCommit(root, branch);
     if (hook === 'pre-push') await guardPush(root, branch, input.toString());
@@ -72,8 +86,9 @@ async function main() {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
-    if (!prior) return 0;
-    if (!input) return command(prior, args, root, { stdio: ['ignore', 'inherit', 'inherit'] }).status ?? 1;
+    // The previous hook is not called when it is this wrapper or another one this package wrote: the chain ends there.
+    if (await previousHookSkipped(prior)) return 0;
+    if (!input) return command(prior, args, root, { stdio: ['ignore', 'inherit', 'inherit'], env: process.env }).status ?? 1;
 
     // A previous hook may exit successfully without reading Git's transaction.
     const directory = await mkdtemp(join(tmpdir(), 'lubyanka-hook-'));
@@ -82,7 +97,7 @@ async function main() {
       await writeFile(path, input, { mode: 0o600 });
       const transaction = await open(path, 'r');
       try {
-        return command(prior, args, root, { stdio: [transaction.fd, 'inherit', 'inherit'] }).status ?? 1;
+        return command(prior, args, root, { stdio: [transaction.fd, 'inherit', 'inherit'], env: process.env }).status ?? 1;
       } finally {
         await transaction.close();
       }
@@ -97,11 +112,13 @@ async function main() {
       workspace: { type: 'string' }, 'allow-workflow': { type: 'boolean' },
       resume: { type: 'boolean' }, kind: { type: 'string' },
       'manual-file': { type: 'string' }, 'scenario-file': { type: 'string' },
+      'accept-tip': { type: 'string' }, 'accept-release-tip': { type: 'string' }, 'accept-remotes': { type: 'boolean' }, reason: { type: 'string' },
     },
   });
   const [action, path, arg, source, ...extra] = positionals;
   if (!path || extra.length || (action !== 'session-install' && (values.workspace || values['allow-workflow'])) || (action !== 'begin' && (values.resume || values.kind)) ||
-      (action !== 'verify' && (values['manual-file'] !== undefined || values['scenario-file'] !== undefined))) {
+      (action !== 'verify' && (values['manual-file'] !== undefined || values['scenario-file'] !== undefined)) ||
+      (action !== 'install-hooks' && (values['accept-tip'] !== undefined || values['accept-release-tip'] !== undefined || values['accept-remotes'] !== undefined || values.reason !== undefined))) {
     throw new Error('lubyanka 사용법을 확인하세요.\n' + usage.join('\n'));
   }
   if (action === 'judge' && arg && source) {
@@ -115,6 +132,9 @@ async function main() {
     return report({ status: 'valid', version: policy.version });
   }
   const root = await realpath(path);
+  // Before any task logic: what stands here now is what an earlier version left (decision 35).
+  await ensureInventory(root);
+  if (action !== 'install-hooks') await ensureConnected(root);
   if (action==='session-run' && arg) {
     const {runControlled}=await import('./session-run.mjs');
     return report(await runControlled(root,await readFile(arg,'utf8'),source));
@@ -161,9 +181,13 @@ async function main() {
   if (action === 'adopt' && !arg) return report({ ...await adopt(root), session: await installSession(root) });
   if (action === 'session-install' && !arg) return report(await installSession(root,values.workspace,values['allow-workflow']));
   if (action === 'audit' && !arg) return report(await audit(root));
-  if (action === 'install-hooks' && !arg) return report(await installHooks(root));
+  if (action === 'install-hooks' && !arg) {
+    const installed = await installHooks(root, { acceptTip: values['accept-tip'], acceptReleaseTip: values['accept-release-tip'], acceptRemotes: values['accept-remotes'], reason: values.reason });
+    if (installed.status === 'pending') console.error(installed.reason);
+    return report(installed);
+  }
   if (action === 'begin' && arg && !source) return controlLease(root,'active-work',async ()=>{
-    const prior=await readFile(join(stateDir(root),'task.json'),'utf8').then(JSON.parse,error=>{
+    const prior=await readFile(join(stateDir(root),'task.json')).then(bytes=>readState(bytes,join(stateDir(root),'task.json')),error=>{
       if (error.code!=='ENOENT') throw error;
     });
     const receipt=prior && await cancelled(root,prior.task);
@@ -183,5 +207,10 @@ try {
   process.exitCode = (await main()) ?? 0;
 } catch (error) {
   if (error.code==='CANCELLED' && error.receipt?.status==='cancelled') process.exitCode=report(error.receipt);
-  else { console.error(error.message); process.exitCode=1; }
+  else {
+    console.error(error.message);
+    // The warnings of the stages that ran before the refusal.
+    for (const warning of error.warnings ?? []) console.error(warning.startsWith('경고 ·') ? warning : '경고 · ' + warning);
+    process.exitCode=1;
+  }
 }

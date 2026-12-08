@@ -1,6 +1,7 @@
 import {admission,cancelled,withProjectLock} from './src/core/control/halt.mjs';
 import {selectTask} from './dispatch.mjs';
 import {latest as latestLedger, latestOwedOutput} from './gosplan.mjs';
+import {settingsRefusal} from './src/core/gosplan/gosplan.mjs';
 import { approvedIntake } from './intake.mjs';
 import { randomUUID } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
@@ -8,14 +9,16 @@ import { basename, dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { evaluateOracle, findUnresolved, phases, rulesForPhase } from './engine.mjs';
 import { command, git, gitText, imageId, runLab } from './src/core/shared/lab.mjs';
-import { requireHooks } from './hooks.mjs';
+import { requireHookReceipt, requireHooks, unguardedWorktrees } from './hooks.mjs';
 import { finish as documentReport, invalidReview, validateReview, readCodeReview, readRegularFile, resolveDocuments, start } from './src/core/shared/lifecycle.mjs';
-import { archive, checkIntegrationTip, checkReleaseTip, configName, hasText, hash, json, projectOracle, readProject, recordedRemotes, recordIntegrationTips, recordReleaseTips, releaseBranchOf, save, stateDir } from './src/core/shared/project.mjs';
+import { archive, checkIntegrationTip, checkReleaseTip, checkRemotesRecord, configName, hasText, hash, json, projectOracle, readProject, readState, recordedRemotes, recordIntegrationTips, recordReleaseTips, releaseBranchOf, save, stateDir } from './src/core/shared/project.mjs';
+import { read as readFormat } from './src/core/shared/formats.mjs';
+import { isTakenOverTask, legacyTaskOf, legacyWarning, restartFromTip, taskDamage } from './src/core/shared/legacy-inventory.mjs';
 import { checkFinishExtension, checkHarness, reportPolicy, verifyReport } from './report.mjs';
 import { auditMethod, methodAuditRegistered } from './method-audit.mjs';
 import { executeScenarioGate, scenarioContract } from './src/core/sharashka/sharashka.mjs';
 import { current, receiptFor, reread } from './plan-authority.mjs';
-import { completedCampaign, sealedPromotion } from './fallback.mjs';
+import { completedCampaign, endsOrderBranch, sealedPromotion, unauditedBase } from './fallback.mjs';
 import { selfUpgrade } from './self-upgrade.mjs';
 
 const procedure = 'LUBYANKA-ORACLE.md';
@@ -54,6 +57,31 @@ function isTestedMerge(root, receipt, commit) {
   return command('git', ['merge-base', '--is-ancestor', receipt.target, commit], root).status === 0;
 }
 
+// A work branch starts at the integration tip, or on commits a ledger of this repository settled.
+async function unauditedMessage(root, found, tip, name) {
+  if (found.tooMany) return `작업 브랜치의 밑에 검사받지 않은 커밋이 1000개를 넘습니다 · 통합 브랜치 ${name}(${tip.slice(0,12)}). 다음: 통합 브랜치의 끝에서 작업 브랜치를 새로 만들어 begin부터 시작하세요.`;
+  const first=found.commits.at(-1);
+  const subject=gitText(root,['show','-s','--format=%s',first]).slice(0,60);
+  return `작업 브랜치의 밑에 검사받지 않은 커밋이 있습니다 · ${found.count}개 · 첫 커밋 ${first.slice(0,12)} ${subject} · 통합 브랜치 ${name}(${tip.slice(0,12)})에 없고 이 저장소의 원장이 정산한 커밋도 아닙니다. 이 커밋들은 예심·검측·감찰을 거치지 않았습니다. 다음: 통합 브랜치의 끝에서 작업 브랜치를 새로 만들어 begin부터 시작하세요. 그 커밋의 변경이 필요하면 그 변경을 지시로 내어 과업으로 만드세요.`;
+}
+
+async function startingPoint(root, docs, baseline) {
+  const at=head(root);
+  if (at===baseline) return {integration:baseline};
+  const name=docs.config.integrationBranch;
+  // The branch of a standing order ends where that order's ledger recorded it: it is that order's own end, not a stale base.
+  const ownBranch=command('git',['symbolic-ref','-q','HEAD'],root).stdout.toString().trim();
+  if (ownBranch && await endsOrderBranch(root,at,ownBranch)) return {stack:true};
+  if (command('git',['merge-base','--is-ancestor',at,baseline],root).status===0) {
+    const behind=gitText(root,['rev-list','--count',`${at}..${baseline}`]);
+    const branch=command('git',['symbolic-ref','-q','--short','HEAD'],root).stdout.toString().trim() || 'HEAD';
+    throw new Error(`작업 브랜치 ${branch}가 통합 브랜치 ${name}의 끝보다 ${behind}커밋 뒤에 있습니다 · 브랜치 끝 ${at.slice(0,12)} · 통합 끝 ${baseline.slice(0,12)}. 개발 지시는 통합 브랜치의 끝에서 시작합니다. git switch -c <새 브랜치> ${name}으로 새 브랜치를 만들어 다시 begin하세요. 같은 지시의 예심 승인은 예심이 읽은 것이 그대로이면 이월됩니다.`);
+  }
+  const found=await unauditedBase(root,at,baseline);
+  if (found.count) throw new Error(await unauditedMessage(root,found,baseline,name));
+  return {stack:true};
+}
+
 export async function begin(root, requestFile, { kind = 'development', resume = false } = {}) {
   if (!['development', 'answer'].includes(kind)) throw new Error('kind는 development 또는 answer여야 합니다.');
   const directory = stateDir(root);
@@ -62,6 +90,8 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
     const baseline = await anchored(root, docs.config.integrationBranch) ?? null;
     const branches = hostBranches(root, docs.config.integrationBranch, baseline ?? undefined);
     if (branches.releaseRef !== branches.integrationRef) await checkReleaseTip(root, branches.release, branchTip(root, branches.releaseRef));
+    await checkRemotesRecord(root);
+    await requireHookReceipt(root);
     const instruction = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(await readFile(requestFile));
     if (!hasText(instruction)) throw new Error('사용자 지시 원문이 필요합니다.');
     const unresolved = findUnresolved(docs.manifest);
@@ -69,12 +99,42 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
     let reviewPath = join(directory, `review-${task}.json`);
     let previousFailure;
     let recoveryRequired = kind === 'development' && (docs.config.recoveryPhrases ?? []).some(s=>comparable(instruction).includes(comparable(s)));
-    const prior = await readFile(join(directory, 'task.json')).then(bytes => json(bytes, '작업 상태'), error => {
-      if (error.code !== 'ENOENT') throw error;
+    // A state this version cannot place is not continued: a new begin replaces it, and its bytes stay in pre-upgrade/.
+    // One a newer writer left is refused by name.
+    const prior = await readFile(join(directory, 'task.json')).then(bytes => readState(bytes, join(directory, 'task.json')), error => {
+      if (error.code !== 'ENOENT' && error.code !== 'FORMAT_UNKNOWN') throw error;
     });
     if (prior?.pendingRequest && !await cancelled(root,prior.task)) {
       await retireStaleRequest(root,directory,prior,docs);
       throw Error('이미 접수한 요청을 같은 세션에서 먼저 복구하세요.');
+    }
+    // A resumed task on the same commit keeps what its first start recorded; a task begun by 0.14.7 or
+    // earlier has no record and continues.
+    const warnings = [];
+    // A task a released version wrote that this code does not list (begun after this code was installed, or its list is lost)
+    // is taken over as a task of this code: its start is recorded now by the same rules as a new task (decision 48).
+    const takenOver = resume && prior && kind === 'development' && prior.kind === kind && isTakenOverTask(root, prior);
+    const base = kind !== 'development' || !baseline ? undefined
+      : resume && prior?.head === head(root) && !takenOver ? prior.base : await startingPoint(root, docs, baseline);
+    // A branch behind the tip is refused above first: its older settings are fixed by moving the branch.
+    // A task the inventory lists (begun by 0.14.7 or earlier) continues with warnings; one it does not list that lacks
+    // its base is damaged. A resumed task is a new task id: it is the listed one only where it shows the listed task's
+    // instruction, branch and review record again and records no start of its own.
+    const branchName = gitText(root,['rev-parse','--abbrev-ref','HEAD']);
+    const priorDamage = resume && prior && !takenOver ? taskDamage(root, prior) : undefined;
+    if (priorDamage) throw new Error(priorDamage);
+    const legacyId = resume && prior && kind === 'development' && !base
+      ? legacyTaskOf(root, {task, instruction, branch: branchName, reviewPath: prior.reviewPath, base}) : undefined;
+    if (resume && prior && kind === 'development' && prior.kind === kind && prior.instruction.trim() === instruction.trim() && baseline && !base && legacyId === undefined) {
+      throw new Error('이어받을 과업이 시작 기준(base) 없이 이어질 수 없습니다 · 원인: 이 과업은 시작 기준 없이 이어받을 수 있는 옛 과업(0.14.7 이하)의 목록 항목과 지시·브랜치·검토 기록이 모두 같아야 하는데 현재 브랜치(' + branchName + ')와 기록이 맞지 않습니다. 다음: 과업을 시작한 브랜치에서 begin --resume을 실행하거나, 통합 브랜치의 끝에서 새 브랜치를 만들고 그 브랜치에서 begin --resume을 실행하세요(새 시작 기준이 기록됩니다).');
+    }
+    if (takenOver) warnings.push('이 과업은 0.14.7이 이 판의 설치 뒤에 시작했거나 옛 과업 목록에 없어, 이 판의 새 과업으로 이어받았습니다 · 옛 과업 유예 없이 새 규칙(시작 기준 기록, 통합 기준의 설정)을 적용합니다.');
+    if (kind === 'development' && baseline) {
+      const refusal = settingsRefusal(root, head(root), baseline, docs.config.integrationBranch, legacyId !== undefined);
+      if (legacyId !== undefined) {
+        warnings.push(legacyWarning('begin --resume'));
+        if (refusal) warnings.push(refusal);
+      } else if (refusal) throw new Error(refusal);
     }
     if (resume) {
       if (prior?.instruction.trim() !== instruction.trim() || prior.kind !== kind || prior.root !== root) {
@@ -97,17 +157,18 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
     } else {
       if (prior?.root === root && prior.kind === kind && prior.instruction.trim() === instruction.trim() &&
           (prior.failed || prior.draftFailure || prior.previousFailure || (prior.recoveryRequired && !prior.finished))) {
-        throw new Error('같은 요청의 미해결 검증 기록이 있습니다. begin --resume으로 이어 가세요.');
+        throw new Error('같은 요청의 미해결 검증 기록이 있습니다 · 원인: 같은 지시로 시작한 과업이 검증에 실패했거나 복구할 일이 남은 채 끝나지 않았습니다. 새로 시작하면 그 기록이 이어지지 않습니다. 다음: 같은 지시 파일로 begin --resume으로 이어 가세요.');
       }
       const paths = await resolveDocuments(root, docs.config.oracle, docs.config.selfCritique, procedure);
       await start(root, paths, reviewPath, new Set(), (name,content)=>oracleIssues(name,content,docs.config.oracleProfile), { quiet: true });
     }
     const owed = await latestOwedOutput(root);
     await save(directory, 'task.json', {
-      root, task, kind, intakeVersion:kind === 'development' ? 1 : undefined, resumed: resume, instruction, branch: gitText(root,['rev-parse','--abbrev-ref','HEAD']), head: head(root), baseline,
+      root, task, kind, intakeVersion:kind === 'development' ? 1 : undefined, resumed: resume, instruction, branch: branchName, head: head(root), baseline, base,
       hashes: docs.hashes, reconsiderPhrases:docs.config.reconsiderPhrases ?? [], reviewPath, receipts: {}, previousFailure, recoveryRequired,
     });
-    return { task, instruction, selfCritique: docs.critique, contract: docs.contract, oracle: docs.oracle, unresolved, reviewPath, ...owed };
+    const unguarded = await unguardedWorktrees(root);
+    return { task, instruction, selfCritique: docs.critique, contract: docs.contract, oracle: docs.oracle, unresolved, reviewPath, ...owed, ...(warnings.length ? { warnings } : {}), ...(unguarded.length ? { unguarded } : {}) };
   });
 }
 
@@ -185,10 +246,11 @@ function coversInstruction(plan, coverage) {
   return remaining.length === 0;
 }
 
-function confirmTreeDocs(root, tree, hashes) {
+function confirmTreeDocs(root, tree, hashes, merge) {
   for (const [path, digest] of Object.entries(hashes)) {
     if (hash(git(root, ['show', `${tree}:${path}`])) !== digest) {
-      throw new Error(`시험 후보에서 정본이나 정답지가 달라졌습니다 · ${path}`);
+      // The merge candidate carries the integration tip's documents; the task recorded the ones its branch had.
+      throw new Error(`시험 후보에서 정본이나 정답지가 달라졌습니다 · ${path}` + (merge ? ' · 원인: 병합 후보는 통합 브랜치(' + merge.integration + ') 끝의 정본을 가지는데 이 과업은 작업 브랜치가 시작한 때의 것을 기록했습니다(브랜치가 통합 끝에서 갈라지지 않았거나 통합 브랜치가 그사이 바꿨습니다). ' + restartFromTip(merge.integration) : ''));
     }
   }
 }
@@ -202,6 +264,22 @@ async function featureEvidence(root, directory, state, source) {
   if (receipt.tree !== treeOf(root, source) || !isDeepStrictEqual(parentsOf(root, source), [state.head])) {
     throw new Error('기능 시험을 통과한 커밋이 필요합니다.');
   }
+}
+
+// Tasks begun under the new rule carry the record of where they started; their base is checked again where
+// the work lands. A task begun by 0.14.7 or earlier continues with a warning.
+async function checkBase(root, state, docs, target) {
+  if (state.kind !== 'development') return;
+  const damaged=taskDamage(root, state);
+  if (damaged) throw new Error(damaged);
+  const found=await unauditedBase(root, state.head, target);
+  // Past the damage test, a task with no base is one the inventory lists.
+  if (!state.base) {
+    process.stderr.write(`${legacyWarning('verify merge')}${found.count ? ' · ' + await unauditedMessage(root, found, target, docs.config.integrationBranch) : ''}\n`);
+    return;
+  }
+  if (!found.count) return;
+  throw new Error(await unauditedMessage(root, found, target, docs.config.integrationBranch));
 }
 
 async function candidate(root, directory, phase, state, docs, source) {
@@ -229,6 +307,7 @@ async function candidate(root, directory, phase, state, docs, source) {
   const target = integration(root, docs);
   if (target !== state.baseline) throw new Error(`통합 기준이 바뀌었습니다. ${reread}`);
   const commit = gitText(root, ['rev-parse', '--verify', `${source}^{commit}`]);
+  await checkBase(root, state, docs, target);
   await featureEvidence(root, directory, state, commit);
   return { tree: gitText(root, ['merge-tree', '--write-tree', target, commit]), target, source: commit };
 }
@@ -323,7 +402,7 @@ async function measureCandidate(root, docs, state, evidence, matrix, manualFile,
   rulesForPhase(docs.manifest, phase);
   const checks = docs.config.checks?.[phase];
   if (!Array.isArray(checks) || checks.length === 0) throw new Error(`${phase} 단계의 시험 명령을 설정하세요.`);
-  confirmTreeDocs(root, tree, state.hashes);
+  confirmTreeDocs(root, tree, state.hashes, phase === 'merge' ? {integration: docs.config.integrationBranch} : undefined);
   const host = checkHarness(root, docs, state.baseline, phase, tree);
   const limits = { verifyTools: host.verifyTools, ...(host.checkTimeout ? { timeout: host.checkTimeout } : {}) };
   evidence.image = imageId(root, docs.config.image);
@@ -531,11 +610,15 @@ function heldByRemote(root, recorded, remote, name, next) {
 
 // Hooks linked by a version that kept no remote record cannot tell a pulled commit from a local one.
 async function unrecordedRemote(root) {
-  const recorded = await recordedRemotes(root) ?? {};
+  let recorded;
+  try { recorded = await recordedRemotes(root); } catch { recorded = null; }
   const names = command('git', ['remote'], root).stdout.toString().split('\n').filter(Boolean);
   const current = name => command('git', ['remote', 'get-url', name], root).stdout.toString().replace(/\n$/u, '');
+  if (!recorded) return names.length ? ' 원격에서 병합한 커밋을 받는 중이라면 원격 주소의 기록(remotes.json)이 없거나 읽을 수 없습니다. 주소를 확인한 뒤 터미널에서 lubyanka install-hooks <Git 루트> --accept-remotes --reason "<확인한 내용>"을 실행하세요.' : '';
   if (names.every(name => recorded[name] === current(name))) return '';
-  return ' 원격에서 병합한 커밋을 받는 중이라면 설치된 판의 install-hooks를 먼저 실행하세요. 연결된 훅에 지금의 원격 주소 기록이 없습니다.';
+  const moved = names.filter(name => Object.hasOwn(recorded, name) && recorded[name] !== current(name));
+  if (moved.length) return ' 원격에서 병합한 커밋을 받는 중이라면 원격 주소(' + moved.join(', ') + ')가 설치 때의 기록과 다릅니다. 주소를 확인한 뒤 터미널에서 lubyanka install-hooks <Git 루트> --accept-remotes --reason "<확인한 내용>"을 실행하세요.';
+  return ' 원격에서 병합한 커밋을 받는 중이라면 설치 뒤에 더한 원격(' + names.filter(name => !Object.hasOwn(recorded, name)).join(', ') + ')이 기록에 없습니다. 주소를 확인한 뒤 터미널에서 lubyanka install-hooks <Git 루트> --accept-remotes --reason "<확인한 내용>"을 실행하세요.';
 }
 
 // Only the local branch of the same name is pushed to the remote integration or release branch.
@@ -716,6 +799,7 @@ export async function guardReferences(root, protectedBranch, text) {
         throw new Error('최신 통합 브랜치와 병합 후보를 함께 샤라시카로 검증하세요.');
       }
       await completedCampaign(root,state,receipt.tree,receipt.source);
+      await checkBase(root, state, docs, old);
       accepted.push(() => recordIntegrationTips(root,[old,next]));
     } catch (error) {
       error.message += raise.reason;
@@ -734,7 +818,7 @@ async function failureReport(directory, state) {
   const path = join(directory, failure.filename);
   const bytes = await readFile(path);
   if (hash(bytes) !== failure.evidenceHash) throw new Error('실패 시험 기록이 바뀌었습니다.');
-  const evidence = json(bytes, failure.filename);
+  const evidence = readFormat('evidence', json(bytes, failure.filename), path).value;
   const ran = [...evidence.checks, evidence.planReview].some(item =>
     Number.isInteger(item?.exitCode) && item.exitCode >= 0 && item.exitCode < 125);
   if (!ran || !['fail', 'pending'].includes(evidence.verdict?.status)) throw new Error('실제 시험 실패가 관측되지 않았습니다.');
@@ -768,7 +852,7 @@ export async function completedReport(root,directory,state,review,caller) {
       return null;
   } else if (receipt.tree !== gitText(root,['write-tree'])) return null;
   const bytes=await readFile(join(directory,`report-${state.task}-${stage}.json`));
-  const report=json(bytes,'검증된 종료 보고');
+  const report=readFormat('report', json(bytes,'검증된 종료 보고'), join(directory,`report-${state.task}-${stage}.json`)).value;
   const saved=state.finishBinding;
   if (saved && (saved.tree !== receipt.tree || saved.baseline !== state.baseline ||
       saved.reportHash !== hash(bytes) || saved.envelopeDigest !== requestDigest(review) ||
@@ -912,7 +996,7 @@ export async function finish(root, stage, recovered) {
       });
     } catch (error) {
       if (binding) {
-        const latest=json(await readFile(join(directory,'task.json')),'작업 상태');
+        const latest=readState(await readFile(join(directory,'task.json')),join(directory,'task.json'));
         if (latest.pendingRequest?.digest === binding.digest) {
           if (['INVALID_CLAIM','REVIEW_CONFLICT'].includes(error.code))
             await save(directory,'task.json',{...latest,pendingRequest:undefined,rejectedFinish:{tree:result.tree,digest:binding.digest}});
