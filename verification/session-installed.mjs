@@ -159,6 +159,53 @@ async function worktreeScenario() {
   assert.equal(await sessionHooks(fresh), undefined);
   console.log('Installed worktrees: guarded before and after install, wrapper repaired, accepted tip moved only by --accept-tip.');
 }
+// The registration 0.14.7 wrote, spelled out here and not produced by the package under test: the hooks and the tool
+// server it names must keep working after the session device was split into a core and an adapter (rule P-6).
+async function deviceCompat() {
+  const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
+  const invoke = 'node ' + quote(entry);
+  const command = invoke + ' hook || exit 2';
+  const block = ['[mcp_servers.lubyanka]', 'command = "/bin/sh"', 'args = ' + JSON.stringify(['-c', 'exec ' + invoke + ' serve']), 'tool_timeout_sec = 3600', 'required = true'].join('\n');
+  const config = 'default_permissions = ":read-only"\n\n' + block + '\n';
+  const row = { hooks: [{ type: 'command', command, statusMessage: 'Lubyanka session' }] };
+  const hooksFile = JSON.stringify({ hooks: { UserPromptSubmit: [row], PreToolUse: [row], Stop: [row] } }, null, 2) + '\n';
+  const dir = join(root, '.codex');
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir);
+  writeFileSync(join(dir, 'config.toml'), config);
+  writeFileSync(join(dir, 'hooks.json'), hooksFile);
+  // Installing over that registration changes nothing, and a fresh install writes the same bytes.
+  run(process.execPath, [bin, 'session-install', root]);
+  assert.equal(readFileSync(join(dir, 'config.toml'), 'utf8'), config);
+  assert.equal(readFileSync(join(dir, 'hooks.json'), 'utf8'), hooksFile);
+  rmSync(dir, { recursive: true });
+  run(process.execPath, [bin, 'session-install', root]);
+  assert.equal(readFileSync(join(dir, 'config.toml'), 'utf8'), config);
+  assert.equal(readFileSync(join(dir, 'hooks.json'), 'utf8'), hooksFile);
+  // The hooks the old registration calls.
+  const id = 'compat-session', session = createHash('sha256').update(id).digest('hex');
+  const fire = (type, fields) => JSON.parse(run('/bin/sh', ['-c', command], JSON.stringify({ hook_event_name: type, cwd: root, session_id: id, ...fields })));
+  const prompt = fire('UserPromptSubmit', { prompt: 'Set greeting.txt to hello.' });
+  assert.equal(prompt.hookSpecificOutput.hookEventName, 'UserPromptSubmit');
+  assert.ok(prompt.hookSpecificOutput.additionalContext.endsWith(' Session: ' + session));
+  assert.equal(JSON.parse(readFileSync(join(root, '.git', 'lubyanka', 'sessions', session, 'prompt.json'))).prompt, 'Set greeting.txt to hello.');
+  const refused = fire('PreToolUse', { tool_name: 'Bash', tool_input: { command: 'ls' } });
+  assert.equal(refused.hookSpecificOutput.permissionDecision, 'deny');
+  assert.match(refused.hookSpecificOutput.permissionDecisionReason, /^이 세션은 루비얀카의 workflow와 inspect 도구로만 일합니다 · Bash · /u);
+  for (const name of ['tool_search', 'request_user_input', 'request_user_input_async', 'mcp__lubyanka__inspect'])
+    assert.deepEqual(fire('PreToolUse', { tool_name: name, tool_input: {} }), {}, name);
+  assert.deepEqual(fire('PreToolUse', { tool_name: 'mcp__lubyanka__workflow', tool_input: { session, action: 'status' } }), {});
+  assert.equal(fire('PreToolUse', { tool_name: 'mcp__lubyanka__workflow', tool_input: { session: 'another', action: 'status' } }).hookSpecificOutput.permissionDecision, 'deny');
+  assert.deepEqual(fire('Stop', {}), {});
+  assert.throws(() => fire('PostToolUse', { tool_name: 'Bash', tool_input: {} }));
+  // The tool server the old registration names.
+  const requests = [{ id: 1, method: 'initialize' }, { id: 2, method: 'tools/list' },
+    { id: 3, method: 'tools/call', params: { name: 'inspect', arguments: { path: 'greeting.txt' } } }].map(r => JSON.stringify({ jsonrpc: '2.0', ...r })).join('\n') + '\n';
+  const answers = run('/bin/sh', ['-c', 'exec ' + invoke + ' serve'], requests).trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(answers[1].result.tools.map(tool => tool.name), ['workflow', 'inspect']);
+  assert.equal(JSON.parse(answers[2].result.content[0].text), 'old\n');
+  console.log('Installed device compatibility: the 0.14.7 registration is written again byte for byte and its hooks and tool server answer as before.');
+}
 async function trial(amendmentReply) {
   temp=realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-session-')));
   root=join(temp,"host's files");
@@ -310,6 +357,10 @@ try {
   }
   if (mode==='worktree') {
     await worktreeScenario();
+    return;
+  }
+  if (mode==='device-compat') {
+    await deviceCompat();
     return;
   }
   run(process.execPath, [bin, 'session-install', root]);

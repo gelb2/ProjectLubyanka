@@ -1,0 +1,49 @@
+{
+  "note": "PreToolUse of a tool the declaration does not name and that has no command",
+  "raw": {
+    "session_id": "01a00000-0000-7000-8000-000000000001",
+    "turn_id": "01a00000-0000-7000-8000-0000000000a1",
+    "transcript_path": null,
+    "cwd": "/work/project",
+    "model": "model-x",
+    "permission_mode": "bypassPermissions",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "apply_patch",
+    "tool_input": {
+      "patch": "..."
+    },
+    "tool_use_id": "call-0005"
+  },
+  "registration": {
+    "root": "/work/project",
+    "workspace": "/work/project"
+  },
+  "event": {
+    "port": 1,
+    "product": "codex",
+    "kind": "tool-before",
+    "session": {
+      "id": "afc847dc3c5eda957cb63a4c17fbdc5317e783178a1064f5612184287c67ffe2",
+      "native": "01a00000-0000-7000-8000-000000000001",
+      "agent": null
+    },
+    "turn": {
+      "native": "01a00000-0000-7000-8000-0000000000a1"
+    },
+    "cwd": "/work/project",
+    "workspace": "/work/project",
+    "roots": [
+      "/work/project"
+    ],
+    "profile": "managed",
+    "mode": {
+      "permission": "bypassPermissions"
+    },
+    "tool": {
+      "class": "other",
+      "name": "apply_patch",
+      "call": "call-0005"
+    }
+  },
+  "outputs": []
+}
