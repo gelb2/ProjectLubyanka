@@ -95,6 +95,25 @@ test('a ledger whose worker, abort review or audit is alive does not rest, whate
   assert.equal(runningTask({worker:{status:'FAILED',pid:process.pid}}),false);
 });
 
+// Decision 74 and L-6: where the start time of a process cannot be read (a caller that may not run ps), the run is not told apart from a
+// process that holds the number now: it does not count as running, and the caller is told why. The reader is the one thing replaced.
+test('a start time that cannot be read is no running ledger and says why, whatever ps allows on this machine',()=>{
+  const unreadable=()=>'';
+  const told=[];
+  const task={id:'TASK-01',worker:{status:'RUNNING',pid:process.pid,started:'Mon Jan  1 00:00:00 2001'}};
+  assert.equal(leaseProcess(process.pid,'Mon Jan  1 00:00:00 2001',unreadable),'unknown');
+  assert.equal(runningTask(task,text=>told.push(text),unreadable),false);
+  assert.equal(told.length,1);
+  assert.match(told[0],new RegExp('^과업 TASK-01의 실행 예약\\(pid '+process.pid+'\\)이 지금도 도는지 확인할 수 없어'));
+  // A reservation without a recorded start time is judged by the number, and nothing is told.
+  const quiet=[];
+  assert.equal(runningTask({id:'TASK-01',worker:{status:'RUNNING',pid:process.pid}},text=>quiet.push(text),unreadable),true);
+  assert.deepEqual(quiet,[]);
+  // The time that is read and the one recorded are compared when it can be read.
+  assert.equal(leaseProcess(process.pid,'Mon Jan  1 00:00:00 2001',()=>'Mon Jan  1 00:00:00 2001'),'alive');
+  assert.equal(leaseProcess(process.pid,'Mon Jan  1 00:00:00 2001',()=>'Tue Jan  2 00:00:00 2001'),'gone');
+});
+
 // Decision 74: a reservation names its process by number and by the time it started.
 test('a process number that another process holds is not the run: the start time is compared with the recorded one, and what cannot be compared does not count and warns',async t=>{
   const holder=spawn('/bin/sleep',['600'],{stdio:'ignore'});

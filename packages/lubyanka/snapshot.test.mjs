@@ -2802,7 +2802,7 @@ test('a ledger whose run is alive is not resting, whatever it still carries of a
   const again=r.inWorktree('feature/y');
   const reissued=again.cli('execute',r.control);
   assert.notEqual(reissued.code,0,reissued.out);
-  assert.match(reissued.out,new RegExp('^미완료 원장이 있어 새 지시 묶음을 열 수 없습니다\\. 원인: 원장 '+campaign.slice(0,12)+'\\(브랜치 feature/x, TASK-01 IN_PROGRESS\\)는 실행할 수 있는 과업이 남아 있어 끝나지 않았습니다\\. 다음: 그 브랜치\\(feature/x\\)에서 execute로 이어 가세요'),'u');
+  assert.match(reissued.out,new RegExp('^미완료 원장이 있어 새 지시 묶음을 열 수 없습니다\\. 원인: 원장 '+campaign.slice(0,12)+'\\(브랜치 feature/x, TASK-01 IN_PROGRESS\\)는 실행할 수 있는 과업이 남아 있어 끝나지 않았습니다\\. 다음: \\(1\\) 그 브랜치\\(feature/x\\)에서 execute로 이어 가세요; \\(2\\) 그 브랜치에서 같은 지시를 다시 begin했다면 gosplan replace <지시 폴더>로 이 원장을 대신하세요'),'u');
   assert.doesNotMatch(reissued.out,/멈춰 있습니다/u,'a running ledger is not said to be stopped');
   const other=r.otherControl();
   writeFileSync(join(other,'defer.json'),JSON.stringify({campaign,reason:'The second order is time-sensitive.'}));
@@ -2869,6 +2869,88 @@ test('a forged count of carried rejections is no halt proof: one rejection with 
   await assert.rejects(()=>makeHaltProof(r.root,forged,forged.tasks[0],'PURGES_EXHAUSTED'),/ILLEGAL_HALT/u);
 });
 
+// L-1: the count a replacement stored is compared with the bans of the ledger it replaced; a count that only the proof's ledger names is no proof.
+test('a forged count of carried rejections on a real replacement ledger is no halt proof: the stored count must equal the bans of the ledger it replaced',async t=>{
+  const r=await providerRepository(t);
+  r.setCodex('outside');r.setClaude('outside');
+  assert.equal(r.cli('gosplan','prepare',r.control).code,0);
+  assert.equal(r.cli('gosplan','dispatch').code,0);assert.equal(r.cli('worker','run').code,1);assert.equal(r.cli('retry').code,0);
+  const without=r.without('codex');
+  assert.equal(r.cli('gosplan','dispatch').code,0);
+  assert.equal(r.cliOn(without,'worker','run').code,1);r.cliOn(without,'retry');
+  const refused=r.ledger();
+  assert.ok(refused.tasks[0].providerRefusal);
+  assert.equal(r.cli('gosplan','replace',r.control).code,0);
+  assert.equal(r.cli('gosplan','dispatch').code,0);assert.equal(r.cli('worker','run').code,1);assert.equal(r.cli('retry').code,0);
+  const real=r.ledger();
+  assert.equal(real.supersedes,refused.campaign);
+  assert.equal(real.tasks[0].state,'PURGED');assert.equal(real.tasks[0].carriedPurges,1,'one ban was carried, one rejection is new');
+  const {makeHaltProof}=await import('./src/core/control/halt.mjs');
+  const forged=structuredClone(real);
+  forged.tasks[0].carriedPurges=2;
+  await assert.rejects(()=>makeHaltProof(r.root,forged,forged.tasks[0],'PURGES_EXHAUSTED'),/ILLEGAL_HALT/u,'one rejection and two carried would be an exhaustion');
+});
+
+// Decision 79: a ledger that stopped on a changed setting is replaced like one that waited: what it spent and banned goes on.
+test('a PURGED ledger whose integration settings changed is issued again from a new branch with its attempts and bans',async t=>{
+  const r=await providerRepository(t);
+  r.setCodex('outside');r.setClaude('outside');
+  assert.equal(r.cli('gosplan','prepare',r.control).code,0);
+  for (let round=0;round<2;round++) { assert.equal(r.cli('gosplan','dispatch').code,0);assert.equal(r.cli('worker','run').code,1);assert.equal(r.cli('retry').code,0); }
+  const before=r.ledger();
+  assert.equal(before.tasks[0].state,'PURGED');assert.ok(before.tasks[0].priorRecord);
+  r.raiseSetting(config=>{ config.checkTimeoutMs=123456; });
+  r.beginOn('feature/y');
+  const prepared=r.cli('gosplan','prepare',r.control);
+  assert.equal(prepared.code,0,prepared.out);
+  const now=r.ledger();
+  assert.equal(now.supersedes,before.campaign);assert.equal(now.reissued,true);
+  assert.equal(now.supersededStop.kind,'settings-changed');
+  assert.equal(now.tasks[0].attempt,2,'the attempts the rejections spent are kept');
+  assert.deepEqual(now.tasks[0].priorRecord,before.tasks[0].priorRecord,'and so are the bans');
+  assert.equal(now.tasks[0].carriedPurges,2);
+  // One more rejection ends in the quarantine (2 carried and 1 here), and its halt proof is accepted.
+  const again=executed(r);
+  assert.equal(again.out.code,2,again.out.out);
+  const task=r.ledger().tasks[0];
+  assert.equal(task.state,'QUARANTINED');assert.deepEqual((task.decisions??[]).map(row=>row.action),['PURGE']);
+});
+
+// Decision 80: the refusal for a ledger that still has runnable work names both ways, and the second one works after the order was begun again.
+test('the refusal for a ledger with runnable work names execute and gosplan replace; replace after a begin-again on the same branch takes the ledger over',async t=>{
+  const r=await providerRepository(t);
+  r.setCodex('outside');r.setClaude('outside');
+  assert.equal(r.cli('gosplan','prepare',r.control).code,0);
+  assert.equal(r.cli('gosplan','dispatch').code,0);assert.equal(r.cli('worker','run').code,1);assert.equal(r.cli('retry').code,0);
+  const before=r.ledger();
+  assert.equal(before.tasks[0].state,'PURGED');
+  r.beginHere(r.control,'plan-again.json');
+  const refused=r.cli('execute',r.control);
+  assert.notEqual(refused.code,0,refused.out);
+  assert.match(refused.out,/실행할 수 있는 과업이 남아 있어 끝나지 않았습니다\. 다음: \(1\) 그 브랜치\(feature\/x\)에서 execute로 이어 가세요; \(2\) 그 브랜치에서 같은 지시를 다시 begin했다면 gosplan replace <지시 폴더>로 이 원장을 대신하세요/u);
+  const replaced=r.cli('gosplan','replace',r.control);
+  assert.equal(replaced.code,0,replaced.out);
+  const now=r.ledger();
+  assert.equal(now.supersedes,before.campaign);
+  assert.notEqual(now.campaign,before.campaign);
+});
+
+// Decision 74: where the start time of the process a reservation names cannot be read, the run is not running, and recover says why.
+test('recover does not take a reservation whose process start cannot be read for a run, and warns',async t=>{
+  const r=await providerRepository(t);
+  r.setCodex('ok');r.setClaude('ok');
+  assert.equal(r.cli('gosplan','prepare',r.control).code,0);
+  assert.equal(r.cli('gosplan','dispatch').code,0);
+  const held=await gosplanModule.latest(r.root);
+  held.tasks[0].worker={session:'unreadable-start',status:'RUNNING',pid:process.pid,started:'Mon Jan  1 00:00:00 2001',candidates:[]};
+  await gosplanModule.publish(r.root,held);
+  const {recover}=await import('./src/core/control/fallback.mjs');
+  const result=await recover(r.root,()=>'');
+  assert.doesNotMatch(String(result.reason??''),/실행 프로세스가 활성 상태입니다/u,'it is not taken for a run');
+  assert.equal(result.warnings?.length,1,JSON.stringify(result));
+  assert.match(result.warnings[0],new RegExp('^과업 TASK-01의 실행 예약\\(pid '+process.pid+'\\)이 지금도 도는지 확인할 수 없어'));
+});
+
 // Decision 73: the tasks that are done do not make another task's rewrite the same order.
 const twoTaskRepository=async(t,state)=>{
   const dir=realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-two-')));
@@ -2882,11 +2964,12 @@ const fs=require('node:fs'),path=require('node:path');
 const named=path.basename(process.argv[1]);
 const raw=fs.readFileSync(0,'utf8'), marker='without Markdown. Do not invoke tools.\n';
 let q={}; try { q=JSON.parse(raw.slice(raw.indexOf(marker)+marker.length)); } catch {}
-const kind=q.diff?'inspect':'work', b=fs.readFileSync(MODE,'utf8').trim(), file=q.scope?.write?.[0] ?? 'a.cjs';
+// The mode is one word for both tasks, or "<a.cjs mode>/<b.cjs mode>": 'outside' writes a file the task has no right to write.
+const kind=q.diff?'inspect':'work', file=q.scope?.write?.[0] ?? 'a.cjs', modes=fs.readFileSync(MODE,'utf8').trim().split('/'), b=modes.length>1 ? modes[file==='a.cjs'?0:1] : (file==='b.cjs' ? modes[0] : 'ok');
 const refuse=text=>{ if(named==='claude'){console.log(JSON.stringify({is_error:true,result:text}));} else {console.log(JSON.stringify({type:'error',message:text}));console.log(JSON.stringify({type:'turn.failed',error:{message:text}}));} process.exit(1); };
 if (kind==='work' && file==='b.cjs' && b==='quota') refuse("You've hit your usage limit. Try again later.");
 if (kind==='work' && file==='b.cjs' && b==='login') refuse('Not logged in · Please run /login');
-let r={status:'PROPOSED',changes:[{path:file,text:'exports.value=()=>1;\n'}],dissent:''};
+let r={status:'PROPOSED',changes:[{path:b==='outside'?'contract.md':file,text:'exports.value=()=>1;\n'}],dissent:''};
 if (kind==='inspect') r={verdict:'PASS',category:'NONE',evidence:file+':1 - Returns as ordered.'};
 if(named==='claude')console.log(JSON.stringify({subtype:'success',result:JSON.stringify(r)}));
 else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(r));console.log('{"type":"turn.completed"}');}
@@ -2900,8 +2983,9 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
   const order='1. Return one from a.cjs.\n2. Return one from b.cjs.\n';
   const rewritten='1. Return one from a.cjs.\n2. Make b.cjs export a function named other that returns zero.\n';
   const added='1. Return one from a.cjs.\n2. Return one from b.cjs.\nKeep the file short.\n';
+  const addedFirst='1. Return one from a.cjs.\nKeep the file short.\n2. Return one from b.cjs.\n';
   git('init','-q','-b','develop');
-  workflow.configureWorkflow(root,bin,env,'native','develop',[order,rewritten,added]);
+  workflow.configureWorkflow(root,bin,env,'native','develop',[order,rewritten,added,addedFirst]);
   writeFileSync(join(root,'contract.md'),'fixed\n');for (const file of ['a.cjs','b.cjs']) writeFileSync(join(root,file),'exports.value=()=>0;\n');
   git('add','.');git('commit','-qm','baseline');git('branch','main');
   assert.equal(sh(process.execPath,[bin,'install-hooks',root],root).code,0);
@@ -2925,7 +3009,7 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     return JSON.parse(readFileSync(join(directory,last,'ledger.json'),'utf8'));
   };
   const begin=(name,text)=>{ const next=folder(name,text);workflow.approveWorkflow(root,bin,penv,join(next,'orders.md'),join(dir,name+'-plan.json'));return next; };
-  return {dir,root,cli,ledger,begin,control,set:value=>writeFileSync(mode,value),order,rewritten,added};
+  return {dir,root,cli,ledger,begin,control,git,set:value=>writeFileSync(mode,value),order,rewritten,added,addedFirst};
 };
 for (const state of ['quota','login']) test('a ledger whose earlier task is done and whose later task '+(state==='quota' ? 'waits for a provider' : 'was refused for a login')+' is not replaced by an order that rewrites the later task; the earlier order stays owed, and a line added is the same order',async t=>{
   const r=await twoTaskRepository(t,state);
@@ -2946,6 +3030,90 @@ for (const state of ['quota','login']) test('a ledger whose earlier task is done
   assert.equal(replaced.code,0,replaced.out);
   const now=r.ledger();
   assert.equal(now.supersedes,before.campaign);assert.deepEqual(now.carry.ids,['TASK-01']);
+});
+
+// Decision 78: a ledger of two tasks. TASK-01 is quarantined for exhausted retries; TASK-02 spent a rejection and then waits for a provider
+// (quota) or was refused (login). Replacing the ledger carries what TASK-02 spent and banned and nothing of TASK-01.
+const mixedLedger=async (t,stop)=>{
+  const r=await twoTaskRepository(t,'outside/outside');
+  assert.equal(r.cli('gosplan','prepare',r.control).code,0);
+  const rejection=()=>{
+    assert.equal(r.cli('gosplan','dispatch').code,0);
+    assert.equal(r.cli('worker','run').code,1);
+    return r.cli('retry');
+  };
+  rejection();rejection();
+  assert.equal(rejection().code,2);
+  rejection();
+  assert.equal(r.cli('gosplan','dispatch').code,0);
+  r.set('outside/'+stop);
+  assert.equal(r.cli('worker','run').code,1);
+  r.cli('retry');
+  const before=r.ledger();
+  assert.deepEqual(before.tasks.map(task=>task.id+' '+task.state),['TASK-01 QUARANTINED','TASK-02 IN_PROGRESS']);
+  assert.equal(before.tasks[0].hold,'PURGES_EXHAUSTED');
+  assert.ok(before.tasks[1].waiting || before.tasks[1].providerRefusal,'TASK-02 waits or was refused');
+  assert.ok(before.tasks[1].priorRecord,'TASK-02 has a ban');
+  return {r,before};
+};
+test('the task of a mixed ledger that waits can be continued by execute without any replace, and the quarantined one stays',async t=>{
+  const {r,before}=await mixedLedger(t,'quota');
+  r.set('outside/ok');
+  const out=r.cli('execute',r.control);
+  const now=r.ledger();
+  assert.equal(now.campaign,before.campaign,out.out);assert.equal(now.supersedes,undefined);
+  assert.deepEqual(now.tasks.map(task=>task.id+' '+task.state),['TASK-01 QUARANTINED','TASK-02 DONE']);
+  assert.doesNotMatch(out.out,/ILLEGAL_HALT/u);
+});
+for (const stop of ['quota','login']) for (const way of ['replace','reissue']) test('a mixed ledger ('+(stop==='quota' ? 'waiting' : 'refused')+') is not replaced ('+way+') by an order that leaves the quarantined task as it was: it stays quarantined and is not dispatched again',async t=>{
+  const {r,before}=await mixedLedger(t,stop);
+  let refused;
+  if (way==='replace') {
+    const again=r.begin('control-again',r.order);
+    refused=r.cli('gosplan','replace',again);
+  } else {
+    r.git('switch','-q','develop');r.git('switch','-qc','feature/y');
+    const again=r.begin('control-again',r.order);
+    refused=r.cli('execute',again);
+  }
+  assert.notEqual(refused.code,0,refused.out);
+  assert.match(refused.out,/격리된 과업을 그대로 두고는 대신할 수 없습니다 · 원인: 과업 TASK-01은 재시도 소진으로 격리되었고 이 지시에서 그 구간이 바뀌지 않았습니다/u);
+  assert.match(refused.out,/다음: 그 과업의 지시를 고치고 새 계획 승인을 받은 뒤 다시 대신하거나, 멈춘 과업은 원인을 고친 뒤 그 브랜치\(feature\/x\)에서 execute로 이어 가세요/u);
+  const now=r.ledger();
+  assert.equal(now.campaign,before.campaign);assert.equal(now.revision,before.revision,'no new ledger was published');
+  assert.equal(now.tasks[0].state,'QUARANTINED');assert.equal(now.tasks[0].attempt,3);
+});
+// A reissue takes the same order only (orderFollows), so a changed quarantined task reaches the new ledger by gosplan replace.
+for (const stop of ['quota','login']) for (const way of ['replace']) test('a mixed ledger ('+(stop==='quota' ? 'waiting' : 'refused')+') is replaced ('+way+') by an order that adds a line to the quarantined task: it gets a fresh count, the other task keeps its attempts and bans, and a later rejection is no illegal halt',async t=>{
+  const {r,before}=await mixedLedger(t,stop);
+  let control;
+  if (way==='replace') {
+    control=r.begin('control-first',r.addedFirst);
+    const replaced=r.cli('gosplan','replace',control);
+    assert.equal(replaced.code,0,replaced.out);
+  } else {
+    r.git('switch','-q','develop');r.git('switch','-qc','feature/y');
+    control=r.begin('control-first',r.addedFirst);
+    const prepared=r.cli('gosplan','prepare',control);
+    assert.equal(prepared.code,0,prepared.out);
+  }
+  const now=r.ledger();
+  assert.equal(now.supersedes,before.campaign);
+  assert.equal(now.supersededStop.kind,stop==='quota' ? 'waiting' : 'provider-refusal');
+  const [first,second]=now.tasks;
+  assert.equal(first.state,'PENDING');assert.equal(first.attempt,0,'a fresh count');
+  assert.equal(first.priorRecord,undefined,'no bans of the quarantine');assert.equal(first.carriedPurges,undefined);
+  assert.deepEqual(second.priorRecord,before.tasks[1].priorRecord,'the bans of the task that waited');
+  assert.equal(second.carriedPurges,1);
+  assert.equal(second.attempt,before.tasks[1].attempt-1,'a run that was dispatched and has not ended spent no attempt');
+  // Three rejections of the task with the fresh count end in a quarantine whose halt proof the ledger accepts.
+  r.set('outside/ok');
+  const out=r.cli('execute',control);
+  assert.doesNotMatch(out.out,/ILLEGAL_HALT/u);
+  const last=r.ledger();
+  assert.equal(last.tasks[0].state,'QUARANTINED');assert.equal(last.tasks[0].hold,'PURGES_EXHAUSTED');
+  assert.deepEqual((last.tasks[0].decisions??[]).map(row=>row.action),['PURGE','PURGE','PURGE'],'three rejections of its own');
+  assert.equal(last.tasks[1].state,'DONE');
 });
 
 test('a lease whose process belongs to another user is refused with its cause and the next step, not with the raw kill error',async t=>{

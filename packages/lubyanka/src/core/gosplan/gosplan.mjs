@@ -447,10 +447,10 @@ export const timeoutRefusals = 3;
 // does not rest, whatever record of an earlier hold it still carries.
 // The process is the one that wrote the reservation (its start time is compared with the recorded one, as a lease is). Where that cannot be
 // told (another user's process, ps not allowed) it does not count as running, and `warn` is told why (decision 74).
-export function runningTask(task, warn) {
+export function runningTask(task, warn, start) {
   const lease = task.politruk?.status === 'RUNNING' ? task.politruk : task.worker;
   if (!['RUNNING', 'CHECKING_ABORT'].includes(lease?.status) || !Number.isSafeInteger(lease.pid) || lease.pid < 1) return false;
-  const found = leaseProcess(lease.pid, lease.started);
+  const found = leaseProcess(lease.pid, lease.started, start);
   if (found === 'unknown') warn?.('과업 ' + task.id + '의 실행 예약(pid ' + lease.pid + ')이 지금도 도는지 확인할 수 없어(다른 사용자의 프로세스이거나 ps를 쓸 수 없음) 실행 중으로 보지 않았습니다. 그 프로세스가 이 원장의 실행이면 끝나기를 기다린 뒤 이어 가세요.');
   return found === 'alive';
 }
@@ -595,6 +595,8 @@ async function settledElsewhere(root, previous, owner, tip, rest) {
   return { tip, since: opened, tasks };
 }
 
+// The stops whose ledger is replaced with what it spent and banned carried over (decisions 66 and 79).
+export const resumingKinds = ['waiting', 'provider-refusal', 'timeout-refusal', 'settings-changed'];
 const restLabels = {waiting:'제공자 응답 대기', 'provider-refusal':'제공자 거부(로그인·명령)', 'timeout-refusal':'시간 초과 거부(설정을 올려야 함)',
   'settings-changed':'설정 변경 멈춤', 'unrun-legacy':'0.14.7 이하가 발령해 워커가 아직 돌지 않은 원장', damaged:'손상', 'below-floor':'하한보다 오래된 원장', quarantined:'격리'};
 // What the refusal to open a new order says about the ledger that holds it back: which one, in what state, why it stands, and the
@@ -602,7 +604,7 @@ const restLabels = {waiting:'제공자 응답 대기', 'provider-refusal':'제�
 function holdingBack(previous, rest) {
   const branch = String(previous.ref ?? '').replace(/^refs\/heads\//u, '');
   const where = '원장 ' + previous.campaign.slice(0, 12) + '(브랜치 ' + branch + ', ' + previous.tasks.filter(task => task.state !== 'DONE').map(task => task.id + ' ' + task.state).join(', ') + ')';
-  if (!rest) return ' 원인: ' + where + '는 실행할 수 있는 과업이 남아 있어 끝나지 않았습니다. 다음: 그 브랜치(' + branch + ')에서 execute로 이어 가세요. 이 상태의 원장은 미룰 수 없습니다.';
+  if (!rest) return ' 원인: ' + where + '는 실행할 수 있는 과업이 남아 있어 끝나지 않았습니다. 다음: (1) 그 브랜치(' + branch + ')에서 execute로 이어 가세요; (2) 그 브랜치에서 같은 지시를 다시 begin했다면 gosplan replace <지시 폴더>로 이 원장을 대신하세요. 이 상태의 원장은 미룰 수 없습니다.';
   const ways = {
     waiting: ['원인을 고친 뒤, 그 브랜치에서 다른 지시를 begin하지 않았다면 그 브랜치에서 execute로 이어 가기(다른 지시를 begin한 뒤에는 이 길이 같은 거부로 돌아오니 (2)를 쓰세요)', '그 브랜치에서 gosplan replace <지시 폴더>로 같은 지시(또는 원문에 줄을 더한 지시)로 대신하기', '통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin한 뒤 execute로 다시 발령하기'],
     'settings-changed': ['통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin한 뒤 execute로 다시 발령하기(이 브랜치에서는 대신할 수 없습니다)'],
@@ -866,10 +868,19 @@ export async function prepare(root, control, replace = false, warnings = []) {
   }
   // A ledger that waited or was refused is replaced by the same order without the attempts it spent and the bans its rejections left
   // being cleared (decision 66): a task whose order is unchanged keeps its attempts, one whose order gained lines keeps its bans.
-  if ((replace || reissued) && ['waiting', 'provider-refusal', 'timeout-refusal'].includes(rest?.kind) && previous.intakeSeal) {
+  // A ledger that stopped on a changed setting is replaced the same way (decision 79).
+  if ((replace || reissued) && resumingKinds.includes(rest?.kind) && previous.intakeSeal) {
+    // A task that is quarantined for exhausted retries carries nothing (decision 78): with its order section changed it is issued with
+    // a fresh count (decision 70). With the section unchanged it stays quarantined, and the new ledger cannot hold the quarantine
+    // (its halt proof is bound to the ledger that made it), so the replacement is refused and the quarantine stays where it is.
+    const stuck = tasks.filter(task => previous.tasks.some(row => row.id === task.id && row.state === 'QUARANTINED' && row.rawHash === task.rawHash));
+    if (stuck.length) {
+      const ids = stuck.map(task => task.id).join(', ');
+      throw new Error('격리된 과업을 그대로 두고는 대신할 수 없습니다 · 원인: 과업 ' + ids + '은 재시도 소진으로 격리되었고 이 지시에서 그 구간이 바뀌지 않았습니다. 대신하면 격리가 풀려 같은 지시로 시도 횟수를 새로 받습니다(원장 ' + previous.campaign.slice(0, 12) + '). 다음: 그 과업의 지시를 고치고 새 계획 승인을 받은 뒤 다시 대신하거나, 멈춘 과업은 원인을 고친 뒤 그 브랜치(' + String(previous.ref ?? '').replace(/^refs\/heads\//u, '') + ')에서 execute로 이어 가세요.');
+    }
     for (const task of tasks) {
       const prior = previous.tasks.find(row => row.id === task.id);
-      if (!prior || prior.state === 'DONE' || task.state !== 'PENDING') continue;
+      if (!prior || prior.state === 'DONE' || prior.state === 'QUARANTINED' || task.state !== 'PENDING') continue;
       if (prior.priorRecord) {
         const bytes = await controlFile(recordDir(root, prior.priorRecord.revision), 'anti_priors.json');
         if (hash(bytes) !== prior.priorRecord.digest) throw new Error('재시도 금지 조건 지문이 다릅니다.');

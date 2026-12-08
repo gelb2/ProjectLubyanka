@@ -65,8 +65,9 @@ export function ownLease() {
 // Whether the process a reservation names is still the one that made it: 'alive', 'gone' (no such process, or another one holds the ID now),
 // or 'unknown' (this caller may not look: another user's process, or ps is not allowed). A reservation written before the start time was
 // recorded is judged by the ID alone.
-export function leaseProcess(pid,started) {
-  const now=typeof started==='string' && started ? processStart(pid) : '';
+// `start` reads a process's start time (it is replaced only by tests, to stand for a caller that may not run ps).
+export function leaseProcess(pid,started,start=processStart) {
+  const now=typeof started==='string' && started ? start(pid) : '';
   if (now) return now===started ? 'alive' : 'gone';
   try { process.kill(pid,0); }
   catch (error) { return error.code==='ESRCH' ? 'gone' : 'unknown'; }
@@ -376,9 +377,9 @@ async function eventsFor(root,ledger,task,files) {
 async function carriedRejections(root,ledger,task) {
   const stored=task.carriedPurges ?? 0;
   if (!stored) return 0;
-  // Only a replacement of a ledger that waited or was refused carries rejections.
+  // Only a replacement of a ledger that waited, was refused or stopped on a changed setting carries rejections.
   if (!Number.isSafeInteger(stored) || stored<0 || typeof ledger.supersedes!=='string' ||
-      !['waiting','provider-refusal','timeout-refusal'].includes(ledger.supersededStop?.kind)) throw invalid();
+      !['waiting','provider-refusal','timeout-refusal','settings-changed'].includes(ledger.supersededStop?.kind)) throw invalid();
   let before;
   for (let revision=ledger.inputRevision-1; revision>=1 && !before; revision--) {
     const earlier=await ledgerAt(recordDir(root,revision)).catch(()=>undefined);

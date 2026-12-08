@@ -564,7 +564,7 @@ export async function verifySettlements(root,ledger,integrationRef,base) {
   return head;
 }
 
-export async function recover(root) {
+export async function recover(root,start) {
   const ledger = await latest(root,{repairInvalidStop:true});
   const cancellation=await cancelled(root,ledger?.plan?.task);
   if (cancellation) return cancellation;
@@ -578,7 +578,7 @@ export async function recover(root) {
   if (!['RUNNING','CHECKING_ABORT'].includes(reservation?.status) || !Number.isSafeInteger(reservation.pid) || reservation.pid<1)
     throw Error('회수할 실행 예약이 없습니다 · 원인: 과업 ' + task.id + '은(는) ' + (task.waiting ? '다른 제공자의 응답을 기다리는 중이고(' + waitedWords(task.waiting.since) + ')' : task.providerRefusal ? '제공자를 쓸 수 없어 멈춰 있고(' + String(task.providerRefusal.reason ?? '').replace(/\s+/gu,' ').slice(0,300) + ')' : '상태 ' + task.state + '이며') +
       ' 실행 중인 워커나 감찰이 없습니다. 다음: ' + (task.waiting || task.providerRefusal ? (task.waiting ? 'execute를 다시 실행해 이어 가세요(제공자가 돌아온 뒤).' : 'execute를 다시 실행해 이어 가세요(사용자가 원인을 고친 뒤).') : 'gosplan status로 상태를 확인하고, 이어 갈 일이면 execute를 실행하세요.'));
-  const found=leaseProcess(reservation.pid,reservation.started);
+  const found=leaseProcess(reservation.pid,reservation.started,start);
   if (found!=='alive') {
     const fault=await workerFault(root,ledger,task,{code:'ESRCH',pid:reservation.pid});
     // Where the process cannot be looked at (another user's, or ps is not allowed) it does not count as running (decision 74).
