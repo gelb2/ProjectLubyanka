@@ -784,9 +784,9 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
     branch('feature/second');
     ok(p.git('branch','-D',orderA),'A lost its branch');
     staged(second,b);
-    const damaged = /격리된 원문의 지문이 다릅니다\.$/u;
+    const damaged = /격리된 원문의 지문이 다릅니다\.(?: · .*)?$/su;
     withChangedFile(record(stuck.inputRevision,'original.txt'),'Tampered.\n',()=>{
-      refused(/^격리된 원문의 지문이 다릅니다\.$/u);
+      refused(/^격리된 원문의 지문이 다릅니다\.(?: · .*)?$/su);
       put('defer.json',defer);
       refused(new RegExp(legacy.source+' 격리된 원문의 지문이 다릅니다\\.$','u'),damaged);
       rmSync(join(control,'defer.json'));
@@ -888,7 +888,7 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
     assert.equal(run('execute').code,2,'B must exhaust its retries');
     const current = value('gosplan','status');
     assert.equal(current.tasks[0].halt_proof?.reason,'PURGES_EXHAUSTED');
-    refused(/^격리 작업에는 변경한 지시와 새 계획 승인이 필요합니다\.$/u,undefined,'replace');
+    refused(/^격리 작업에는 변경한 지시와 새 계획 승인이 필요합니다\.(?: · .*)?$/su,undefined,'replace');
     branch('feature/third');
     staged(third,c);
     put('defer.json',{campaign:current.campaign,reason:'A second deferral.'});
@@ -1062,7 +1062,7 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
         assertUnreadable(value('begin',join(control,'orders.md')));
         ok(p.git('switch','-q',orderA),'resume the owed order with a tampered original');
         staged(continued,a);
-        refused(/^격리된 원문의 지문이 다릅니다\.$/u,undefined,'replace');
+        refused(/^격리된 원문의 지문이 다릅니다\.(?: · .*)?$/su,undefined,'replace');
       });
       withChangedFile(originalPath,undefined,()=>{
         assertUnreadable(value('gosplan','status'));

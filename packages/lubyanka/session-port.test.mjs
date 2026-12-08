@@ -53,7 +53,7 @@ test('the port refuses an event or a decision whose shape is wrong, naming the f
   for (const [change, field] of [[{ port: 2 }, 'port'], [{ kind: 'nope' }, 'kind'], [{ product: '' }, 'product'],
     [{ session: { id: 'x' } }, 'session.id'], [{ cwd: '' }, 'cwd'], [{ roots: 'a' }, 'roots'], [{ profile: 'other' }, 'profile'],
     [{ kind: 'tool-before', tool: { class: 'weird' } }, 'tool.class']])
-    assert.throws(() => checkEvent({ ...good, ...change }), error => error.message === '세션 사건 형식 오류 · ' + field, field);
+    assert.throws(() => checkEvent({ ...good, ...change }), error => error.message.startsWith('세션 사건 형식 오류 · ' + field + ' · 다음: '), field);
   assert.throws(() => checkEvent(null), /세션 사건 형식 오류/u);
   assert.throws(() => checkDecision({ port: 1, verdict: 'maybe' }), /decision/u);
   assert.throws(() => checkDecision(deny('T-3', '')), /decision\.reason/u);

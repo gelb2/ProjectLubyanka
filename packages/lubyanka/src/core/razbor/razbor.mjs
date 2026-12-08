@@ -1,4 +1,5 @@
 import { section } from '../shared/ssot.mjs';
+import { refusal, SAME } from '../shared/refusal.mjs';
 import { createHash, createPrivateKey, createPublicKey, randomUUID, verify } from 'node:crypto';
 import { mkdir, readFile, realpath, readdir, lstat } from 'node:fs/promises';
 import { join, isAbsolute, dirname, basename } from 'node:path';
@@ -31,7 +32,6 @@ const instruction = [
 function safeRef(ref) {
   return typeof ref==='string' && ref.startsWith('refs/heads/') && !ref.startsWith('refs/heads/razbor/');
 }
-const privateKeyMessage='라즈보르 공개키 자리에 개인키가 들어 있습니다. 공개키(SPKI PEM)만 등록하세요. 이 개인키는 에이전트가 읽을 수 있는 곳에 놓였던 것으로 보고 새 키를 만드세요.';
 const isPrivateKey=value=>{
   if (typeof value!=='string') return false;
   if (/PRIVATE KEY/u.test(value)) return true;
@@ -39,11 +39,20 @@ const isPrivateKey=value=>{
 };
 // A private key is not accepted in the place of the public key (createPublicKey derives one from it). Only the text
 // that the public key exports as is stored.
+const publicKeyRefusal=()=>refusal('RAZBOR-PUBLIC-KEY', 'INPUT', '라즈보르 제어 설정 오류', {
+  cause: '공개키를 읽을 수 없거나 ed25519 키가 아닙니다.', next: 'ed25519 공개키(SPKI PEM)를 설정의 publicKey에 넣어 razbor configure를 다시 실행하세요.',
+});
+const signatureRefusal=()=>refusal('RAZBOR-SIGNATURE', 'INPUT', '사용자 비준 서명 오류', {
+  cause: '변경안을 찾을 수 없거나 이유가 비었거나 서명이 이 결정과 맞지 않습니다.', next: 'razbor status로 변경안과 서명할 메시지를 확인한 뒤 올바른 서명으로 다시 실행하세요.',
+});
 function publicKeyText(value) {
-  if (isPrivateKey(value)) throw Error(privateKeyMessage);
+  if (isPrivateKey(value)) throw refusal('RAZBOR-PRIVATE-KEY', 'INPUT', '라즈보르 공개키 자리에 개인키가 들어 있습니다.', {
+    cause: '개인키는 공개키 자리에 등록할 수 없습니다. 이 개인키는 에이전트가 읽을 수 있는 곳에 놓였던 것으로 봅니다.',
+    next: '새 키를 만들고 공개키(SPKI PEM)만 razbor configure로 등록하세요.',
+  });
   let key;
-  try { key=createPublicKey(value); } catch { throw Error('라즈보르 제어 설정 오류'); }
-  if (key.asymmetricKeyType!=='ed25519') throw Error('라즈보르 제어 설정 오류');
+  try { key=createPublicKey(value); } catch { throw publicKeyRefusal(); }
+  if (key.asymmetricKeyType!=='ed25519') throw publicKeyRefusal();
   return key.export({type:'spki',format:'pem'});
 }
 async function validateControl(root,input) {
@@ -288,8 +297,10 @@ export const signingMessage=(p,action,reason)=>{
 const impactHeads={weakens:'정책을 약하게 합니다','removes-text':'문서의 문장을 지웁니다',source:'소스를 바꿉니다'};
 function explicitRefusal(p,impact) {
   const what=impact.class==='weakens' ? impact.weakens.map(w=>w.kind+' '+w.at).join(', ') : p.item.target_path;
-  return Error('이 변경안은 '+impactHeads[impact.class]+' · '+what+'. 약화를 명시한 서명이 필요합니다. razbor status에서 이 변경안의 impact와 전후를 확인한 뒤 판 2 메시지("razbor/2", …, "'+
-    impact.class+'", "'+impact.digest+'")에 이유와 함께 서명하세요.');
+  return refusal('RAZBOR-EXPLICIT-SIGNATURE', 'POLICY', `이 변경안은 ${impactHeads[impact.class]} · ${what}`, {
+    cause: '약화를 명시한 서명이 필요합니다.',
+    next: 'razbor status에서 이 변경안의 impact와 전후를 확인한 뒤 판 2 메시지("razbor/2", …, "'+impact.class+'", "'+impact.digest+'")에 이유와 함께 서명하세요.',
+  });
 }
 
 async function deliver(p) {
@@ -319,20 +330,22 @@ export async function decide(root,decision,path) {
   if (!config) throw Error('감사 제어 설정 누락');
   return exclusive(root,async()=>{
     const log=await journal(root);
-    if (isPrivateKey(config.publicKey)) throw Error('등록된 감사 키가 개인키로 저장돼 있어 서명을 믿을 수 없습니다. .git/lubyanka/razbor/control.json을 지우고 새 공개키로 razbor configure를 다시 실행하세요. 대기 중인 변경안은 남습니다.');
+    if (isPrivateKey(config.publicKey)) throw refusal('RAZBOR-STORED-PRIVATE-KEY', 'INTEGRITY', '등록된 감사 키가 개인키로 저장돼 있어 서명을 믿을 수 없습니다.', {
+      cause: SAME, next: '.git/lubyanka/razbor/control.json을 지우고 새 공개키로 razbor configure를 다시 실행하세요. 대기 중인 변경안은 남습니다.',
+    });
     const p=log.rows.flatMap(r=>r.proposals ?? []).find(p=>p.id===permit.id);
     const reason=permit.reason;
     const signed=message=>{ try { return verify(null,Buffer.from(message),config.publicKey,Buffer.from(permit.signature,'base64')); } catch { return false; } };
-    if (!p || typeof reason!=='string' || (decision==='reject' && !reason.trim())) throw Error('사용자 비준 서명 오류');
+    if (!p || typeof reason!=='string' || (decision==='reject' && !reason.trim())) throw signatureRefusal();
     const impact=decision==='ratify' ? impactFor(p) : undefined;
     if (impact && explicitClasses.includes(impact.class)) {
       // An explicit class takes the version 2 signature and a reason. The version 1 signature of the same proposal
       // is told apart from a wrong one so that the owner is told what to sign.
       if (!reason.trim() || !signed(decisionMessageV2(p,decision,reason,impact))) {
         if (signed(decisionMessage(p,decision,reason))) throw explicitRefusal(p,impact);
-        throw Error('사용자 비준 서명 오류');
+        throw signatureRefusal();
       }
-    } else if (!signed(decisionMessage(p,decision,reason))) throw Error('사용자 비준 서명 오류');
+    } else if (!signed(decisionMessage(p,decision,reason))) throw signatureRefusal();
     const prior=log.rows.find(r=>r.id===p.id && r.decision);
     if (prior) {
       if (prior.decision!==decision || prior.reason!==reason) throw Error('이미 다른 결정이 기록되었습니다.');

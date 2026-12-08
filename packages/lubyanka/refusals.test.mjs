@@ -21,6 +21,9 @@ const pendingCeiling = new Set([
   'managed.mjs', 'method-audit.mjs', 'native-runtime.mjs',
   'oracle.mjs', 'plan-authority.mjs', 'report.mjs',
   'session-install.mjs', 'session-run.mjs', 'session.mjs',
+  // Moved out of session.mjs by the session core split (B9): the counts moved with the code.
+  'adapters/codex/session.mjs', 'adapters/session-kit.mjs', 'src/core/session/device.mjs', 'src/core/session/mcp.mjs',
+  'src/core/session/records.mjs', 'src/core/session/workflow.mjs',
   'source-analysis.mjs', 'src/core/control/execute.mjs', 'src/core/control/fallback.mjs',
   'src/core/control/halt.mjs', 'src/core/gosplan/dispatch.mjs', 'src/core/gosplan/gosplan.mjs',
   'src/core/gosplan/intake.mjs', 'src/core/gosplan/interface-handoff.mjs', 'src/core/gosplan/owed.mjs',

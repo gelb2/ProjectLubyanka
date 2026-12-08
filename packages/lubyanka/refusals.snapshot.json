@@ -2,6 +2,61 @@
   "v": 1,
   "refusals": [
     {
+      "code": "RAZBOR-EXPLICIT-SIGNATURE",
+      "kind": "POLICY",
+      "head": "이 변경안은 <…> · <…>"
+    },
+    {
+      "code": "RAZBOR-PRIVATE-KEY",
+      "kind": "INPUT",
+      "head": "라즈보르 공개키 자리에 개인키가 들어 있습니다."
+    },
+    {
+      "code": "RAZBOR-PUBLIC-KEY",
+      "kind": "INPUT",
+      "head": "라즈보르 제어 설정 오류"
+    },
+    {
+      "code": "RAZBOR-SIGNATURE",
+      "kind": "INPUT",
+      "head": "사용자 비준 서명 오류"
+    },
+    {
+      "code": "RAZBOR-STORED-PRIVATE-KEY",
+      "kind": "INTEGRITY",
+      "head": "등록된 감사 키가 개인키로 저장돼 있어 서명을 믿을 수 없습니다."
+    },
+    {
+      "code": "SESSION-ADAPTER-COMMAND",
+      "kind": "INPUT",
+      "head": "세션 어댑터 명령 오류"
+    },
+    {
+      "code": "SESSION-ADAPTER-DECLARATION",
+      "kind": "INTEGRITY",
+      "head": "세션 어댑터 선언이 다릅니다 · <…>"
+    },
+    {
+      "code": "SESSION-ADAPTER-RUN",
+      "kind": "ENVIRONMENT",
+      "head": "세션 어댑터 실행 실패"
+    },
+    {
+      "code": "SESSION-EVENT-MALFORMED",
+      "kind": "INPUT",
+      "head": "세션 사건 형식 오류 · <…>"
+    },
+    {
+      "code": "SESSION-EVENT-UNSUPPORTED",
+      "kind": "INPUT",
+      "head": "지원하지 않는 세션 이벤트입니다."
+    },
+    {
+      "code": "SESSION-LEGACY-ADAPTER",
+      "kind": "INTEGRITY",
+      "head": "옛 세션 입구를 맡은 어댑터가 하나가 아닙니다."
+    },
+    {
       "code": "UNCLASSIFIED",
       "kind": "ENVIRONMENT",
       "head": "<원래 오류 문구>"

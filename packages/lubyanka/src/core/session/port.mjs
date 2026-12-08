@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { refusal, SAME } from '../shared/refusal.mjs';
 
 // The session port: the event an adapter hands in and the decision the core hands back.
 // The core names no product. Each product is an adapter folder that translates in both directions.
@@ -10,7 +11,9 @@ export const verdicts = ['pass', 'deny', 'ask-user', 'hold'];
 export const profiles = ['managed'];
 export const toolClasses = ['shell', 'edit', 'read', 'search', 'package', 'ask-user', 'agent', 'message', 'schedule', 'web', 'other'];
 
-const malformed = (field) => Error('세션 사건 형식 오류 · ' + field);
+const malformed = (field) => refusal('SESSION-EVENT-MALFORMED', 'INPUT', `세션 사건 형식 오류 · ${field}`, {
+  cause: SAME, next: '어댑터가 넘긴 사건의 ' + field + ' 항목을 고친 뒤 같은 입력을 다시 보내세요.',
+});
 
 // An event the core takes: the field names and kinds of P-2. A violation is refused by the field.
 export function checkEvent(event) {
@@ -68,7 +71,9 @@ export function declaredAdapters(packageDir) {
     try { declaration = JSON.parse(readFileSync(join(base, entry.name, 'session.json'), 'utf8')); }
     catch (error) { if (error.code === 'ENOENT') continue; throw error; }
     if (declaration.sessionPort !== PORT || declaration.id !== entry.name)
-      throw Error('세션 어댑터 선언이 다릅니다 · ' + entry.name);
+      throw refusal('SESSION-ADAPTER-DECLARATION', 'INTEGRITY', `세션 어댑터 선언이 다릅니다 · ${entry.name}`, {
+        cause: SAME, next: 'adapters/' + entry.name + '/session.json의 sessionPort와 id(폴더 이름)를 고치세요.',
+      });
     found.push({ id: declaration.id, dir: join(base, entry.name), entry: join(base, entry.name, 'session.mjs'), declaration });
   }
   return found.sort((a, b) => a.id.localeCompare(b.id));
@@ -77,7 +82,9 @@ export function declaredAdapters(packageDir) {
 // The adapter the registrations written up to 0.14.7 call through the old entry point.
 export function legacyAdapter(packageDir) {
   const legacy = declaredAdapters(packageDir).filter(({ declaration }) => declaration.legacyEntry === true);
-  if (legacy.length !== 1) throw Error('옛 세션 입구를 맡은 어댑터가 하나가 아닙니다.');
+  if (legacy.length !== 1) throw refusal('SESSION-LEGACY-ADAPTER', 'INTEGRITY', '옛 세션 입구를 맡은 어댑터가 하나가 아닙니다.', {
+    cause: SAME, next: 'adapters 아래 session.json 가운데 legacyEntry가 true인 것이 하나만 남게 고치세요.',
+  });
   return legacy[0];
 }
 
@@ -97,7 +104,8 @@ export function runAdapter(adapter, args, input, { signals = false } = {}) {
     child.once('close', (code, signal) => {
       for (const [name, handler] of handlers) process.removeListener(name, handler);
       const stdout = Buffer.concat(out).toString(), stderr = Buffer.concat(err).toString();
-      if (code !== 0) return reject(Error(stderr.trim() || stdout.trim() || '세션 어댑터 실행 실패 · ' + (signal ?? code)));
+      const detail = stderr.trim() || stdout.trim() || String(signal ?? code);
+      if (code !== 0) return reject(refusal('SESSION-ADAPTER-RUN', 'ENVIRONMENT', '세션 어댑터 실행 실패', { cause: detail }));
       resolve({ stdout, stderr });
     });
   });

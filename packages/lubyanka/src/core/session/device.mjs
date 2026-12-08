@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { controlLease } from '../control/halt.mjs';
 import { gitText } from '../shared/lab.mjs';
 import { stateDir } from '../shared/project.mjs';
+import { refusal, SAME } from '../shared/refusal.mjs';
 import { mayCorrectFinish } from '../../../gate.mjs';
 import { atomic, jsonFile, optionalRecord, sessionDir, ticket } from './records.mjs';
 import { checkEvent, deny, pass } from './port.mjs';
@@ -126,5 +127,7 @@ export async function decide(event) {
   if (event.kind === 'stop') return stopped(root, session);
   if (event.kind === 'instruction') return instructed(root, session, event.instruction.text);
   if (event.kind === 'tool-before') return beforeTool(root, session, event);
-  throw Error('지원하지 않는 세션 이벤트입니다.');
+  throw refusal('SESSION-EVENT-UNSUPPORTED', 'INPUT', '지원하지 않는 세션 이벤트입니다.', {
+    cause: SAME, next: '이 장치가 받는 사건(instruction, tool-before, stop)으로 보내세요.',
+  });
 }

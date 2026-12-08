@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { decide } from '../src/core/session/device.mjs';
 import { checkDecision, lower } from '../src/core/session/port.mjs';
+import { refusal, SAME } from '../src/core/shared/refusal.mjs';
 
 // The shared frame of a session adapter: the process it runs in, the declaration it reads, the core it calls.
 // What a product says and how it wants the answer shaped stay in the adapter's own file.
@@ -43,7 +44,7 @@ export async function main(adapter, [mode, ...args]) {
     else if (mode === 'describe') console.log(JSON.stringify({ declaration: adapter.declaration }));
     else if (mode === 'install') console.log(JSON.stringify(await adapter.install(JSON.parse(readFileSync(0, 'utf8')))));
     else if (mode === 'run' && adapter.run) console.log(JSON.stringify(await adapter.run(args, readFileSync(0, 'utf8'))));
-    else throw Error('세션 어댑터 명령 오류');
+    else throw refusal('SESSION-ADAPTER-COMMAND', 'INPUT', '세션 어댑터 명령 오류', { cause: SAME, next: 'hook, describe, install, run 가운데 하나로 부르세요.' });
   } catch (error) {
     console.error(error.message);
     process.exitCode = 2;
