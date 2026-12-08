@@ -3127,7 +3127,7 @@ for (const stop of ['quota','login']) for (const way of ['replace','reissue']) t
     assert.match(refused.out,/다음: 그 과업의 지시 구간을 고치고 새 계획 승인을 받은 뒤 그 브랜치\(feature\/x\)에서 gosplan replace <지시 폴더>로 대신하세요\(이 브랜치에서 같은 지시를 다시 begin했으므로 execute는 현재 과업이 달라 쓸 수 없습니다\)/u);
     assert.doesNotMatch(refused.out,/execute로 이어 가세요/u);
   } else {
-    assert.match(refused.out,/다음: \(1\) 멈춘 과업은 원인을 고친 뒤 그 브랜치\(feature\/x\)에서 execute로 이어 가거나, \(2\) 그 과업의 지시 구간을 고치고 새 계획 승인을 받은 뒤 그 브랜치에서 gosplan replace <지시 폴더>로 대신하세요/u);
+    assert.match(refused.out,/다음: \(1\) 멈춘 과업은 원인을 고친 뒤 그 브랜치\(feature\/x\)를 체크아웃한 작업 사본에서 execute로 이어 가거나, \(2\) 그 과업의 지시 구간을 고치고 새 계획 승인을 받은 뒤 그 브랜치에서 gosplan replace <지시 폴더>로 대신하세요/u);
   }
   const now=r.ledger();
   assert.equal(now.campaign,before.campaign);assert.equal(now.revision,before.revision,'no new ledger was published');
@@ -3256,13 +3256,13 @@ test('a quarantined task next to a task that waits for a provider: the refusal o
   const refused=r.cli('execute',r.begin('control-same',r.order));
   assert.notEqual(refused.code,0,refused.out);
   sameOrderRefused(refused.out);
-  assert.match(refused.out,/다음: \(1\) 멈춘 과업은 원인을 고친 뒤 그 브랜치\(feature\/x\)에서 execute로 이어 가거나, \(2\) 그 과업의 지시 구간을 고치고 새 계획 승인을 받은 뒤 그 브랜치에서 gosplan replace <지시 폴더>로 대신하세요/u);
+  assert.match(refused.out,/다음: \(1\) 멈춘 과업은 원인을 고친 뒤 그 브랜치\(feature\/x\)를 체크아웃한 작업 사본에서 execute로 이어 가거나, \(2\) 그 과업의 지시 구간을 고치고 새 계획 승인을 받은 뒤 그 브랜치에서 gosplan replace <지시 폴더>로 대신하세요/u);
   // An order that rewrites the waiting task is held back; the refusal names only the ways that work.
   r.fresh('feature/w');
   const held=r.cli('execute',r.begin('control-rewritten',r.rewritten));
   assert.notEqual(held.code,0,held.out);
   assert.match(held.out,/^미완료 원장이 있어 새 지시 묶음을 열 수 없습니다\./u);
-  assert.match(held.out,/다음: \(1\) 원인을 고친 뒤, 그 브랜치에서 다른 지시를 begin하지 않았다면 그 브랜치에서 execute로 이어 가기; \(2\) 격리된 과업\(TASK-01\)의 지시 구간을 고치고.*gosplan replace <지시 폴더>로 대신하기\(같은 지시는 격리 과업이 풀리므로 거부됩니다\)/u);
+  assert.match(held.out,/다음: \(1\) 원인을 고친 뒤, 이 작업 사본에서 다른 지시를 begin하지 않았다면 그 브랜치를 체크아웃한 작업 사본에서 execute로 이어 가기; \(2\) 격리된 과업\(TASK-01\)의 지시 구간을 고치고.*gosplan replace <지시 폴더>로 대신하기\(같은 지시는 격리 과업이 풀리므로 거부됩니다\)/u);
   // The second way, to the letter, on the branch of the ledger.
   r.git('switch','-q','feature/x');
   r.set('ok/ok');
@@ -3274,6 +3274,26 @@ test('a quarantined task next to a task that waits for a provider: the refusal o
   assert.equal(done.code,0,done.out);
   assert.equal(JSON.parse(done.stdout).status,'done');
   r.finishMerge('feature/x');
+});
+for (const stop of ['quota','login']) test('a quarantined task next to a task that '+(stop==='quota' ? 'waits' : 'was refused')+' with a setting that also changed: the refusal does not offer execute or replace on the old branch, and the way it names reaches finish merge',async t=>{
+  const {r,before}=await mixedLedger(t,stop);
+  r.raiseSetting(config=>{ config.checkTimeoutMs=123456; });
+  r.fresh('feature/y');
+  const refused=r.cli('execute',r.begin('control-same',r.order));
+  assert.notEqual(refused.code,0,refused.out);
+  sameOrderRefused(refused.out);
+  assert.match(refused.out,/다음: 그 과업의 지시 구간을 고치고 새 계획 승인을 받은 뒤 통합 브랜치의 lubyanka\.json에서 바뀐 설정을 고친 뒤 통합 브랜치의 끝에서 새 브랜치를 만들어 begin하고 execute로 다시 발령하세요/u);
+  assert.match(refused.out,/이 브랜치\(feature\/x\)의 execute와 replace는 봉인한 설정을 다시 써서 같은 거부로 돌아옵니다/u);
+  assert.doesNotMatch(refused.out,/\(1\) 멈춘 과업|execute로 이어 가거나|에서 gosplan replace <지시 폴더>로 대신하세요/u);
+  assert.equal(r.ledger().revision,before.revision);
+  // The way it names, to the letter: the section fixed, a new branch at the integration tip, begin, execute.
+  r.set('ok/ok');
+  r.fresh('feature/z');
+  const done=r.cli('execute',r.begin('control-first',r.addedFirst));
+  assert.equal(done.code,0,done.out);
+  assert.equal(JSON.parse(done.stdout).status,'done');
+  assert.equal(r.ledger().supersedes,before.campaign);
+  r.finishMerge('feature/z');
 });
 test('after the same order was begun again on the branch of a mixed ledger, the refusal says so and names the changed section with replace, which reaches finish merge',async t=>{
   const {r,before}=await mixedLedger(t,'quota');
@@ -3302,12 +3322,15 @@ test('a ledger whose every task is quarantined and whose setting changed: the re
   assert.match(refused.out,/격리된 과업을 그대로 두고는 대신할 수 없습니다 · 원인: 과업 TASK-01, TASK-02은 재시도 소진으로 격리되었고/u);
   assert.match(refused.out,/다음: 그 과업의 지시 구간을 고치고 새 계획 승인을 받은 뒤 통합 브랜치의 끝에서 새 브랜치를 만들어 begin하고 execute로 다시 발령하세요\(지워진 브랜치가 아니라 새 브랜치에서 하며/u);
   assert.doesNotMatch(refused.out,/그 브랜치\(feature\/x\)/u);
+  assert.match(refused.out,/남은 과업이 모두 격리되어 있어 격리된 구간의 끝에 줄을 더한 지시만 받습니다\(다시 쓴 지시는 다른 지시로 봅니다\)/u);
   assert.equal(r.ledger().revision,before.revision);
   // Where nothing but quarantined tasks is left, an order that rewrites one of them is another order, not the debt fixed.
   r.fresh('feature/w');
   const other=r.cli('execute',r.begin('control-rewritten',r.rewritten));
   assert.notEqual(other.code,0,other.out);
   assert.match(other.out,/^미완료 원장이 있어 새 지시 묶음을 열 수 없습니다\./u);
+  assert.match(other.out,/지시 구간 끝에 줄을 더하고\(남은 과업이 모두 격리되어 있어 줄을 더한 지시만 받으며 다시 쓴 지시는 다른 지시로 봅니다\)/u);
+  assert.doesNotMatch(other.out,/다른 과업의 구간은 그대로 두거나 줄만 더함/u);
   r.set('ok/ok');
   r.fresh('feature/z');
   const done=r.cli('execute',r.begin('control-both',r.addedBoth));

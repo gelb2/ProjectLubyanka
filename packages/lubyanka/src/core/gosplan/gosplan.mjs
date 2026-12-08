@@ -628,13 +628,15 @@ function stuckWays(previous, rest, begunAgain) {
   if (rest.kind === 'timeout-refusal') {
     return fix + '통합 브랜치의 lubyanka.json에서 거부가 말한 설정(model_timeout 또는 audit_timeout)을 올린 뒤 ' + reissue + '. 이 브랜치(' + branch + ')의 execute와 replace는 봉인한 한도를 다시 써서 같은 거부로 돌아옵니다';
   }
-  if (rest.kind === 'settings-changed') {
-    return fix + reissue + (others ? '. 이 브랜치(' + branch + ')의 execute와 replace는 봉인한 설정을 다시 써서 같은 거부로 돌아옵니다' : '');
+  // A waiting or refused ledger whose integration settings also changed has the same way out as a stop on the setting (as holdingBack reads it).
+  if (rest.kind === 'settings-changed' || rest.settingsChanged?.length) {
+    const settingFix = rest.kind === 'settings-changed' ? '' : '통합 브랜치의 lubyanka.json에서 바뀐 설정을 고친 뒤 ';
+    return fix + settingFix + reissue + (others ? '. 이 브랜치(' + branch + ')의 execute와 replace는 봉인한 설정을 다시 써서 같은 거부로 돌아옵니다' : '. 남은 과업이 모두 격리되어 있어 격리된 구간의 끝에 줄을 더한 지시만 받습니다(다시 쓴 지시는 다른 지시로 봅니다)');
   }
   if (begunAgain) {
     return fix + '그 브랜치(' + branch + ')에서 gosplan replace <지시 폴더>로 대신하세요(이 브랜치에서 같은 지시를 다시 begin했으므로 execute는 현재 과업이 달라 쓸 수 없습니다)';
   }
-  return '(1) 멈춘 과업은 원인을 고친 뒤 그 브랜치(' + branch + ')에서 execute로 이어 가거나, (2) ' + fix + '그 브랜치에서 gosplan replace <지시 폴더>로 대신하세요';
+  return '(1) 멈춘 과업은 원인을 고친 뒤 그 브랜치(' + branch + ')를 체크아웃한 작업 사본에서 execute로 이어 가거나, (2) ' + fix + '그 브랜치에서 gosplan replace <지시 폴더>로 대신하세요';
 }
 
 // What the refusal to open a new order says about the ledger that holds it back: which one, in what state, why it stands, and the
@@ -655,11 +657,13 @@ function holdingBack(previous, rest) {
   // A task that is quarantined for exhausted retries keeps the same order from being issued again (decision 82): the ways that name the
   // same order lead back to that refusal, so a ledger that holds such a task names only the ones that work (decision 84).
   const stuckTasks = (rest.open ?? []).filter(task => task.state === 'QUARANTINED');
-  const fix = '격리된 과업(' + stuckTasks.map(task => task.id).join(', ') + ')의 지시 구간을 고치고(다른 과업의 구간은 그대로 두거나 줄만 더함) 새 계획 승인을 받은 뒤 ';
+  // Where nothing but quarantined tasks is left only an order with lines appended to their sections is the same debt (decision 91).
+  const onlyStuck = stuckTasks.length === (rest.open ?? []).length;
+  const fix = '격리된 과업(' + stuckTasks.map(task => task.id).join(', ') + ')의 지시 구간' + (onlyStuck ? ' 끝에 줄을 더하고(남은 과업이 모두 격리되어 있어 줄을 더한 지시만 받으며 다시 쓴 지시는 다른 지시로 봅니다)' : '을 고치고(다른 과업의 구간은 그대로 두거나 줄만 더함)') + ' 새 계획 승인을 받은 뒤 ';
   if (resumingKinds.includes(rest.kind) && stuckTasks.length) {
     const kind = rest.settingsChanged?.length ? 'settings-changed' : rest.kind;
     const reissue = '통합 브랜치의 끝에서 새 브랜치를 만들어 그 지시로 begin하고 execute로 다시 발령하기';
-    ways.waiting = ['원인을 고친 뒤, 그 브랜치에서 다른 지시를 begin하지 않았다면 그 브랜치에서 execute로 이어 가기', fix + '그 브랜치에서 gosplan replace <지시 폴더>로 대신하기(같은 지시는 격리 과업이 풀리므로 거부됩니다)', fix + reissue];
+    ways.waiting = ['원인을 고친 뒤, 이 작업 사본에서 다른 지시를 begin하지 않았다면 그 브랜치를 체크아웃한 작업 사본에서 execute로 이어 가기', fix + '그 브랜치에서 gosplan replace <지시 폴더>로 대신하기(같은 지시는 격리 과업이 풀리므로 거부됩니다)', fix + reissue];
     ways['provider-refusal'] = ways.waiting;
     ways['timeout-refusal'] = [fix + '통합 브랜치의 lubyanka.json에서 거부가 말한 설정(model_timeout 또는 audit_timeout)을 올린 뒤 ' + reissue + '(이 브랜치의 execute와 replace는 봉인한 한도를 다시 써서 같은 거부로 돌아옵니다)'];
     ways['settings-changed'] = [fix + reissue + '(같은 지시는 격리 과업이 풀리므로 거부되고, 이 브랜치에서는 대신할 수 없습니다)'];
