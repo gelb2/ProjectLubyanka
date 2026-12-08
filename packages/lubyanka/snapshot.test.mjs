@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+// The session core's cases start Git repositories, which the isolated unit lab cannot run: they run here, on the host.
+import './session-core.cases.mjs';
 import {execFileSync,spawn,spawnSync} from 'node:child_process';
 import {drainSlot,groupMayExist,stopOwnedGroup} from './src/core/sharashka/worker-processes.mjs';
 import {verifyCommands} from './src/core/shared/ports.mjs';
