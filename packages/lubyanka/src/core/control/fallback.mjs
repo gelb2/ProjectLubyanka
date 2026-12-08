@@ -18,6 +18,9 @@ import { signedRows } from '../politruk/politruk.mjs';
 import { otherProvider, refusedByProvider, timedOutWords, waitedWords, waitingForProvider } from '../shared/provider.mjs';
 
 const providerStops = [waitingForProvider, refusedByProvider];
+import { refusal, SAME } from '../shared/refusal.mjs';
+const status = 'lubyanka gosplan <Git 루트> status';
+const restore = `원장 기록이 발령 때와 다릅니다. 백업이 있으면 되돌리고, 없으면 ${status}로 상태를 확인하세요.`;
 import { inspect } from '../voenpred/voenpred.mjs';
 
 const bans = {
@@ -32,7 +35,7 @@ const bans = {
 
 export function antiPrior(attempt,row) {
   const code = row.category ?? row.stage;
-  if (!Object.hasOwn(bans,code)) throw new Error('미등록 실패 유형');
+  if (!Object.hasOwn(bans,code)) throw refusal('FALLBACK-BAN-UNKNOWN', 'INTERNAL', '미등록 실패 유형', { cause: SAME, next: '패키지 결함입니다. 이 문구를 보고하세요.' });
   // Model explanations may quote source or raw logs. Carry a coordinate, never the explanation.
   const location = /^([^\s:]{1,150}):(\d{1,8}(?:,\d{1,8})?)(?:\s|$)/u.exec(row.evidence ?? '');
   const measured = /^관측 불일치 · ([A-Za-z0-9_.-]{1,64}) 실측 (-?\d+(?:\.\d+)?)$/u.exec(row.evidence ?? '');
@@ -94,7 +97,7 @@ async function workerFault(root,ledger,task,details) {
   const policy=retryBudget(ledger.retryVersion);
   const used=(task.decisions ?? []).filter(ref=>ref.action==='RECOVER').length;
   if (details.code==='ESRCH' && task.worker?.status==='RUNNING' && task.worker.containers) {
-    throw Error('이전 실행기의 워커 정리를 확인할 수 없습니다.');
+    throw refusal('FALLBACK-WORKER-CONTAINERS', 'INTEGRITY', '이전 실행기의 워커 정리를 확인할 수 없습니다.', { cause: '이전 실행기가 만든 워커 컨테이너가 남아 있는지 알 수 없습니다.', next: `이전 실행기가 만든 컨테이너를 정리한 뒤 ${status}로 상태를 확인하세요.` });
   }
   if (recoverableWorker(task,details.code)) {
     const slots=workerSlots(stateDir(root),task.worker);
@@ -116,12 +119,12 @@ export async function retry(root) {
   const cancellation=await cancelled(root,ledger?.plan?.task);
   if (cancellation) return cancellation;
   const task = selectTask(ledger);
-  if (!task || !['IN_PROGRESS','VOENPRED_PASS'].includes(task.state)) throw new Error('반려 처리할 시도가 없습니다 · 원인: 진행 중인 과업이 없거나 상태가 반려할 수 있는 단계가 아닙니다. 다음: gosplan status로 상태를 확인하세요.');
+  if (!task || !['IN_PROGRESS','VOENPRED_PASS'].includes(task.state)) throw refusal('FALLBACK-NO-ATTEMPT', 'STATE', '반려 처리할 시도가 없습니다', { cause: '진행 중인 과업이 없거나 상태가 반려할 수 있는 단계가 아닙니다.', next: 'gosplan status로 상태를 확인하세요.' });
   if (task.worker?.status==='FAILED' && task.worker.processes)
     await Promise.all(workerSlots(stateDir(root),task.worker).map(drainSlot));
   if (task.worker?.status==='ABORT_REVIEW') {
     await approvedPlan(root,ledger);
-    if (gitText(root,['rev-parse',ledger.ref])!==task.head) throw Error('항명 심사 기준 HEAD가 이동했습니다.');
+    if (gitText(root,['rev-parse',ledger.ref])!==task.head) throw refusal('FALLBACK-ABORT-HEAD-MOVED', 'STATE', '항명 심사 기준 HEAD가 이동했습니다.', { cause: '작업 브랜치의 끝이 항명 심사를 시작한 커밋과 달라졌습니다.', next: `작업 브랜치 ${ledger.ref}의 끝을 원장의 커밋 ${task.head.slice(0,8)}로 되돌린 뒤 같은 명령을 다시 실행하세요.` });
     const locked=await lockedPacket(root,task);
     task.worker.status='CHECKING_ABORT';
     Object.assign(task.worker,ownLease());
@@ -130,7 +133,7 @@ export async function retry(root) {
     const results=[];
     try {
       for (const entry of task.worker.abortClaims) {
-        if (entry.lockHash!==task.lockHash || entry.head!==task.head || entry.attempt!==task.attempt) throw Error('항명 시도 결합 오류');
+        if (entry.lockHash!==task.lockHash || entry.head!==task.head || entry.attempt!==task.attempt) throw refusal('FALLBACK-ABORT-BINDING', 'INTEGRITY', '항명 시도 결합 오류', { cause: '항명 기록의 잠금·커밋·시도 번호가 이 과업의 시도와 맞지 않습니다.', next: restore });
         results.push({id:entry.id,...assessAbort(root,ledger,task,locked,entry.claim,entry.provider)});
       }
     } catch (error) {
@@ -229,17 +232,17 @@ export async function retry(root) {
       rejected_prior:'ILLEGAL_HALT',refutation_evidence:'WORKER_NO_VALID_CANDIDATE',
       hard_ban:'원문 계약에 맞는 후보 또는 검증 가능한 항명을 제출한다.'},task.preferred ?? 'codex');
   }
-  if (task.politruk?.status === 'RUNNING' || !task.voenpred) throw new Error('검측 또는 감찰이 끝나지 않았습니다.');
+  if (task.politruk?.status === 'RUNNING' || !task.voenpred) throw refusal('FALLBACK-CHECKS-UNFINISHED', 'STATE', '검측 또는 감찰이 끝나지 않았습니다.', { cause: '검측 기록이 없거나 감찰이 아직 진행 중입니다.', next: 'lubyanka execute <Git 루트>로 검측과 감찰을 끝낸 뒤 다시 실행하세요.' });
   const rows = task.politruk ? await signedRows(root,task.politruk,'politruk_verdict.json') : await signedRows(root,task.voenpred,'voenpred_report.json');
   return rejectCandidates(root,ledger,task,rows);
 }
 
 async function rejectCandidates(root,ledger,task,rows,files={}) {
-  if (!rows.length || rows.some(r=>r.verdict !== 'REJECT')) throw Error('대상 후보의 반려 기록이 필요합니다.');
+  if (!rows.length || rows.some(r=>r.verdict !== 'REJECT')) throw refusal('FALLBACK-NO-REJECTION', 'STATE', '대상 후보의 반려 기록이 필요합니다.', { cause: '검측·감찰 기록에 반려 판정이 없거나 반려가 아닌 판정이 섞여 있습니다.', next: `${status}로 과업 상태를 확인하고 그 상태에서 이어 갈 명령을 쓰세요.` });
   const row=rows.find(r=>r.type==='FAULT') ?? rows.find(r=>!r.delta && !r.localBuild) ?? rows[0];
   const candidate=task.worker.candidates.find(c=>row.id ? c.id===row.id : c.tree===row.target?.tree);
   if (!candidate || row.target.head!==task.head || row.target.lockHash!==task.lockHash || row.target.attempt!==task.attempt ||
-      row.target.token!==task.token || row.target.tree!==candidate.tree) throw Error('반려 후보·시도 결합 오류');
+      row.target.token!==task.token || row.target.tree!==candidate.tree) throw refusal('FALLBACK-REJECT-BINDING', 'INTEGRITY', '반려 후보·시도 결합 오류', { cause: '반려 기록의 후보·커밋·잠금·시도 값이 이 과업의 시도와 맞지 않습니다.', next: restore });
   const details={tree:candidate.tree,reportHash:hash(JSON.stringify(row))};
   // No audit could be had: the audit is asked again by the next execute. No attempt is spent and no fault is recorded.
   if (row.type==='FAULT' && providerStops.includes(row.faultCode)) {
@@ -331,34 +334,34 @@ export async function settle(root,action,approvalFile,warnings) {
 
 async function settleStep(root,action,approvalFile,warnings) {
   const ledger = await latest(root);
-  if (!ledger) throw new Error('원장이 없습니다.');
+  if (!ledger) throw refusal('FALLBACK-NO-LEDGER', 'STATE', '원장이 없습니다.', { cause: SAME, next: 'lubyanka execute <Git 루트> <지시 폴더>로 원장을 만든 뒤 다시 실행하세요.' });
   const cancellation=await cancelled(root,ledger?.plan?.task);
   if (cancellation) return cancellation;
   const task = selectTask(ledger);
   if (action === 'integrate' && (!task || task.state === 'PENDING')) {
-    if (!ledger.plan) throw new Error('현재 지시로 승인된 계획과 원장이 필요합니다.');
+    if (!ledger.plan) throw refusal('FALLBACK-NO-PLAN', 'STATE', '현재 지시로 승인된 계획과 원장이 필요합니다.', { cause: '원장에 승인된 계획이 없습니다.', next: 'lubyanka execute <Git 루트> <지시 폴더>로 승인된 계획과 원장을 만든 뒤 다시 실행하세요.' });
     await approvedPlan(root,ledger);
     const done = ledger.tasks.find(t=>t.state === 'DONE' && t.merged === ledger.head);
     if (done && currentRef(root) === ledger.ref && gitText(root,['rev-parse',ledger.ref]) === done.merged) {
       return {status:'done',id:done.id,head:done.merged,...await owedOutput(root,ledger)};
     }
   }
-  if (task?.state !== 'POLITRUK_PASS') throw new Error('양쪽 판정이 필요한 작업입니다.');
+  if (task?.state !== 'POLITRUK_PASS') throw refusal('FALLBACK-NEEDS-BOTH-VERDICTS', 'STATE', '양쪽 판정이 필요한 작업입니다.', { cause: `과업의 상태가 ${task?.state ?? '없음'}입니다(POLITRUK_PASS가 아닙니다).`, next: 'lubyanka execute <Git 루트>로 검측과 감찰을 끝낸 뒤 다시 실행하세요.' });
   const applyingAmendment = action!=='approve' && task.lockHashes?.['amended.json'] && task.offer?.merge &&
     gitText(root,['rev-parse',ledger.ref])===task.offer.merge;
   const plan = applyingAmendment ? undefined : await approvedPlan(root,ledger);
-  if (currentRef(root) !== ledger.ref || ledger.ref === plan?.releaseRef) throw new Error('배차된 작업 브랜치에서 실행하세요. 배포 브랜치는 배포 승격 절차를 사용합니다.');
-  if (!ledger.plan) throw new Error('승인된 계획으로 새로 배차하세요.');
+  if (currentRef(root) !== ledger.ref || ledger.ref === plan?.releaseRef) throw refusal('FALLBACK-WRONG-BRANCH', 'STATE', '배차된 작업 브랜치에서 실행하세요. 배포 브랜치는 배포 승격 절차를 사용합니다.', { cause: `지금 체크아웃한 브랜치가 원장의 작업 브랜치 ${ledger.ref}가 아니거나 배포 브랜치입니다.`, next: `그 작업 브랜치 ${ledger.ref}를 체크아웃한 작업 사본에서 같은 명령을 실행하세요.` });
+  if (!ledger.plan) throw refusal('FALLBACK-REDISPATCH', 'STATE', '승인된 계획으로 새로 배차하세요.', { cause: '원장에 승인된 계획이 없습니다.', next: 'lubyanka execute <Git 루트> <지시 폴더>로 승인된 계획에 맞춰 새로 배차하세요.' });
   const locked = await lockedPacket(root,task);
   const candidate = task.worker.candidates.find(c=>c.id === task.winner);
   await checkedCandidate(root,task);
-  if (gitText(root,['rev-parse','refs/lubyanka/candidates/' + candidate.id]) !== candidate.tree) throw new Error('후보 참조가 달라졌습니다.');
+  if (gitText(root,['rev-parse','refs/lubyanka/candidates/' + candidate.id]) !== candidate.tree) throw refusal('FALLBACK-CANDIDATE-REF', 'INTEGRITY', '후보 참조가 달라졌습니다.', { cause: '후보 참조 refs/lubyanka/candidates가 가리키는 트리가 원장의 후보와 다릅니다.', next: restore });
   const config = locked['checks.json'];
   const high = requiresApproval(config,locked['gost.json'],locked['scope.json']);
   const permit = {task:task.id,token:task.token,tree:candidate.tree};
   if (action === 'approve') {
     const approval = JSON.parse(await readFile(approvalFile,'utf8'));
-    if (!Object.entries(permit).every(([k,v])=>approval[k] === v) || approval.decision !== 'APPROVE') throw new Error('현재 후보를 지정한 사용자 승인이 필요합니다.');
+    if (!Object.entries(permit).every(([k,v])=>approval[k] === v) || approval.decision !== 'APPROVE') throw refusal('FALLBACK-APPROVAL-MISMATCH', 'STATE', '현재 후보를 지정한 사용자 승인이 필요합니다.', { cause: '승인 파일이 현재 후보의 task·token·tree와 decision APPROVE를 담고 있지 않습니다.', next: 'lubyanka settle <Git 루트> approve <승인파일>의 파일에 현재 후보의 task·token·tree와 decision APPROVE를 담아 다시 실행하세요.' });
     task.approval = permit;
     await publish(root,ledger);
     return {status:'approved',...permit};
@@ -367,11 +370,11 @@ async function settleStep(root,action,approvalFile,warnings) {
   const head = gitText(root,['rev-parse',ledger.ref]);
   // The branch is read twice. Whether this run records the amended fingerprints was decided at the first reading.
   if (applyingAmendment ? head!==task.offer.merge : task.lockHashes?.['amended.json'] && task.offer && head===task.offer.merge)
-    throw Error('기준 브랜치가 이동했습니다.');
+    throw refusal('FALLBACK-BRANCH-MOVED-OFFER', 'STATE', '기준 브랜치가 이동했습니다.', { cause: '작업 브랜치의 끝이 원장이 기대하는 커밋과 다릅니다.', next: `${status}로 원장이 기대하는 커밋을 확인하고, 작업 브랜치 ${ledger.ref}를 그 커밋으로 되돌린 뒤 같은 명령을 다시 실행하세요.` });
   if (task.offer && head === task.offer.merge) {
     const checkOffer=({integrationRef,releaseRef})=>{
       if (ledger.ref===releaseRef || !offerParents(root,task,head,ledger.ref===integrationRef) ||
-          gitText(root,['rev-parse',head+'^{tree}'])!==candidate.tree) throw Error('병합 부모 또는 트리 불일치');
+          gitText(root,['rev-parse',head+'^{tree}'])!==candidate.tree) throw refusal('FALLBACK-OFFER-PARENTS', 'INTEGRITY', '병합 부모 또는 트리 불일치', { cause: '병합 제안 커밋의 부모나 트리가 후보와 맞지 않습니다.', next: restore });
     };
     const recordSettlement=async()=>{
       if (applyingAmendment) {
@@ -394,7 +397,7 @@ async function settleStep(root,action,approvalFile,warnings) {
     };
     return applyingAmendment ? admission(root,ledger.plan.task,recordSettlement) : recordSettlement();
   }
-  if (head !== task.head) throw new Error('기준 브랜치가 이동했습니다.');
+  if (head !== task.head) throw refusal('FALLBACK-BRANCH-MOVED', 'STATE', '기준 브랜치가 이동했습니다.', { cause: '작업 브랜치의 끝이 배차 때 커밋과 다릅니다.', next: `작업 브랜치 ${ledger.ref}의 끝을 원장의 커밋 ${task.head.slice(0,8)}로 되돌린 뒤 같은 명령을 다시 실행하세요.` });
   if (!task.offer) {
     const guard = plan && await settingsGuard(root,ledger,plan.integrationRef);
     if (guard?.stop || guard?.refuse) return {status:'pending',id:task.id,state:task.state,reason:guard.stop ?? guard.refuse};
@@ -421,7 +424,7 @@ async function settleStep(root,action,approvalFile,warnings) {
     return settleStep(root,'integrate',undefined,warnings);
   }
   if (action === 'offer') return {status:'ready',...task.offer};
-  if (await hasWorktreeChanges(root, candidate.tree) || gitText(root,['rev-parse','--verify','HEAD']) !== task.head) throw new Error('기존 작업을 보존하기 위해 깨끗한 작업 트리가 필요합니다.');
+  if (await hasWorktreeChanges(root, candidate.tree) || gitText(root,['rev-parse','--verify','HEAD']) !== task.head) throw refusal('FALLBACK-DIRTY-TREE', 'STATE', '기존 작업을 보존하기 위해 깨끗한 작업 트리가 필요합니다.', { cause: '작업 트리에 후보와 다른 미커밋 변경이 있거나 작업 브랜치의 끝이 원장의 커밋이 아닙니다.', next: `작업 트리의 변경을 커밋하거나 치우고 브랜치 ${ledger.ref}의 끝을 원장의 커밋으로 맞춘 뒤 같은 명령을 다시 실행하세요.` });
   try {
     await admission(root,ledger.plan?.task,()=>git(root,['merge','--ff-only','--no-overwrite-ignore',task.offer.merge]));
   } catch (error) {
@@ -444,7 +447,7 @@ function offerParents(root,task,commit,integrated) {
 
 async function checkedCandidate(root,task,final = false) {
   const candidate = task.worker.candidates.find(c=>c.id === task.winner);
-  if (!candidate) throw new Error('승인한 후보가 없습니다.');
+  if (!candidate) throw refusal('FALLBACK-NO-WINNER', 'STATE', '승인한 후보가 없습니다.', { cause: '과업에 채택된 후보(winner)가 없습니다.', next: `${status}로 과업 상태를 확인하세요.` });
   const matches = row => row.verdict === 'PASS' && row.target.tree === candidate.tree &&
     row.target.token === task.token && row.target.id === task.id && row.target.attempt === task.attempt &&
     row.target.head === task.head && row.target.lockHash === task.lockHash;
@@ -453,7 +456,7 @@ async function checkedCandidate(root,task,final = false) {
   if (!machine.some(matches) || !semantic.some(row=>matches(row) && row.id === candidate.id &&
       ['codex','claude'].includes(row.provider)) ||
       (final && !matches(await signedRows(root,task.mergeCheck,'merge_check.json')))) {
-    throw new Error('같은 후보의 독립 검측과 감찰 기록이 필요합니다.');
+    throw refusal('FALLBACK-NEEDS-SAME-CANDIDATE', 'STATE', '같은 후보의 독립 검측과 감찰 기록이 필요합니다.', { cause: '채택한 후보를 통과시킨 검측·감찰 서명 기록이 없습니다.', next: 'lubyanka execute <Git 루트>로 같은 후보의 검측과 감찰을 끝낸 뒤 다시 실행하세요.' });
   }
   return candidate;
 }
@@ -521,10 +524,10 @@ export async function endsOrderBranch(root,head,ref) {
 export async function completedCampaign(root,state,tree,source) {
   const ledger = await latest(root);
   if (!ledger?.plan || ledger.plan.task !== state.task || ledger.tasks.some(t=>t.state !== 'DONE') ||
-      (source && source !== ledger.head)) throw new Error('현재 지시의 네 단계 원장 완료 기록이 필요합니다.');
+      (source && source !== ledger.head)) throw refusal('FALLBACK-CAMPAIGN-INCOMPLETE', 'STATE', '현재 지시의 네 단계 원장 완료 기록이 필요합니다.', { cause: '원장에 이 지시의 완료 기록이 없거나 아직 끝나지 않은 과업이 있습니다.', next: 'lubyanka execute <Git 루트> <지시 폴더>로 모든 과업을 끝낸 뒤 다시 실행하세요.' });
   const {integrationRef} = await approvedPlan(root,ledger);
   const head=await verifySettlements(root,ledger,integrationRef,state.head);
-  if (gitText(root,['rev-parse',head + '^{tree}']) !== tree) throw new Error('완료한 원장과 제품 시험 후보가 다릅니다.');
+  if (gitText(root,['rev-parse',head + '^{tree}']) !== tree) throw refusal('FALLBACK-CAMPAIGN-TREE', 'STATE', '완료한 원장과 제품 시험 후보가 다릅니다.', { cause: '원장이 끝낸 트리가 제품 시험에 쓴 후보의 트리와 다릅니다.', next: `${status}로 원장의 마지막 커밋을 확인하고, 그 커밋의 트리로 제품 시험을 다시 하세요.` });
   return {campaign:ledger.campaign,head,task:ledger.plan.task,revision:ledger.revision};
 }
 
@@ -536,31 +539,31 @@ export async function verifySettlements(root,ledger,integrationRef,base) {
   const carried=ledger.carry?.ids ?? [];
   if (ledger.carry) {
     const {revision,digest}=ledger.carry;
-    if (!Number.isSafeInteger(revision) || revision<1 || revision>=ledger.inputRevision) throw Error('재발령 원장 판본 오류');
+    if (!Number.isSafeInteger(revision) || revision<1 || revision>=ledger.inputRevision) throw refusal('FALLBACK-CARRY-REVISION', 'INTEGRITY', '재발령 원장 판본 오류', { cause: '재발령 원장이 가리키는 앞 원장의 판본이 올바르지 않습니다.', next: restore });
     const bytes=await readFile(join(recordDir(root,revision),'ledger.json'));
-    if (hash(bytes)!==digest) throw Error('재발령 원장 지문 오류');
+    if (hash(bytes)!==digest) throw refusal('FALLBACK-CARRY-DIGEST', 'INTEGRITY', '재발령 원장 지문 오류', { cause: '앞 원장 파일의 지문이 재발령 원장이 적은 값과 다릅니다.', next: restore });
     const prior=readFormat('ledger',JSON.parse(bytes),join(recordDir(root,revision),'ledger.json')).value;
-    if (prior.ref!==ledger.ref || prior.head!==base || prior.revision!==revision) throw Error('재발령 기준 커밋 오류');
+    if (prior.ref!==ledger.ref || prior.head!==base || prior.revision!==revision) throw refusal('FALLBACK-CARRY-BASE', 'INTEGRITY', '재발령 기준 커밋 오류', { cause: '앞 원장의 브랜치·커밋·판본이 재발령 원장의 기록과 다릅니다.', next: restore });
     await verifySettlements(root,prior,integrationRef,prior.originHead ?? prior.plan.head);
     for (const id of carried) {
       const before=prior.tasks.find(t=>t.id===id && t.state==='DONE');
       const after=done.find(t=>t.id===id);
-      if (!before || !after || ['merged','winner','token','lockHash','rawHash','head'].some(k=>before[k]!==after[k])) throw Error('이전 채택 서명이 다릅니다.');
+      if (!before || !after || ['merged','winner','token','lockHash','rawHash','head'].some(k=>before[k]!==after[k])) throw refusal('FALLBACK-CARRY-SIGNATURE', 'INTEGRITY', '이전 채택 서명이 다릅니다.', { cause: '앞 원장에서 채택한 과업의 서명 값이 이어받은 기록과 다릅니다.', next: restore });
       await checkedCandidate(root,after,true);
     }
   }
   const ids=ledger.settlements ?? done.map(t=>t.id);
   const all=[...carried,...ids];
-  if (new Set(all).size!==all.length || all.length!==done.length || done.some(t=>!all.includes(t.id))) throw Error('채택 순서의 태스크가 다릅니다.');
+  if (new Set(all).size!==all.length || all.length!==done.length || done.some(t=>!all.includes(t.id))) throw refusal('FALLBACK-SETTLEMENT-ORDER', 'INTEGRITY', '채택 순서의 태스크가 다릅니다.', { cause: '채택 순서 목록이 끝난 과업 목록과 맞지 않습니다.', next: restore });
   for (const id of ids) {
     const task=done.find(t=>t.id===id);
     const candidate = await checkedCandidate(root,task,true);
     if (task.head !== head || task.merged !== task.offer.merge ||
         !offerParents(root,task,task.merged,ledger.ref === integrationRef) ||
-        gitText(root,['rev-parse',task.merged + '^{tree}']) !== candidate.tree) throw new Error('완료 후보 이력이 일치하지 않습니다.');
+        gitText(root,['rev-parse',task.merged + '^{tree}']) !== candidate.tree) throw refusal('FALLBACK-SETTLEMENT-HISTORY', 'INTEGRITY', '완료 후보 이력이 일치하지 않습니다.', { cause: '채택한 커밋의 부모·트리가 후보와 맞지 않습니다.', next: restore });
     head = task.merged;
   }
-  if (head!==ledger.head) throw Error('채택 이력과 최종 커밋이 다릅니다.');
+  if (head!==ledger.head) throw refusal('FALLBACK-SETTLEMENT-HEAD', 'INTEGRITY', '채택 이력과 최종 커밋이 다릅니다.', { cause: '채택 이력을 따라간 끝 커밋이 원장의 마지막 커밋과 다릅니다.', next: restore });
   return head;
 }
 
@@ -569,15 +572,17 @@ export async function recover(root,start) {
   const cancellation=await cancelled(root,ledger?.plan?.task);
   if (cancellation) return cancellation;
   const task = selectTask(ledger);
-  if (!task) throw Error('회수할 실행 예약이 없습니다 · 원인: 원장에 남은 과업이 없습니다. 다음: gosplan status로 원장의 상태를 확인하세요.');
+  if (!task) throw refusal('FALLBACK-NO-RESERVATION-TASK', 'STATE', '회수할 실행 예약이 없습니다', { cause: '원장에 남은 과업이 없습니다.', next: 'gosplan status로 원장의 상태를 확인하세요.' });
   if (task.state==='PURGING') {
     const priors=await signedRows(root,task.priorRecord,'anti_priors.json');
     return finishPurge(root,ledger,task,priors);
   }
   const reservation=task.politruk?.status==='RUNNING' ? task.politruk : task.worker;
   if (!['RUNNING','CHECKING_ABORT'].includes(reservation?.status) || !Number.isSafeInteger(reservation.pid) || reservation.pid<1)
-    throw Error('회수할 실행 예약이 없습니다 · 원인: 과업 ' + task.id + '은(는) ' + (task.waiting ? '다른 제공자의 응답을 기다리는 중이고(' + waitedWords(task.waiting.since) + ')' : task.providerRefusal ? '제공자를 쓸 수 없어 멈춰 있고(' + String(task.providerRefusal.reason ?? '').replace(/\s+/gu,' ').slice(0,300) + ')' : '상태 ' + task.state + '이며') +
-      ' 실행 중인 워커나 감찰이 없습니다. 다음: ' + (task.waiting || task.providerRefusal ? (task.waiting ? 'execute를 다시 실행해 이어 가세요(제공자가 돌아온 뒤).' : 'execute를 다시 실행해 이어 가세요(사용자가 원인을 고친 뒤).') : 'gosplan status로 상태를 확인하고, 이어 갈 일이면 execute를 실행하세요.'));
+    throw refusal('FALLBACK-NO-RESERVATION', 'STATE', '회수할 실행 예약이 없습니다', {
+      cause: `과업 ${task.id}은(는) ${task.waiting ? `다른 제공자의 응답을 기다리는 중이고(${waitedWords(task.waiting.since)})` : task.providerRefusal ? `제공자를 쓸 수 없어 멈춰 있고(${String(task.providerRefusal.reason ?? '').replace(/\s+/gu,' ').slice(0,300)})` : `상태 ${task.state}이며`} 실행 중인 워커나 감찰이 없습니다.`,
+      next: task.waiting || task.providerRefusal ? (task.waiting ? 'execute를 다시 실행해 이어 가세요(제공자가 돌아온 뒤).' : 'execute를 다시 실행해 이어 가세요(사용자가 원인을 고친 뒤).') : 'gosplan status로 상태를 확인하고, 이어 갈 일이면 execute를 실행하세요.',
+    });
   const found=leaseProcess(reservation.pid,reservation.started,start);
   if (found!=='alive') {
     const fault=await workerFault(root,ledger,task,{code:'ESRCH',pid:reservation.pid});

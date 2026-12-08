@@ -2,6 +2,866 @@
   "v": 1,
   "refusals": [
     {
+      "code": "ANALYSIS-CJS-ENTRY",
+      "kind": "TREE",
+      "head": "동적 CommonJS 공개 항목"
+    },
+    {
+      "code": "ANALYSIS-CJS-NAME",
+      "kind": "TREE",
+      "head": "동적 CommonJS 공개 이름"
+    },
+    {
+      "code": "ANALYSIS-CONDITIONAL",
+      "kind": "POLICY",
+      "head": "조건부 공개 API에는 호스트 선언 분석기가 필요합니다."
+    },
+    {
+      "code": "ANALYSIS-DYNAMIC",
+      "kind": "POLICY",
+      "head": "동적 API에는 호스트 선언 분석기를 등록하세요."
+    },
+    {
+      "code": "ANALYSIS-FILE",
+      "kind": "INPUT",
+      "head": "어댑터가 지원하지 않는 파일입니다."
+    },
+    {
+      "code": "ANALYSIS-MEMBER",
+      "kind": "POLICY",
+      "head": "동적 멤버는 호스트 선언 분석기가 필요합니다."
+    },
+    {
+      "code": "ANALYSIS-NAME",
+      "kind": "TREE",
+      "head": "공개 이름의 정적 선언을 판독할 수 없습니다."
+    },
+    {
+      "code": "ANALYSIS-PARAMETER",
+      "kind": "TREE",
+      "head": "공개 선언 인자 구문을 해석할 수 없습니다."
+    },
+    {
+      "code": "ANALYSIS-PORT",
+      "kind": "INTERNAL",
+      "head": "지원하지 않는 분석 포트"
+    },
+    {
+      "code": "CONTRACT-BEHAVIOR-FOLDER",
+      "kind": "POLICY",
+      "head": "behaviorDocuments에는 숨김 폴더 밖의 저장소 상대 폴더 경로를 지정하세요."
+    },
+    {
+      "code": "CONTRACT-CANDIDATES",
+      "kind": "INPUT",
+      "head": "허용 후보 수는 1 또는 2입니다."
+    },
+    {
+      "code": "CONTRACT-CONSTRAINT-QUOTE",
+      "kind": "INPUT",
+      "head": "원문에 없는 명시적 제약입니다. 해당 태스크의 원문을 그대로 인용하세요."
+    },
+    {
+      "code": "CONTRACT-DIFFICULTY",
+      "kind": "INPUT",
+      "head": "워커 난이도가 올바르지 않습니다."
+    },
+    {
+      "code": "CONTRACT-DOCUMENTS-ONLY",
+      "kind": "INPUT",
+      "head": "documents_only는 불리언입니다."
+    },
+    {
+      "code": "CONTRACT-FIELD-MISSING",
+      "kind": "INPUT",
+      "head": "필수 필드 누락 · <…>"
+    },
+    {
+      "code": "CONTRACT-FIELD-UNKNOWN",
+      "kind": "INPUT",
+      "head": "미등록 필드 · <…>"
+    },
+    {
+      "code": "CONTRACT-GOST-VERSION",
+      "kind": "POLICY",
+      "head": "지원하지 않는 GOST 버전"
+    },
+    {
+      "code": "CONTRACT-LIST",
+      "kind": "INPUT",
+      "head": "유효하지 않은 목록 · <…>"
+    },
+    {
+      "code": "CONTRACT-NOTED-COUNT",
+      "kind": "INPUT",
+      "head": "제품 문서 관찰은 최대 20개까지 기록하세요."
+    },
+    {
+      "code": "CONTRACT-NOTED-ITEM",
+      "kind": "INPUT",
+      "head": "제품 문서 관찰에는 봉인 본문의 줄 좌표와 300자 이내의 한 줄을 지정하세요."
+    },
+    {
+      "code": "CONTRACT-OBJECT",
+      "kind": "INPUT",
+      "head": "JSON 객체가 필요합니다."
+    },
+    {
+      "code": "CONTRACT-REQUIRED",
+      "kind": "POLICY",
+      "head": "필수 검증 명령이 필요합니다."
+    },
+    {
+      "code": "CONTRACT-VERDICT",
+      "kind": "INPUT",
+      "head": "판정·사유·한 줄 근거를 확인하세요."
+    },
+    {
+      "code": "CONTRACT-VISUAL",
+      "kind": "INPUT",
+      "head": "visual은 불리언입니다."
+    },
+    {
+      "code": "CONTRACT-VISUAL-TOKENS",
+      "kind": "POLICY",
+      "head": "visual_tokens 객체가 필요합니다."
+    },
+    {
+      "code": "CONTRACT-WRITE-OVERLAP",
+      "kind": "INPUT",
+      "head": "쓰기 경로가 보호 경로 또는 다른 쓰기 경로와 겹칩니다 · <…>"
+    },
+    {
+      "code": "EXECUTE-LEDGER-STATE",
+      "kind": "INTEGRITY",
+      "head": "알 수 없는 원장 상태 · <…>"
+    },
+    {
+      "code": "EXECUTE-NO-ORDERS",
+      "kind": "STATE",
+      "head": "먼저 지시 폴더를 지정하세요."
+    },
+    {
+      "code": "FALLBACK-ABORT-BINDING",
+      "kind": "INTEGRITY",
+      "head": "항명 시도 결합 오류"
+    },
+    {
+      "code": "FALLBACK-ABORT-HEAD-MOVED",
+      "kind": "STATE",
+      "head": "항명 심사 기준 HEAD가 이동했습니다."
+    },
+    {
+      "code": "FALLBACK-APPROVAL-MISMATCH",
+      "kind": "STATE",
+      "head": "현재 후보를 지정한 사용자 승인이 필요합니다."
+    },
+    {
+      "code": "FALLBACK-BAN-UNKNOWN",
+      "kind": "INTERNAL",
+      "head": "미등록 실패 유형"
+    },
+    {
+      "code": "FALLBACK-BRANCH-MOVED",
+      "kind": "STATE",
+      "head": "기준 브랜치가 이동했습니다."
+    },
+    {
+      "code": "FALLBACK-BRANCH-MOVED-OFFER",
+      "kind": "STATE",
+      "head": "기준 브랜치가 이동했습니다."
+    },
+    {
+      "code": "FALLBACK-CAMPAIGN-INCOMPLETE",
+      "kind": "STATE",
+      "head": "현재 지시의 네 단계 원장 완료 기록이 필요합니다."
+    },
+    {
+      "code": "FALLBACK-CAMPAIGN-TREE",
+      "kind": "STATE",
+      "head": "완료한 원장과 제품 시험 후보가 다릅니다."
+    },
+    {
+      "code": "FALLBACK-CANDIDATE-REF",
+      "kind": "INTEGRITY",
+      "head": "후보 참조가 달라졌습니다."
+    },
+    {
+      "code": "FALLBACK-CARRY-BASE",
+      "kind": "INTEGRITY",
+      "head": "재발령 기준 커밋 오류"
+    },
+    {
+      "code": "FALLBACK-CARRY-DIGEST",
+      "kind": "INTEGRITY",
+      "head": "재발령 원장 지문 오류"
+    },
+    {
+      "code": "FALLBACK-CARRY-REVISION",
+      "kind": "INTEGRITY",
+      "head": "재발령 원장 판본 오류"
+    },
+    {
+      "code": "FALLBACK-CARRY-SIGNATURE",
+      "kind": "INTEGRITY",
+      "head": "이전 채택 서명이 다릅니다."
+    },
+    {
+      "code": "FALLBACK-CHECKS-UNFINISHED",
+      "kind": "STATE",
+      "head": "검측 또는 감찰이 끝나지 않았습니다."
+    },
+    {
+      "code": "FALLBACK-DIRTY-TREE",
+      "kind": "STATE",
+      "head": "기존 작업을 보존하기 위해 깨끗한 작업 트리가 필요합니다."
+    },
+    {
+      "code": "FALLBACK-NEEDS-BOTH-VERDICTS",
+      "kind": "STATE",
+      "head": "양쪽 판정이 필요한 작업입니다."
+    },
+    {
+      "code": "FALLBACK-NEEDS-SAME-CANDIDATE",
+      "kind": "STATE",
+      "head": "같은 후보의 독립 검측과 감찰 기록이 필요합니다."
+    },
+    {
+      "code": "FALLBACK-NO-ATTEMPT",
+      "kind": "STATE",
+      "head": "반려 처리할 시도가 없습니다"
+    },
+    {
+      "code": "FALLBACK-NO-LEDGER",
+      "kind": "STATE",
+      "head": "원장이 없습니다."
+    },
+    {
+      "code": "FALLBACK-NO-PLAN",
+      "kind": "STATE",
+      "head": "현재 지시로 승인된 계획과 원장이 필요합니다."
+    },
+    {
+      "code": "FALLBACK-NO-REJECTION",
+      "kind": "STATE",
+      "head": "대상 후보의 반려 기록이 필요합니다."
+    },
+    {
+      "code": "FALLBACK-NO-RESERVATION",
+      "kind": "STATE",
+      "head": "회수할 실행 예약이 없습니다"
+    },
+    {
+      "code": "FALLBACK-NO-RESERVATION-TASK",
+      "kind": "STATE",
+      "head": "회수할 실행 예약이 없습니다"
+    },
+    {
+      "code": "FALLBACK-NO-WINNER",
+      "kind": "STATE",
+      "head": "승인한 후보가 없습니다."
+    },
+    {
+      "code": "FALLBACK-OFFER-PARENTS",
+      "kind": "INTEGRITY",
+      "head": "병합 부모 또는 트리 불일치"
+    },
+    {
+      "code": "FALLBACK-REDISPATCH",
+      "kind": "STATE",
+      "head": "승인된 계획으로 새로 배차하세요."
+    },
+    {
+      "code": "FALLBACK-REJECT-BINDING",
+      "kind": "INTEGRITY",
+      "head": "반려 후보·시도 결합 오류"
+    },
+    {
+      "code": "FALLBACK-SETTLEMENT-HEAD",
+      "kind": "INTEGRITY",
+      "head": "채택 이력과 최종 커밋이 다릅니다."
+    },
+    {
+      "code": "FALLBACK-SETTLEMENT-HISTORY",
+      "kind": "INTEGRITY",
+      "head": "완료 후보 이력이 일치하지 않습니다."
+    },
+    {
+      "code": "FALLBACK-SETTLEMENT-ORDER",
+      "kind": "INTEGRITY",
+      "head": "채택 순서의 태스크가 다릅니다."
+    },
+    {
+      "code": "FALLBACK-WORKER-CONTAINERS",
+      "kind": "INTEGRITY",
+      "head": "이전 실행기의 워커 정리를 확인할 수 없습니다."
+    },
+    {
+      "code": "FALLBACK-WRONG-BRANCH",
+      "kind": "STATE",
+      "head": "배차된 작업 브랜치에서 실행하세요. 배포 브랜치는 배포 승격 절차를 사용합니다."
+    },
+    {
+      "code": "FOLLOWUP-FUNCTION",
+      "kind": "INPUT",
+      "head": "종료 확장에 requireFollowup 함수가 필요합니다."
+    },
+    {
+      "code": "FORMATS-ALGORITHM",
+      "kind": "INTERNAL",
+      "head": "알 수 없는 계산법입니다 · <…>"
+    },
+    {
+      "code": "FORMATS-JSON",
+      "kind": "INTEGRITY",
+      "head": "<…>을 JSON으로 읽을 수 없습니다."
+    },
+    {
+      "code": "FORMATS-READ-KIND",
+      "kind": "INTERNAL",
+      "head": "알 수 없는 기록 종류입니다 · <…>"
+    },
+    {
+      "code": "FORMATS-STAMP-KIND",
+      "kind": "INTERNAL",
+      "head": "알 수 없는 기록 종류입니다 · <…>"
+    },
+    {
+      "code": "FORMATS-STAMP-OBJECT",
+      "kind": "INTERNAL",
+      "head": "형식 표지는 객체 기록에만 적습니다 · <…>"
+    },
+    {
+      "code": "GIT-MODE-UNKNOWN",
+      "kind": "INTERNAL",
+      "head": "Git 하위 명령의 실행 환경이 정해지지 않았습니다 · <…>"
+    },
+    {
+      "code": "GIT-NO-SUBCOMMAND",
+      "kind": "INTERNAL",
+      "head": "Git 하위 명령이 없습니다."
+    },
+    {
+      "code": "HALT-BUDGET-VERSION",
+      "kind": "INTEGRITY",
+      "head": "지원하지 않는 재시도 예산 판본입니다."
+    },
+    {
+      "code": "HALT-CANCEL-RECEIPT",
+      "kind": "INTEGRITY",
+      "head": "사용자 취소 영수증이 손상됐습니다."
+    },
+    {
+      "code": "HALT-CANCEL-RECEIPT-FIELDS",
+      "kind": "INTEGRITY",
+      "head": "사용자 취소 영수증이 손상됐습니다."
+    },
+    {
+      "code": "HALT-CANCELLED-BY-USER",
+      "kind": "STATE",
+      "head": "사용자가 취소한 과업입니다."
+    },
+    {
+      "code": "HALT-CANCELLED-CHECK",
+      "kind": "STATE",
+      "head": "취소된 검사입니다."
+    },
+    {
+      "code": "HALT-CANCELLED-TASK",
+      "kind": "STATE",
+      "head": "취소된 과업입니다."
+    },
+    {
+      "code": "HALT-CHECK-NO-RESULT",
+      "kind": "ENVIRONMENT",
+      "head": "검사 프로세스가 결과 없이 종료했습니다."
+    },
+    {
+      "code": "HALT-CHECK-OPERATION",
+      "kind": "INTERNAL",
+      "head": "알 수 없는 검사 단계입니다."
+    },
+    {
+      "code": "HALT-CONTAINERS",
+      "kind": "INTEGRITY",
+      "head": "이전 실행기의 과업 정리를 확인할 수 없습니다."
+    },
+    {
+      "code": "HALT-ILLEGAL",
+      "kind": "INTEGRITY",
+      "head": "ILLEGAL_HALT · 현재 과업과 일치하는 독립 정지 증명이 필요합니다."
+    },
+    {
+      "code": "HALT-LEASE-CREATE",
+      "kind": "ENVIRONMENT",
+      "head": "실행 예약 생성 실패"
+    },
+    {
+      "code": "HALT-LEASE-EPERM",
+      "kind": "ENVIRONMENT",
+      "head": "실행 예약을 가진 프로세스(pid <…>)를 확인할 권한이 없습니다"
+    },
+    {
+      "code": "HALT-LEASE-OWNER",
+      "kind": "INTEGRITY",
+      "head": "실행 예약 소유 기록 오류"
+    },
+    {
+      "code": "HALT-LEASE-RELEASE",
+      "kind": "ENVIRONMENT",
+      "head": "실행 예약 해제 실패 · <…>"
+    },
+    {
+      "code": "HALT-LEASE-UPDATE",
+      "kind": "ENVIRONMENT",
+      "head": "실행 예약 갱신 실패 · <…>"
+    },
+    {
+      "code": "HALT-VERIFICATION-BUSY",
+      "kind": "STATE",
+      "head": "다른 검증이 진행 중입니다."
+    },
+    {
+      "code": "HARNESS-PLATFORM",
+      "kind": "ENVIRONMENT",
+      "head": "이 호스트의 작업 종료를 검증할 격리 어댑터가 필요합니다."
+    },
+    {
+      "code": "HARNESS-SANDBOX",
+      "kind": "ENVIRONMENT",
+      "head": "설치된 호스트 샌드박스 경로가 필요합니다."
+    },
+    {
+      "code": "LAB-CANCEL-RECEIPT",
+      "kind": "INTEGRITY",
+      "head": "취소 영수증 형식 오류"
+    },
+    {
+      "code": "LAB-CANCELLED",
+      "kind": "STATE",
+      "head": "사용자가 취소한 과업입니다."
+    },
+    {
+      "code": "LAB-CANDIDATE-TREE",
+      "kind": "ENVIRONMENT",
+      "head": "Git 후보 트리를 확인할 수 없습니다."
+    },
+    {
+      "code": "LAB-CHECK-TIMEOUT",
+      "kind": "POLICY",
+      "head": "checkTimeoutMs는 1000~3600000 사이의 정수여야 합니다."
+    },
+    {
+      "code": "LAB-COMMAND",
+      "kind": "INTERNAL",
+      "head": "시험 명령 또는 실행 시간 한도 오류"
+    },
+    {
+      "code": "LAB-FULL-OID",
+      "kind": "INTERNAL",
+      "head": "전체 Git 지문이 필요합니다."
+    },
+    {
+      "code": "LAB-GIT",
+      "kind": "ENVIRONMENT",
+      "head": "<…>"
+    },
+    {
+      "code": "LAB-PACKET-SIZE",
+      "kind": "INTERNAL",
+      "head": "격리 실행 입력 한도 오류"
+    },
+    {
+      "code": "LAB-REPORT-SIZE",
+      "kind": "INPUT",
+      "head": "종료 검토 입력이 20 MiB를 넘습니다."
+    },
+    {
+      "code": "LAB-REVISION",
+      "kind": "INTERNAL",
+      "head": "고정한 Git 커밋 또는 트리가 필요합니다."
+    },
+    {
+      "code": "LEDGER-REVISION",
+      "kind": "INTERNAL",
+      "head": "원장 판본 번호가 유효하지 않습니다."
+    },
+    {
+      "code": "LEDGER-ROOT",
+      "kind": "INPUT",
+      "head": "Git 작업 루트를 지정하세요."
+    },
+    {
+      "code": "LEDGER-UNREADABLE",
+      "kind": "INTEGRITY",
+      "head": "ledger.json을 JSON으로 읽을 수 없습니다"
+    },
+    {
+      "code": "LIFECYCLE-BEFORE",
+      "kind": "INPUT",
+      "head": "<…>의 착수 기록을 확인할 수 없습니다."
+    },
+    {
+      "code": "LIFECYCLE-DOC-INSIDE",
+      "kind": "INPUT",
+      "head": "문서는 프로젝트 내부에 있어야 합니다."
+    },
+    {
+      "code": "LIFECYCLE-DOC-RELATIVE",
+      "kind": "INPUT",
+      "head": "문서는 프로젝트 내부 상대 경로로 지정해야 합니다."
+    },
+    {
+      "code": "LIFECYCLE-DOCS-DISTINCT",
+      "kind": "INPUT",
+      "head": "정답지, 자아비판문, 작성 절차는 서로 다른 파일이어야 합니다."
+    },
+    {
+      "code": "LIFECYCLE-DOCS-IDENTITY",
+      "kind": "INPUT",
+      "head": "정답지와 자아비판문은 서로 다른 파일이어야 합니다."
+    },
+    {
+      "code": "LIFECYCLE-EMPTY",
+      "kind": "INPUT",
+      "head": "<…> 본문을 확인할 수 없습니다."
+    },
+    {
+      "code": "LIFECYCLE-INVALID-CLAIM",
+      "kind": "INPUT",
+      "head": "<…>"
+    },
+    {
+      "code": "LIFECYCLE-NOT-FILE",
+      "kind": "INPUT",
+      "head": "<…>은 일반 파일이어야 합니다."
+    },
+    {
+      "code": "LIFECYCLE-REVIEW-JSON",
+      "kind": "INPUT",
+      "head": "작업 검토 파일을 JSON으로 읽을 수 없습니다."
+    },
+    {
+      "code": "LIFECYCLE-REVIEW-RECORD",
+      "kind": "INPUT",
+      "head": "이 프로젝트의 start에서 생성한 작업 검토 파일이 필요합니다."
+    },
+    {
+      "code": "LIFECYCLE-SYMLINK",
+      "kind": "INPUT",
+      "head": "<…>은 일반 파일이어야 합니다."
+    },
+    {
+      "code": "MACOS-VERIFY-PLATFORM",
+      "kind": "ENVIRONMENT",
+      "head": "현재 호스트에는 이 검증 어댑터가 없습니다."
+    },
+    {
+      "code": "NATIVE-COMMAND",
+      "kind": "INTERNAL",
+      "head": "검증 명령 또는 시간 한도 오류"
+    },
+    {
+      "code": "NATIVE-GROUP-REAP",
+      "kind": "ENVIRONMENT",
+      "head": "검측 프로세스 그룹의 종료를 확인할 수 없습니다."
+    },
+    {
+      "code": "NATIVE-GROUP-UNCONFIRMED",
+      "kind": "ENVIRONMENT",
+      "head": "검측 프로세스 그룹의 종료를 확인할 수 없습니다."
+    },
+    {
+      "code": "NATIVE-REPORT-LIMIT",
+      "kind": "INTERNAL",
+      "head": "종료 검토 입력 한도 오류"
+    },
+    {
+      "code": "NATIVE-RESERVATION-STOPPED",
+      "kind": "ENVIRONMENT",
+      "head": "종료된 워커 검측 예약입니다."
+    },
+    {
+      "code": "NATIVE-RESULT",
+      "kind": "INTERNAL",
+      "head": "실행 결과 오류"
+    },
+    {
+      "code": "NATIVE-TOOLS-DIRECTORY",
+      "kind": "POLICY",
+      "head": "격리 데이터와 분리된 단일 설치 도구 디렉터리를 지정하세요."
+    },
+    {
+      "code": "NATIVE-TOOLS-ENTRY",
+      "kind": "POLICY",
+      "head": "검증 도구에는 절대 디렉터리 경로가 필요합니다."
+    },
+    {
+      "code": "NATIVE-TOOLS-LIST",
+      "kind": "POLICY",
+      "head": "검증 도구 디렉터리 목록 오류"
+    },
+    {
+      "code": "PORTS-ARRAY",
+      "kind": "POLICY",
+      "head": "호스트 정책 배열이 필요합니다."
+    },
+    {
+      "code": "PORTS-CAPTURE-ONE",
+      "kind": "POLICY",
+      "head": "시각 감찰에 사용할 기준 화면 한 개를 지정하세요."
+    },
+    {
+      "code": "PORTS-COMMAND-FAILED",
+      "kind": "TREE",
+      "head": "<…> · exit <…> · <…><…>"
+    },
+    {
+      "code": "PORTS-DELTA",
+      "kind": "TREE",
+      "head": "<…> · <…> 실측 <…>"
+    },
+    {
+      "code": "PORTS-EVIDENCE-BINDING",
+      "kind": "TREE",
+      "head": "등록한 환경과 기준판의 측정 증거가 필요합니다."
+    },
+    {
+      "code": "PORTS-GLOB",
+      "kind": "POLICY",
+      "head": "파일 glob 오류"
+    },
+    {
+      "code": "PORTS-GOAL-DIGEST",
+      "kind": "TREE",
+      "head": "<…> · 등록된 목표와 기준 파일의 지문이 다릅니다."
+    },
+    {
+      "code": "PORTS-MEASUREMENT-INVALID",
+      "kind": "TREE",
+      "head": "유한한 수치 관측 파일이 필요합니다."
+    },
+    {
+      "code": "PORTS-MEASUREMENT-MISSING",
+      "kind": "TREE",
+      "head": "<…> · 측정값이 없습니다"
+    },
+    {
+      "code": "PORTS-OWNERSHIP",
+      "kind": "POLICY",
+      "head": "<…> · 이 검사를 GOST verify_commands에 등록하세요."
+    },
+    {
+      "code": "PORTS-RECORD",
+      "kind": "POLICY",
+      "head": "호스트 정책 형식 또는 중복 ID 오류 · <…>"
+    },
+    {
+      "code": "PORTS-REQUIRED",
+      "kind": "POLICY",
+      "head": "필수 검증 명령이 필요합니다."
+    },
+    {
+      "code": "PROJECT-AGENTS-CHANGED",
+      "kind": "ENVIRONMENT",
+      "head": "도입 중 AGENTS.md가 변경됐습니다."
+    },
+    {
+      "code": "PROJECT-AGENTS-SECTION",
+      "kind": "STATE",
+      "head": "AGENTS.md의 루비얀카 절차를 복구하세요."
+    },
+    {
+      "code": "PROJECT-CONFIG-CHANGED",
+      "kind": "ENVIRONMENT",
+      "head": "도입 중 실행 설정이 변경됐습니다."
+    },
+    {
+      "code": "PROJECT-CONFIG-SHAPE",
+      "kind": "POLICY",
+      "head": "<…>의 구조 또는 문서 경로가 유효하지 않습니다."
+    },
+    {
+      "code": "PROJECT-DOC-EMPTY",
+      "kind": "INPUT",
+      "head": "<…>이 비어 있습니다."
+    },
+    {
+      "code": "PROJECT-DOCS-DISTINCT",
+      "kind": "POLICY",
+      "head": "필수 문서는 각기 다른 파일이어야 합니다."
+    },
+    {
+      "code": "PROJECT-JSON",
+      "kind": "INPUT",
+      "head": "<…>을 JSON으로 읽을 수 없습니다."
+    },
+    {
+      "code": "PROJECT-LOCK-BUSY",
+      "kind": "STATE",
+      "head": "다른 검증이 진행 중입니다. 중단된 작업의 lock은 소유 프로세스를 확인한 뒤 정리하세요."
+    },
+    {
+      "code": "PROJECT-NO-CONFIG",
+      "kind": "STATE",
+      "head": "이 작업 사본에 <…>이 없습니다."
+    },
+    {
+      "code": "PROJECT-NO-STATE",
+      "kind": "STATE",
+      "head": "begin으로 자아비판문 전문부터 읽으세요."
+    },
+    {
+      "code": "PROJECT-ORACLE-INIT",
+      "kind": "ENVIRONMENT",
+      "head": "<…>"
+    },
+    {
+      "code": "PROJECT-ORACLE-PROFILE",
+      "kind": "POLICY",
+      "head": "등록된 실행 정답 범위가 필요합니다."
+    },
+    {
+      "code": "PROJECT-PHRASES",
+      "kind": "POLICY",
+      "head": "호스트 문구 목록 오류 · <…>"
+    },
+    {
+      "code": "PROJECT-RELEASE-BRANCH",
+      "kind": "POLICY",
+      "head": "배포 브랜치 이름 오류"
+    },
+    {
+      "code": "PROJECT-RELEASE-TIP-UNRECORDED",
+      "kind": "INTEGRITY",
+      "head": "<…> 브랜치가 검증 훅을 거치지 않고 갱신됐습니다 · 기록 <…> · 현재 <…>."
+    },
+    {
+      "code": "PROJECT-ROOT",
+      "kind": "INPUT",
+      "head": "Git 저장소의 루트 경로를 지정하세요."
+    },
+    {
+      "code": "PROJECT-TIP-UNRECORDED",
+      "kind": "INTEGRITY",
+      "head": "통합 브랜치가 검증 훅을 거치지 않고 갱신됐습니다 · 기록 <…> · 현재 <…>. 기준은 사람이 커밋을 지정해야 다시 등록됩니다."
+    },
+    {
+      "code": "PROVIDER-AUDIT-SESSION",
+      "kind": "ENVIRONMENT",
+      "head": "허용되지 않은 감사 세션 또는 모델 도구 호출입니다."
+    },
+    {
+      "code": "PROVIDER-MODELS-LIST",
+      "kind": "POLICY",
+      "head": "lubyanka.json의 providerModels.<…>는 겹치지 않는 모델 이름 문자열의 비어 있지 않은 배열이어야 합니다(빈 문자열은 명령의 기본 모델, 이름은 영문자·숫자로 시작하고 영문자·숫자와 . _ : / - 만 씁니다)."
+    },
+    {
+      "code": "PROVIDER-MODELS-NAME",
+      "kind": "POLICY",
+      "head": "lubyanka.json의 providerModels에 알 수 없는 제공자 <…>가 있습니다. claude와 codex만 쓸 수 있습니다."
+    },
+    {
+      "code": "PROVIDER-MODELS-SHAPE",
+      "kind": "POLICY",
+      "head": "lubyanka.json의 providerModels는 {\"claude\":[...],\"codex\":[...]} 형태의 객체여야 합니다."
+    },
+    {
+      "code": "PROVIDER-REFUSED",
+      "kind": "ENVIRONMENT",
+      "head": "<…>"
+    },
+    {
+      "code": "PROVIDER-RUN-FAILED",
+      "kind": "ENVIRONMENT",
+      "head": "<…> 실행 실패 (exit <…>)"
+    },
+    {
+      "code": "PROVIDER-TOOL-CALL",
+      "kind": "ENVIRONMENT",
+      "head": "허용되지 않은 모델 도구 호출입니다."
+    },
+    {
+      "code": "PROVIDER-UNSUPPORTED",
+      "kind": "INTERNAL",
+      "head": "지원하지 않는 모델 제공자입니다."
+    },
+    {
+      "code": "PROVIDER-WAITING",
+      "kind": "ENVIRONMENT",
+      "head": "<…>"
+    },
+    {
+      "code": "RAZBOR-ADAPTER-CLI-ABSENT",
+      "kind": "ENVIRONMENT",
+      "head": "감사 CLI 없음"
+    },
+    {
+      "code": "RAZBOR-ADAPTER-CLI-GONE",
+      "kind": "ENVIRONMENT",
+      "head": "감사 CLI 없음"
+    },
+    {
+      "code": "RAZBOR-ADAPTER-CREDENTIAL",
+      "kind": "ENVIRONMENT",
+      "head": "감사 CLI 인증 경로에 일반 파일이 필요합니다."
+    },
+    {
+      "code": "RAZBOR-ADAPTER-NO-CLI",
+      "kind": "ENVIRONMENT",
+      "head": "등록할 감사 CLI를 찾을 수 없습니다."
+    },
+    {
+      "code": "RAZBOR-ADAPTER-NO-PIN",
+      "kind": "INTEGRITY",
+      "head": "감사 CLI 지문이 없습니다. native로 다시 등록하세요."
+    },
+    {
+      "code": "RAZBOR-ADAPTER-NPM-BINARY",
+      "kind": "ENVIRONMENT",
+      "head": "Codex npm 플랫폼 실행 파일 누락 · <…>"
+    },
+    {
+      "code": "RAZBOR-ADAPTER-NPM-DEPENDENCY",
+      "kind": "ENVIRONMENT",
+      "head": "Codex npm 플랫폼 의존성 누락"
+    },
+    {
+      "code": "RAZBOR-ADAPTER-NPM-LAUNCHER",
+      "kind": "ENVIRONMENT",
+      "head": "Codex npm 실행 경로 불일치"
+    },
+    {
+      "code": "RAZBOR-ADAPTER-NPM-PLATFORM",
+      "kind": "ENVIRONMENT",
+      "head": "Codex npm 플랫폼 패키지 불일치"
+    },
+    {
+      "code": "RAZBOR-ADAPTER-PIN-CHANGED",
+      "kind": "INTEGRITY",
+      "head": "등록한 감사 CLI 경로 또는 지문이 변경됐습니다. native로 다시 등록하세요."
+    },
+    {
+      "code": "RAZBOR-ADAPTER-PLATFORM",
+      "kind": "ENVIRONMENT",
+      "head": "이 호스트에서는 감사 CLI의 파일 격리를 검증할 수 없습니다."
+    },
+    {
+      "code": "RAZBOR-ADAPTER-REAL-BINARY",
+      "kind": "ENVIRONMENT",
+      "head": "감사 CLI의 실제 실행 파일을 확인할 수 없습니다 · <…>"
+    },
+    {
+      "code": "RAZBOR-ADAPTER-RUNTIME-CHANGED",
+      "kind": "INTEGRITY",
+      "head": "감사 실행기 지문이 변경됐습니다."
+    },
+    {
+      "code": "RAZBOR-ADAPTER-STAGE-DIGEST",
+      "kind": "INTEGRITY",
+      "head": "등록한 감사 CLI의 지문이 변경됐습니다. native로 다시 등록하세요."
+    },
+    {
       "code": "RAZBOR-EXPLICIT-SIGNATURE",
       "kind": "POLICY",
       "head": "이 변경안은 <…> · <…>"
@@ -55,6 +915,161 @@
       "code": "SESSION-LEGACY-ADAPTER",
       "kind": "INTEGRITY",
       "head": "옛 세션 입구를 맡은 어댑터가 하나가 아닙니다."
+    },
+    {
+      "code": "SNAPSHOT-BLOB-BOUNDARY",
+      "kind": "INTERNAL",
+      "head": "후보 blob 경계 불일치"
+    },
+    {
+      "code": "SNAPSHOT-BLOB-HEADER",
+      "kind": "INTERNAL",
+      "head": "후보 blob 지문 또는 크기 불일치"
+    },
+    {
+      "code": "SNAPSHOT-BLOB-READ",
+      "kind": "ENVIRONMENT",
+      "head": "<…>"
+    },
+    {
+      "code": "SNAPSHOT-BLOB-SHORT",
+      "kind": "ENVIRONMENT",
+      "head": "후보 blob의 데이터가 부족합니다."
+    },
+    {
+      "code": "SNAPSHOT-ENTRY",
+      "kind": "TREE",
+      "head": "지원하지 않는 후보 경로 또는 Git 항목입니다."
+    },
+    {
+      "code": "SNAPSHOT-ENTRY-COUNT",
+      "kind": "TREE",
+      "head": "후보의 파일·디렉터리가 32768개를 초과합니다."
+    },
+    {
+      "code": "SNAPSHOT-GIT-INSPECT",
+      "kind": "ENVIRONMENT",
+      "head": "<…>"
+    },
+    {
+      "code": "SNAPSHOT-LIMIT",
+      "kind": "POLICY",
+      "head": "snapshotLimitMiB는 1 이상 16384 이하의 정수입니다."
+    },
+    {
+      "code": "SNAPSHOT-SIZE",
+      "kind": "TREE",
+      "head": "후보가 <…> MiB를 초과합니다. 호스트의 lubyanka.json에 snapshotLimitMiB를 지정하세요."
+    },
+    {
+      "code": "SNAPSHOT-SYMLINK",
+      "kind": "TREE",
+      "head": "검증 후보에는 일반 파일만 허용합니다."
+    },
+    {
+      "code": "SNAPSHOT-TREE-OID",
+      "kind": "INTERNAL",
+      "head": "후보 트리의 전체 Git 지문이 필요합니다."
+    },
+    {
+      "code": "SNAPSHOT-TREE-OID-RESOLVED",
+      "kind": "INTERNAL",
+      "head": "후보 트리의 전체 Git 지문이 필요합니다."
+    },
+    {
+      "code": "SSOT-BINDING",
+      "kind": "POLICY",
+      "head": "SSOT 바인딩 오류"
+    },
+    {
+      "code": "SSOT-BINDING-CONFLICT",
+      "kind": "TREE",
+      "head": "SSOT 바인딩 충돌 · <…>"
+    },
+    {
+      "code": "SSOT-COMMAND",
+      "kind": "POLICY",
+      "head": "SSOT 검증 명령 누락 · <…>"
+    },
+    {
+      "code": "SSOT-DOCS-ARRAY",
+      "kind": "POLICY",
+      "head": "ssot_docs 배열이 필요합니다."
+    },
+    {
+      "code": "SSOT-ENTRY",
+      "kind": "POLICY",
+      "head": "SSOT 항목 또는 중복"
+    },
+    {
+      "code": "SSOT-GOST-MISMATCH",
+      "kind": "POLICY",
+      "head": "GOST와 SSOT 문서의 바인딩이 다릅니다."
+    },
+    {
+      "code": "SSOT-GOVERNS-FILE",
+      "kind": "TREE",
+      "head": "governs 일반 파일 필요 · <…>"
+    },
+    {
+      "code": "SSOT-GOVERNS-PATH",
+      "kind": "TREE",
+      "head": "governs 경로 누락 · <…>"
+    },
+    {
+      "code": "SSOT-GOVERNS-SYMBOL",
+      "kind": "TREE",
+      "head": "governs 심볼 오류"
+    },
+    {
+      "code": "SSOT-META",
+      "kind": "TREE",
+      "head": "SSOT 메타데이터 누락 · <…>"
+    },
+    {
+      "code": "SSOT-POLICY-VERIFIER",
+      "kind": "POLICY",
+      "head": "호스트 정책의 SSOT 검증 ID 누락 · <…>"
+    },
+    {
+      "code": "SSOT-PROTECT",
+      "kind": "POLICY",
+      "head": "SSOT 검증 파일을 보호하세요 · <…>"
+    },
+    {
+      "code": "SSOT-RECEIPT",
+      "kind": "TREE",
+      "head": "SSOT 검측 실패 · <…>"
+    },
+    {
+      "code": "SSOT-SECTION",
+      "kind": "TREE",
+      "head": "SSOT 섹션 누락 또는 중복"
+    },
+    {
+      "code": "SSOT-SYMBOL",
+      "kind": "TREE",
+      "head": "미확인 공개 심볼 · <…>"
+    },
+    {
+      "code": "SSOT-VERIFIER-FAILED",
+      "kind": "TREE",
+      "head": "<…>#<…>:<…> · <…>"
+    },
+    {
+      "code": "SSOT-VERIFIER-MISSING",
+      "kind": "POLICY",
+      "head": "SSOT 검증기 누락 · <…>"
+    },
+    {
+      "code": "TREE-DELTA-ENTRY",
+      "kind": "INTERNAL",
+      "head": "후보 트리 항목을 읽을 수 없습니다 · <…>"
+    },
+    {
+      "code": "TREE-DELTA-GIT",
+      "kind": "ENVIRONMENT",
+      "head": "<…>"
     },
     {
       "code": "UNCLASSIFIED",

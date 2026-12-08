@@ -1,5 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { devNull } from 'node:os';
+import { refusal, SAME } from './refusal.mjs';
+const reportDefect = '패키지 결함입니다. 이 문구와 실행한 명령을 함께 보고하세요.';
 
 // Every Git call of the package passes through runGit. How it runs follows from the subcommand, not
 // from the caller: a sealed call reads neither the user's nor the system's configuration, and the
@@ -30,13 +32,13 @@ export function subcommandOf(args) {
     if (arg === '-C' || arg === '-c' || arg === '--git-dir' || arg === '--work-tree' || arg === '--namespace') i++;
     else if (!arg.startsWith('-')) return arg;
   }
-  throw new Error('Git 하위 명령이 없습니다.');
+  throw refusal('GIT-NO-SUBCOMMAND', 'INTERNAL', 'Git 하위 명령이 없습니다.', { cause: SAME, next: reportDefect });
 }
 
 export function gitMode(name) {
   if (SEALED.includes(name)) return 'sealed';
   if (USER.includes(name)) return 'user';
-  throw new Error('Git 하위 명령의 실행 환경이 정해지지 않았습니다 · ' + name);
+  throw refusal('GIT-MODE-UNKNOWN', 'INTERNAL', `Git 하위 명령의 실행 환경이 정해지지 않았습니다 · ${name}`, { cause: SAME, next: reportDefect });
 }
 
 let safeDirectories;

@@ -211,3 +211,58 @@ test('refusals.snapshot.json names only registered kinds', () => {
   for (const entry of readJson(snapshotPath).refusals) assert.ok(kinds.includes(entry.kind) && (codePattern.test(entry.code) || fixedCodes.includes(entry.code)));
   assert.equal(relative(root, join(root, refusalHome)), refusalHome);
 });
+
+test('plain: true leaves .code unset so a reader of .code as a fault keeps its reading; the code stays in refusalCode', () => {
+  const plain = refusal('TEST-PLAIN', 'INPUT', '머리말', { cause: SAME, next: 'x', plain: true });
+  assert.equal(plain.code, undefined);
+  assert.equal(plain.refusalCode, 'TEST-PLAIN');
+  assert.ok(isRefusal(plain));
+  const coded = refusal('TEST-CODED', 'INPUT', '머리말', { cause: SAME, next: 'x' });
+  assert.deepEqual([coded.code, coded.refusalCode], ['TEST-CODED', 'TEST-CODED']);
+});
+
+test('converted verification errors keep their head, ruleId, runtimeCode and delta, and carry no .code', async () => {
+  const { verifyCommands } = await import('./src/core/shared/ports.mjs');
+  const row = { id: 'R-1', cmd: ['true'], required: true };
+  const run = result => { try { verifyCommands([row], () => result, []); } catch (error) { return error; } };
+  const failed = run({ exitCode: 1, stdout: '', stderr: 'boom' });
+  assert.match(failed.message, /^R-1 · exit 1 · boom · 원인: .* · 다음: /u);
+  assert.deepEqual([failed.ruleId, failed.code, failed.localBuild, isRefusal(failed)], ['R-1', undefined, false, true]);
+  const measuring = { ...row, measurement: { metric: 'm', expected: 1 } };
+  try { verifyCommands([measuring], () => ({ exitCode: 0, stdout: '2', stderr: '' }), []); assert.fail('no delta'); } catch (error) {
+    assert.match(error.message, /^R-1 · m 실측 2 · 원인: /u);
+    assert.deepEqual([error.ruleId, error.code, error.delta.observed], ['R-1', undefined, 2]);
+  }
+  try { verifyCommands([{ ...measuring, measurement: { metric: 'm', expected: 1 } }], () => ({ exitCode: 0, stdout: 'x', stderr: '' }), []); assert.fail('no invalid'); } catch (error) {
+    assert.match(error.message, /^유한한 수치 관측 파일이 필요합니다\. · 원인: /u);
+    assert.deepEqual([error.ruleId, error.runtimeCode, error.code], ['R-1', 'INVALID_MEASUREMENT', undefined]);
+  }
+});
+
+test('converted errors that callers read by code keep that code and their receipt', async () => {
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { checkCancellation } = await import('./src/core/shared/lab.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'refusals-cancel-'));
+  const marker = join(dir, 'cancel.json');
+  writeFileSync(marker, JSON.stringify({ status: 'cancelled', task: 't' }));
+  const before = process.env.LUBYANKA_ACTIVE_CANCEL_FILE;
+  process.env.LUBYANKA_ACTIVE_CANCEL_FILE = marker;
+  try {
+    assert.throws(() => checkCancellation(), error => error.code === 'CANCELLED' && error.receipt.task === 't' && isRefusal(error)
+      && error.message.startsWith('사용자가 취소한 과업입니다. · 다음: ') && error.refusalCode === 'LAB-CANCELLED');
+  } finally {
+    if (before === undefined) delete process.env.LUBYANKA_ACTIVE_CANCEL_FILE; else process.env.LUBYANKA_ACTIVE_CANCEL_FILE = before;
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const provider = await import('./src/core/shared/provider.mjs');
+  const refused = provider.providerRefusal('claude', Object.assign(new Error('x'), { code: 'ENOENT' }));
+  assert.deepEqual([refused.code, isRefusal(refused)], [provider.refusedByProvider, true]);
+  assert.match(refused.message, /^모델 호출을 마칠 수 없습니다 · 원인: .* · 다음: .*execute를 다시 실행하세요\.$/u);
+  const waiting = provider.providerWaiting(undefined, [['claude', Object.assign(new Error('late'), { code: 'ETIMEDOUT' })]]);
+  assert.deepEqual([waiting.code, isRefusal(waiting)], [provider.waitingForProvider, true]);
+  assert.match(waiting.message, /^모델 호출을 마칠 수 없습니다 · 원인: 응답하지 않았습니다 · claude\(late\) .* · 다음: 제공자가 돌아오면 execute를 다시 실행하세요\.$/u);
+  const { invalidReview } = await import('./src/core/shared/lifecycle.mjs');
+  const claim = invalidReview('review에 적용한 사용자 지시와 남은 항목 배열을 기록해야 합니다.');
+  assert.deepEqual([claim.code, claim.message.startsWith('review에 적용한 사용자 지시와 남은 항목 배열을 기록해야 합니다. · 다음: ')], ['INVALID_CLAIM', true]);
+});

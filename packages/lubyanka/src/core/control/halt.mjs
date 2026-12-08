@@ -8,13 +8,14 @@ import {randomUUID} from 'node:crypto';
 import {executionContext,command,gitText} from '../shared/lab.mjs';
 import {hash,save,stateDir} from '../shared/project.mjs';
 import {algorithms,originOf,read as readFormat,stamp} from '../shared/formats.mjs';
+import {refusal,SAME} from '../shared/refusal.mjs';
 
 const originalBudget = Object.freeze({version:1, corrections:3, purges:3});
 export const limits = Object.freeze({version:2, corrections:3, purges:3, recoveries:1, remeasurements:1});
 export function retryBudget(version = 1) {
   if (version === 1) return originalBudget;
   if (version === limits.version) return limits;
-  throw Error('지원하지 않는 재시도 예산 판본입니다.');
+  throw refusal('HALT-BUDGET-VERSION', 'INTEGRITY', '지원하지 않는 재시도 예산 판본입니다.', { plain: true, cause: '원장이 기록한 재시도 예산 판본을 이 패키지가 모릅니다(더 새 패키지의 기록일 수 있습니다).', next: `더 새 패키지로 만든 원장이면 그 패키지를 설치해 이어 가세요. 아니면 ${'lubyanka gosplan <Git 루트> status'}로 원장을 확인하세요.` });
 }
 
 // Only a discarded, contained production attempt can be replayed safely.
@@ -23,7 +24,7 @@ export function recoverableWorker(task,code) {
   return task?.state==='IN_PROGRESS' && !!run?.limits && Array.isArray(run.candidates) && !run.candidates.length &&
     (run.status==='RUNNING' && code==='ESRCH' || run.status==='FAILED' && code==='ETIMEDOUT');
 }
-const invalid = () => Error('ILLEGAL_HALT · 현재 과업과 일치하는 독립 정지 증명이 필요합니다.');
+const invalid = () => refusal('HALT-ILLEGAL', 'INTEGRITY', 'ILLEGAL_HALT · 현재 과업과 일치하는 독립 정지 증명이 필요합니다.', { plain: true, cause: '정지 증명이 이 과업·원장·제출과 맞지 않습니다.', next: 'lubyanka gosplan <Git 루트> status로 원장을 확인하세요. 정지 증명은 이 과업을 멈춘 실행이 낸 것이어야 합니다.' });
 
 // The task UUID survives ledger revisions. A later order gets a new UUID.
 export function cancellationPath(root,task) {
@@ -40,10 +41,10 @@ export async function cancelled(root,task) {
   try { receipt=readFormat('cancel',JSON.parse(raw),path).value; }
   catch (error) {
     if (error.code!=='FORMAT_UNKNOWN') throw error;
-    throw Error('사용자 취소 영수증이 손상됐습니다.');
+    throw refusal('HALT-CANCEL-RECEIPT', 'INTEGRITY', '사용자 취소 영수증이 손상됐습니다.', { plain: true, cause: '취소 영수증의 형식을 읽을 수 없습니다.', next: '취소 영수증 파일(cancel-*.json)을 백업에서 되돌리세요. 백업이 없으면 lubyanka gosplan <Git 루트> status로 상태를 확인하세요.' });
   }
   if (receipt.status!=='cancelled' || receipt.task!==task || !/^[0-9a-f]{64}$/u.test(receipt.session))
-    throw Error('사용자 취소 영수증이 손상됐습니다.');
+    throw refusal('HALT-CANCEL-RECEIPT-FIELDS', 'INTEGRITY', '사용자 취소 영수증이 손상됐습니다.', { plain: true, cause: '취소 영수증의 상태·과업·세션 값이 이 과업의 것과 다릅니다.', next: '취소 영수증 파일(cancel-*.json)을 백업에서 되돌리세요. 백업이 없으면 lubyanka gosplan <Git 루트> status로 상태를 확인하세요.' });
   return receipt;
 }
 
@@ -80,14 +81,14 @@ export async function controlLease(root,purpose,action) {
   const released=oid=>join(directory,'released-'+oid);
   const ref='refs/lubyanka/leases/'+hash(directory)+'/'+purpose;
   const value=command('git',['hash-object','-w','--stdin'],root,{input:JSON.stringify({pid:process.pid,started:processStart(process.pid),nonce:randomUUID()})});
-  if (value.status!==0) throw Error('실행 예약 생성 실패');
+  if (value.status!==0) throw refusal('HALT-LEASE-CREATE', 'ENVIRONMENT', '실행 예약 생성 실패', { plain: true, cause: 'git hash-object가 실패했습니다.' });
   const oid=value.stdout.toString().trim();
   let conflicts=0;
   for (;;) {
     const prior=gitText(root,['for-each-ref','--format=%(objectname)',ref]);
     if (prior) {
       const {pid,started}=JSON.parse(gitText(root,['cat-file','blob',prior]));
-      if (!Number.isSafeInteger(pid) || pid<1) throw Error('실행 예약 소유 기록 오류');
+      if (!Number.isSafeInteger(pid) || pid<1) throw refusal('HALT-LEASE-OWNER', 'INTEGRITY', '실행 예약 소유 기록 오류', { plain: true, cause: '예약이 가리키는 프로세스 번호가 올바른 정수가 아닙니다.', next: 'lubyanka gosplan <Git 루트> status로 상태를 확인하고 이 문구를 함께 보고하세요.' });
       const finished=await access(released(prior)).then(()=>true,error=>{
         if (error.code==='ENOENT') return false;
         throw error;
@@ -99,7 +100,7 @@ export async function controlLease(root,purpose,action) {
         await new Promise(resolve=>setTimeout(resolve,50));
         continue;
       } catch (error) {
-        if (error.code==='EPERM') throw Error('실행 예약을 가진 프로세스(pid '+pid+')를 확인할 권한이 없습니다 · 원인: 다른 사용자의 프로세스가 이 번호를 쓰고 있어 예약의 주인인지 알 수 없습니다. 다음: 그 프로세스가 이 저장소의 실행인지 확인하고, 아니면 같은 사용자 권한으로 다시 실행하세요.');
+        if (error.code==='EPERM') throw refusal('HALT-LEASE-EPERM', 'ENVIRONMENT', `실행 예약을 가진 프로세스(pid ${pid})를 확인할 권한이 없습니다`, { plain: true, cause: '다른 사용자의 프로세스가 이 번호를 쓰고 있어 예약의 주인인지 알 수 없습니다.', next: '그 프로세스가 이 저장소의 실행인지 확인하고, 아니면 같은 사용자 권한으로 다시 실행하세요.' });
         if (error.code!=='ESRCH') throw error;
       }
     }
@@ -109,7 +110,7 @@ export async function controlLease(root,purpose,action) {
       break;
     }
     if (++conflicts>=24)
-      throw Error('실행 예약 갱신 실패 · '+result.stderr.toString().trim());
+      throw refusal('HALT-LEASE-UPDATE', 'ENVIRONMENT', `실행 예약 갱신 실패 · ${result.stderr.toString().trim()}`, { plain: true, cause: 'git update-ref가 24번 거듭 충돌했습니다.' });
     await new Promise(resolve=>setTimeout(resolve,Math.min(100,conflicts*10)));
   }
   try { return await action(); }
@@ -128,7 +129,7 @@ export async function controlLease(root,purpose,action) {
     if (diagnostic) {
       await mkdir(directory,{recursive:true});
       await writeFile(released(oid),'',{flag:'wx',mode:0o600});
-      throw Error('실행 예약 해제 실패 · '+diagnostic);
+      throw refusal('HALT-LEASE-RELEASE', 'ENVIRONMENT', `실행 예약 해제 실패 · ${diagnostic}`, { plain: true, cause: 'git update-ref -d가 예약을 지우지 못했습니다(해제 표지는 남겼습니다).' });
     }
   }
 }
@@ -144,7 +145,7 @@ export async function withProjectLock(root, directory, action) {
       await symlink(marker, path);
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
-      if (await readlink(path).catch(() => null) !== marker) throw Error('다른 검증이 진행 중입니다.');
+      if (await readlink(path).catch(() => null) !== marker) throw refusal('HALT-VERIFICATION-BUSY', 'STATE', '다른 검증이 진행 중입니다.', { plain: true, cause: '이 저장소의 검증 잠금을 다른 실행이 쥐고 있습니다.', next: '진행 중인 검증이 끝난 뒤 같은 명령을 다시 실행하세요. 끝났는데도 계속 거부하면 lubyanka gosplan <Git 루트> status로 상태를 확인하세요.' });
       await unlink(path);
       await symlink(marker, path);
     }
@@ -170,7 +171,7 @@ export async function completeCancellation(root,receipt) {
     if (error.code==='ENOENT') return false;
     throw error;
   });
-  if (usedContainers) throw Error('이전 실행기의 과업 정리를 확인할 수 없습니다.');
+  if (usedContainers) throw refusal('HALT-CONTAINERS', 'INTEGRITY', '이전 실행기의 과업 정리를 확인할 수 없습니다.', { plain: true, cause: '이전 실행기가 남긴 컨테이너 표지(.containers)가 있어 정리가 끝났는지 알 수 없습니다.', next: '이전 실행기가 만든 컨테이너를 정리한 뒤 lubyanka gosplan <Git 루트> status로 상태를 확인하세요.' });
   const directory=stateDir(root);
   await withProjectLock(root,directory,async ()=>{
     const state=readFormat('task',JSON.parse(await readFile(join(directory,'task.json'))),join(directory,'task.json')).value;
@@ -190,7 +191,7 @@ export async function completeCancellation(root,receipt) {
 export async function taskExecution(root,task,action) {
   return controlLease(root,'active-work',async ()=>{
     const receipt=await cancelled(root,task);
-    if (receipt) throw Object.assign(Error('취소된 과업입니다.'),{code:'CANCELLED',receipt:await completeCancellation(root,receipt)});
+    if (receipt) throw Object.assign(refusal('HALT-CANCELLED-TASK', 'STATE', '취소된 과업입니다.', { cause: SAME, next: 'lubyanka gosplan <Git 루트> status로 취소 뒤 이어 갈 수 있는 출구를 확인하세요.' }),{code:'CANCELLED',receipt:await completeCancellation(root,receipt)});
     const marker=cancellationPath(root,task);
     try {return await executionContext.run({marker},action);}
     catch(error) {
@@ -206,7 +207,7 @@ export async function admission(root,task,action) {
   if (held?.open && held.root===root && held.task===task) return action();
   return controlLease(root,'admission',async ()=>{
     const receipt=task && await cancelled(root,task);
-    if (receipt) throw Object.assign(Error('사용자가 취소한 과업입니다.'),{code:'CANCELLED',receipt});
+    if (receipt) throw Object.assign(refusal('HALT-CANCELLED-BY-USER', 'STATE', '사용자가 취소한 과업입니다.', { cause: SAME, next: 'lubyanka gosplan <Git 루트> status로 취소 뒤 이어 갈 수 있는 출구를 확인하세요.' }),{code:'CANCELLED',receipt});
     const context={root,task,open:true};
     try {return await admissions.run(context,action);}
     finally {context.open=false;}
@@ -224,7 +225,7 @@ export async function admittedCheck(root,task,operation,args) {
       thread.once('error',error=>{failure=error;});
       thread.once('exit',code=>{
         if (failure) return reject(failure);
-        if (code!==0 || !reply) return reject(Error('검사 프로세스가 결과 없이 종료했습니다.'));
+        if (code!==0 || !reply) return reject(refusal('HALT-CHECK-NO-RESULT', 'ENVIRONMENT', '검사 프로세스가 결과 없이 종료했습니다.', { plain: true, cause: '검사 스레드가 답을 보내기 전에 끝났습니다.', next: '같은 명령을 다시 실행하세요. 되풀이되면 lubyanka gosplan <Git 루트> status의 출력과 이 문구를 함께 보고하세요.' }));
         const answer=reply;
         if ('error' in answer) reject(Object.assign(Error(answer.error),{code:answer.code,receipt:answer.receipt,assignment:answer.assignment}));
         else resolve(answer.value);
@@ -240,12 +241,12 @@ if (parentPort && workerData?.kind==='candidate-check') setImmediate(async ()=>{
   try {
     const {operation,args,root,task}=workerData;
     const receipt=await cancelled(root,task);
-    if (receipt) throw Object.assign(Error('취소된 검사입니다.'),{code:'CANCELLED',receipt});
+    if (receipt) throw Object.assign(refusal('HALT-CANCELLED-CHECK', 'STATE', '취소된 검사입니다.', { cause: SAME, next: 'lubyanka gosplan <Git 루트> status로 취소 뒤 이어 갈 수 있는 출구를 확인하세요.' }),{code:'CANCELLED',receipt});
     const marker=cancellationPath(root,task);
     const value=await executionContext.run({marker},async ()=>{
       if (operation==='measure') return (await import('../voenpred/voenpred.mjs')).inspect(...args);
       if (operation==='audit') return (await import('../politruk/politruk.mjs')).reviewCandidate(...args);
-      throw Error('알 수 없는 검사 단계입니다.');
+      throw refusal('HALT-CHECK-OPERATION', 'INTERNAL', '알 수 없는 검사 단계입니다.', { plain: true, cause: SAME, next: '패키지 결함입니다. 이 문구를 보고하세요.' });
     });
     parentPort.postMessage({value});
   } catch (error) { parentPort.postMessage({error:error.message,code:error.code,receipt:error.receipt,assignment:error.assignment}); }
