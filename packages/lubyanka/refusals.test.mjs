@@ -213,8 +213,7 @@ test('refusal() builds "머리말 · 원인 · 다음" and refuses a STATE refus
 test('unclassified() keeps the original message and adds a next step', () => {
   const original = Object.assign(new Error('boom\nsecond line'), { code: 'ENOENT', warnings: ['경고 하나'] });
   const wrapped = unclassified(original);
-  assert.ok(wrapped.message.startsWith('boom\nsecond line · 다음: lubyanka status <루트>로 과업의 지금 상태'));
-  assert.equal(wrapped.message.includes('분류하지 못한'), false);
+  assert.ok(wrapped.message.startsWith('boom\nsecond line · 다음: 패키지가 분류하지 못한 실행 오류입니다.'));
   assert.deepEqual([wrapped.code, wrapped.kind, wrapped.cause, wrapped.data.originalCode, wrapped.warnings], ['UNCLASSIFIED', 'ENVIRONMENT', original, 'ENOENT', ['경고 하나']]);
   assert.equal(unclassified(wrapped), wrapped);
   const planned = refusal('TEST-CASE', 'INPUT', '머리말', { cause: SAME, next: 'x' });
@@ -231,6 +230,14 @@ test('unclassified() keeps the original message and adds a next step', () => {
   assert.equal(relayed('머리말 · 다음: 고치세요.', 'X-Y').message, '머리말 · 다음: 고치세요.');
 });
 
+test('no default next step names a command that does not exist', () => {
+  const data = { name: '이름', file: 'a.json', key: 'k', commit: 'abcdef012', path: 'p' };
+  const texts = kinds.filter(kind => kind !== 'STATE').map(kind => refusal('TEST-CASE', kind, '머리말', { cause: SAME, data }).next);
+  texts.push(unclassified(new Error('boom')).next);
+  assert.equal(texts.length, kinds.length);
+  for (const text of texts) assert.doesNotMatch(text, /lubyanka status|preflight/u, text);
+});
+
 test('the top-level catch of managed.mjs and oracle.mjs wraps unclassified errors', async () => {
   const { spawnSync } = await import('node:child_process');
   const run = (file, args) => spawnSync(process.execPath, [join(root, file), ...args], { encoding: 'utf8' });
@@ -240,8 +247,7 @@ test('the top-level catch of managed.mjs and oracle.mjs wraps unclassified error
     assert.match(result.stderr, / · 다음: /u, `${file}: ${result.stderr}`);
   }
   const fromManaged = run('managed.mjs', ['status', join(root, 'no-such-root-for-refusals-test')]).stderr;
-  assert.match(fromManaged, /lubyanka status <루트>로 과업의 지금 상태/u);
-  assert.equal(fromManaged.includes('분류하지 못한'), false);
+  assert.match(fromManaged, /패키지가 분류하지 못한 실행 오류입니다/u);
   assert.equal((fromManaged.match(/ · 다음: /gu) ?? []).length, 1);
 });
 

@@ -6,10 +6,10 @@ const marker = Symbol.for('lubyanka.refusal');
 
 const defaults = {
   ENVIRONMENT: () => '원인을 해결한 뒤 같은 명령을 다시 실행하세요. 과업 상태와 시도 횟수는 바뀌지 않았습니다.',
-  INTEGRITY: () => '패키지 기록이 발령 때와 다릅니다. 백업이 있으면 되돌리세요. 되돌릴 수 없으면 lubyanka status <루트>가 보여 주는 이 지시의 출구(통합 브랜치의 끝에서 같은 지시로 다시 발령)를 쓰세요.',
-  INTERNAL: () => '패키지 결함입니다. lubyanka status <루트>의 출력과 이 문구를 함께 보고하세요. 과업은 status가 보여 주는 출구로 이어 갈 수 있습니다.',
+  INTEGRITY: () => '패키지 기록이 발령 때와 다릅니다. 백업이 있으면 되돌리세요. 되돌릴 수 없으면 lubyanka gosplan <Git 루트> status로 원장의 상태를 확인하고, 통합 브랜치의 끝에서 같은 지시로 다시 발령하세요.',
+  INTERNAL: () => '패키지 결함입니다. 원인을 고친 뒤 같은 명령을 다시 실행하세요. 같은 거부가 계속되면 이 문구와 실행한 명령을 유지관리자에게 보고하세요.',
   INPUT: ({ name }) => name && `${name}을 고친 뒤 같은 명령을 다시 실행하세요.`,
-  POLICY: ({ file, key }) => file && key && `통합 브랜치의 ${file}에서 ${key}를 고쳐 반영한 뒤 lubyanka preflight <루트>로 확인하세요.`,
+  POLICY: ({ file, key }) => file && key && `통합 브랜치의 ${file}에서 ${key}를 고쳐 반영한 뒤 같은 명령을 다시 실행하세요.`,
   TREE: ({ commit, path }) => commit && path && `기준 커밋 ${String(commit).slice(0, 8)}의 ${path}를 확인하세요. 지시 폴더의 범위가 틀렸으면 고쳐 intake scan부터, 파일이 틀렸으면 통합 브랜치에 반영한 뒤 그 끝에서 다시 착수하세요.`,
 };
 
@@ -47,7 +47,7 @@ export function unclassified(error) {
   }
   const wrapped = refusal('UNCLASSIFIED', 'ENVIRONMENT', text, {
     cause: SAME,
-    next: 'lubyanka status <루트>로 과업의 지금 상태와 할 수 있는 명령을 확인하세요. 같은 문구가 되풀이되면 이 문구를 그대로 보고하세요.',
+    next: '패키지가 분류하지 못한 실행 오류입니다. 과업 상태는 이 오류로 바뀌지 않았습니다. 원인을 고친 뒤 같은 명령을 다시 실행하세요. 원장이 있으면 lubyanka gosplan <Git 루트> status로 지금 상태를 확인하고, 같은 오류가 계속되면 이 문구와 실행한 명령을 유지관리자에게 보고하세요.',
     data: { originalCode: original.code },
   });
   wrapped.cause = original;
