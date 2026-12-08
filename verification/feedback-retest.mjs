@@ -784,9 +784,9 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
     branch('feature/second');
     ok(p.git('branch','-D',orderA),'A lost its branch');
     staged(second,b);
-    const damaged = /격리된 원문의 지문이 다릅니다\.(?: · .*)?$/su;
+    const damaged = /격리된 원문의 지문이 다릅니다\.(?: · (?:원인: .*)?다음: .*)?$/su;
     withChangedFile(record(stuck.inputRevision,'original.txt'),'Tampered.\n',()=>{
-      refused(/^격리된 원문의 지문이 다릅니다\.(?: · .*)?$/su);
+      refused(/^격리된 원문의 지문이 다릅니다\.(?: · (?:원인: .*)?다음: .*)?$/su);
       put('defer.json',defer);
       refused(new RegExp(legacy.source+' 격리된 원문의 지문이 다릅니다\\.(?: · 다음: .*)?$','su'),damaged);
       rmSync(join(control,'defer.json'));
@@ -888,7 +888,7 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
     assert.equal(run('execute').code,2,'B must exhaust its retries');
     const current = value('gosplan','status');
     assert.equal(current.tasks[0].halt_proof?.reason,'PURGES_EXHAUSTED');
-    refused(/^격리 작업에는 변경한 지시와 새 계획 승인이 필요합니다\.(?: · .*)?$/su,undefined,'replace');
+    refused(/^격리 작업에는 변경한 지시와 새 계획 승인이 필요합니다\.(?: · (?:원인: .*)?다음: .*)?$/su,undefined,'replace');
     branch('feature/third');
     staged(third,c);
     put('defer.json',{campaign:current.campaign,reason:'A second deferral.'});
@@ -1062,7 +1062,7 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
         assertUnreadable(value('begin',join(control,'orders.md')));
         ok(p.git('switch','-q',orderA),'resume the owed order with a tampered original');
         staged(continued,a);
-        refused(/^격리된 원문의 지문이 다릅니다\.(?: · .*)?$/su,undefined,'replace');
+        refused(/^격리된 원문의 지문이 다릅니다\.(?: · (?:원인: .*)?다음: .*)?$/su,undefined,'replace');
       });
       withChangedFile(originalPath,undefined,()=>{
         assertUnreadable(value('gosplan','status'));
@@ -2139,7 +2139,7 @@ async function testIntake() {
       const escaped=path.replace(/[./]/gu,'\\$&');
       assert.match(scan.out,new RegExp('빠진 경로: '+escaped,'u'));
       assert.match(scan.out,new RegExp('채울 수 없습니다 · '+escaped+' \\(새 문서','u'));
-      assert.match(scan.out,/다음: intake scan을 다시 실행하면 정찰에 다시 묻습니다\. 계속 빠지면 지시 원문에 그 문서의 경로와 쓸 내용을 적으세요/u);
+      assert.match(scan.out,/계속 빠지면 지시 원문에 그 문서의 경로와 쓸 내용을 적으세요.*다음: 정찰이 위 기대 경로마다 변경안을 한 번씩 내도록 지시문을 고치거나, 정찰기를 확인한 뒤 intake scan을 다시 실행하세요/su);
       // The second step, followed literally: the order names the document and what it says. A scout that then returns it succeeds.
       put('orders.md',text+'Document the behavior in '+path+': the value is one.\n');
       ok(run('begin',join(control,'orders.md')),'begin with the document named');
@@ -2193,6 +2193,50 @@ async function testIntake() {
       assert.deepEqual(approved.unchangedDocuments,draft.record.unchangedDocuments);
       assert.equal(approved.seal,createHash('sha256').update(JSON.stringify([approved.digest,approved.decisions,approved.documents,
         {unchangedDocuments:approved.unchangedDocuments}])).digest('hex'));
+    }
+  }
+  { // An answer other than the default scouts the documents again: with a question and a filled document together, the command line
+    // fills the same way, and a different filled list is shown and waited on again, never approved unseen.
+    for (const mode of ['same','drift']) {
+      const text='1. Return one from a.cjs and one from b.cjs.\n';
+      const p=project({order:text,config(c,root) {
+        const keep=mode==='drift' ? "p.phase==='documents'||k<targets.length-1" : 'k<targets.length-1';
+        c.intakeScout[2]=c.intakeScout[2].replace('targets.map(t=>',"targets.filter((t,k)=>"+keep+").map(t=>");
+        writeFileSync(join(root,'a.cjs'),'exports.value=()=>0;\n'); writeFileSync(join(root,'b.cjs'),'exports.value=()=>0;\n');
+        c.productDocuments=[{path:'a.md',governs:['a.cjs']},{path:'b.md',governs:['b.cjs']}];
+        writeFileSync(join(root,'a.md'),'Value of a.\n'); writeFileSync(join(root,'b.md'),'Value of b.\n');
+      }});
+      const control=join(p.root,'..','control'); mkdirSync(control);
+      const put=(n,v)=>writeFileSync(join(control,n),typeof v==='string'?v:JSON.stringify(v));
+      const run=(action,...a)=>{ const r=spawnSync(process.execPath,[bin,action,p.root,...a],{cwd:p.root,env,encoding:'utf8'}); return {code:r.status,out:((r.stdout||'')+(r.stderr||'')).trim(),stdout:r.stdout||''}; };
+      put('orders.md',text); put('gost.json',{version:1,method_locks:[],forbidden_shortcuts:[],protected_paths:['contract.md'],visual_tokens:{}}); put('basis.json',{contract:'contract.md'});
+      put('intake.json',{kind:'change'}); put('scope.json',{'TASK-01':{read:[],write:['a.cjs','b.cjs'],snapshots:[],intentional_constraints:[]}});
+      p.git('switch','-qc','feature/answered-document'); ok(run('install-hooks'),'install-hooks');
+      ok(run('begin',join(control,'orders.md')),'begin');
+      const scan=run('intake','scan',control);
+      assert.equal(scan.code,2,scan.out.slice(-400));
+      const draft=JSON.parse(scan.stdout);
+      assert.deepEqual(draft.record.draft.questions.map(q=>q.id),['Q1']);
+      assert.deepEqual(draft.record.unchangedDocuments,{'TASK-01':['b.md']});
+      put('reply.json',{digest:draft.digest,decision:{answers:{Q1:'B'}}});
+      const answered=run('intake','approve',join(control,'reply.json'));
+      if (mode==='same') {
+        assert.equal(answered.code,0,'the non-default answer is approved: '+answered.out.slice(-600));
+        const approved=JSON.parse(answered.stdout);
+        assert.equal(approved.status,'approved');
+        assert.equal(approved.decisions[0].selection,'B');
+        assert.deepEqual(approved.unchangedDocuments,{'TASK-01':['b.md']});
+        continue;
+      }
+      // The scout now documents b.md: the list the user saw is gone, so the new draft is shown and asks for another approval.
+      assert.equal(answered.code,2,answered.out.slice(-600));
+      const again=JSON.parse(answered.stdout);
+      assert.equal(again.status,'pending'); assert.equal(again.reason,'AMENDMENT_RESCOUTED');
+      assert.equal(Object.hasOwn(again.record,'unchangedDocuments'),false);
+      assert.ok(again.record.documents['TASK-01'].every(row=>row.old_text!==row.new_text));
+      put('reply.json',{digest:again.digest,decision:{answers:{Q1:'B'}}});
+      const sealed=JSON.parse(ok(run('intake','approve',join(control,'reply.json')),'approved after seeing the new list').stdout);
+      assert.equal(sealed.status,'approved'); assert.equal(Object.hasOwn(sealed,'unchangedDocuments'),false);
     }
   }
   const hash=text=>createHash('sha256').update(text).digest('hex');

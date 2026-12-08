@@ -523,11 +523,22 @@ test('a document proposal that does not match names the paths and fills only wha
     assert.equal(error.refillable,true);
     return true;
   });
+  // The answer's pass names the way that can make a difference, and not the scan that would hand back the same draft.
+  assert.throws(()=>documentEdits(targets,{'TASK-01':[both[0]]},'',{},{after:'기본값(A)으로 승인하세요.'}),error=>{
+    assert.match(error.message,/ · 다음: 기본값\(A\)으로 승인하세요\.$/u);
+    assert.equal(error.message.includes('intake scan'),false);
+    assert.equal(error.code,'INTAKE-DOCUMENT-MISMATCH');
+    return true;
+  });
   // An extra path is dropped with a warning, and the rest still stands.
   const warnings=[];
   const dropped=documentEdits(targets,{'TASK-01':[...both,row('stray.md','x')]},'',{},{warnings});
   assert.deepEqual(dropped['TASK-01'].map(r=>r.path),['a.md','b.md']);
   assert.match(warnings.join('\n'),/버렸습니다 · stray\.md/u);
+  // A task the scout was not asked about is dropped with a warning too.
+  const unknown=[];
+  documentEdits(targets,{'TASK-01':both,'TASK-09':[row('a.md','Alpha.')]},'',{},{warnings:unknown});
+  assert.match(unknown.join('\n'),/TASK-09 · 기대 목록에 없는 과업/u);
   // An extra path in place of a missing one is a mismatch that names both.
   assert.throws(()=>documentEdits(targets,{'TASK-01':[both[0],row('stray.md','x')]}),/빠진 경로: b\.md.*더해졌거나 겹친 경로: stray\.md/su);
   // A missing task is a mismatch for that task, not a different error.

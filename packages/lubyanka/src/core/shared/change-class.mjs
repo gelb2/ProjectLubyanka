@@ -47,8 +47,8 @@ function compile({ config, policy, tracked = [] }, flags, side) {
   const verifiers = Array.isArray(rules.ssot_docs) && rules.ssot_docs.every(doc => doc !== null && typeof doc === 'object') ? (() => {
     try { return ssotVerificationFiles(rules.ssot_docs, { verify_commands: rows }, file => file).filter(file => typeof file === 'string'); } catch { return []; }
   })() : [];
-  const check = [...files([...strings(settings.checkSources), ...(typeof settings.selfCritiqueFollowup === 'string' ? [settings.selfCritiqueFollowup] : strings(settings.selfCritiqueFollowup)), ...goals]),
-    ...checkArgFiles([...hostReviewArgs(settings), ...strings(settings.methodReview), ...strings(settings.intakeScout), ...strings(settings.recoveryReport)].filter(arg => typeof arg === 'string'), tracked)];
+  const check = [...files([...strings(settings.checkSources), ...(typeof settings.selfCritiqueFollowup === 'string' ? [settings.selfCritiqueFollowup] : []), ...goals]),
+    ...checkArgFiles([...hostReviewArgs(settings), ...strings(settings.methodReview), ...strings(settings.intakeScout), ...strings(settings.recoveryReport), ...strings(settings.selfCritiqueFollowup)].filter(arg => typeof arg === 'string'), tracked)];
   // What the verify commands of bound documents name is matched by name, as the worker space does.
   const exact = files(verifiers);
   const documents = Array.isArray(settings.productDocuments) ? settings.productDocuments.map(doc => doc?.path) : [];

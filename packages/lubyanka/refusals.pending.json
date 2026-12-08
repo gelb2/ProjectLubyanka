@@ -28,7 +28,7 @@
     "src/core/gosplan/intake.mjs": 50,
     "src/core/gosplan/interface-handoff.mjs": 3,
     "src/core/gosplan/owed.mjs": 3,
-    "src/core/gosplan/product-documents.mjs": 15,
+    "src/core/gosplan/product-documents.mjs": 14,
     "src/core/politruk/politruk.mjs": 13,
     "src/core/politruk/visual-evidence.mjs": 10,
     "src/core/razbor/ecn.mjs": 1,

@@ -446,10 +446,10 @@ async function makeDraft(root,state,control,attempt) {
 
 // The scout's document proposal for the draft. A path or count that does not match is asked once more with the expected
 // paths stated; a document still missing then is filled as unchanged by this order unless it is an amendment.
-async function documentProposal(targets,proposed,{again,raw}) {
+async function documentProposal(targets,proposed,{again,raw,after}) {
   const attempt=(proposal,fill)=>{
     const amendments={}, unchanged={}, warnings=[];
-    const edits=documentEdits(targets,proposal,raw,amendments,{fill,unchanged,warnings});
+    const edits=documentEdits(targets,proposal,raw,amendments,{fill,unchanged,warnings,after});
     return {edits,amendments,unchanged,warnings};
   };
   try { return attempt(proposed,false); }
@@ -610,7 +610,7 @@ export async function intake(root, action, path) {
         if (!isDeepStrictEqual(previous.actions,actions)) throw Error('확정한 행위 선택이 다릅니다. 선택을 바꾸려면 새 원문으로 착수하세요.');
         return approvedIntake(state);
       }
-      let documents=previous.record.documents, unchanged;
+      let documents=previous.record.documents, unchanged, rescoutWarnings=[];
       if (priorDecision && !isDeepStrictEqual(decisions,decide(previous.record.draft,priorDecision)))
         throw Error('다시 정찰한 변경안을 승인할 때는 확정한 질문 답변을 사용하세요.');
       if (!priorDecision && documents && (amend.length || Object.values(documents).some(rows=>rows.length)) &&
@@ -628,28 +628,42 @@ export async function intake(root, action, path) {
           documentTargets:targets,confirmedDecisions:decisions,axes:previous.record.draft.axes,
           ...(actions ? {actions:clarifiedActions(previous.record,actions)} : {})};
         const documentPrompt=documentInstruction+(amend.length ? amendmentInstruction : '');
-        const proposal=scout(root,config,documentPrompt,packet);
-        useProviderModels(config);
-        const edits=proposal.documents ?? assign('codex',provider=>oneShot(provider,documentPrompt,packet),{lead:'문서 초안을 마칠 수 없습니다',again:'같은 명령을 다시 실행하세요'}).response.documents;
-        const amendments={};
-        documents=documentEdits(targets,edits,state.instruction,amendments);
-        // A document that was filled as unchanged stays so only while the new text still is the old text.
-        unchanged=Object.fromEntries(Object.entries(previous.record.unchangedDocuments ?? {}).map(([id,paths])=>[id,
-          paths.filter(path=>documents[id]?.some(row=>row.path===path && row.old_text===row.new_text))]).filter(([,paths])=>paths.length));
-        if (amend.length) {
+        // The answer's document pass looks at the targets the way the scan does: a path or count that does not match
+        // is asked once more with the expected paths, and a document still missing is filled as unchanged unless it is
+        // an amendment or new.
+        const askedAgain=async(prompt,data,retry)=>{
+          const sent=retry ? {...packet,...data} : packet;
+          const response=scout(root,config,prompt,sent);
+          useProviderModels(config);
+          return response.documents ?? assign('codex',provider=>oneShot(provider,prompt,sent),
+            {lead:'문서 초안을 마칠 수 없습니다',again:'같은 명령을 다시 실행하세요'}).response.documents;
+        };
+        const asked=await documentProposal(targets,await askedAgain(documentPrompt),{
+          again:()=>{
+            const expected=expectedDocumentsInstruction(targets);
+            return askedAgain(documentPrompt+expected,{documentsRetry:true,expectedDocuments:expectedDocumentPaths(targets)},true);
+          },raw:state.instruction,after:'이 승인은 이미 보인 예심을 바꾸지 않습니다. 기본값(A)으로 승인하거나, 지시 원문에 그 문서의 경로와 쓸 내용을 적어 새 원문으로 착수하세요.'});
+        documents=asked.edits;
+        const amendments=asked.amendments;
+        rescoutWarnings=asked.warnings;
+        unchanged=asked.unchanged;
+        const seen=previous.record.unchangedDocuments ?? {};
+        const shown=!isDeepStrictEqual(unchanged,seen) && (Object.keys(unchanged).length || Object.keys(seen).length);
+        // The user approved the list of filled documents they saw. A different list is shown and waited on again.
+        if (amend.length || shown) {
           const {unchangedDocuments:_,...rest}=previous.record;
-          const record={...rest,...(Object.keys(unchanged).length ? {unchangedDocuments:unchanged} : {}),documents,amendments,amendmentDecision:reply.decision,
+          const record={...rest,...(Object.keys(unchanged).length ? {unchangedDocuments:unchanged} : {}),documents,...(amend.length ? {amendments} : {}),amendmentDecision:reply.decision,
             ...(actions ? {amendmentActions:actions} : {})};
           const result={status:'pending',record,digest:hash(JSON.stringify(record)),reason:'AMENDMENT_RESCOUTED'};
           await save(directory,'task.json',{...state,intake:result,plan:undefined,receipts:{}});
-          return result;
+          return rescoutWarnings.length ? {...result,warnings:rescoutWarnings} : result;
         }
       }
       await commitPolicyPin(root,previous.record);
       const result=approvedResult(previous,{decisions,documents,open,amend,openRead,actions,policy,...(unchanged ? {unchanged} : {})});
       await save(directory,'task.json',{...state,intake:result,plan:undefined,receipts:{}});
       await archiveApproval(directory,state,result,await sessionApproval(directory,state,reply));
-      return result;
+      return rescoutWarnings.length ? {...result,warnings:rescoutWarnings} : result;
     }
     throw Error('예심 상태에 맞는 scan, status 또는 approve를 지정하세요.');
   });

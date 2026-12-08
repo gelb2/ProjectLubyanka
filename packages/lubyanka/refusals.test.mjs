@@ -4,13 +4,14 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from './vendor/acorn/acorn.mjs';
-import { SAME, isRefusal, kinds, refusal, unclassified } from './src/core/shared/refusal.mjs';
+import { SAME, isRefusal, kinds, refusal, relayed, unclassified } from './src/core/shared/refusal.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const codePattern = /^[A-Z][A-Z0-9]*(-[A-Z0-9]+)+$/u;
 // Codes older than the pattern. Callers compare some of them; do not add to this list.
 const fixedCodes = ['UNCLASSIFIED', 'CANCELLED', 'REVIEW_CONFLICT', 'RUNTIME_CHANGED', 'INVALID_CLAIM', 'CAPTURE_EVIDENCE'];
-const bareErrors = new Set(['Error', 'TypeError', 'RangeError']);
+const bareErrors = new Set(['Error', 'TypeError', 'RangeError', 'SyntaxError', 'EvalError', 'ReferenceError', 'URIError', 'AggregateError']);
+const globals = new Set(['globalThis', 'global', 'window', 'self']);
 const refusalHome = 'src/core/shared/refusal.mjs';
 // The files that held a bare Error( in 0.14.7. refusals.pending.json may only name files from this set,
 // so adding a file to the pending list means editing this test too.
@@ -67,11 +68,23 @@ export function scan(sources) {
   const problems = [];
   for (const [file, source] of Object.entries(sources)) {
     const tree = parse(source, { ecmaVersion: 'latest', sourceType: 'module', allowAwaitOutsideFunction: true, allowHashBang: true });
+    // A name bound to an error class (const E = Error) is counted where it is called, as the class itself.
+    const aliases = new Set();
     walk(tree, node => {
+      if (node.type === 'VariableDeclarator' && node.id.type === 'Identifier' && (node.init?.type === 'Identifier' && bareErrors.has(node.init.name) ||
+        node.init?.type === 'MemberExpression' && globals.has(node.init.object.name) && bareErrors.has(node.init.property.name))) aliases.add(node.id.name);
+    });
+    const bareName = callee => callee.type === 'Identifier' ? bareErrors.has(callee.name) || aliases.has(callee.name)
+      : callee.type === 'MemberExpression' && !callee.computed && globals.has(callee.object.name) && bareErrors.has(callee.property.name);
+    const count = () => { if (file !== refusalHome) bare[file] = (bare[file] ?? 0) + 1; };
+    walk(tree, node => {
+      if (node.type === 'ThrowStatement' && ['Literal', 'TemplateLiteral', 'ObjectExpression'].includes(node.argument.type)) count();
+      if (node.type === 'CallExpression' && node.callee.type === 'MemberExpression' && node.callee.object.name === 'Reflect' && node.callee.property.name === 'construct' &&
+        node.arguments[0] && bareName(node.arguments[0])) count();
+      if ((node.type === 'CallExpression' || node.type === 'NewExpression') && bareName(node.callee)) count();
       if ((node.type === 'CallExpression' || node.type === 'NewExpression') && node.callee.type === 'Identifier') {
         const name = node.callee.name;
         const line = source.slice(0, node.start).split('\n').length;
-        if (bareErrors.has(name) && file !== refusalHome) bare[file] = (bare[file] ?? 0) + 1;
         if (name !== 'refusal' || node.type !== 'CallExpression') return;
         const [code, kind, head, options] = node.arguments;
         const where = `${file}:${line}`;
@@ -111,6 +124,8 @@ const pendingPath = join(root, 'refusals.pending.json');
 const snapshotPath = join(root, 'refusals.snapshot.json');
 const readJson = path => JSON.parse(readFileSync(path, 'utf8'));
 const pendingFiles = () => readJson(pendingPath).files;
+// The files whose count on a new list would be above the count on the list now.
+const grownCounts = (files, pending) => Object.entries(files).filter(([file, count]) => count > (pending[file] ?? 0));
 function bareProblems(bare, pending) {
   const out = [];
   for (const [file, count] of Object.entries(pending)) {
@@ -125,7 +140,9 @@ test('no source file outside refusal.mjs holds a bare Error( beyond the pending 
   const { bare } = scan(sourcesOnDisk());
   if (process.env.LUBYANKA_REFUSALS_UPDATE === '1') {
     const files = Object.fromEntries(Object.entries(bare).filter(([file]) => pendingCeiling.has(file)));
-    // The update only writes files of the 0.14.7 set (the ceiling above): it cannot add a new file to the list.
+    // The update only writes files of the 0.14.7 set (the ceiling above) and never a count above the one on the list:
+    // it lowers the list as sites move to refusal(), it cannot take a new bare Error in.
+    assert.deepEqual(grownCounts(files, pendingFiles()), [], '대기 목록의 수를 늘릴 수 없습니다. 새 거부는 refusal()로 만드세요');
     writeFileSync(pendingPath, JSON.stringify({ v: 1, files }, null, 2) + '\n');
   }
   assert.deepEqual(bareProblems(bare, pendingFiles()), []);
@@ -142,6 +159,15 @@ test('the lint catches a scratch copy with a new bare Error( and a pending list 
   const grown = scan({ ...sources, 'managed.mjs': sources['managed.mjs'] + "\nexport const more = () => new Error('x');\n" });
   assert.equal(bareProblems(grown.bare, pendingFiles()).length, 1);
   assert.equal(bareProblems(base.bare, { ...pendingFiles(), 'scratch.mjs': 1 }).length, 2);
+  assert.equal(grownCounts({ 'engine.mjs': 14 }, { 'engine.mjs': 13 }).length, 1);
+  assert.equal(grownCounts({ 'new.mjs': 1 }, {}).length, 1);
+  assert.equal(grownCounts({ 'engine.mjs': 12 }, { 'engine.mjs': 13 }).length, 0);
+  // The forms that a plain Error( lint does not see are counted too.
+  for (const form of ["throw new globalThis.Error('x')", "const E = Error; throw new E('x')", "throw 'x'", "throw { message: 'x' }",
+    "throw Reflect.construct(Error, ['x'])", "throw new SyntaxError('x')", "throw global.TypeError('x')"]) {
+    const scratch = scan({ ...sources, [target]: sources[target] + '\nexport function broken() { ' + form + '; }\n' });
+    assert.equal(bareProblems(scratch.bare, pendingFiles()).length, 1, form);
+  }
   assert.equal(Object.keys(pendingFiles()).filter(file => !pendingCeiling.has(file)).length, 0);
 });
 
@@ -187,12 +213,22 @@ test('refusal() builds "머리말 · 원인 · 다음" and refuses a STATE refus
 test('unclassified() keeps the original message and adds a next step', () => {
   const original = Object.assign(new Error('boom\nsecond line'), { code: 'ENOENT', warnings: ['경고 하나'] });
   const wrapped = unclassified(original);
-  assert.ok(wrapped.message.startsWith('boom\nsecond line · 다음: 패키지가 분류하지 못한 실행 오류입니다.'));
+  assert.ok(wrapped.message.startsWith('boom\nsecond line · 다음: lubyanka status <루트>로 과업의 지금 상태'));
+  assert.equal(wrapped.message.includes('분류하지 못한'), false);
   assert.deepEqual([wrapped.code, wrapped.kind, wrapped.cause, wrapped.data.originalCode, wrapped.warnings], ['UNCLASSIFIED', 'ENVIRONMENT', original, 'ENOENT', ['경고 하나']]);
   assert.equal(unclassified(wrapped), wrapped);
   const planned = refusal('TEST-CASE', 'INPUT', '머리말', { cause: SAME, next: 'x' });
   assert.equal(unclassified(planned), planned);
   assert.match(unclassified('plain string').message, /^plain string · 다음: /u);
+  // A message that already says what to do next keeps it as the only one, and is not called unclassified.
+  for (const said of ['머리말 · 원인: 이유 · 다음: 고치세요.', '머리말\n다음: 고치세요.']) {
+    const kept = unclassified(new Error(said));
+    assert.equal(kept.message, said);
+    assert.equal(isRefusal(kept), true);
+  }
+  // What a child process refused is passed on as it said it.
+  assert.equal(relayed('프로젝트의 기존 실행 권한 설정과 충돌합니다.', 'X-Y').message, '프로젝트의 기존 실행 권한 설정과 충돌합니다.');
+  assert.equal(relayed('머리말 · 다음: 고치세요.', 'X-Y').message, '머리말 · 다음: 고치세요.');
 });
 
 test('the top-level catch of managed.mjs and oracle.mjs wraps unclassified errors', async () => {
@@ -204,7 +240,9 @@ test('the top-level catch of managed.mjs and oracle.mjs wraps unclassified error
     assert.match(result.stderr, / · 다음: /u, `${file}: ${result.stderr}`);
   }
   const fromManaged = run('managed.mjs', ['status', join(root, 'no-such-root-for-refusals-test')]).stderr;
-  assert.match(fromManaged, /패키지가 분류하지 못한 실행 오류입니다/u);
+  assert.match(fromManaged, /lubyanka status <루트>로 과업의 지금 상태/u);
+  assert.equal(fromManaged.includes('분류하지 못한'), false);
+  assert.equal((fromManaged.match(/ · 다음: /gu) ?? []).length, 1);
 });
 
 test('refusals.snapshot.json names only registered kinds', () => {

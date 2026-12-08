@@ -3,6 +3,7 @@ import {git,gitText} from '../shared/lab.mjs';
 import {contractPendingMarker,hash,hasText,managedAgentPreservedLines,managedMarker} from '../shared/project.mjs';
 import {behaviorFolder,repoPath,pathsOverlap} from '../shared/pipeline-contract.mjs';
 import {globPattern,pathMatches,protectedPath} from '../shared/ports.mjs';
+import {refusal} from '../shared/refusal.mjs';
 
 export function readProductDocument(root, tree, path, amend) {
   const entry=gitText(root,['--literal-pathspecs','ls-tree',tree,'--',path]);
@@ -159,14 +160,17 @@ export function documentEdits(targets,proposal,raw,amendments={},options={}) {
     const unfillable=expected.filter(row=>missing.includes(row.path) && (row.amend || !row.current));
     if (repeated.length || !options.fill || unfillable.length) {
       if (options.fill) refillable=false;
-      wrong.push(id+' · 제품 문서 누락 또는 추가 · 기대 경로: '+(paths.join(', ') || '없음')+' · 받은 경로: '+(got.join(', ') || '없음')+
+      wrong.push({id,detail:id+' · 기대 경로: '+(paths.join(', ') || '없음')+' · 받은 경로: '+(got.join(', ') || '없음')+
         (missing.length ? ' · 빠진 경로: '+missing.join(', ') : '')+(extra.length || repeated.length ? ' · 더해졌거나 겹친 경로: '+[...extra,...repeated].join(', ') : '')+
         (unfillable.length ? ' · 지침·계약 변경 대상이나 새 문서는 "이 지시로 바뀌지 않음"으로 채울 수 없습니다 · '+unfillable.map(row=>row.path+(row.amend ? ' (지침·계약 변경 대상)' : ' (새 문서: 본문을 써야 함)')).join(', ')+
-        ' · 다음: intake scan을 다시 실행하면 정찰에 다시 묻습니다. 계속 빠지면 지시 원문에 그 문서의 경로와 쓸 내용을 적으세요' : ''));
+        ' · 계속 빠지면 지시 원문에 그 문서의 경로와 쓸 내용을 적으세요' : '')});
     } else filled[id]=missing;
   }
-  if (wrong.length) throw Object.assign(Error(wrong.join('\n')+'\n다음: 정찰이 위 기대 경로마다 변경안을 한 번씩 내도록 지시문을 고치거나, 정찰기를 확인한 뒤 intake scan을 다시 실행하세요.'),
-    {documentMismatch:mismatch,refillable});
+  for (const id of Object.keys(proposal)) if (!Object.hasOwn(targets,id)) options.warnings?.push(id+' · 기대 목록에 없는 과업의 제품 문서 변경안을 버렸습니다');
+  if (wrong.length) throw Object.assign(refusal('INTAKE-DOCUMENT-MISMATCH', 'INPUT', `${wrong[0].id} · 제품 문서 누락 또는 추가`, {
+    cause: wrong.map(row=>row.detail).join('\n'),
+    next: options.after ?? '정찰이 위 기대 경로마다 변경안을 한 번씩 내도록 지시문을 고치거나, 정찰기를 확인한 뒤 intake scan을 다시 실행하세요.',
+  }),{documentMismatch:mismatch,refillable});
   const result={};
   const projected=new Map();
   for (const [id,expected] of Object.entries(targets)) {

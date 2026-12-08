@@ -78,7 +78,8 @@ function widened(before, after, name, at = '') {
 function reduced(before, after) {
   if (plain(before)) return plain(after) ? Object.keys(before).some(key => !Object.hasOwn(after, key) || reduced(before[key], after[key])) : true;
   if (Array.isArray(before)) return Array.isArray(after) ? before.some(item => !has(after, item)) : true;
-  return false;
+  // A switch that was on and is not any more reduces the device too.
+  return before === true && after !== true;
 }
 
 // ---- the settings of the host (lubyanka.json)
@@ -321,7 +322,7 @@ export function weakeningOf(path, before, after, cls, entry = {}) {
   if (['config', 'policy'].includes(family) || asOracle || family !== 'instruction' && /\.json$/iu.test(path)) {
     if (was.missing) return strip(out);
     if (parsedBefore.unreadable || parsedAfter.unreadable || !structured(parsedBefore.value) || !structured(parsedAfter.value)) {
-      if (family === 'config') out.mark('UNCLASSIFIED_KEY', path, { reason: '설정을 JSON으로 읽지 못했습니다.' });
+      if (['config', 'policy'].includes(family)) out.mark('UNCLASSIFIED_KEY', path, { reason: (family === 'config' ? '설정' : '정책') + '을 JSON으로 읽지 못했습니다.' });
       out.cannot('STRUCTURE_UNREADABLE');
       if (!['config', 'policy'].includes(family)) textMarks(path, beforeText, afterText, out, family);
       return strip(out);

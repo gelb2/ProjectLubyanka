@@ -28,13 +28,26 @@ export function refusal(code, kind, head, options = {}) {
 
 export const isRefusal = error => error instanceof Error && error[marker] === true;
 
+// What a child process refused, passed on as it said it: the head is the child's, and no head of ours is put in front.
+export function relayed(text, code) {
+  return Object.assign(new Error(text), { code, [marker]: !/(?: · |\n)다음: /u.test(text) ? undefined : true });
+}
+
 // Any error that is not a refusal (thrown by Node, Git or a not-yet-converted site) keeps its message and gets a next step.
+// A message that already says what to do next keeps it as the only one.
 export function unclassified(error) {
   if (isRefusal(error)) return error;
   const original = error instanceof Error ? error : new Error(String(error));
-  const wrapped = refusal('UNCLASSIFIED', 'ENVIRONMENT', String(original.message || original.name || original), {
+  const text = String(original.message || original.name || original);
+  if (/(?: · |\n)다음: /u.test(text)) {
+    const kept = Object.assign(new Error(text), { code: 'UNCLASSIFIED', kind: 'ENVIRONMENT', head: text, causeText: text, data: { originalCode: original.code }, [marker]: true });
+    kept.cause = original;
+    if (original.warnings) kept.warnings = original.warnings;
+    return kept;
+  }
+  const wrapped = refusal('UNCLASSIFIED', 'ENVIRONMENT', text, {
     cause: SAME,
-    next: '패키지가 분류하지 못한 실행 오류입니다. 과업 상태는 이 오류로 바뀌지 않았습니다. lubyanka status <루트>로 지금 상태와 할 수 있는 명령을 확인하세요.',
+    next: 'lubyanka status <루트>로 과업의 지금 상태와 할 수 있는 명령을 확인하세요. 같은 문구가 되풀이되면 이 문구를 그대로 보고하세요.',
     data: { originalCode: original.code },
   });
   wrapped.cause = original;

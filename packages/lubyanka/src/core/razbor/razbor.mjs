@@ -11,6 +11,7 @@ import { hash } from '../shared/project.mjs';
 import { readLedgerFile } from '../shared/ledger-paths.mjs';
 import { explicitClasses, impactOf, layers, validateECN } from './ecn.mjs';
 import { repoPath } from '../shared/pipeline-contract.mjs';
+import { impactRecord } from '../shared/policy-impact.mjs';
 import { sealAuditProviders } from '../../../razbor-sandbox.mjs';
 import { oneShot, assign } from '../shared/provider.mjs';
 
@@ -33,8 +34,9 @@ function safeRef(ref) {
   return typeof ref==='string' && ref.startsWith('refs/heads/') && !ref.startsWith('refs/heads/razbor/');
 }
 const isPrivateKey=value=>{
-  if (typeof value!=='string') return false;
-  if (/PRIVATE KEY/u.test(value)) return true;
+  // A key given as an object (a JWK with its own d, or a KeyObject option) is read the same way as the text.
+  if (value===null || typeof value!=='string' && typeof value!=='object') return false;
+  if (typeof value==='string' && /PRIVATE KEY/u.test(value)) return true;
   try { createPrivateKey(value); return true; } catch { return false; }
 };
 // A private key is not accepted in the place of the public key (createPublicKey derives one from it). Only the text
@@ -86,6 +88,9 @@ export async function configure(root,path) {
     // The same key written in another form is the same registration.
     const normal=value=>{ try { return {...value,publicKey:publicKeyText(value.publicKey)}; } catch { return value; } };
     const changed = prior && JSON.stringify(normal(prior))!==JSON.stringify(config);
+    if (changed && isPrivateKey(prior.publicKey)) throw refusal('RAZBOR-STORED-PRIVATE-KEY', 'INTEGRITY', '등록된 감사 키가 개인키로 저장돼 있어 서명을 믿을 수 없습니다.', {
+      cause: SAME, next: '.git/lubyanka/razbor/control.json을 지우고 새 공개키로 razbor configure를 다시 실행하세요. 대기 중인 변경안은 남습니다.',
+    });
     if (changed) {
       const {rotation,...rest}=input;
       const signed=rotation!==undefined && rotationSigned(prior,await readFile(join(auditDir(root),'control.json')),rest,rotation);
@@ -152,14 +157,15 @@ function historyFor(rows,packet) {
   return {counts,symptoms,due};
 }
 
-// The impact is computed again from the bytes of the proposal, not read from the journal: a proposal that 0.14.7 stored
-// has none, and the record is not what the owner's signature rests on.
+// The impact is computed again from what the signature binds (the path, the Git object of the target and the resulting
+// text), not read from the journal: a proposal that 0.14.7 stored has none, and the record is not what the signature rests on.
+// The fingerprint that the signature names must be the one these three give; a record that differs weakens by name.
+export const fingerprintOf=p=>hash(JSON.stringify([p.owner,p.item?.target_path,p.blob,p.content]));
 export function impactFor(p) {
+  if (p.fingerprint!==fingerprintOf(p)) return impactRecord('weakens',[{at:'',kind:'record-differs-from-fingerprint'}]);
   let before;
-  if (p.item?.concrete_patch?.kind==='json') {
-    try { before=git(p.owner,['cat-file','blob',p.blob]).toString(); } catch { before=undefined; }
-  }
-  return impactOf(p.item,before,p.content);
+  try { before=git(p.owner,['cat-file','blob',p.blob]).toString(); } catch { before=undefined; }
+  return impactOf(p.item.target_path,before,p.content);
 }
 const impactSummary=impact=>({class:impact.class,digest:impact.digest,weakens:impact.weakens.map(w=>({at:w.at,kind:w.kind}))});
 function summary(row) {
@@ -337,6 +343,10 @@ export async function decide(root,decision,path) {
     const reason=permit.reason;
     const signed=message=>{ try { return verify(null,Buffer.from(message),config.publicKey,Buffer.from(permit.signature,'base64')); } catch { return false; } };
     if (!p || typeof reason!=='string' || (decision==='reject' && !reason.trim())) throw signatureRefusal();
+    if (decision==='ratify' && p.fingerprint!==fingerprintOf(p)) throw refusal('RAZBOR-RECORD-DIFFERS', 'INTEGRITY', '변경안 기록이 서명 대상과 다릅니다', {
+      cause: '지문이 기록된 경로·Git 객체·본문에서 다시 계산한 값과 다릅니다.',
+      next: '.git/lubyanka/razbor의 일지가 고쳐졌습니다. 이 변경안은 비준하지 말고 razbor drain으로 감사를 다시 받으세요.',
+    });
     const impact=decision==='ratify' ? impactFor(p) : undefined;
     if (impact && explicitClasses.includes(impact.class)) {
       // An explicit class takes the version 2 signature and a reason. The version 1 signature of the same proposal

@@ -2,6 +2,11 @@
   "v": 1,
   "refusals": [
     {
+      "code": "INTAKE-DOCUMENT-MISMATCH",
+      "kind": "INPUT",
+      "head": "<…> · 제품 문서 누락 또는 추가"
+    },
+    {
       "code": "RAZBOR-EXPLICIT-SIGNATURE",
       "kind": "POLICY",
       "head": "이 변경안은 <…> · <…>"
@@ -15,6 +20,11 @@
       "code": "RAZBOR-PUBLIC-KEY",
       "kind": "INPUT",
       "head": "라즈보르 제어 설정 오류"
+    },
+    {
+      "code": "RAZBOR-RECORD-DIFFERS",
+      "kind": "INTEGRITY",
+      "head": "변경안 기록이 서명 대상과 다릅니다"
     },
     {
       "code": "RAZBOR-SIGNATURE",
@@ -35,11 +45,6 @@
       "code": "SESSION-ADAPTER-DECLARATION",
       "kind": "INTEGRITY",
       "head": "세션 어댑터 선언이 다릅니다 · <…>"
-    },
-    {
-      "code": "SESSION-ADAPTER-RUN",
-      "kind": "ENVIRONMENT",
-      "head": "세션 어댑터 실행 실패"
     },
     {
       "code": "SESSION-EVENT-MALFORMED",

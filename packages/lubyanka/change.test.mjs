@@ -217,6 +217,18 @@ test('policy: the rows of the impact become marks, a no-op command adds its own 
     .cannotJudge.some(row => row.code === 'DIRECTION_UNKNOWN'));
 });
 
+test('a policy that is not JSON is marked, a switched-off device reduces it, and the words of a follow-up command are not paths', () => {
+  const broken = run('gost.json', policyBase, JSON.stringify(policyBase).slice(0, -1), 'policy');
+  assert.deepEqual(codes(broken), ['UNCLASSIFIED_KEY']);
+  assert.ok(broken.cannotJudge.some(row => row.code === 'STRUCTURE_UNREADABLE'));
+  assert.ok(weakCodes(run('lubyanka.json', { ...settings, sessionDevice: { enabled: true } }, { ...settings, sessionDevice: { enabled: false } }, 'config')).includes('SESSION_DEVICE_REDUCED'));
+  const files = [...tracked, 'node/server.js', 'tools/followup.mjs'];
+  const list = { ...settings, selfCritiqueFollowup: ['node', 'tools/followup.mjs'] };
+  const listed = closedView({ before: { config: list, policy, tracked: files }, after: { config: list, policy, tracked: files } });
+  assert.equal(kind('node/server.js', undefined, listed), 'unlisted');
+  assert.equal(kind('tools/followup.mjs', undefined, listed), 'check');
+});
+
 const rule = (id, extra = {}) => ({ requirementId: id, source: 's', scope: 'sc', inputs: 'i', comparator: 'exact', expectedOrRule: 'e', requiredEvidence: ['a', 'b'], baseline: 'b', unresolved: [], ...extra });
 const oracle = {
   schemaVersion: 1, requirements: [rule('R1'), rule('R2')],

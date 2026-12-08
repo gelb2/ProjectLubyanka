@@ -74,7 +74,11 @@ const unchangedNote=record=>{
 };
 export function awaited(record,owner) {
   const text=awaitedText(record,owner), note=unchangedNote(record);
-  return note ? note+(text ?? '진행하려면 승인이라고 답하세요.') : text;
+  if (!note) return text;
+  // With questions and nothing else to wait for, the note is part of the question card: the user answers the
+  // questions as before and the filled documents are sealed with that answer.
+  if (text===undefined && intakeQuestions(record)?.length) return undefined;
+  return note+(text ?? '진행하려면 승인이라고 답하세요.');
 }
 function awaitedText(record,owner) {
   const open=openingPaths(record), amend=amendmentTokens(record), draft=record?.draft;
@@ -217,7 +221,10 @@ async function outcomeOf(root,session) {
       const approved=selectedApproval(response,draft.record,questions);
       if (scanned || !approved) return {status:'input_required',task:state.task,questions,reason:waiting};
     }
-    if (scanned && draft.status==='pending' && questions.length) return {status:'input_required',task:state.task,questions};
+    if (scanned && draft.status==='pending' && questions.length) {
+      const note=unchangedNote(draft.record).trim();
+      return {status:'input_required',task:state.task,questions,...(note ? {reason:note} : {})};
+    }
   }
   const ledger=await latest(root);
   if (ledger?.plan?.task!==state.task) return null;

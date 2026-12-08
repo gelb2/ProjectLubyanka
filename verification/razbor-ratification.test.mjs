@@ -112,7 +112,7 @@ test('a proposal that weakens the policy is ratified only by a signature that na
   assert.deepEqual(view.impact.weakens.map(row=>[row.kind,row.at,row.before]),[['removed-entry','/protected_paths','docs/guide.md']]);
   // The signature of version 1 is told apart from a wrong one, and what to sign is told.
   await assert.rejects(submit(weakening,'ratify','narrowing the guard',decisionMessage(weakening,'ratify','narrowing the guard')),
-    error=>/정책을 약하게 합니다 · removed-entry \/protected_paths\./u.test(error.message) && error.message.includes('"razbor/2"') && error.message.includes(weakening.impact.digest));
+    error=>/^이 변경안은 정책을 약하게 합니다 · removed-entry \/protected_paths(?: · 원인: 약화를 명시한 서명이 필요합니다\.)? · 다음: /u.test(error.message) && error.message.includes('"razbor/2"') && error.message.includes(weakening.impact.digest));
   // Version 2 without a reason, with a signature of another class or digest, or of another key is refused.
   await assert.rejects(submit(weakening,'ratify','',decisionMessageV2(weakening,'ratify','')),/서명/u);
   await assert.rejects(submit(weakening,'ratify','r',JSON.stringify(['razbor/2',weakening.id,weakening.fingerprint,weakening.owner,weakening.ref,weakening.base,weakening.blob,'ratify','r','adds',weakening.impact.digest])),/서명/u);
@@ -135,6 +135,36 @@ test('a rejection keeps the version 1 message, and a proposal stored without an 
   assert.equal((await submit(stored,'reject','not now',decisionMessage(stored,'reject','not now'))).status,'REJECTED');
 });
 
+// What the owner's signature binds is the id, the fingerprint (owner, path, Git object, text) and the class. A journal edit that
+// changes a field outside them does not change the class, and one that changes the text cannot keep the fingerprint.
+async function tamper(dir,change) {
+  const files=[join(dir,'razbor-ledger.jsonl'),...(await readdir(join(dir,'entries')).catch(()=>[])).map(name=>join(dir,'entries',name))];
+  for (const file of files) await writeFile(file,change(await readFile(file,'utf8')));
+}
+
+test('a journal edit cannot turn a weakening into another class',async(t)=>{
+  const {root,dir,proposals:[weakening],submit}=await auditedRepository(t,[edit('DELETE',{pointer:'/protected_paths/0',old:'docs/guide.md'})]);
+  assert.equal(weakening.impact.class,'weakens');
+  await tamper(dir,text=>text.replaceAll('"kind":"json"','"kind":"rule"').replace(/,"impact":\{.*?"digest":"[0-9a-f]+"\}/gu,''));
+  const [stored]=(await status(root)).pending;
+  assert.equal(stored.item.concrete_patch.kind,'rule');
+  assert.equal(stored.impact.class,'weakens');
+  assert.equal(stored.impact.digest,weakening.impact.digest);
+  await assert.rejects(submit(weakening,'ratify','r',decisionMessage(weakening,'ratify','r')),/약화를 명시한 서명이 필요합니다/u);
+  assert.equal(JSON.stringify(JSON.parse(await readFile(join(root,'gost.json'),'utf8')).protected_paths),JSON.stringify(guarded.protected_paths));
+  assert.equal((await submit(weakening,'ratify','r',decisionMessageV2(weakening,'ratify','r'))).status,'RATIFIED');
+});
+
+test('a journal edit of the text is refused: the fingerprint is computed again',async(t)=>{
+  const {root,dir,proposals:[proposal],submit}=await auditedRepository(t,[edit('ADD',{pointer:'/protected_paths/-',value:'tools/**'})]);
+  await tamper(dir,text=>text.replaceAll('tools/**','verification/**'));
+  const [stored]=(await status(root)).pending;
+  assert.equal(stored.impact.class,'weakens');
+  await assert.rejects(submit(stored,'ratify','',decisionMessage(stored,'ratify','')),/변경안 기록이 서명 대상과 다릅니다/u);
+  assert.equal(JSON.stringify(JSON.parse(await readFile(join(root,'gost.json'),'utf8')).protected_paths),JSON.stringify(guarded.protected_paths));
+  assert.equal(proposal.impact.class,'adds');
+});
+
 test('a private key in the place of the public key is refused, and a stored one stops the decisions',async(t)=>{
   const {root,dir,proposals:[proposal],submit,privateKey}=await auditedRepository(t,[edit('ADD',{pointer:'/protected_paths/-',value:'tools/**'})]);
   const secret=privateKey.export({type:'pkcs8',format:'pem'});
@@ -152,6 +182,19 @@ test('a private key in the place of the public key is refused, and a stored one 
   await writeFile(join(dir,'control.json'),JSON.stringify({publicKey:secret}));
   assert.equal((await status(root)).control,'private-key-stored');
   await assert.rejects(submit(proposal,'reject','r',decisionMessage(proposal,'reject','r')),/개인키로 저장돼 있어 서명을 믿을 수 없습니다/u);
+});
+
+test('a private key given as an object is refused, and a stored private key names the one way out when the key is changed',async(t)=>{
+  const {dir,root,privateKey}=await auditedRepository(t,[edit('ADD',{pointer:'/protected_paths/-',value:'tools/**'})]);
+  const settings=join(dir,'settings.json');
+  const input={provider:'claude',image:'native',batch:5,recent:5,targets:[]};
+  await rm(join(dir,'control.json'));
+  await writeFile(settings,JSON.stringify({...input,publicKey:{key:privateKey.export({format:'jwk'}),format:'jwk'}}));
+  await assert.rejects(configure(root,settings),/공개키 자리에 개인키가 들어 있습니다/u);
+  await assert.rejects(readFile(join(dir,'control.json')),{code:'ENOENT'});
+  await writeFile(join(dir,'control.json'),JSON.stringify({publicKey:privateKey.export({type:'pkcs8',format:'pem'})}));
+  await writeFile(settings,JSON.stringify({...input,publicKey:generateKeyPairSync('ed25519').publicKey.export({type:'spki',format:'pem'})}));
+  await assert.rejects(configure(root,settings),/control\.json을 지우고/u);
 });
 
 test('the registered key signs the change of the key; a change without it is refused with the way',async(t)=>{
