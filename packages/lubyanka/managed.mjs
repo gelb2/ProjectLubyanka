@@ -25,6 +25,7 @@ import {loadState,readState,stateDir} from './src/core/shared/project.mjs';
 import { execute } from './execute.mjs';
 import { hookContext } from './src/core/shared/git.mjs';
 import { ensureInventory } from './src/core/shared/legacy-inventory.mjs';
+import { unclassified } from './src/core/shared/refusal.mjs';
 
 const usage = [
     'lubyanka <adopt|audit|install-hooks|session-install> <Git 루트>',
@@ -208,9 +209,10 @@ try {
 } catch (error) {
   if (error.code==='CANCELLED' && error.receipt?.status==='cancelled') process.exitCode=report(error.receipt);
   else {
-    console.error(error.message);
+    const refused = unclassified(error);
+    console.error(refused.message);
     // The warnings of the stages that ran before the refusal.
-    for (const warning of error.warnings ?? []) console.error(warning.startsWith('경고 ·') ? warning : '경고 · ' + warning);
+    for (const warning of refused.warnings ?? []) console.error(warning.startsWith('경고 ·') ? warning : '경고 · ' + warning);
     process.exitCode=1;
   }
 }

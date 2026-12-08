@@ -61,13 +61,14 @@
     "hooks.mjs",
     "managed.md",
     "*.test.mjs",
+    "refusals.*.json",
     "adapters",
     "migrations",
     "src/core"
   ],
   "scripts": {
-    "test": "node --test --test-reporter=tap engine.test.mjs inspection.test.mjs method-audit.test.mjs oracle.test.mjs pipeline-contract.test.mjs intake.test.mjs ports.test.mjs dispatch.test.mjs formats.test.mjs provider.test.mjs razbor.test.mjs snapshot.test.mjs",
-    "test:unit": "node --test --test-reporter=tap engine.test.mjs inspection.test.mjs method-audit.test.mjs oracle.test.mjs pipeline-contract.test.mjs intake.test.mjs ports.test.mjs dispatch.test.mjs formats.test.mjs provider.test.mjs razbor.test.mjs"
+    "test": "node --test --test-reporter=tap engine.test.mjs inspection.test.mjs method-audit.test.mjs oracle.test.mjs pipeline-contract.test.mjs intake.test.mjs ports.test.mjs dispatch.test.mjs formats.test.mjs provider.test.mjs razbor.test.mjs refusals.test.mjs snapshot.test.mjs",
+    "test:unit": "node --test --test-reporter=tap engine.test.mjs inspection.test.mjs method-audit.test.mjs oracle.test.mjs pipeline-contract.test.mjs intake.test.mjs ports.test.mjs dispatch.test.mjs formats.test.mjs provider.test.mjs razbor.test.mjs refusals.test.mjs"
   },
   "exports": "./engine.mjs",
   "engines": {
