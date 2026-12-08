@@ -303,3 +303,14 @@ test('converted errors that callers read by code keep that code and their receip
   const claim = invalidReview('review에 적용한 사용자 지시와 남은 항목 배열을 기록해야 합니다.');
   assert.deepEqual([claim.code, claim.message.startsWith('review에 적용한 사용자 지시와 남은 항목 배열을 기록해야 합니다. · 다음: ')], ['INVALID_CLAIM', true]);
 });
+
+test('no default next text points at a command that does not exist: neither `lubyanka status` nor `preflight`', () => {
+  const data = { name: '입력', file: 'lubyanka.json', key: 'k', commit: 'abcdef012345', path: 'p' };
+  const texts = kinds.filter(kind => kind !== 'STATE').map(kind => refusal('TEST-DEFAULT', kind, '머리말', { cause: SAME, data }).next);
+  assert.equal(texts.length, kinds.length - 1);
+  texts.push(unclassified(new Error('x')).next);
+  for (const text of texts) {
+    assert.ok(text.length > 0);
+    assert.doesNotMatch(text, /lubyanka status|preflight/u);
+  }
+});

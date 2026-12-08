@@ -9,7 +9,7 @@ const defaults = {
   INTEGRITY: () => '패키지 기록이 발령 때와 다릅니다. 백업이 있으면 되돌리세요. 되돌릴 수 없으면 lubyanka gosplan <Git 루트> status로 원장의 상태를 확인하고, 통합 브랜치의 끝에서 같은 지시로 다시 발령하세요.',
   INTERNAL: () => '패키지 결함입니다. 원인을 고친 뒤 같은 명령을 다시 실행하세요. 같은 거부가 계속되면 이 문구와 실행한 명령을 유지관리자에게 보고하세요.',
   INPUT: ({ name }) => name && `${name}을 고친 뒤 같은 명령을 다시 실행하세요.`,
-  POLICY: ({ file, key }) => file && key && `통합 브랜치의 ${file}에서 ${key}를 고쳐 반영한 뒤 lubyanka preflight <루트>로 확인하세요.`,
+  POLICY: ({ file, key }) => file && key && `통합 브랜치의 ${file}에서 ${key}를 고쳐 반영한 뒤 같은 명령을 다시 실행하세요.`,
   TREE: ({ commit, path }) => commit && path && `기준 커밋 ${String(commit).slice(0, 8)}의 ${path}를 확인하세요. 지시 폴더의 범위가 틀렸으면 고쳐 intake scan부터, 파일이 틀렸으면 통합 브랜치에 반영한 뒤 그 끝에서 다시 착수하세요.`,
 };
 
