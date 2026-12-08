@@ -4,6 +4,7 @@ import {hostAnalysis} from '../../../source-analysis.mjs';
 import { validateGost, repoPath } from '../shared/pipeline-contract.mjs';
 import { section } from '../shared/ssot.mjs';
 import { hash } from '../shared/project.mjs';
+import { impactRecord, policyImpact } from '../shared/policy-impact.mjs';
 
 export const layers = ['GOST','SSOT_DOC','GOSPLAN','SHARASHKA','VOENPRED','POLITRUK'];
 const codes = ['MISSING_INVARIANT','DOC_DRIFT','GATE_GAP','UNDER_SCOPED','AUDITOR_OVERREACH','REPEATED_ANTI_PATTERN','SSOT_BLOAT'];
@@ -153,6 +154,24 @@ function observedAdditions(diff) {
   return chunks;
 }
 
+// How a proposal changes what the checks guard. A GOST change is classified by policyImpact; a rule file only adds;
+// a text patch removes text when it deletes or shortens; a source patch is not classified by machine.
+// 'weakens', 'removes-text' and 'source' are the classes that the owner's signature must name.
+export const explicitClasses = ['weakens', 'removes-text', 'source'];
+export function impactOf(item, beforeText, content) {
+  const patch = item.concrete_patch;
+  if (patch?.kind === 'json') {
+    let before, after;
+    try { before = JSON.parse(beforeText); after = JSON.parse(content); } catch { return impactRecord('weakens', [{ at: '', kind: 'unreadable' }]); }
+    const { weakens } = policyImpact(before, after);
+    return impactRecord(weakens.length ? 'weakens' : 'adds', weakens);
+  }
+  if (patch?.kind === 'rule') return impactRecord('adds', []);
+  if (patch?.kind === 'text')
+    return impactRecord(item.action === 'DELETE' || patch.new_text.length < patch.old_text.length ? 'removes-text' : 'edits-text', []);
+  return impactRecord('source', []);
+}
+
 export function validateECN(reply,packet,targets,counts,due=[]) {
   shape(reply,'task_id status ecn_items');
   requireThat(reply.task_id===packet.task_id && Array.isArray(reply.ecn_items) && reply.ecn_items.length<=64 &&
@@ -178,7 +197,7 @@ export function validateECN(reply,packet,targets,counts,due=[]) {
       requireThat(observed.some(chunk=>matchesRule(item.concrete_patch.rule,chunk)),'실제 추가 코드에서 재현되지 않는 검측 규칙');
     }
     const fingerprint=hash(JSON.stringify([target.owner,target.path,target.blob,content]));
-    return {item,owner:target.owner,ref:target.ref,blob:target.blob,fingerprint,content};
+    return {item,owner:target.owner,ref:target.ref,blob:target.blob,fingerprint,content,impact:impactOf(item,target.text,content)};
   });
   requireThat(new Set(results.map(r=>r.fingerprint)).size===results.length,'중복 제안');
   for (const code of due) requireThat(results.some(r=>r.item.defect_code===code && r.item.action==='PROMOTE_TO_VOENPRED'),'필수 승격 누락');

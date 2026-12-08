@@ -67,8 +67,8 @@
     "src/core"
   ],
   "scripts": {
-    "test": "node --test --test-reporter=tap engine.test.mjs inspection.test.mjs method-audit.test.mjs oracle.test.mjs pipeline-contract.test.mjs intake.test.mjs ports.test.mjs dispatch.test.mjs formats.test.mjs provider.test.mjs razbor.test.mjs session-port.test.mjs session-core.test.mjs refusals.test.mjs snapshot.test.mjs",
-    "test:unit": "node --test --test-reporter=tap engine.test.mjs inspection.test.mjs method-audit.test.mjs oracle.test.mjs pipeline-contract.test.mjs intake.test.mjs ports.test.mjs dispatch.test.mjs formats.test.mjs provider.test.mjs razbor.test.mjs session-port.test.mjs session-core.test.mjs refusals.test.mjs"
+    "test": "node --test --test-reporter=tap engine.test.mjs inspection.test.mjs method-audit.test.mjs oracle.test.mjs pipeline-contract.test.mjs intake.test.mjs ports.test.mjs dispatch.test.mjs formats.test.mjs provider.test.mjs razbor.test.mjs session-port.test.mjs session-core.test.mjs refusals.test.mjs change.test.mjs policy-impact.test.mjs snapshot.test.mjs",
+    "test:unit": "node --test --test-reporter=tap engine.test.mjs inspection.test.mjs method-audit.test.mjs oracle.test.mjs pipeline-contract.test.mjs intake.test.mjs ports.test.mjs dispatch.test.mjs formats.test.mjs provider.test.mjs razbor.test.mjs session-port.test.mjs session-core.test.mjs refusals.test.mjs change.test.mjs policy-impact.test.mjs"
   },
   "exports": "./engine.mjs",
   "engines": {

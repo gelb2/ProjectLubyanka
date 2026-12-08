@@ -140,7 +140,16 @@ async function main() {
     const {runControlled}=await import('./session-run.mjs');
     return report(await runControlled(root,await readFile(arg,'utf8'),source));
   }
-  if (action === 'razbor') return report(await razbor(root,arg,source));
+  if (action === 'razbor') {
+    const value = await razbor(root,arg,source);
+    // A decision that the busy lock kept from being recorded must not look like a success.
+    if (value?.status === 'busy' && ['configure','ratify','reject'].includes(arg)) {
+      console.error('다른 감사 작업이 진행 중이라 결정을 기록하지 못했습니다. 다시 실행하세요.');
+      report(value);
+      return 2;
+    }
+    return report(value);
+  }
   async function reportTask(value) {
     if (value.state==='QUARANTINED' && value.razbor) {
       const state=await auditStatus(root);
