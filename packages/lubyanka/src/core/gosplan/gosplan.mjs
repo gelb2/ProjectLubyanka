@@ -507,7 +507,7 @@ async function cleanIntegrationBase(root, owner, ref, integrationRef, tip) {
 // The order's ledger rests (restingLedger). Where it was quarantined its branch is gone, and with it the place to continue or replace
 // the order. Where it waits, was refused or stopped, its branch may still stand: the order is replaced from there or, as here, issued
 // again from the integration tip. The same order, as it was or with something added, goes on. It is not closed.
-async function reissuedAfterLoss(root, previous, owner, ref, integrationRef, tip, rest) {
+async function reissuedAfterLoss(root, previous, owner, ref, integrationRef, tip, rest, parts) {
   // A ledger below the floor, and one damaged beyond running, count the same: neither is continued.
   const belowFloor = ['unrun-legacy', 'damaged', 'below-floor'].includes(rest?.kind);
   if (!rest || (!previous.intakeSeal && !belowFloor) || !previous.plan?.task || previous.plan.task === owner.task) return false;
@@ -515,7 +515,7 @@ async function reissuedAfterLoss(root, previous, owner, ref, integrationRef, tip
   // for something other than a quarantine.
   if (previous.ref === ref || (rest.kind === 'quarantined' && branchHead(root, previous.ref) !== undefined)) return false;
   if (!await cleanIntegrationBase(root, owner, ref, integrationRef, tip)) return false;
-  return orderFollows(root, previous, owner);
+  return resumingKinds.includes(rest.kind) ? resumedSections(root, previous, owner, parts) : orderFollows(root, previous, owner);
 }
 
 // A piece of an order as it was, whatever white space ends it, or with something added from the next line on.
@@ -545,6 +545,25 @@ async function sectionsFollow(root, previous, parts) {
   if (parts.length < previous.tasks.length) return false;
   return previous.tasks.every((task, index) => Number.isSafeInteger(task.rawStart) && Number.isSafeInteger(task.rawEnd) &&
     sectionFollows(original.subarray(task.rawStart, task.rawEnd).toString('utf8'), parts[index]));
+}
+
+// What an order that replaces or reissues a ledger which waits, was refused or stopped on a setting may change, task by task (decision 83):
+// the number and the order of the tasks stay; a finished task keeps its section; a task quarantined for exhausted retries may have its
+// section changed in any way (it is issued with a fresh count, decision 70; unchanged it is refused later, decision 82); any other
+// task keeps its section or has lines added to it (decision 73). Where every task that is left is quarantined, nothing in the ledger
+// says that the order is the same one, so the quarantined sections too may only be kept or have lines added: another order does not
+// take the place of a debt. A ledger without section bounds is judged as a whole order.
+async function resumedSections(root, previous, owner, parts) {
+  if (!previous.tasks.every(task => Number.isSafeInteger(task.rawStart) && Number.isSafeInteger(task.rawEnd))) return orderFollows(root, previous, owner);
+  if (parts.length !== previous.tasks.length) return false;
+  const original = await sealedOriginal(root, previous);
+  const mixed = previous.tasks.some(task => task.state !== 'DONE' && task.state !== 'QUARANTINED');
+  return previous.tasks.every((task, index) => {
+    const was = original.subarray(task.rawStart, task.rawEnd).toString('utf8');
+    if (task.state === 'QUARANTINED' && mixed) return true;
+    if (task.state === 'DONE') return String(parts[index]).trimEnd() === was.trimEnd();
+    return sectionFollows(was, parts[index]);
+  });
 }
 
 // The integrated history has changed what each remaining task was to write, after the order was
@@ -599,6 +618,25 @@ async function settledElsewhere(root, previous, owner, tip, rest) {
 export const resumingKinds = ['waiting', 'provider-refusal', 'timeout-refusal', 'settings-changed'];
 const restLabels = {waiting:'제공자 응답 대기', 'provider-refusal':'제공자 거부(로그인·명령)', 'timeout-refusal':'시간 초과 거부(설정을 올려야 함)',
   'settings-changed':'설정 변경 멈춤', 'unrun-legacy':'0.14.7 이하가 발령해 워커가 아직 돌지 않은 원장', damaged:'손상', 'below-floor':'하한보다 오래된 원장', quarantined:'격리'};
+// The ways that work out of the refusal to replace a ledger without changing the section of a task that it quarantined (decisions 82 and 84),
+// told by what the other tasks of the ledger are in. The quarantined section is changed and approved anew in every one of them.
+function stuckWays(previous, rest, begunAgain) {
+  const branch = String(previous.ref ?? '').replace(/^refs\/heads\//u, '');
+  const fix = '그 과업의 지시 구간을 고치고 새 계획 승인을 받은 뒤 ';
+  const reissue = '통합 브랜치의 끝에서 새 브랜치를 만들어 begin하고 execute로 다시 발령하세요(지워진 브랜치가 아니라 새 브랜치에서 하며, 다른 과업의 구간은 그대로 두거나 줄만 더합니다)';
+  const others = (rest.open ?? []).some(task => task.state !== 'QUARANTINED');
+  if (rest.kind === 'timeout-refusal') {
+    return fix + '통합 브랜치의 lubyanka.json에서 거부가 말한 설정(model_timeout 또는 audit_timeout)을 올린 뒤 ' + reissue + '. 이 브랜치(' + branch + ')의 execute와 replace는 봉인한 한도를 다시 써서 같은 거부로 돌아옵니다';
+  }
+  if (rest.kind === 'settings-changed') {
+    return fix + reissue + (others ? '. 이 브랜치(' + branch + ')의 execute와 replace는 봉인한 설정을 다시 써서 같은 거부로 돌아옵니다' : '');
+  }
+  if (begunAgain) {
+    return fix + '그 브랜치(' + branch + ')에서 gosplan replace <지시 폴더>로 대신하세요(이 브랜치에서 같은 지시를 다시 begin했으므로 execute는 현재 과업이 달라 쓸 수 없습니다)';
+  }
+  return '(1) 멈춘 과업은 원인을 고친 뒤 그 브랜치(' + branch + ')에서 execute로 이어 가거나, (2) ' + fix + '그 브랜치에서 gosplan replace <지시 폴더>로 대신하세요';
+}
+
 // What the refusal to open a new order says about the ledger that holds it back: which one, in what state, why it stands, and the
 // commands that are open in that state (decision 59). The head of the refusal does not change.
 function holdingBack(previous, rest) {
@@ -614,6 +652,19 @@ function holdingBack(previous, rest) {
   // The same sealed limits are read again by the branch itself and by replace: only a raised setting and a new branch end the refusal.
   ways['timeout-refusal'] = ['통합 브랜치의 lubyanka.json에서 거부가 말한 설정(model_timeout 또는 audit_timeout)을 올린 뒤, 그 끝에서 새 브랜치를 만들어 같은 지시로 begin하고 execute로 다시 발령하기(이 브랜치의 execute와 replace는 봉인한 한도를 다시 써서 같은 거부로 돌아옵니다)'];
   ways['unrun-legacy'] = ['그 브랜치가 병합 검사를 통과하면 그 브랜치에서 execute로 이어 가기', '통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin한 뒤 execute로 다시 발령하기'];
+  // A task that is quarantined for exhausted retries keeps the same order from being issued again (decision 82): the ways that name the
+  // same order lead back to that refusal, so a ledger that holds such a task names only the ones that work (decision 84).
+  const stuckTasks = (rest.open ?? []).filter(task => task.state === 'QUARANTINED');
+  const fix = '격리된 과업(' + stuckTasks.map(task => task.id).join(', ') + ')의 지시 구간을 고치고(다른 과업의 구간은 그대로 두거나 줄만 더함) 새 계획 승인을 받은 뒤 ';
+  if (resumingKinds.includes(rest.kind) && stuckTasks.length) {
+    const kind = rest.settingsChanged?.length ? 'settings-changed' : rest.kind;
+    const reissue = '통합 브랜치의 끝에서 새 브랜치를 만들어 그 지시로 begin하고 execute로 다시 발령하기';
+    ways.waiting = ['원인을 고친 뒤, 그 브랜치에서 다른 지시를 begin하지 않았다면 그 브랜치에서 execute로 이어 가기', fix + '그 브랜치에서 gosplan replace <지시 폴더>로 대신하기(같은 지시는 격리 과업이 풀리므로 거부됩니다)', fix + reissue];
+    ways['provider-refusal'] = ways.waiting;
+    ways['timeout-refusal'] = [fix + '통합 브랜치의 lubyanka.json에서 거부가 말한 설정(model_timeout 또는 audit_timeout)을 올린 뒤 ' + reissue + '(이 브랜치의 execute와 replace는 봉인한 한도를 다시 써서 같은 거부로 돌아옵니다)'];
+    ways['settings-changed'] = [fix + reissue + '(같은 지시는 격리 과업이 풀리므로 거부되고, 이 브랜치에서는 대신할 수 없습니다)'];
+    return ' 원인: ' + where + '가 멈춰 있습니다 · ' + (restLabels[rest.kind] ?? rest.kind) + ' · ' + rest.detail + '. 다음: ' + ways[kind].map((way, index) => '(' + (index + 1) + ') ' + way).join('; ') + '. 다른 지시를 먼저 열려면 지시 폴더에 defer.json으로 그 campaign과 이유를 적어 미루세요.';
+  }
   const open = ways[rest.settingsChanged?.length ? 'settings-changed' : rest.kind] ?? ['통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin한 뒤 execute로 다시 발령하기'];
   return ' 원인: ' + where + '가 멈춰 있습니다 · ' + (restLabels[rest.kind] ?? rest.kind) + ' · ' + rest.detail + '. 다음: ' + open.map((way, index) => '(' + (index + 1) + ') ' + way).join('; ') + '. 다른 지시를 먼저 열려면 지시 폴더에 defer.json으로 그 campaign과 이유를 적어 미루세요.';
 }
@@ -718,7 +769,9 @@ export async function prepare(root, control, replace = false, warnings = []) {
     // Only the same order, or the order with lines added, replaces a ledger (decision 67): another order leaves the earlier one owed.
     // A quarantine is the one stop that asks for a changed order: the user takes the order over and rewrites it (the refusal of a replace that
     // changes nothing says so), so a quarantined ledger is replaced by a changed order as before.
-    if (previous.intakeSeal && previous.digests['original.txt'] && rest?.kind !== 'quarantined' && !await orderFollows(root, previous, owner) && !await sectionsFollow(root, previous, intake.record.mapped.parts)) {
+    if (previous.intakeSeal && previous.digests['original.txt'] && rest?.kind !== 'quarantined' &&
+        !(resumingKinds.includes(rest?.kind) ? await resumedSections(root, previous, owner, intake.record.mapped.parts) :
+          await orderFollows(root, previous, owner) || await sectionsFollow(root, previous, intake.record.mapped.parts))) {
       throw new Error('gosplan replace는 같은 지시이거나 원문에 줄을 더한 지시에만 쓸 수 있습니다 · 원인: 이 브랜치의 지시가 앞 지시(원장 ' + previous.campaign.slice(0, 12) + ')와 다릅니다. 앞 지시는 끝나지 않아 빚으로 남아야 하는데 replace는 빚을 남기지 않습니다. 다음: 새 지시의 지시 폴더에 defer.json으로 앞 지시의 campaign(' + previous.campaign + ')과 이유를 적고, 통합 브랜치의 끝에서 만든 새 브랜치에서 새 지시를 발령하세요(execute). 앞 지시를 이어 가려면 그 지시 그대로 replace하세요.');
     }
     const {binding} = approved;
@@ -740,7 +793,7 @@ export async function prepare(root, control, replace = false, warnings = []) {
   const integrationHead = branchHead(root, approved.integrationRef);
   const settled = !replace && held && !amended && await judged(() => settledElsewhere(root,previous,owner,integrationHead,rest));
   // An order issued again may also find its targets changed since: the ledger then records both.
-  const reissued = !replace && held && !amended && await judged(() => reissuedAfterLoss(root,previous,owner,ref,approved.integrationRef,integrationHead,rest));
+  const reissued = !replace && held && !amended && await judged(() => reissuedAfterLoss(root,previous,owner,ref,approved.integrationRef,integrationHead,rest,intake.record.mapped.parts));
   const blocked = !replace && held && !amended && !settled && !reissued;
   let deferTasks;
   if (owedReady && (replace || amended || settled || reissued)) {
@@ -876,7 +929,7 @@ export async function prepare(root, control, replace = false, warnings = []) {
     const stuck = tasks.filter(task => previous.tasks.some(row => row.id === task.id && row.state === 'QUARANTINED' && row.rawHash === task.rawHash));
     if (stuck.length) {
       const ids = stuck.map(task => task.id).join(', ');
-      throw new Error('격리된 과업을 그대로 두고는 대신할 수 없습니다 · 원인: 과업 ' + ids + '은 재시도 소진으로 격리되었고 이 지시에서 그 구간이 바뀌지 않았습니다. 대신하면 격리가 풀려 같은 지시로 시도 횟수를 새로 받습니다(원장 ' + previous.campaign.slice(0, 12) + '). 다음: 그 과업의 지시를 고치고 새 계획 승인을 받은 뒤 다시 대신하거나, 멈춘 과업은 원인을 고친 뒤 그 브랜치(' + String(previous.ref ?? '').replace(/^refs\/heads\//u, '') + ')에서 execute로 이어 가세요.');
+      throw new Error('격리된 과업을 그대로 두고는 대신할 수 없습니다 · 원인: 과업 ' + ids + '은 재시도 소진으로 격리되었고 이 지시에서 그 구간이 바뀌지 않았습니다. 대신하면 격리가 풀려 같은 지시로 시도 횟수를 새로 받습니다(원장 ' + previous.campaign.slice(0, 12) + '). 다음: ' + stuckWays(previous, rest, replace && owner.task !== previous.plan?.task) + '.');
     }
     for (const task of tasks) {
       const prior = previous.tasks.find(row => row.id === task.id);

@@ -2952,7 +2952,7 @@ test('recover does not take a reservation whose process start cannot be read for
 });
 
 // Decision 73: the tasks that are done do not make another task's rewrite the same order.
-const twoTaskRepository=async(t,state)=>{
+const twoTaskRepository=async(t,state,options={})=>{
   const dir=realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-two-')));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const env={PATH:process.env.PATH,HOME:dir,TMPDIR:dir,GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1',
@@ -2969,6 +2969,8 @@ const kind=q.diff?'inspect':'work', file=q.scope?.write?.[0] ?? 'a.cjs', modes=f
 const refuse=text=>{ if(named==='claude'){console.log(JSON.stringify({is_error:true,result:text}));} else {console.log(JSON.stringify({type:'error',message:text}));console.log(JSON.stringify({type:'turn.failed',error:{message:text}}));} process.exit(1); };
 if (kind==='work' && file==='b.cjs' && b==='quota') refuse("You've hit your usage limit. Try again later.");
 if (kind==='work' && file==='b.cjs' && b==='login') refuse('Not logged in · Please run /login');
+const sleep=/^sleep:(\d+)$/.exec(b);
+if (kind==='work' && sleep) { const until=Date.now()+Number(sleep[1]); while (Date.now()<until) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,50); }
 let r={status:'PROPOSED',changes:[{path:b==='outside'?'contract.md':file,text:'exports.value=()=>1;\n'}],dissent:''};
 if (kind==='inspect') r={verdict:'PASS',category:'NONE',evidence:file+':1 - Returns as ordered.'};
 if(named==='claude')console.log(JSON.stringify({subtype:'success',result:JSON.stringify(r)}));
@@ -2984,8 +2986,15 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
   const rewritten='1. Return one from a.cjs.\n2. Make b.cjs export a function named other that returns zero.\n';
   const added='1. Return one from a.cjs.\n2. Return one from b.cjs.\nKeep the file short.\n';
   const addedFirst='1. Return one from a.cjs.\nKeep the file short.\n2. Return one from b.cjs.\n';
+  const rewrittenFirst='1. Make a.cjs export a function named value that returns the number one.\n2. Return one from b.cjs.\n';
+  const addedBoth='1. Return one from a.cjs.\nKeep the file short.\n2. Return one from b.cjs.\nKeep the file short too.\n';
   git('init','-q','-b','develop');
-  workflow.configureWorkflow(root,bin,env,'native','develop',[order,rewritten,added,addedFirst]);
+  workflow.configureWorkflow(root,bin,env,'native','develop',[order,rewritten,added,addedFirst,addedBoth,rewrittenFirst]);
+  if (options.modelTimeout) {
+    const config=JSON.parse(readFileSync(join(root,'lubyanka.json'),'utf8'));
+    config.workerLimits={standard:{max_turns:8,wall_clock_timeout:120000,model_timeout:options.modelTimeout}};
+    writeFileSync(join(root,'lubyanka.json'),JSON.stringify(config,null,2));
+  }
   writeFileSync(join(root,'contract.md'),'fixed\n');for (const file of ['a.cjs','b.cjs']) writeFileSync(join(root,file),'exports.value=()=>0;\n');
   git('add','.');git('commit','-qm','baseline');git('branch','main');
   assert.equal(sh(process.execPath,[bin,'install-hooks',root],root).code,0);
@@ -3009,7 +3018,42 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     return JSON.parse(readFileSync(join(directory,last,'ledger.json'),'utf8'));
   };
   const begin=(name,text)=>{ const next=folder(name,text);workflow.approveWorkflow(root,bin,penv,join(next,'orders.md'),join(dir,name+'-plan.json'));return next; };
-  return {dir,root,cli,ledger,begin,control,git,set:value=>writeFileSync(mode,value),order,rewritten,added,addedFirst};
+  // What a person does when a refusal says so (decision 85): an administrator changes a setting on the integration branch (hooks off for
+  // that commit, install-hooks takes the new tip), and a new branch is made at the tip.
+  const raiseSetting=change=>{
+    git('switch','-q','develop');
+    const config=JSON.parse(readFileSync(join(root,'lubyanka.json'),'utf8'));
+    change(config);
+    writeFileSync(join(root,'lubyanka.json'),JSON.stringify(config,null,2));
+    git('-c','core.hooksPath=/dev/null','commit','-qam','change a setting');
+    let installed=sh(process.execPath,[bin,'install-hooks',root],root);
+    if (installed.code!==0) installed=sh(process.execPath,[bin,'install-hooks',root,'--accept-tip',git('rev-parse','develop'),'--reason','the administrator changed a setting'],root);
+    assert.equal(installed.code,0,installed.out);
+  };
+  const fresh=branch=>{ git('switch','-q','develop');git('switch','-qc',branch); };
+  // verify feature, verify merge, the merge into develop through the hooks and finish merge, with the review filled as a session would.
+  const finishMerge=branch=>{
+    assert.equal(cli('verify','feature').code,0);
+    const verified=cli('verify','merge',branch);
+    assert.equal(verified.code,0,verified.out);
+    git('switch','-q','develop');
+    git('merge','--no-ff','-qm','Merge '+branch,branch);
+    const state=JSON.parse(readFileSync(join(root,'.git','lubyanka','task.json'),'utf8'));
+    const merge=JSON.parse(readFileSync(join(root,'.git','lubyanka','evidence-'+state.task+'-merge.json'),'utf8'));
+    const tree=merge.tree ?? state.receipts?.merge?.tree;
+    const note={status:'retained',summary:'Verified the fixture contract',evidence:'Tracked contract and independent execution'};
+    const record=JSON.parse(readFileSync(state.reviewPath,'utf8'));
+    record.review={instruction:state.instruction,oracle:note,selfCritique:note,remaining:[],
+      codeReview:{result:'fixed',source:'Contract',argument:'The value is one.',verification:'Verified on the signed tree.'},
+      target:{task:state.task,phase:'merge',tree},
+      claims:[{id:'CONTRACT',case:'contract',outcome:'verified',target:'merge:'+tree,statement:'Contract file is present',
+        evidence:[{kind:'source',path:'contract.md',sha256:createHashSha('sha256').update(readFileSync(join(root,'contract.md'))).digest('hex')}]}]};
+    writeFileSync(state.reviewPath,JSON.stringify(record));
+    const finished=cli('finish','merge');
+    assert.equal(finished.code,0,finished.out);
+    assert.equal(JSON.parse(readFileSync(join(root,'.git','lubyanka','task.json'),'utf8')).finished,'merge');
+  };
+  return {dir,root,cli,ledger,begin,control,git,set:value=>writeFileSync(mode,value),order,rewritten,added,addedFirst,addedBoth,rewrittenFirst,raiseSetting,fresh,finishMerge};
 };
 for (const state of ['quota','login']) test('a ledger whose earlier task is done and whose later task '+(state==='quota' ? 'waits for a provider' : 'was refused for a login')+' is not replaced by an order that rewrites the later task; the earlier order stays owed, and a line added is the same order',async t=>{
   const r=await twoTaskRepository(t,state);
@@ -3078,12 +3122,18 @@ for (const stop of ['quota','login']) for (const way of ['replace','reissue']) t
   }
   assert.notEqual(refused.code,0,refused.out);
   assert.match(refused.out,/격리된 과업을 그대로 두고는 대신할 수 없습니다 · 원인: 과업 TASK-01은 재시도 소진으로 격리되었고 이 지시에서 그 구간이 바뀌지 않았습니다/u);
-  assert.match(refused.out,/다음: 그 과업의 지시를 고치고 새 계획 승인을 받은 뒤 다시 대신하거나, 멈춘 과업은 원인을 고친 뒤 그 브랜치\(feature\/x\)에서 execute로 이어 가세요/u);
+  // Decision 84: each way named is one that works from where the refusal came (a begin on the same branch again leaves execute no way).
+  if (way==='replace') {
+    assert.match(refused.out,/다음: 그 과업의 지시 구간을 고치고 새 계획 승인을 받은 뒤 그 브랜치\(feature\/x\)에서 gosplan replace <지시 폴더>로 대신하세요\(이 브랜치에서 같은 지시를 다시 begin했으므로 execute는 현재 과업이 달라 쓸 수 없습니다\)/u);
+    assert.doesNotMatch(refused.out,/execute로 이어 가세요/u);
+  } else {
+    assert.match(refused.out,/다음: \(1\) 멈춘 과업은 원인을 고친 뒤 그 브랜치\(feature\/x\)에서 execute로 이어 가거나, \(2\) 그 과업의 지시 구간을 고치고 새 계획 승인을 받은 뒤 그 브랜치에서 gosplan replace <지시 폴더>로 대신하세요/u);
+  }
   const now=r.ledger();
   assert.equal(now.campaign,before.campaign);assert.equal(now.revision,before.revision,'no new ledger was published');
   assert.equal(now.tasks[0].state,'QUARANTINED');assert.equal(now.tasks[0].attempt,3);
 });
-// A reissue takes the same order only (orderFollows), so a changed quarantined task reaches the new ledger by gosplan replace.
+// The changed order of the quarantined task reaches the new ledger by gosplan replace on the branch (the reissue from a new branch is tested below).
 for (const stop of ['quota','login']) for (const way of ['replace']) test('a mixed ledger ('+(stop==='quota' ? 'waiting' : 'refused')+') is replaced ('+way+') by an order that adds a line to the quarantined task: it gets a fresh count, the other task keeps its attempts and bans, and a later rejection is no illegal halt',async t=>{
   const {r,before}=await mixedLedger(t,stop);
   let control;
@@ -3114,6 +3164,173 @@ for (const stop of ['quota','login']) for (const way of ['replace']) test('a mix
   assert.equal(last.tasks[0].state,'QUARANTINED');assert.equal(last.tasks[0].hold,'PURGES_EXHAUSTED');
   assert.deepEqual((last.tasks[0].decisions??[]).map(row=>row.action),['PURGE','PURGE','PURGE'],'three rejections of its own');
   assert.equal(last.tasks[1].state,'DONE');
+});
+
+// Decisions 83 to 85: a quarantined task next to a task in each state that rests. Every refusal names the way that works from where it
+// came, and the way is followed to the letter up to finish merge.
+const quarantinedFirst=async (t,options={},rejections=4)=>{
+  const r=await twoTaskRepository(t,'outside/outside',options);
+  assert.equal(r.cli('gosplan','prepare',r.control).code,0);
+  for (let count=1;count<=rejections;count++) {
+    assert.equal(r.cli('gosplan','dispatch').code,0);
+    assert.equal(r.cli('worker','run').code,1);
+    const retried=r.cli('retry');
+    assert.equal(retried.code,[3,6].includes(count) ? 2 : 0,'rejection '+count+'\n'+retried.out);
+  }
+  return r;
+};
+const sameOrderRefused=out=>{
+  assert.match(out,/격리된 과업을 그대로 두고는 대신할 수 없습니다 · 원인: 과업 TASK-01(, TASK-02)?은 재시도 소진으로 격리되었고 이 지시에서 그 구간이 바뀌지 않았습니다/u);
+};
+test('a mixed ledger that waits is replaced on its branch by an order that rewrites the quarantined task (decision 83: the section of a quarantined task may change in any way), and reaches finish merge',async t=>{
+  const {r,before}=await mixedLedger(t,'quota');
+  r.set('ok/ok');
+  const control=r.begin('control-rewritten-first',r.rewrittenFirst);
+  const replaced=r.cli('gosplan','replace',control);
+  assert.equal(replaced.code,0,replaced.out);
+  assert.equal(r.ledger().supersedes,before.campaign);
+  assert.equal(r.ledger().tasks[0].attempt,0,'a fresh count');
+  const done=r.cli('execute',control);
+  assert.equal(done.code,0,done.out);
+  r.finishMerge('feature/x');
+});
+test('a quarantined task next to a task that timed out three times: the refusal of the same order names the way, which is a changed section reissued from a new branch after the setting is raised, and it reaches finish merge',async t=>{
+  const r=await quarantinedFirst(t,{modelTimeout:1000},3);
+  r.set('outside/sleep:2500');
+  for (let round=0;round<6 && !(r.ledger().tasks[1].providerRefusal?.timeouts>=3);round++) r.cli('execute',r.control);
+  assert.ok(r.ledger().tasks[1].providerRefusal?.timeouts>=3,'a timeout refusal');
+  const before=r.ledger();
+  assert.equal(before.tasks[0].state,'QUARANTINED');
+  r.raiseSetting(config=>{ config.workerLimits.standard.model_timeout=8000; });
+  r.set('ok/ok');
+  r.fresh('feature/y');
+  const refused=r.cli('execute',r.begin('control-same',r.order));
+  assert.notEqual(refused.code,0,refused.out);
+  sameOrderRefused(refused.out);
+  assert.match(refused.out,/통합 브랜치의 끝에서 새 브랜치를 만들어 begin하고 execute로 다시 발령하세요\(지워진 브랜치가 아니라 새 브랜치에서 하며/u);
+  assert.doesNotMatch(refused.out,/그 브랜치\(feature\/x\)에서 execute/u,'the branch of the stopped task has no way out');
+  assert.equal(r.ledger().revision,before.revision,'the quarantine stays where it is');
+  // A task that is not quarantined may not be rewritten: the order is then held back, and the refusal names the way that works.
+  r.fresh('feature/w');
+  const held=r.cli('execute',r.begin('control-rewritten',r.rewritten));
+  assert.notEqual(held.code,0,held.out);
+  assert.match(held.out,/^미완료 원장이 있어 새 지시 묶음을 열 수 없습니다\./u);
+  // The setting was raised already, so the way is the reissue alone.
+  assert.match(held.out,/다음: \(1\) 격리된 과업\(TASK-01\)의 지시 구간을 고치고.*새 계획 승인을 받은 뒤 통합 브랜치의 끝에서 새 브랜치를 만들어 그 지시로 begin하고 execute로 다시 발령하기/u);
+  assert.doesNotMatch(held.out,/같은 지시로 begin/u);
+  // The way, to the letter: the section of the quarantined task changed, a new branch at the tip, the order issued again.
+  r.fresh('feature/z');
+  const done=r.cli('execute',r.begin('control-first',r.addedFirst));
+  assert.equal(done.code,0,done.out);
+  assert.equal(JSON.parse(done.stdout).status,'done');
+  const now=r.ledger();
+  assert.equal(now.supersedes,before.campaign);assert.equal(now.reissued,true);assert.equal(now.supersededStop.kind,'timeout-refusal');
+  assert.equal(now.tasks[0].attempt,1,'a fresh count for the quarantined task');
+  r.finishMerge('feature/z');
+});
+test('a quarantined task next to a task that stopped on a setting that changed: the refusal of the same order names the way, a changed section reissued from a new branch, and it reaches finish merge',async t=>{
+  const r=await quarantinedFirst(t);
+  const before=r.ledger();
+  assert.deepEqual(before.tasks.map(task=>task.state),['QUARANTINED','PURGED']);
+  r.raiseSetting(config=>{ config.checkTimeoutMs=123456; });
+  r.fresh('feature/y');
+  const refused=r.cli('execute',r.begin('control-same',r.order));
+  assert.notEqual(refused.code,0,refused.out);
+  sameOrderRefused(refused.out);
+  assert.match(refused.out,/통합 브랜치의 끝에서 새 브랜치를 만들어 begin하고 execute로 다시 발령하세요\(지워진 브랜치가 아니라 새 브랜치에서 하며/u);
+  assert.match(refused.out,/이 브랜치\(feature\/x\)의 execute와 replace는 봉인한 설정을 다시 써서 같은 거부로 돌아옵니다/u);
+  assert.equal(r.ledger().revision,before.revision);
+  r.set('ok/ok');
+  r.fresh('feature/z');
+  const done=r.cli('execute',r.begin('control-first',r.addedFirst));
+  assert.equal(done.code,0,done.out);
+  assert.equal(JSON.parse(done.stdout).status,'done');
+  const now=r.ledger();
+  assert.equal(now.supersedes,before.campaign);assert.equal(now.reissued,true);assert.equal(now.supersededStop.kind,'settings-changed');
+  assert.equal(now.tasks[0].attempt,1,'a fresh count for the quarantined task');
+  r.finishMerge('feature/z');
+});
+test('a quarantined task next to a task that waits for a provider: the refusal of the same order from a new branch names execute on the branch and the changed section with replace, and the changed section reaches finish merge',async t=>{
+  const {r,before}=await mixedLedger(t,'quota');
+  r.fresh('feature/y');
+  const refused=r.cli('execute',r.begin('control-same',r.order));
+  assert.notEqual(refused.code,0,refused.out);
+  sameOrderRefused(refused.out);
+  assert.match(refused.out,/다음: \(1\) 멈춘 과업은 원인을 고친 뒤 그 브랜치\(feature\/x\)에서 execute로 이어 가거나, \(2\) 그 과업의 지시 구간을 고치고 새 계획 승인을 받은 뒤 그 브랜치에서 gosplan replace <지시 폴더>로 대신하세요/u);
+  // An order that rewrites the waiting task is held back; the refusal names only the ways that work.
+  r.fresh('feature/w');
+  const held=r.cli('execute',r.begin('control-rewritten',r.rewritten));
+  assert.notEqual(held.code,0,held.out);
+  assert.match(held.out,/^미완료 원장이 있어 새 지시 묶음을 열 수 없습니다\./u);
+  assert.match(held.out,/다음: \(1\) 원인을 고친 뒤, 그 브랜치에서 다른 지시를 begin하지 않았다면 그 브랜치에서 execute로 이어 가기; \(2\) 격리된 과업\(TASK-01\)의 지시 구간을 고치고.*gosplan replace <지시 폴더>로 대신하기\(같은 지시는 격리 과업이 풀리므로 거부됩니다\)/u);
+  // The second way, to the letter, on the branch of the ledger.
+  r.git('switch','-q','feature/x');
+  r.set('ok/ok');
+  const replaced=r.cli('gosplan','replace',r.begin('control-first',r.addedFirst));
+  assert.equal(replaced.code,0,replaced.out);
+  const now=r.ledger();
+  assert.equal(now.supersedes,before.campaign);assert.equal(now.supersededStop.kind,'waiting');
+  const done=r.cli('execute',join(r.dir,'control-first'));
+  assert.equal(done.code,0,done.out);
+  assert.equal(JSON.parse(done.stdout).status,'done');
+  r.finishMerge('feature/x');
+});
+test('after the same order was begun again on the branch of a mixed ledger, the refusal says so and names the changed section with replace, which reaches finish merge',async t=>{
+  const {r,before}=await mixedLedger(t,'quota');
+  const refused=r.cli('gosplan','replace',r.begin('control-again',r.order));
+  assert.notEqual(refused.code,0,refused.out);
+  sameOrderRefused(refused.out);
+  assert.match(refused.out,/이 브랜치에서 같은 지시를 다시 begin했으므로 execute는 현재 과업이 달라 쓸 수 없습니다/u);
+  // execute from here is the same refusal that sends back to replace, so it is not named; replace with the changed section is.
+  r.set('ok/ok');
+  const replaced=r.cli('gosplan','replace',r.begin('control-first',r.addedFirst));
+  assert.equal(replaced.code,0,replaced.out);
+  assert.equal(r.ledger().supersedes,before.campaign);
+  const done=r.cli('execute',join(r.dir,'control-first'));
+  assert.equal(done.code,0,done.out);
+  assert.equal(JSON.parse(done.stdout).status,'done');
+  r.finishMerge('feature/x');
+});
+test('a ledger whose every task is quarantined and whose setting changed: the refusal of the same order names a new branch, not the deleted one, and the changed sections reach finish merge from there',async t=>{
+  const r=await quarantinedFirst(t,{},6);
+  const before=r.ledger();
+  assert.deepEqual(before.tasks.map(task=>task.state),['QUARANTINED','QUARANTINED']);
+  r.raiseSetting(config=>{ config.checkTimeoutMs=123456; });
+  r.fresh('feature/y');
+  const refused=r.cli('execute',r.begin('control-same',r.order));
+  assert.notEqual(refused.code,0,refused.out);
+  assert.match(refused.out,/격리된 과업을 그대로 두고는 대신할 수 없습니다 · 원인: 과업 TASK-01, TASK-02은 재시도 소진으로 격리되었고/u);
+  assert.match(refused.out,/다음: 그 과업의 지시 구간을 고치고 새 계획 승인을 받은 뒤 통합 브랜치의 끝에서 새 브랜치를 만들어 begin하고 execute로 다시 발령하세요\(지워진 브랜치가 아니라 새 브랜치에서 하며/u);
+  assert.doesNotMatch(refused.out,/그 브랜치\(feature\/x\)/u);
+  assert.equal(r.ledger().revision,before.revision);
+  // Where nothing but quarantined tasks is left, an order that rewrites one of them is another order, not the debt fixed.
+  r.fresh('feature/w');
+  const other=r.cli('execute',r.begin('control-rewritten',r.rewritten));
+  assert.notEqual(other.code,0,other.out);
+  assert.match(other.out,/^미완료 원장이 있어 새 지시 묶음을 열 수 없습니다\./u);
+  r.set('ok/ok');
+  r.fresh('feature/z');
+  const done=r.cli('execute',r.begin('control-both',r.addedBoth));
+  assert.equal(done.code,0,done.out);
+  assert.equal(JSON.parse(done.stdout).status,'done');
+  assert.equal(r.ledger().supersedes,before.campaign);
+  r.finishMerge('feature/z');
+});
+test('execute carries the warning of recover into its output where it cannot tell whether the reserved run is alive',async t=>{
+  let visible=true;
+  try { process.kill(1,0); } catch { visible=false; }
+  // Where the first process can be signalled (the tests run as its user) there is no other user's process to name.
+  if (!visible) {
+    const r=await providerRepository(t);
+    r.setCodex('ok');r.setClaude('ok');
+    assert.equal(r.cli('gosplan','prepare',r.control).code,0);
+    assert.equal(r.cli('gosplan','dispatch').code,0);
+    const held=await gosplanModule.latest(r.root);
+    held.tasks[0].worker={session:'foreign-start',status:'RUNNING',pid:1,candidates:[]};
+    await gosplanModule.publish(r.root,held);
+    const out=r.cli('execute');
+    assert.match(out.out,/과업 TASK-01의 실행 예약\(pid 1\)이 지금도 도는지 확인할 수 없어/u,out.out);
+  }
 });
 
 test('a lease whose process belongs to another user is refused with its cause and the next step, not with the raw kill error',async t=>{
