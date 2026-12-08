@@ -8,18 +8,8 @@
     "adapters/macos/verify.mjs": 1,
     "adapters/native/harness.mjs": 2,
     "adapters/native/verify.mjs": 9,
-    "engine.mjs": 13,
-    "gate.mjs": 93,
-    "hooks.mjs": 16,
-    "managed.mjs": 4,
-    "method-audit.mjs": 5,
-    "native-runtime.mjs": 8,
-    "oracle.mjs": 5,
-    "plan-authority.mjs": 17,
-    "report.mjs": 11,
     "session-install.mjs": 2,
     "session-run.mjs": 5,
-    "source-analysis.mjs": 4,
     "src/core/control/execute.mjs": 3,
     "src/core/control/fallback.mjs": 32,
     "src/core/control/halt.mjs": 17,
@@ -57,7 +47,6 @@
     "src/core/shared/snapshot.mjs": 12,
     "src/core/shared/ssot.mjs": 17,
     "src/core/shared/tree-delta.mjs": 2,
-    "src/core/voenpred/voenpred.mjs": 25,
-    "verify-adapter.mjs": 3
+    "src/core/voenpred/voenpred.mjs": 25
   }
 }

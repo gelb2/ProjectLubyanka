@@ -12,6 +12,17 @@ import { readRegularFile } from './src/core/shared/lifecycle.mjs';
 import { behaviorFolder } from './src/core/shared/pipeline-contract.mjs';
 import { policyFiles, protectedPath } from './src/core/shared/ports.mjs';
 import { ensureInventory } from './src/core/shared/legacy-inventory.mjs';
+import { SAME, refusal } from './src/core/shared/refusal.mjs';
+
+// Splits a message written as "머리말 · 원인: … · 다음: …" (or closed by ". 다음: …") into the parts refusal() takes,
+// so the strings other files share (lostHookReceipt, lostHookOrigin, ...) keep their text as the head and the next step.
+export function messageParts(text, fallbackNext = '위 안내를 따른 뒤 같은 명령을 다시 실행하세요.') {
+  const split = /(?: · |\. )다음: /u.exec(text);
+  const body = split ? text.slice(0, split.index) : text;
+  const next = split ? text.slice(split.index + split[0].length) : fallbackNext;
+  const why = / · 원인: /u.exec(body);
+  return why ? { head: body.slice(0, why.index), cause: body.slice(why.index + why[0].length), next } : { head: body, cause: SAME, next };
+}
 
 const required = ['pre-commit', 'reference-transaction'];
 // Installed from 0.13.4. A clone connected by an earlier version has no pre-push receipt.
@@ -164,8 +175,9 @@ async function receiptMatches(folder) {
   const receipt = readFormat('hook-receipt', json(await readFile(where), 'Git 훅'), where).value;
   for (const name of guarded.filter(name => required.includes(name) || receipt[name])) {
     const path = join(folder, name);
-    if (!(await executable(path)) || hash((await readRegularFile(path, name)).content) !== receipt[name]) throw new Error(path);
+    if (!(await executable(path)) || hash((await readRegularFile(path, name)).content) !== receipt[name]) return path;
   }
+  return undefined;
 }
 
 export async function requireHooks(root, directory) {
@@ -178,18 +190,26 @@ export async function requireHooks(root, directory) {
   // (H-1 4 라) or the connection an earlier version made per working tree.
   for (const owner of new Set([shared, directory])) {
     if (!value || value !== join(owner, 'hooks')) continue;
+    let changed;
     try {
-      await receiptMatches(join(owner, 'hooks'));
-      return;
+      changed = await receiptMatches(join(owner, 'hooks'));
+      if (changed === undefined) return;
     } catch (error) {
       if (error.code === 'FORMAT_NEWER') throw error;
-      if (error.code === 'ENOENT' && !await hookReceiptExists(root)) throw new Error(lostHookReceipt());
-      throw new Error('install-hooks로 현재 복제본의 커밋·참조 검사를 연결하세요. · 원인: 훅 파일 ' + (error.message.startsWith('/') ? error.message : join(owner, 'hooks')) +
-        '가 설치 때의 내용과 다르거나 실행할 수 없습니다 · 다음: lubyanka install-hooks <Git 루트>를 실행해 훅 파일을 다시 씁니다.');
+      if (error.code === 'ENOENT' && !await hookReceiptExists(root)) {
+        const lost = messageParts(lostHookReceipt());
+        throw refusal('HOOKS-RECEIPT-LOST', 'STATE', `${lost.head}`, { cause: lost.cause, next: lost.next });
+      }
     }
+    throw refusal('HOOKS-NOT-CONNECTED', 'STATE', 'install-hooks로 현재 복제본의 커밋·참조 검사를 연결하세요.', {
+      cause: `훅 파일 ${changed ?? join(owner, 'hooks')}가 설치 때의 내용과 다르거나 실행할 수 없습니다`,
+      next: 'lubyanka install-hooks <Git 루트>를 실행해 훅 파일을 다시 씁니다.',
+    });
   }
-  throw new Error('install-hooks로 현재 복제본의 커밋·참조 검사를 연결하세요. · 원인: 이 작업 트리(' + root + ')의 훅 경로가 ' + (raw || '없음') +
-    '입니다. 패키지의 훅 폴더는 ' + join(shared, 'hooks') + '입니다 · 다음: lubyanka install-hooks <Git 루트>를 실행하세요. 저장소의 모든 작업 트리가 함께 연결됩니다. 이 명령은 첫 설치가 아니면 통합 끝·원격 주소의 기록을 쓰지 않고, 배포 끝의 기록은 배포 브랜치가 아직 없거나 설정의 배포 브랜치 이름이 바뀐 때에만 새로 씁니다. 기록이 없거나 달라졌으면 그 기록을 사유와 함께 받아들이는 --accept-tip, --accept-release-tip, --accept-remotes 중 하나를 안내합니다.');
+  throw refusal('HOOKS-NOT-CONNECTED', 'STATE', 'install-hooks로 현재 복제본의 커밋·참조 검사를 연결하세요.', {
+    cause: `이 작업 트리(${root})의 훅 경로가 ${raw || '없음'}입니다. 패키지의 훅 폴더는 ${join(shared, 'hooks')}입니다`,
+    next: 'lubyanka install-hooks <Git 루트>를 실행하세요. 저장소의 모든 작업 트리가 함께 연결됩니다. 이 명령은 첫 설치가 아니면 통합 끝·원격 주소의 기록을 쓰지 않고, 배포 끝의 기록은 배포 브랜치가 아직 없거나 설정의 배포 브랜치 이름이 바뀐 때에만 새로 씁니다. 기록이 없거나 달라졌으면 그 기록을 사유와 함께 받아들이는 --accept-tip, --accept-release-tip, --accept-remotes 중 하나를 안내합니다.',
+  });
 }
 
 // What is said when git cannot tell the hook path of a scope: the cause, and what to do.
@@ -198,7 +218,10 @@ export const hooksPathFailure = (scope, result) => '기존 Git 훅 경로를 확
 
 function configValue(root, scope) {
   const result = command('git', ['config', scope, '--path', '--get', 'core.hooksPath'], root);
-  if (![0, 1].includes(result.status)) throw new Error(hooksPathFailure(scope, result));
+  if (![0, 1].includes(result.status)) {
+    const failure = messageParts(hooksPathFailure(scope, result));
+    throw refusal('HOOKS-PATH-UNREADABLE', 'ENVIRONMENT', `${failure.head}`, { cause: failure.cause, next: failure.next });
+  }
   return result.status === 0 ? result.stdout.toString().trim() : null;
 }
 
@@ -287,7 +310,10 @@ async function connectHooks(root, branch) {
     const why = recorded === null ? '읽을 수 없습니다' : '찾을 수 없습니다';
     recorded = await originFromWrappers(target);
     // A hooks path the host set itself names its hooks, so nothing is lost.
-    if (recorded === undefined && !(local && base(local) !== target) && await hookEvidence(root)) throw new Error(lostHookOrigin(why));
+    if (recorded === undefined && !(local && base(local) !== target) && await hookEvidence(root)) {
+      const lost = messageParts(lostHookOrigin(why));
+      throw refusal('HOOKS-ORIGIN-LOST', 'STATE', `${lost.head}`, { cause: lost.cause, next: lost.next });
+    }
     rebuilt = recorded !== undefined;
   }
   const outer = configValue(root, '--global') ?? configValue(root, '--system');
@@ -368,7 +394,10 @@ async function hookReceiptExists(root) {
 
 // Records on disk without any hook receipt: the receipt was lost, and a command that relies on the hooks stops.
 export async function requireHookReceipt(root) {
-  if ((await recordsPresent(root)).length && !await hookReceiptExists(root)) throw new Error(lostHookReceipt());
+  if ((await recordsPresent(root)).length && !await hookReceiptExists(root)) {
+    const lost = messageParts(lostHookReceipt());
+    throw refusal('HOOKS-RECEIPT-LOST', 'STATE', `${lost.head}`, { cause: lost.cause, next: lost.next });
+  }
 }
 
 const fullHash = /^[a-f0-9]{40,64}$/u;
@@ -376,10 +405,10 @@ export async function installHooks(root, options = {}) {
   const directory = stateDir(root);
   const { acceptTip, acceptReleaseTip, acceptRemotes, reason, strict } = options;
   const accepting = acceptTip !== undefined || acceptReleaseTip !== undefined || acceptRemotes === true;
-  if (acceptTip !== undefined && !fullHash.test(acceptTip)) throw new Error('--accept-tip에는 전체 커밋 해시를 지정하세요.');
-  if (acceptReleaseTip !== undefined && !fullHash.test(acceptReleaseTip)) throw new Error('--accept-release-tip에는 전체 커밋 해시를 지정하세요.');
-  if (accepting && !String(reason ?? '').trim()) throw new Error('--accept-tip, --accept-release-tip, --accept-remotes에는 --reason으로 확인한 내용을 한 줄 적어야 합니다.');
-  if (!accepting && reason !== undefined) throw new Error('--reason은 --accept-tip, --accept-release-tip, --accept-remotes와 함께만 씁니다.');
+  if (acceptTip !== undefined && !fullHash.test(acceptTip)) throw refusal('HOOKS-ACCEPT-TIP-HASH', 'INPUT', '--accept-tip에는 전체 커밋 해시를 지정하세요.', { cause: SAME, next: 'git rev-parse <통합 브랜치>로 전체 커밋 해시(40자 이상)를 확인해 --accept-tip에 지정하고 다시 실행하세요.' });
+  if (acceptReleaseTip !== undefined && !fullHash.test(acceptReleaseTip)) throw refusal('HOOKS-ACCEPT-RELEASE-HASH', 'INPUT', '--accept-release-tip에는 전체 커밋 해시를 지정하세요.', { cause: SAME, next: 'git rev-parse <배포 브랜치>로 전체 커밋 해시(40자 이상)를 확인해 --accept-release-tip에 지정하고 다시 실행하세요.' });
+  if (accepting && !String(reason ?? '').trim()) throw refusal('HOOKS-REASON-REQUIRED', 'INPUT', '--accept-tip, --accept-release-tip, --accept-remotes에는 --reason으로 확인한 내용을 한 줄 적어야 합니다.', { cause: SAME, next: '변경 내용을 확인한 뒤 --reason "<확인한 내용>"을 더해 같은 명령을 다시 실행하세요.' });
+  if (!accepting && reason !== undefined) throw refusal('HOOKS-REASON-ALONE', 'INPUT', '--reason은 --accept-tip, --accept-release-tip, --accept-remotes와 함께만 씁니다.', { cause: SAME, next: '--reason을 빼거나 받아들일 기록에 맞는 --accept-tip, --accept-release-tip, --accept-remotes 하나를 더해 다시 실행하세요.' });
   await ensureInventory(root);
   return withProjectLock(root,directory, async () => {
     const { config } = await readProject(root);
@@ -392,7 +421,10 @@ export async function installHooks(root, options = {}) {
     const receiptLost = present.length > 0 && !await hookReceiptExists(root);
     if (receiptLost && acceptTip === undefined) {
       const message = lostHookReceipt(tip);
-      if (strict) throw new Error(message);
+      if (strict) {
+        const lost = messageParts(message);
+        throw refusal('HOOKS-RECEIPT-LOST', 'STATE', `${lost.head}`, { cause: lost.cause, next: lost.next });
+      }
       return { status: 'pending', reason: message, pendingRecords: [{ record: 'hook-receipt', current: tip }] };
     }
     const connected = await connectHooks(root, config.integrationBranch);
@@ -409,13 +441,27 @@ export async function installHooks(root, options = {}) {
     // A first install has no hook receipt and none of the three records. Anything less is a lost record.
     const first = !known && !lost && !hadHooks && present.length === 0;
     const pending = [];
-    const refuse = message => { if (strict) throw new Error(message); return { ...result, status: 'pending', reason: message, ...(pending.length ? { pendingRecords: pending } : {}) }; };
+    const refuse = message => {
+      if (strict) {
+        const records = messageParts(message);
+        throw refusal('HOOKS-RECORDS-PENDING', 'STATE', `${records.head}`, { cause: records.cause, next: records.next });
+      }
+      return { ...result, status: 'pending', reason: message, ...(pending.length ? { pendingRecords: pending } : {}) };
+    };
     // Check what a person named before anything is written.
     const release = releaseBranchOf(root, tip);
     const releaseNow = release === config.integrationBranch ? null : command('git', ['show-ref', '--verify', '--hash', `refs/heads/${release}`], root);
     const releaseTip = releaseNow?.status === 0 ? releaseNow.stdout.toString().trim() : null;
-    if (acceptReleaseTip !== undefined && acceptReleaseTip !== releaseTip) throw new Error('--accept-release-tip의 커밋이 배포 브랜치(' + release + ')의 지금 끝(' + (releaseTip ?? '없음') + ')이 아닙니다. 다음: git rev-parse ' + release + '로 지금 끝을 확인하고, 변경 내용을 본 뒤 그 전체 커밋을 지정해 다시 실행하세요.');
-    if (acceptTip !== undefined && acceptTip !== tip) throw new Error('--accept-tip의 커밋이 통합 브랜치의 지금 끝(' + tip + ')이 아닙니다. 다음: git rev-parse ' + config.integrationBranch + '로 지금 끝을 확인하고, 변경 내용을 본 뒤 그 전체 커밋을 지정해 다시 실행하세요.');
+    if (acceptReleaseTip !== undefined && acceptReleaseTip !== releaseTip) {
+      throw refusal('HOOKS-ACCEPT-RELEASE-TIP', 'INPUT', `--accept-release-tip의 커밋이 배포 브랜치(${release})의 지금 끝(${releaseTip ?? '없음'})이 아닙니다.`, {
+        cause: SAME, next: `git rev-parse ${release}로 지금 끝을 확인하고, 변경 내용을 본 뒤 그 전체 커밋을 지정해 다시 실행하세요.`,
+      });
+    }
+    if (acceptTip !== undefined && acceptTip !== tip) {
+      throw refusal('HOOKS-ACCEPT-TIP', 'INPUT', `--accept-tip의 커밋이 통합 브랜치의 지금 끝(${tip})이 아닙니다.`, {
+        cause: SAME, next: `git rev-parse ${config.integrationBranch}로 지금 끝을 확인하고, 변경 내용을 본 뒤 그 전체 커밋을 지정해 다시 실행하세요.`,
+      });
+    }
     let tipMessage = null;
     if (first) {
       await tipReceipt(shared, 'bootstrap', { branch: config.integrationBranch, previous: [], accepted: tip, commits: [], reason: 'first install' });
@@ -504,7 +550,10 @@ export async function ensureConnected(root, { strict = false } = {}) {
     const shared = sharedDirectory(root);
     if (!existsSync(join(shared, 'integration-tip.json'))) return [];
     // A lost receipt is not written again by a reconnect: only install-hooks --accept-tip does that.
-    if (!await hookReceiptExists(root)) throw new Error(lostHookReceipt(gitText(root, ['rev-parse', '--verify', 'refs/heads/' + (await readProject(root)).config.integrationBranch + '^{commit}'])));
+    if (!await hookReceiptExists(root)) {
+      const lost = messageParts(lostHookReceipt(gitText(root, ['rev-parse', '--verify', 'refs/heads/' + (await readProject(root)).config.integrationBranch + '^{commit}'])));
+      throw refusal('HOOKS-RECEIPT-LOST', 'STATE', `${lost.head}`, { cause: lost.cause, next: lost.next });
+    }
     const target = join(shared, 'hooks');
     const configured = command('git', ['config', '--path', '--get', 'core.hooksPath'], root);
     const value = configured.status === 0 ? configured.stdout.toString().trim() : '';

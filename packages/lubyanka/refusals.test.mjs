@@ -211,3 +211,12 @@ test('refusals.snapshot.json names only registered kinds', () => {
   for (const entry of readJson(snapshotPath).refusals) assert.ok(kinds.includes(entry.kind) && (codePattern.test(entry.code) || fixedCodes.includes(entry.code)));
   assert.equal(relative(root, join(root, refusalHome)), refusalHome);
 });
+
+test('messageParts splits a message written as "머리말 · 원인 · 다음" and keeps the head and the text of each part', async () => {
+  const { messageParts } = await import('./hooks.mjs');
+  assert.deepEqual(messageParts('머리말 · 원인: 이유 · 다음: 할 일'), { head: '머리말', cause: '이유', next: '할 일' });
+  assert.deepEqual(messageParts('머리말 · 이어지는 말. 다음: 할 일'), { head: '머리말 · 이어지는 말', cause: SAME, next: '할 일' });
+  const bare = messageParts('다음 문구가 없는 머리말');
+  assert.deepEqual([bare.head, bare.cause], ['다음 문구가 없는 머리말', SAME]);
+  assert.ok(bare.next.length > 0);
+});

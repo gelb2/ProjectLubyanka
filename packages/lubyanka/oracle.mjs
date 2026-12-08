@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { findUnresolved } from './engine.mjs';
 import { finish, readRegularFile, resolveDocument, resolveDocuments, start } from './src/core/shared/lifecycle.mjs';
-import { unclassified } from './src/core/shared/refusal.mjs';
+import { SAME, refusal, unclassified } from './src/core/shared/refusal.mjs';
 
 const manifestName = 'lubyanka-oracle.json';
 const procedureName = 'LUBYANKA-ORACLE.md';
@@ -56,7 +56,9 @@ async function init(root, documents, log) {
 
 async function check(root, oraclePath) {
   const { name, path } = await resolveDocument(root, oraclePath);
-  if (!name.endsWith('.json')) throw new Error('check는 JSON 정답지를 검사합니다. 그 외 정답지는 직접 검토하세요.');
+  if (!name.endsWith('.json')) throw refusal('ORACLE-CHECK-NOT-JSON', 'INPUT', 'check는 JSON 정답지를 검사합니다. 그 외 정답지는 직접 검토하세요.', {
+    cause: SAME, next: `--oracle에 JSON 정답지(기본 ${manifestName})를 지정해 같은 명령을 다시 실행하세요.`,
+  });
   const { content } = await readRegularFile(path, name);
   const manifest = parseManifest(content, name);
   const issues = findUnresolved(manifest);
@@ -72,7 +74,9 @@ function parseManifest(content, name) {
   try {
     return JSON.parse(content);
   } catch {
-    throw new Error(`${name}을 JSON으로 읽을 수 없습니다.`);
+    throw refusal('ORACLE-NOT-JSON', 'INPUT', `${name}을 JSON으로 읽을 수 없습니다.`, {
+      cause: SAME, next: `${name}의 JSON 문법을 고친 뒤 같은 명령을 다시 실행하세요.`,
+    });
   }
 }
 
@@ -96,16 +100,16 @@ async function main(args) {
       (values.oracle !== undefined && command === 'finish') ||
       (values['self-critique'] !== undefined && !['init', 'start'].includes(command)) ||
       (values.json && command !== 'finish')) {
-    throw new Error([
-      'lubyanka-oracle <init|check> <프로젝트>',
-      'lubyanka-oracle <start|finish> <프로젝트> <작업검토.json>',
-      'init·start·check 옵션: --oracle <정답지>',
-      'init·start 옵션: --self-critique <자아비판문>',
-      'finish 옵션: --json',
-    ].join('\n'));
+    throw refusal('ORACLE-USAGE', 'INPUT', `lubyanka-oracle <init|check> <프로젝트>
+lubyanka-oracle <start|finish> <프로젝트> <작업검토.json>
+init·start·check 옵션: --oracle <정답지>
+init·start 옵션: --self-critique <자아비판문>
+finish 옵션: --json`, { cause: SAME, next: '위 사용법에 맞춰 명령과 인수를 고친 뒤 다시 실행하세요.' });
   }
   const root = await realpath(path);
-  if (!(await stat(root)).isDirectory()) throw new Error('프로젝트 경로는 디렉터리여야 합니다.');
+  if (!(await stat(root)).isDirectory()) throw refusal('ORACLE-ROOT-NOT-DIRECTORY', 'INPUT', '프로젝트 경로는 디렉터리여야 합니다.', {
+    cause: SAME, next: '프로젝트 디렉터리 경로로 같은 명령을 다시 실행하세요.',
+  });
   const oraclePath = values.oracle ?? manifestName;
   if (command === 'check') return check(root, oraclePath);
   if (command === 'finish') {
@@ -113,7 +117,9 @@ async function main(args) {
       if (error.code !== 'ENOENT') throw error;
       return null;
     });
-    if (config) throw new Error('도입 프로젝트의 종료 검토에는 lubyanka finish와 샤라시카 실행 기록이 필요합니다.');
+    if (config) throw refusal('ORACLE-ADOPTED-PROJECT', 'STATE', '도입 프로젝트의 종료 검토에는 lubyanka finish와 샤라시카 실행 기록이 필요합니다.', {
+      cause: SAME, next: `lubyanka finish ${root} <plan|feature|merge|failure>로 종료 검토를 실행하세요. 도입 전의 프로젝트라면 lubyanka.json을 지우지 말고 lubyanka-oracle 대신 lubyanka 명령을 쓰세요.`,
+    });
     return finish(root, reviewPath, values.json, procedureName, inspectOracle);
   }
 

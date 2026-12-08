@@ -9,7 +9,8 @@ import { basename, dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { evaluateOracle, findUnresolved, phases, rulesForPhase } from './engine.mjs';
 import { command, git, gitText, imageId, runLab } from './src/core/shared/lab.mjs';
-import { requireHookReceipt, requireHooks, unguardedWorktrees } from './hooks.mjs';
+import { messageParts, requireHookReceipt, requireHooks, unguardedWorktrees } from './hooks.mjs';
+import { SAME, isRefusal, refusal } from './src/core/shared/refusal.mjs';
 import { finish as documentReport, invalidReview, validateReview, readCodeReview, readRegularFile, resolveDocuments, start } from './src/core/shared/lifecycle.mjs';
 import { archive, checkIntegrationTip, checkReleaseTip, checkRemotesRecord, configName, hasText, hash, json, projectOracle, readProject, readState, recordedRemotes, recordIntegrationTips, recordReleaseTips, releaseBranchOf, save, stateDir } from './src/core/shared/project.mjs';
 import { read as readFormat } from './src/core/shared/formats.mjs';
@@ -22,6 +23,30 @@ import { completedCampaign, endsOrderBranch, sealedPromotion, unauditedBase } fr
 import { selfUpgrade } from './self-upgrade.mjs';
 
 const procedure = 'LUBYANKA-ORACLE.md';
+// The ways on from a stopped step, written once. Each is a command that runs in the state that names it.
+const resumeNext = 'lubyanka begin <Git 루트> <같은 사용자 지시 파일> --resume으로 이어 가세요.';
+const freshNext = 'lubyanka begin <Git 루트> <사용자 지시 파일>로 새 과업을 시작하세요.';
+const sessionNext = 'lubyanka session-run <Git 루트> <지시 파일> [승인 대기 중인 세션 ID]로 요청을 접수한 세션에서 다시 시작하세요.';
+const verifyNext = phase => `lubyanka verify <Git 루트> ${phase}로 현재 후보를 다시 검증하세요.`;
+const settleNext = 'lubyanka settle <Git 루트> offer로 서명 후보를 올린 뒤 lubyanka settle <Git 루트> integrate로 반영하세요.';
+const mergeNext = 'lubyanka verify <Git 루트> merge <기능 브랜치>로 최신 통합 브랜치 끝과 병합 후보를 함께 검증한 뒤 검증한 병합 커밋으로 갱신하세요.';
+// A message another module wrote as "머리말 · 원인: … · 다음: …" keeps its text: the head and the next step are split from it.
+const unauditedFrom = text => { const part = messageParts(text); return refusal('GATE-BASE-UNAUDITED', 'STATE', `${part.head}`, { cause: part.cause, next: part.next }); };
+const damagedFrom = text => { const part = messageParts(text); return refusal('GATE-TASK-DAMAGED', 'INTEGRITY', `${part.head}`, { cause: part.cause, next: part.next }); };
+const settingsFrom = text => { const part = messageParts(text); return refusal('GATE-SETTINGS-DIFFER', 'TREE', `${part.head}`, { cause: part.cause, next: part.next }); };
+// Said when the text a hook adds after a refusal also names a step: it goes to the end of the next step.
+function extended(error, text) {
+  error.message += text;
+  if (isRefusal(error)) error.next += text;
+}
+const unauditedRefusal = async (root, found, tip, name) => unauditedFrom(await unauditedMessage(root, found, tip, name));
+const baselineMoved = () => refusal('GATE-BASELINE-MOVED', 'STATE', `통합 기준이 바뀌었습니다. ${reread}`, { cause: SAME, next: resumeNext });
+const finishedMismatch = () => refusal('GATE-FINISHED-MISMATCH', 'INTEGRITY', '기존 종료 결과와 재요청의 소유자·근거가 다릅니다.', {
+  cause: SAME, next: '이미 끝난 과업의 보고는 같은 근거로만 다시 낼 수 있습니다. 다른 근거로 보고하려면 새 지시로 lubyanka begin <Git 루트> <사용자 지시 파일>을 실행하세요.',
+});
+const reviewConflict = head => refusal('REVIEW_CONFLICT', 'STATE', `${head}`, {
+  cause: SAME, next: 'lubyanka finish <Git 루트> <단계>로 현재 정본·후보에서 종료 보고를 다시 제출하세요.',
+});
 
 
 function oracleIssues(name, content, profile) {
@@ -75,15 +100,18 @@ async function startingPoint(root, docs, baseline) {
   if (command('git',['merge-base','--is-ancestor',at,baseline],root).status===0) {
     const behind=gitText(root,['rev-list','--count',`${at}..${baseline}`]);
     const branch=command('git',['symbolic-ref','-q','--short','HEAD'],root).stdout.toString().trim() || 'HEAD';
-    throw new Error(`작업 브랜치 ${branch}가 통합 브랜치 ${name}의 끝보다 ${behind}커밋 뒤에 있습니다 · 브랜치 끝 ${at.slice(0,12)} · 통합 끝 ${baseline.slice(0,12)}. 개발 지시는 통합 브랜치의 끝에서 시작합니다. git switch -c <새 브랜치> ${name}으로 새 브랜치를 만들어 다시 begin하세요. 같은 지시의 예심 승인은 예심이 읽은 것이 그대로이면 이월됩니다.`);
+    throw refusal('GATE-BRANCH-BEHIND', 'STATE', `작업 브랜치 ${branch}가 통합 브랜치 ${name}의 끝보다 ${behind}커밋 뒤에 있습니다 · 브랜치 끝 ${at.slice(0,12)} · 통합 끝 ${baseline.slice(0,12)}`, {
+      cause: '개발 지시는 통합 브랜치의 끝에서 시작합니다.',
+      next: `git switch -c <새 브랜치> ${name}으로 새 브랜치를 만들어 다시 begin하세요. 같은 지시의 예심 승인은 예심이 읽은 것이 그대로이면 이월됩니다.`,
+    });
   }
   const found=await unauditedBase(root,at,baseline);
-  if (found.count) throw new Error(await unauditedMessage(root,found,baseline,name));
+  if (found.count) throw await unauditedRefusal(root,found,baseline,name);
   return {stack:true};
 }
 
 export async function begin(root, requestFile, { kind = 'development', resume = false } = {}) {
-  if (!['development', 'answer'].includes(kind)) throw new Error('kind는 development 또는 answer여야 합니다.');
+  if (!['development', 'answer'].includes(kind)) throw refusal('GATE-KIND', 'INPUT', 'kind는 development 또는 answer여야 합니다.', { cause: SAME, next: '--kind에 development 또는 answer를 지정해 같은 명령을 다시 실행하세요.' });
   const directory = stateDir(root);
   return withProjectLock(root, directory, async () => {
     const docs = await readProject(root);
@@ -93,7 +121,7 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
     await checkRemotesRecord(root);
     await requireHookReceipt(root);
     const instruction = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(await readFile(requestFile));
-    if (!hasText(instruction)) throw new Error('사용자 지시 원문이 필요합니다.');
+    if (!hasText(instruction)) throw refusal('GATE-INSTRUCTION-EMPTY', 'INPUT', '사용자 지시 원문이 필요합니다.', { cause: SAME, next: '사용자 지시 파일에 지시 원문을 적어 같은 명령을 다시 실행하세요.' });
     const unresolved = findUnresolved(docs.manifest);
     const task = randomUUID();
     let reviewPath = join(directory, `review-${task}.json`);
@@ -106,7 +134,7 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
     });
     if (prior?.pendingRequest && !await cancelled(root,prior.task)) {
       await retireStaleRequest(root,directory,prior,docs);
-      throw Error('이미 접수한 요청을 같은 세션에서 먼저 복구하세요.');
+      throw refusal('GATE-REQUEST-PENDING', 'STATE', '이미 접수한 요청을 같은 세션에서 먼저 복구하세요.', { cause: SAME, next: sessionNext });
     }
     // A resumed task on the same commit keeps what its first start recorded; a task begun by 0.14.7 or
     // earlier has no record and continues.
@@ -122,27 +150,34 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
     // instruction, branch and review record again and records no start of its own.
     const branchName = gitText(root,['rev-parse','--abbrev-ref','HEAD']);
     const priorDamage = resume && prior && !takenOver ? taskDamage(root, prior) : undefined;
-    if (priorDamage) throw new Error(priorDamage);
+    if (priorDamage) throw damagedFrom(priorDamage);
     const legacyId = resume && prior && kind === 'development' && !base
       ? legacyTaskOf(root, {task, instruction, branch: branchName, reviewPath: prior.reviewPath, base}) : undefined;
     if (resume && prior && kind === 'development' && prior.kind === kind && prior.instruction.trim() === instruction.trim() && baseline && !base && legacyId === undefined) {
-      throw new Error('이어받을 과업이 시작 기준(base) 없이 이어질 수 없습니다 · 원인: 이 과업은 시작 기준 없이 이어받을 수 있는 옛 과업(0.14.7 이하)의 목록 항목과 지시·브랜치·검토 기록이 모두 같아야 하는데 현재 브랜치(' + branchName + ')와 기록이 맞지 않습니다. 다음: 과업을 시작한 브랜치에서 begin --resume을 실행하거나, 통합 브랜치의 끝에서 새 브랜치를 만들고 그 브랜치에서 begin --resume을 실행하세요(새 시작 기준이 기록됩니다).');
+      throw refusal('GATE-RESUME-NO-BASE', 'STATE', '이어받을 과업이 시작 기준(base) 없이 이어질 수 없습니다', {
+        cause: `이 과업은 시작 기준 없이 이어받을 수 있는 옛 과업(0.14.7 이하)의 목록 항목과 지시·브랜치·검토 기록이 모두 같아야 하는데 현재 브랜치(${branchName})와 기록이 맞지 않습니다.`,
+        next: '과업을 시작한 브랜치에서 begin --resume을 실행하거나, 통합 브랜치의 끝에서 새 브랜치를 만들고 그 브랜치에서 begin --resume을 실행하세요(새 시작 기준이 기록됩니다).',
+      });
     }
     if (takenOver) warnings.push('이 과업은 0.14.7이 이 판의 설치 뒤에 시작했거나 옛 과업 목록에 없어, 이 판의 새 과업으로 이어받았습니다 · 옛 과업 유예 없이 새 규칙(시작 기준 기록, 통합 기준의 설정)을 적용합니다.');
     if (kind === 'development' && baseline) {
-      const refusal = settingsRefusal(root, head(root), baseline, docs.config.integrationBranch, legacyId !== undefined);
+      const differs = settingsRefusal(root, head(root), baseline, docs.config.integrationBranch, legacyId !== undefined);
       if (legacyId !== undefined) {
         warnings.push(legacyWarning('begin --resume'));
-        if (refusal) warnings.push(refusal);
-      } else if (refusal) throw new Error(refusal);
+        if (differs) warnings.push(differs);
+      } else if (differs) throw settingsFrom(differs);
     }
     if (resume) {
       if (prior?.instruction.trim() !== instruction.trim() || prior.kind !== kind || prior.root !== root) {
-        throw new Error('이어받을 사용자 지시 또는 작업 종류가 다릅니다.');
+        throw refusal('GATE-RESUME-MISMATCH', 'INPUT', '이어받을 사용자 지시 또는 작업 종류가 다릅니다.', {
+          cause: SAME, next: '--resume에는 과업을 시작한 지시 파일과 같은 파일(같은 --kind)을 지정하세요. 다른 지시는 --resume 없이 lubyanka begin <Git 루트> <사용자 지시 파일>로 시작하세요.',
+        });
       }
       const review = json(await readFile(prior.reviewPath), '작업 검토');
       if (review.before.oracle.name !== docs.oracle.path || review.before.selfCritique.name !== docs.critique[0].path) {
-        throw new Error('정답지 또는 자아비판문 경로가 바뀌었습니다. 새 작업으로 시작하세요.');
+        throw refusal('GATE-RESUME-PATHS', 'STATE', '정답지 또는 자아비판문 경로가 바뀌었습니다. 새 작업으로 시작하세요.', {
+          cause: SAME, next: '정답지·자아비판문 경로를 과업 시작 때의 값으로 되돌려 --resume으로 이어 가거나, 새 지시 파일로 lubyanka begin <Git 루트> <새 사용자 지시 파일>을 실행하세요. 같은 지시 파일은 미해결 검증 기록 때문에 거부될 수 있습니다.',
+        });
       }
       reviewPath = prior.reviewPath;
       previousFailure = prior.failed || prior.previousFailure;
@@ -150,14 +185,19 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
         const filename = `draft-recheck-${prior.task}.json`;
         if (prior.draftFailure.filename !== filename ||
             hash(await readFile(join(directory, filename))) !== prior.draftFailure.evidenceHash) {
-          throw new Error('보고 초안의 재검증 근거가 바뀌었습니다.');
+          throw refusal('GATE-DRAFT-EVIDENCE', 'INTEGRITY', '보고 초안의 재검증 근거가 바뀌었습니다.', {
+            cause: SAME, next: '초안 재검증 기록(draft-recheck)이 바뀌어 이어받을 수 없습니다. 지시 원문을 한 줄 바꾼 새 지시 파일로 lubyanka begin <Git 루트> <새 사용자 지시 파일>을 실행하세요.',
+          });
         }
       }
       recoveryRequired ||= Boolean(previousFailure || prior.draftFailure || prior.recoveryRequired);
     } else {
       if (prior?.root === root && prior.kind === kind && prior.instruction.trim() === instruction.trim() &&
           (prior.failed || prior.draftFailure || prior.previousFailure || (prior.recoveryRequired && !prior.finished))) {
-        throw new Error('같은 요청의 미해결 검증 기록이 있습니다 · 원인: 같은 지시로 시작한 과업이 검증에 실패했거나 복구할 일이 남은 채 끝나지 않았습니다. 새로 시작하면 그 기록이 이어지지 않습니다. 다음: 같은 지시 파일로 begin --resume으로 이어 가세요.');
+        throw refusal('GATE-UNRESOLVED-RECORD', 'STATE', '같은 요청의 미해결 검증 기록이 있습니다', {
+          cause: '같은 지시로 시작한 과업이 검증에 실패했거나 복구할 일이 남은 채 끝나지 않았습니다. 새로 시작하면 그 기록이 이어지지 않습니다.',
+          next: '같은 지시 파일로 begin --resume으로 이어 가세요.',
+        });
       }
       const paths = await resolveDocuments(root, docs.config.oracle, docs.config.selfCritique, procedure);
       await start(root, paths, reviewPath, new Set(), (name,content)=>oracleIssues(name,content,docs.config.oracleProfile), { quiet: true });
@@ -191,7 +231,7 @@ export async function reviewDraft(root, file) {
   return withProjectLock(root, directory, async () => {
     const { state } = await current(root, directory);
     const { content } = await readRegularFile(file, '보고 초안');
-    if (!hasText(content.toString('utf8'))) throw new Error('보고 초안이 비어 있습니다.');
+    if (!hasText(content.toString('utf8'))) throw refusal('GATE-DRAFT-EMPTY', 'INPUT', '보고 초안이 비어 있습니다.', { cause: SAME, next: '초안 파일에 보고 초안 본문을 적어 lubyanka review-draft <Git 루트> <초안.txt>를 다시 실행하세요.' });
     return checkDraft(directory, state, [content.toString('utf8')]);
   });
 }
@@ -201,27 +241,39 @@ export async function plan(root, planFile) {
   return withProjectLock(root, directory, async () => {
     const { state, docs } = await current(root, directory);
     if (docs.contract.content.includes('<!-- lubyanka-contract-pending -->')) {
-      throw new Error('프로젝트 정본에 사용자 요구와 보존 범위를 기입하고 전문을 다시 읽으세요.');
+      throw refusal('GATE-CONTRACT-PENDING', 'POLICY', '프로젝트 정본에 사용자 요구와 보존 범위를 기입하고 전문을 다시 읽으세요.', {
+        cause: SAME, next: `정본 ${docs.contract.path ?? docs.config.contract}에서 lubyanka-contract-pending 표시를 지우고 사용자 요구와 보존 범위를 기입한 뒤, ${resumeNext} 그다음 plan을 다시 실행하세요.`,
+      });
     }
-    if (!state.baseline) throw new Error('통합 브랜치를 준비하고 현재 지시로 다시 시작하세요.');
+    if (!state.baseline) throw refusal('GATE-NO-BASELINE', 'STATE', '통합 브랜치를 준비하고 현재 지시로 다시 시작하세요.', {
+      cause: SAME, next: 'lubyanka.json의 integrationBranch가 가리키는 통합 브랜치를 만든 뒤 lubyanka begin <Git 루트> <같은 사용자 지시 파일>로 다시 시작하세요.',
+    });
     for (const phase of state.kind === 'answer' ? ['plan'] : phases) reportPolicy(root, docs, state.baseline, phase);
     const proposal = json(await readFile(planFile), '실행 계획');
     const rules = state.kind === 'answer' ? rulesForPhase(docs.manifest, 'plan') : docs.manifest.requirements;
     const required = new Set(rules.map(rule => rule.requirementId));
     if (!Array.isArray(proposal?.decisions) || !hasText(proposal?.instruction) ||
         proposal.instruction.trim() !== state.instruction.trim()) {
-      throw new Error('계획에 현재 사용자 지시 원문과 그에 따른 결정을 작성하세요.');
+      throw refusal('GATE-PLAN-INSTRUCTION', 'INPUT', '계획에 현재 사용자 지시 원문과 그에 따른 결정을 작성하세요.', {
+        cause: SAME, next: '계획 JSON의 instruction에 사용자 지시 원문을 그대로 쓰고 decisions 배열을 채워 lubyanka plan <Git 루트> <계획 JSON>을 다시 실행하세요.',
+      });
     }
     for (const decision of proposal.decisions) {
       const doc = docs.critique.find(item => item.path === decision?.path);
       if (!required.delete(decision?.id) || !doc ||
           ![decision?.quote, decision?.decision, decision?.reason, decision?.falsifier].every(hasText) ||
           !doc.content.includes(decision.quote.trim())) {
-        throw new Error(`계획의 요구·자아비판 원문·결정·이유·기각 조건을 점검하세요 · ${decision?.id ?? '?'}`);
+        throw refusal('GATE-PLAN-DECISION', 'INPUT', `계획의 요구·자아비판 원문·결정·이유·기각 조건을 점검하세요 · ${decision?.id ?? '?'}`, {
+          cause: SAME, next: `계획 JSON의 ${decision?.id ?? '해당'} 결정에 정답지의 요구 ID, 자아비판문에 있는 원문 quote, decision, reason, falsifier를 모두 채워 lubyanka plan <Git 루트> <계획 JSON>을 다시 실행하세요.`,
+        });
       }
     }
-    if (required.size) throw new Error(`계획에서 빠진 사용자 요구 · ${[...required].join(', ')}`);
-    if (head(root) !== state.head) throw new Error(`계획 대상 커밋이 바뀌었습니다. ${reread}`);
+    if (required.size) {
+      throw refusal('GATE-PLAN-MISSING-REQUIREMENT', 'INPUT', `계획에서 빠진 사용자 요구 · ${[...required].join(', ')}`, {
+        cause: SAME, next: `계획 JSON의 decisions에 ${[...required].join(', ')}의 결정을 더해 lubyanka plan <Git 루트> <계획 JSON>을 다시 실행하세요.`,
+      });
+    }
+    if (head(root) !== state.head) throw refusal('GATE-PLAN-HEAD-MOVED', 'STATE', `계획 대상 커밋이 바뀌었습니다. ${reread}`, { cause: SAME, next: resumeNext });
     if (state.intakeVersion) {
       const row = approvedIntake(state);
       proposal.intake = {seal:row.seal,documents:row.documents ?? row.record.documents, decisions:row.decisions, axes:row.record.draft.axes, orders:row.record.mapped.parts};
@@ -250,7 +302,10 @@ function confirmTreeDocs(root, tree, hashes, merge) {
   for (const [path, digest] of Object.entries(hashes)) {
     if (hash(git(root, ['show', `${tree}:${path}`])) !== digest) {
       // The merge candidate carries the integration tip's documents; the task recorded the ones its branch had.
-      throw new Error(`시험 후보에서 정본이나 정답지가 달라졌습니다 · ${path}` + (merge ? ' · 원인: 병합 후보는 통합 브랜치(' + merge.integration + ') 끝의 정본을 가지는데 이 과업은 작업 브랜치가 시작한 때의 것을 기록했습니다(브랜치가 통합 끝에서 갈라지지 않았거나 통합 브랜치가 그사이 바꿨습니다). ' + restartFromTip(merge.integration) : ''));
+      const why = merge ? `병합 후보는 통합 브랜치(${merge.integration}) 끝의 정본을 가지는데 이 과업은 작업 브랜치가 시작한 때의 것을 기록했습니다(브랜치가 통합 끝에서 갈라지지 않았거나 통합 브랜치가 그사이 바꿨습니다).`
+        : '후보의 정본이나 정답지가 이 과업이 착수할 때 기록한 것과 다릅니다.';
+      const fix = merge ? restartFromTip(merge.integration).replace(/^다음: /u, '') : `후보에서 ${path}를 착수 때의 내용으로 되돌린 뒤 같은 검증을 다시 실행하세요. 바꾼 내용이 맞다면 ${resumeNext}`;
+      throw refusal('GATE-TREE-DOCUMENTS', 'TREE', `시험 후보에서 정본이나 정답지가 달라졌습니다 · ${path}`, { cause: why, next: fix });
     }
   }
 }
@@ -262,7 +317,9 @@ async function featureEvidence(root, directory, state, source) {
     return;
   }
   if (receipt.tree !== treeOf(root, source) || !isDeepStrictEqual(parentsOf(root, source), [state.head])) {
-    throw new Error('기능 시험을 통과한 커밋이 필요합니다.');
+    throw refusal('GATE-FEATURE-COMMIT', 'STATE', '기능 시험을 통과한 커밋이 필요합니다.', {
+      cause: SAME, next: 'lubyanka verify <Git 루트> feature로 병합할 기능 브랜치의 끝을 먼저 시험하세요. 시험한 커밋만 병합 후보가 됩니다.',
+    });
   }
 }
 
@@ -271,7 +328,7 @@ async function featureEvidence(root, directory, state, source) {
 async function checkBase(root, state, docs, target) {
   if (state.kind !== 'development') return;
   const damaged=taskDamage(root, state);
-  if (damaged) throw new Error(damaged);
+  if (damaged) throw damagedFrom(damaged);
   const found=await unauditedBase(root, state.head, target);
   // Past the damage test, a task with no base is one the inventory lists.
   if (!state.base) {
@@ -279,19 +336,23 @@ async function checkBase(root, state, docs, target) {
     return;
   }
   if (!found.count) return;
-  throw new Error(await unauditedMessage(root, found, target, docs.config.integrationBranch));
+  throw await unauditedRefusal(root, found, target, docs.config.integrationBranch);
 }
 
 async function candidate(root, directory, phase, state, docs, source) {
-  if (!state.plan) throw new Error('plan을 완료해야 시험할 수 있습니다.');
+  if (!state.plan) throw refusal('GATE-NO-PLAN', 'STATE', 'plan을 완료해야 시험할 수 있습니다.', { cause: SAME, next: 'lubyanka plan <Git 루트> <계획 JSON>으로 계획을 기록한 뒤 verify를 다시 실행하세요.' });
   if (phase === 'plan') {
-    if (head(root) !== state.head) throw new Error(`계획 대상 커밋이 바뀌었습니다. ${reread}`);
+    if (head(root) !== state.head) throw refusal('GATE-PLAN-HEAD-MOVED', 'STATE', `계획 대상 커밋이 바뀌었습니다. ${reread}`, { cause: SAME, next: resumeNext });
     return { tree: gitText(root, ['write-tree']), parent: state.head };
   }
-  if (state.kind === 'answer') throw new Error('질문 응답은 계획 단계에서 실측을 검증하세요.');
+  if (state.kind === 'answer') throw refusal('GATE-ANSWER-PHASE', 'STATE', '질문 응답은 계획 단계에서 실측을 검증하세요.', { cause: SAME, next: 'lubyanka verify <Git 루트> plan으로 실측을 검증하세요.' });
   await receiptFor(directory, state, 'plan');
   const issued=await latestLedger(root);
-  if (issued?.plan?.task===state.task && issued.tasks.some(t=>t.state==='QUARANTINED')) throw Error('격리된 태스크가 남아 있습니다.');
+  if (issued?.plan?.task===state.task && issued.tasks.some(t=>t.state==='QUARANTINED')) {
+    throw refusal('GATE-QUARANTINED-TASK', 'STATE', '격리된 태스크가 남아 있습니다.', {
+      cause: SAME, next: 'lubyanka gosplan <Git 루트> status로 격리된 태스크와 그 출구를 확인하고, 출구가 가리키는 명령으로 격리를 푼 뒤 verify를 다시 실행하세요.',
+    });
+  }
   if (phase === 'feature') {
     const commit = head(root);
     if (commit !== state.head) {
@@ -300,12 +361,16 @@ async function candidate(root, directory, phase, state, docs, source) {
       return {tree,parent:state.head,completedHead:commit};
     }
     const branch = gitText(root, ['symbolic-ref', '--short', 'HEAD']);
-    if (branch === docs.config.integrationBranch) throw new Error('별도 기능 브랜치에서 시험하세요.');
+    if (branch === docs.config.integrationBranch) throw refusal('GATE-FEATURE-BRANCH', 'STATE', '별도 기능 브랜치에서 시험하세요.', {
+      cause: SAME, next: 'git switch -c <새 기능 브랜치>로 기능 브랜치를 만들어 변경을 옮긴 뒤 lubyanka verify <Git 루트> feature를 다시 실행하세요.',
+    });
     return { tree: gitText(root, ['write-tree']), parent: state.head };
   }
-  if (!hasText(source) || source.startsWith('-')) throw new Error('병합할 기능 브랜치 또는 커밋을 지정하세요.');
+  if (!hasText(source) || source.startsWith('-')) throw refusal('GATE-MERGE-SOURCE', 'INPUT', '병합할 기능 브랜치 또는 커밋을 지정하세요.', {
+    cause: SAME, next: 'lubyanka verify <Git 루트> merge <기능 브랜치 또는 커밋>으로 병합할 대상을 지정해 다시 실행하세요.',
+  });
   const target = integration(root, docs);
-  if (target !== state.baseline) throw new Error(`통합 기준이 바뀌었습니다. ${reread}`);
+  if (target !== state.baseline) throw baselineMoved();
   const commit = gitText(root, ['rev-parse', '--verify', `${source}^{commit}`]);
   await checkBase(root, state, docs, target);
   await featureEvidence(root, directory, state, commit);
@@ -315,10 +380,14 @@ async function candidate(root, directory, phase, state, docs, source) {
 export async function audit(root) {
   const docs = await readProject(root);
   const baseline = branchTip(root, `refs/heads/${docs.config.integrationBranch}`);
-  if (!baseline) throw new Error('이 복제본에 통합 브랜치 ' + docs.config.integrationBranch + '가 없습니다. 브랜치를 만든 뒤 다시 실행하세요.');
+  if (!baseline) throw refusal('GATE-NO-INTEGRATION-BRANCH', 'STATE', `이 복제본에 통합 브랜치 ${docs.config.integrationBranch}가 없습니다. 브랜치를 만든 뒤 다시 실행하세요.`, {
+    cause: SAME, next: `git branch ${docs.config.integrationBranch} <통합 브랜치로 쓸 커밋>으로 브랜치를 만든 뒤 lubyanka audit <Git 루트>를 다시 실행하세요.`,
+  });
   // A host that has just added its configuration has not integrated it yet. That is said in words, not as a Git error.
   if (command('git', ['cat-file', '-e', `${baseline}:${configName}`], root).status !== 0) {
-    throw new Error('통합 브랜치 ' + docs.config.integrationBranch + '에 ' + configName + '이 아직 없습니다. 설정을 통합 브랜치에 병합한 뒤 다시 실행하세요.');
+    throw refusal('GATE-NO-CONFIG', 'STATE', `통합 브랜치 ${docs.config.integrationBranch}에 ${configName}이 아직 없습니다. 설정을 통합 브랜치에 병합한 뒤 다시 실행하세요.`, {
+      cause: SAME, next: `${configName}을 통합 브랜치 ${docs.config.integrationBranch}에 병합한 뒤 lubyanka audit <Git 루트>를 다시 실행하세요.`,
+    });
   }
   // The method audit is optional. A host without it has nothing to fail here.
   if (!methodAuditRegistered(root, docs, baseline)) return { status: 'unconfigured', reason: '자아비판·정답지 검산(methodAudit)을 등록하지 않은 호스트입니다. 이 검사는 선택 기능이며 통합 기준 lubyanka.json의 methodAudit과 methodReview로 등록합니다.' };
@@ -338,7 +407,7 @@ export function mayCorrectFinish(pending, session, prompt) {
 async function bindRequest(directory, state, tree, kind, request, replay) {
   if (request.task !== state.task || request.baseline !== state.baseline || request.tree !== tree ||
       !/^[a-f0-9]{64}$/u.test(request.session) || !hasText(request.submission)) {
-    throw Error('현재 과업·후보에 결합된 요청이 필요합니다.');
+    throw refusal('GATE-REQUEST-BINDING', 'STATE', '현재 과업·후보에 결합된 요청이 필요합니다.', { cause: SAME, next: sessionNext });
   }
   const sessionDir = join(directory,'sessions',request.session);
   const owner = json(await readFile(join(directory,'session-owner.json')),'현재 소유 세션');
@@ -346,12 +415,14 @@ async function bindRequest(directory, state, tree, kind, request, replay) {
   const prompt = json(await readFile(join(sessionDir,'prompt.json')),'현재 사용자 제출');
   if (owner.session !== request.session || owner.task !== state.task || session.task !== state.task ||
       prompt.submission !== request.submission || (state.finished && !state.finishBinding?.session && session.submission !== prompt.submission))
-    throw Error('현재 과업의 소유자·제출이 달라졌습니다.');
+    throw refusal('GATE-REQUEST-OWNER', 'STATE', '현재 과업의 소유자·제출이 달라졌습니다.', { cause: SAME, next: sessionNext });
   const pending = { kind, phase: 'feature', request, digest: requestDigest(request) };
   if (kind === 'finish' && !replay && mayCorrectFinish(state.pendingRequest, request.session, prompt))
     pending.supersedes = state.pendingRequest.digest;
   if (replay && (state.pendingRequest?.kind !== kind || state.pendingRequest.digest !== pending.digest ||
-      !isDeepStrictEqual(state.pendingRequest.request, request))) throw Error('재개할 요청 원본이 달라졌습니다.');
+      !isDeepStrictEqual(state.pendingRequest.request, request))) {
+    throw refusal('GATE-REQUEST-REPLAY', 'INTEGRITY', '재개할 요청 원본이 달라졌습니다.', { cause: SAME, next: sessionNext });
+  }
   return pending;
 }
 
@@ -371,7 +442,7 @@ async function retireStaleRequest(root,directory,state,docs) {
     if (prepared && (prepared.hash !== requestDigest(prepared.evidence) ||
         prepared.evidence.requestDigest !== pending.digest || prepared.evidence.tree !== pending.request.tree ||
         prepared.evidence.task !== state.task || prepared.evidence.requestId !== pending.request.id))
-      throw Error('보관한 검측 결과의 과업·후보 지문이 다릅니다.');
+      throw refusal('GATE-PREPARED-FINGERPRINT', 'INTEGRITY', '보관한 검측 결과의 과업·후보 지문이 다릅니다.', { cause: SAME, next: verifyNext('<plan|feature|merge>') });
     if (prepared && prepared.evidence.verdict.status !== 'pass') {
       const filename=`evidence-${state.task}-${pending.phase}.json`;
       const evidenceHash=await save(directory,filename,prepared.evidence);
@@ -380,7 +451,7 @@ async function retireStaleRequest(root,directory,state,docs) {
     }
     await save(directory,'task.json',next);
   });
-  throw Error('검측 도중 후보가 변경됐습니다. 현재 후보를 다시 검증하세요.');
+  throw refusal('GATE-CANDIDATE-MOVED', 'STATE', '검측 도중 후보가 변경됐습니다. 현재 후보를 다시 검증하세요.', { cause: SAME, next: verifyNext('<plan|feature|merge>') });
 }
 
 // A different submission may retire a stale candidate, never replace a live one.
@@ -392,7 +463,7 @@ export async function rejectOverlappingRequest(root,session,submission) {
       if (prior.session === session && prior.submission === submission)
         await retireStaleRequest(root,directory,state,docs);
     });
-    throw Error('중단된 원래 요청을 먼저 복구하세요.');
+    throw refusal('GATE-REQUEST-INTERRUPTED', 'STATE', '중단된 원래 요청을 먼저 복구하세요.', { cause: SAME, next: sessionNext });
   });
 }
 
@@ -401,56 +472,94 @@ async function measureCandidate(root, docs, state, evidence, matrix, manualFile,
   const observations = Object.create(null);
   rulesForPhase(docs.manifest, phase);
   const checks = docs.config.checks?.[phase];
-  if (!Array.isArray(checks) || checks.length === 0) throw new Error(`${phase} 단계의 시험 명령을 설정하세요.`);
+  if (!Array.isArray(checks) || checks.length === 0) {
+    throw refusal('GATE-NO-CHECKS', 'POLICY', `${phase} 단계의 시험 명령을 설정하세요.`, {
+      cause: SAME, next: `통합 브랜치의 lubyanka.json checks.${phase}에 시험 명령을 설정해 반영한 뒤 ${resumeNext}`,
+    });
+  }
   confirmTreeDocs(root, tree, state.hashes, phase === 'merge' ? {integration: docs.config.integrationBranch} : undefined);
   const host = checkHarness(root, docs, state.baseline, phase, tree);
   const limits = { verifyTools: host.verifyTools, ...(host.checkTimeout ? { timeout: host.checkTimeout } : {}) };
   evidence.image = imageId(root, docs.config.image);
   evidence.methodAudit = auditMethod(root, docs, state.baseline, tree, evidence.image);
-  if (evidence.methodAudit?.status === 'fail') throw new Error(evidence.methodAudit.issues.join('\n'));
+  if (evidence.methodAudit?.status === 'fail') {
+    throw refusal('GATE-METHOD-AUDIT', 'POLICY', `${evidence.methodAudit.issues.join('\n')}`, {
+      cause: SAME, next: '정답지와 자아비판문을 위 항목대로 고친 뒤 같은 검증을 다시 실행하세요. 검산 기준은 통합 브랜치의 methodAudit 문서입니다.',
+    });
+  }
   if (phase === 'plan') {
     if (state.intakeVersion) {
       evidence.intakeSeal=approvedIntake(state).seal;
-      if (state.plan.intake?.seal !== evidence.intakeSeal) throw Error('계획의 예심 봉인이 다릅니다.');
+      if (state.plan.intake?.seal !== evidence.intakeSeal) {
+        throw refusal('GATE-INTAKE-SEAL', 'STATE', '계획의 예심 봉인이 다릅니다.', {
+          cause: SAME, next: 'lubyanka intake <Git 루트> status로 승인된 예심을 확인한 뒤 lubyanka plan <Git 루트> <계획 JSON>으로 계획을 다시 기록하세요.',
+        });
+      }
     }
     const baseline = treeOf(root, state.head);
     const baselineConfig = json(git(root, ['show', `${baseline}:${configName}`]), configName);
     if (!isDeepStrictEqual(baselineConfig.reviewPlan, docs.config.reviewPlan)) {
-      throw new Error('후보에서 독립 계획 검토 명령을 바꿀 수 없습니다.');
+      throw refusal('GATE-REVIEW-PLAN-CHANGED', 'POLICY', '후보에서 독립 계획 검토 명령을 바꿀 수 없습니다.', {
+        cause: SAME, next: '후보의 lubyanka.json reviewPlan을 기준 커밋의 값으로 되돌린 뒤 같은 검증을 다시 실행하세요. 바꾸려면 통합 브랜치에 반영한 뒤 그 끝에서 새로 시작하세요.',
+      });
     }
     const review = runLab(root, baseline, evidence.image, baselineConfig.reviewPlan, state.plan, { verifyTools: host.verifyTools });
     evidence.planReview = { ...review, tree: baseline };
-    if (review.exitCode !== 0) throw new Error('독립 계획 검토 명령 실패 · ' + review.exitCode + ' · ' + review.stderr.trim().slice(-800));
+    if (review.exitCode !== 0) {
+      throw refusal('GATE-REVIEW-PLAN-FAILED', 'ENVIRONMENT', `독립 계획 검토 명령 실패 · ${review.exitCode} · ${review.stderr.trim().slice(-800)}`, {
+        cause: SAME, next: '독립 계획 검토 명령(lubyanka.json의 reviewPlan)이 격리 실행에서 0으로 끝나게 고친 뒤 lubyanka verify <Git 루트> plan을 다시 실행하세요.',
+      });
+    }
     const output = json(review.stdout, '독립 계획 검토 결과');
     if (!Array.isArray(output?.reasons) || !output.reasons.length || !output.reasons.every(hasText) ||
         output.accepted !== true) {
-      throw new Error('독립 검토가 계획 근거의 90% 기준을 충족하지 못했거나 이유가 없습니다.');
+      throw refusal('GATE-PLAN-REVIEW-REJECTED', 'STATE', '독립 검토가 계획 근거의 90% 기준을 충족하지 못했거나 이유가 없습니다.', {
+        cause: SAME, next: '계획 JSON의 결정·근거·기각 조건을 정답지와 자아비판문 원문에 맞게 보강해 lubyanka plan <Git 루트> <계획 JSON>으로 다시 기록한 뒤 lubyanka verify <Git 루트> plan을 다시 실행하세요.',
+      });
     }
     if (!coversInstruction(state.plan, output.coverage)) {
-      throw new Error('독립 계획 검토에서 사용자 지시 원문에 대응하는 시험 범위가 빠졌습니다.');
+      throw refusal('GATE-PLAN-COVERAGE', 'STATE', '독립 계획 검토에서 사용자 지시 원문에 대응하는 시험 범위가 빠졌습니다.', {
+        cause: SAME, next: '계획 JSON의 결정이 사용자 지시 원문 전체를 구절 단위로 덮도록 보강해 lubyanka plan <Git 루트> <계획 JSON>으로 다시 기록한 뒤 lubyanka verify <Git 루트> plan을 다시 실행하세요.',
+      });
     }
     // A requirement may be unrelated to this order. The record shows which ones the reviewer linked to no passage.
     const linked = new Set(output.coverage.flatMap(row => row.ids));
     evidence.planReview.unlinked = state.plan.decisions.map(row => row.id).filter(id => !linked.has(id));
     if (evidence.planReview.unlinked.length && baselineConfig.strictPlanCoverage === true) {
-      throw new Error('독립 계획 검토가 요구를 지시 원문의 구절에 연결하지 않았습니다 · ' + evidence.planReview.unlinked.join(', '));
+      throw refusal('GATE-PLAN-UNLINKED', 'STATE', `독립 계획 검토가 요구를 지시 원문의 구절에 연결하지 않았습니다 · ${evidence.planReview.unlinked.join(', ')}`, {
+        cause: SAME, next: `계획 JSON에서 ${evidence.planReview.unlinked.join(', ')}를 지시 원문의 구절에 연결하거나 그 결정을 빼 lubyanka plan <Git 루트> <계획 JSON>으로 다시 기록한 뒤 lubyanka verify <Git 루트> plan을 다시 실행하세요.`,
+      });
     }
   }
   for (const args of checks) {
     const result = runLab(root, tree, evidence.image, args, undefined, limits);
     evidence.checks.push(result);
-    if (result.exitCode !== 0) throw new Error(`격리 시험 명령 실패 · 종료 코드 ${result.exitCode}`);
+    if (result.exitCode !== 0) {
+      throw refusal('GATE-CHECK-FAILED', 'ENVIRONMENT', `격리 시험 명령 실패 · 종료 코드 ${result.exitCode}`, {
+        cause: SAME, next: `lubyanka.json checks.${phase}의 시험 명령이 격리 실행에서 0으로 끝나게 고친 뒤 lubyanka verify <Git 루트> ${phase}를 다시 실행하세요.`,
+      });
+    }
     const output = json(result.stdout, '시험 출력');
     if (!output || typeof output !== 'object' || Array.isArray(output)) {
-      throw new Error('시험 출력은 요구 ID를 키로 쓰는 JSON 객체여야 합니다.');
+      throw refusal('GATE-CHECK-OUTPUT', 'POLICY', '시험 출력은 요구 ID를 키로 쓰는 JSON 객체여야 합니다.', {
+        cause: SAME, next: `lubyanka.json checks.${phase}의 시험 명령이 {"요구ID": 관측값} 형태의 JSON 객체를 출력하게 고친 뒤 lubyanka verify <Git 루트> ${phase}를 다시 실행하세요.`,
+      });
     }
     for (const [id, value] of Object.entries(output)) {
-      if (Object.hasOwn(observations, id)) throw new Error(`중복 관측 · ${id}`);
+      if (Object.hasOwn(observations, id)) {
+        throw refusal('GATE-CHECK-DUPLICATE', 'POLICY', `중복 관측 · ${id}`, {
+          cause: SAME, next: `시험 명령들이 요구 ${id}를 한 번만 관측하게 고친 뒤 lubyanka verify <Git 루트> ${phase}를 다시 실행하세요.`,
+        });
+      }
       observations[id] = value;
     }
   }
   const latest = await readProject(root);
-  if (!isDeepStrictEqual(state.hashes, latest.hashes)) throw new Error('실행 중 정본문서나 정답지가 바뀌었습니다.');
+  if (!isDeepStrictEqual(state.hashes, latest.hashes)) {
+    throw refusal('GATE-DOCUMENTS-CHANGED-DURING', 'STATE', '실행 중 정본문서나 정답지가 바뀌었습니다.', {
+      cause: SAME, next: `정본문서와 정답지를 시험 전 내용으로 되돌린 뒤 ${verifyNext(phase)} 바꾼 내용이 맞다면 ${resumeNext}`,
+    });
+  }
   const verdict = evaluateOracle(docs.manifest, phase, observations);
   if (manualFile || request?.data.manual !== undefined) {
     const manual = manualFile ? json((await readRegularFile(manualFile, '수동 검토 증거')).content, '수동 검토 증거') : request.data.manual;
@@ -472,25 +581,25 @@ async function measureCandidate(root, docs, state, evidence, matrix, manualFile,
 }
 
 export async function verify(root, phase, source, { manualFile, scenarioFile, request, replay = false } = {}) {
-  if (!phases.includes(phase)) throw new Error('시험 단계는 plan, feature, merge 중 하나여야 합니다.');
+  if (!phases.includes(phase)) throw refusal('GATE-VERIFY-PHASE', 'INPUT', '시험 단계는 plan, feature, merge 중 하나여야 합니다.', { cause: SAME, next: 'lubyanka verify <Git 루트> <plan|feature|merge>로 단계를 지정해 다시 실행하세요.' });
   const directory = stateDir(root);
   return withProjectLock(root, directory, async () => {
     const { state, docs } = await current(root, directory, retireStaleRequest);
     if (state.kind === 'development') await requireHooks(root, directory);
-    if (await cancelled(root,state.task)) throw Error('취소된 과업입니다.');
+    if (await cancelled(root,state.task)) throw refusal('GATE-CANCELLED', 'STATE', '취소된 과업입니다.', { cause: SAME, next: freshNext });
     const snapshot = await candidate(root, directory, phase, state, docs, source);
     const filename = `evidence-${state.task}-${phase}.json`;
     const evidence = { task: state.task, phase, ...snapshot, checks: [] };
-    if (request && phase !== 'feature') throw Error('세션 검측 요청은 feature 단계에서만 지원합니다.');
+    if (request && phase !== 'feature') throw refusal('GATE-SESSION-PHASE', 'INPUT', '세션 검측 요청은 feature 단계에서만 지원합니다.', { cause: SAME, next: '세션에서는 feature 단계의 검측만 요청하세요. plan·merge는 명령줄의 lubyanka verify <Git 루트> <plan|merge>로 실행하세요.' });
     const pending = request ? await bindRequest(directory,state, snapshot.tree, 'verify', request, replay) : undefined;
     const providedScenario = Boolean(scenarioFile) || request?.data.scenario !== undefined;
     if (state.pendingRequest && !replay)
-      throw Error('이 세션에서 접수한 검측을 복구한 뒤에 재시도하세요.');
+      throw refusal('GATE-VERIFY-PENDING', 'STATE', '이 세션에서 접수한 검측을 복구한 뒤에 재시도하세요.', { cause: SAME, next: sessionNext });
     const recorded = replay && state.pendingRequest.prepared;
     if (recorded && (requestDigest(recorded.evidence) !== recorded.hash ||
         recorded.evidence.task !== state.task || recorded.evidence.tree !== snapshot.tree ||
         recorded.evidence.requestId !== request.id || recorded.evidence.requestDigest !== pending.digest))
-      throw Error('보관한 검측 결과가 현재 입력과 일치하지 않습니다.');
+      throw refusal('GATE-PREPARED-MISMATCH', 'INTEGRITY', '보관한 검측 결과가 현재 입력과 일치하지 않습니다.', { cause: SAME, next: sessionNext });
     if (pending) {
       evidence.requestId = request.id;
       evidence.requestDigest = pending.digest;
@@ -546,9 +655,17 @@ export async function permit(root, task) {
   const directory = stateDir(root);
   const { state } = await current(root, directory);
   if (state.kind === 'development') await requireHooks(root, directory);
-  if (state.task !== task || head(root) !== state.head) throw new Error(`현재 요청의 계획 통과 기록이 필요합니다. ${reread}`);
+  if (state.task !== task || head(root) !== state.head) {
+    throw refusal('GATE-PERMIT-RECEIPT', 'STATE', `현재 요청의 계획 통과 기록이 필요합니다. ${reread}`, {
+      cause: SAME, next: 'lubyanka verify <Git 루트> plan으로 현재 작업·커밋의 계획 통과 기록을 만든 뒤 lubyanka permit <Git 루트> <작업 ID>를 다시 실행하세요.',
+    });
+  }
   const receipt = await receiptFor(directory, state, 'plan');
-  if (state.intakeVersion && receipt.evidence.intakeSeal !== approvedIntake(state).seal) throw Error('현재 예심 승인이 필요합니다.');
+  if (state.intakeVersion && receipt.evidence.intakeSeal !== approvedIntake(state).seal) {
+    throw refusal('GATE-INTAKE-APPROVAL', 'STATE', '현재 예심 승인이 필요합니다.', {
+      cause: SAME, next: 'lubyanka intake <Git 루트> status로 예심 승인 상태를 확인하고, 승인되지 않았으면 lubyanka intake <Git 루트> approve <답변파일>로 승인하세요.',
+    });
+  }
   return { status: 'permitted', task };
 }
 
@@ -628,7 +745,9 @@ export async function guardPush(root, protectedBranch, text) {
     const [, localSha, remoteRef] = line.split(' ');
     if (![host.integrationRef, host.releaseRef].includes(remoteRef)) continue;
     if (/^0+$/.test(localSha) || branchTip(root, remoteRef) !== localSha) {
-      throw new Error('원격 ' + remoteRef.slice('refs/heads/'.length) + '에는 로컬의 같은 브랜치만 올립니다. 다른 커밋은 풀 리퀘스트로 병합하세요.');
+      throw refusal('GATE-PUSH-SAME-BRANCH', 'STATE', `원격 ${remoteRef.slice('refs/heads/'.length)}에는 로컬의 같은 브랜치만 올립니다. 다른 커밋은 풀 리퀘스트로 병합하세요.`, {
+        cause: SAME, next: `로컬 ${remoteRef.slice('refs/heads/'.length)}를 올리려는 커밋으로 갱신한 뒤 git push <원격> ${remoteRef.slice('refs/heads/'.length)}로 올리세요. 다른 커밋은 풀 리퀘스트로 병합하세요.`,
+      });
     }
     // What leaves for the remote is a tip the hooks accepted.
     if (remoteRef === host.integrationRef) await checkIntegrationTip(root, localSha);
@@ -682,18 +801,24 @@ export async function guardCommit(root, protectedBranch) {
   try {
     const { docs, state } = await current(root, directory);
     await requireHooks(root, directory);
-    if (protectedBranch !== docs.config.integrationBranch) throw new Error('설치된 훅과 통합 브랜치 설정이 다릅니다.');
-    if (on === host.integrationRef) throw new Error('통합 브랜치는 검증한 후보를 병합해 갱신하세요.');
+    if (protectedBranch !== docs.config.integrationBranch) throw hooksMismatch();
+    if (on === host.integrationRef) throw refusal('GATE-INTEGRATION-DIRECT', 'STATE', '통합 브랜치는 검증한 후보를 병합해 갱신하세요.', { cause: SAME, next: mergeNext });
     const receipt = await receiptFor(directory, state, 'feature');
     if (receipt.parent !== head(root) || receipt.tree !== gitText(root, ['write-tree'])) {
-      throw new Error('현재 스테이징 내용의 샤라시카 기능 시험 통과 기록이 필요합니다.');
+      throw refusal('GATE-STAGED-RECEIPT', 'STATE', '현재 스테이징 내용의 샤라시카 기능 시험 통과 기록이 필요합니다.', {
+        cause: SAME, next: 'lubyanka verify <Git 루트> feature로 현재 스테이징 내용을 시험한 뒤 다시 커밋하세요.',
+      });
     }
-    throw new Error('네 단계의 서명 후보를 settle integrate로 반영하세요.');
+    throw refusal('GATE-SETTLE-INTEGRATE', 'STATE', '네 단계의 서명 후보를 settle integrate로 반영하세요.', { cause: SAME, next: settleNext });
   } catch (error) {
-    error.message += raise.reason;
+    extended(error, raise.reason);
     throw error;
   }
 }
+
+const hooksMismatch = () => refusal('GATE-HOOKS-MISMATCH', 'POLICY', '설치된 훅과 통합 브랜치 설정이 다릅니다.', {
+  cause: SAME, next: 'lubyanka install-hooks <Git 루트>로 훅을 다시 연결하고, 통합 브랜치 설정(lubyanka.json의 integrationBranch)이 설치 때와 같은지 확인한 뒤 다시 실행하세요.',
+});
 
 async function prunesPackedCopy(root, name, old) {
   if (!/^[a-f0-9]{40,64}$/u.test(old) || /^0+$/u.test(old)) return false;
@@ -722,9 +847,15 @@ export async function guardReferences(root, protectedBranch, text) {
     const target = name === ref;
     const release = name === host.releaseRef && !target;
     if (/^0+$/.test(next) || !/^[a-f0-9]+$/.test(next)) {
-      if (target && !( /^0+$/.test(next) && await prunesPackedCopy(root,name,previous))) throw new Error('통합 브랜치 삭제·대상 변경은 이 작업에서 허용되지 않습니다. 샤라시카로 병합을 검증하세요.');
+      if (target && !( /^0+$/.test(next) && await prunesPackedCopy(root,name,previous))) {
+        throw refusal('GATE-INTEGRATION-DELETE', 'STATE', '통합 브랜치 삭제·대상 변경은 이 작업에서 허용되지 않습니다. 샤라시카로 병합을 검증하세요.', { cause: SAME, next: mergeNext });
+      }
       // A release branch pointed at another branch would carry whatever that branch carries.
-      if (release && !/^0+$/.test(next)) throw new Error('배포 브랜치를 다른 참조로 돌릴 수 없습니다. 통합 브랜치에 반영된 커밋으로만 갱신합니다.');
+      if (release && !/^0+$/.test(next)) {
+        throw refusal('GATE-RELEASE-SYMBOLIC', 'STATE', '배포 브랜치를 다른 참조로 돌릴 수 없습니다. 통합 브랜치에 반영된 커밋으로만 갱신합니다.', {
+          cause: SAME, next: '배포 브랜치는 심볼릭 참조로 바꾸지 말고 통합 브랜치에 반영된 커밋으로 git branch -f <배포 브랜치> <그 커밋>으로 갱신하세요.',
+        });
+      }
       continue;
     }
     if (previous === next) continue;
@@ -736,7 +867,9 @@ export async function guardReferences(root, protectedBranch, text) {
         accepted.push(() => recordReleaseTips(root, host.release, [next]));
         continue;
       }
-      throw new Error('배포 브랜치는 통합 브랜치에 반영된 커밋이나 원격 배포 브랜치가 가진 커밋에서만 만듭니다.' + await unrecordedRemote(root));
+      throw refusal('GATE-RELEASE-CREATE', 'STATE', '배포 브랜치는 통합 브랜치에 반영된 커밋이나 원격 배포 브랜치가 가진 커밋에서만 만듭니다.', {
+        cause: SAME, next: `통합 브랜치에 반영된 커밋에서 git branch <배포 브랜치> <그 커밋>으로 만드세요. 원격 배포 브랜치가 가진 커밋이면 그것을 받은 뒤 만드세요.${await unrecordedRemote(root)}`,
+      });
     }
     if (existing && existing.status !== 0 && !target) {
       // A commit made on a detached HEAD is not yet part of any verified branch.
@@ -755,7 +888,9 @@ export async function guardReferences(root, protectedBranch, text) {
         accepted.push(() => recordReleaseTips(root, host.release, [old, next]));
         continue;
       }
-      throw new Error('배포 브랜치는 통합 브랜치에 반영된 커밋이나 원격 배포 브랜치가 가진 커밋으로만 갱신합니다.' + await unrecordedRemote(root));
+      throw refusal('GATE-RELEASE-UPDATE', 'STATE', '배포 브랜치는 통합 브랜치에 반영된 커밋이나 원격 배포 브랜치가 가진 커밋으로만 갱신합니다.', {
+        cause: SAME, next: `통합 브랜치에 반영된 커밋으로 배포 브랜치를 갱신하세요(git merge --ff-only <통합 브랜치에 있는 커밋>). 원격 배포 브랜치가 가진 커밋이면 그것을 받은 뒤 갱신하세요.${await unrecordedRemote(root)}`,
+      });
     }
     if (await sealedPromotion(root,name,old,next)) {
       await requireHooks(root,stateDir(root));
@@ -785,25 +920,27 @@ export async function guardReferences(root, protectedBranch, text) {
     try {
       const { state, docs } = await current(root, directory);
       await requireHooks(root, directory);
-      if (protectedBranch !== docs.config.integrationBranch) throw new Error('설치된 훅과 통합 브랜치 설정이 다릅니다.');
+      if (protectedBranch !== docs.config.integrationBranch) throw hooksMismatch();
       if (!target) {
         const receipt = await receiptFor(directory, state, 'feature');
         if (receipt.parent !== old || receipt.tree !== treeOf(root, next) ||
             !isDeepStrictEqual(parentsOf(root, next), [old])) {
-          throw new Error('기능 브랜치 갱신 전에 정확한 후보를 샤라시카로 검증하세요.');
+          throw refusal('GATE-FEATURE-UNVERIFIED', 'STATE', '기능 브랜치 갱신 전에 정확한 후보를 샤라시카로 검증하세요.', {
+            cause: SAME, next: 'lubyanka verify <Git 루트> feature로 갱신할 후보를 시험한 뒤 그 커밋으로 다시 갱신하세요.',
+          });
         }
-        throw new Error('네 단계의 서명 후보를 settle integrate로 반영하세요.');
+        throw refusal('GATE-SETTLE-INTEGRATE', 'STATE', '네 단계의 서명 후보를 settle integrate로 반영하세요.', { cause: SAME, next: settleNext });
       }
       const receipt = await receiptFor(directory, state, 'merge');
       if (receipt.target !== old || !isTestedMerge(root, receipt, next)) {
-        throw new Error('최신 통합 브랜치와 병합 후보를 함께 샤라시카로 검증하세요.');
+        throw refusal('GATE-MERGE-UNVERIFIED', 'STATE', '최신 통합 브랜치와 병합 후보를 함께 샤라시카로 검증하세요.', { cause: SAME, next: mergeNext });
       }
       await completedCampaign(root,state,receipt.tree,receipt.source);
       await checkBase(root, state, docs, old);
       accepted.push(() => recordIntegrationTips(root,[old,next]));
     } catch (error) {
-      error.message += raise.reason;
-      if (target) error.message += await unrecordedRemote(root);
+      extended(error, raise.reason);
+      if (target) extended(error, await unrecordedRemote(root));
       throw error;
     }
   }
@@ -813,15 +950,25 @@ export async function guardReferences(root, protectedBranch, text) {
 async function failureReport(directory, state) {
   const failure = state.previousFailure;
   if (!failure || failure.filename !== `evidence-${failure.task}-${failure.phase}.json`) {
-    throw new Error('실행된 실패 시험과 전문 재독 기록이 필요합니다.');
+    throw refusal('GATE-FAILURE-RECORD', 'STATE', '실행된 실패 시험과 전문 재독 기록이 필요합니다.', {
+      cause: SAME, next: '실패한 시험이 있는 과업을 lubyanka begin <Git 루트> <같은 사용자 지시 파일> --resume으로 이어받은 뒤 lubyanka finish <Git 루트> failure를 다시 실행하세요.',
+    });
   }
   const path = join(directory, failure.filename);
   const bytes = await readFile(path);
-  if (hash(bytes) !== failure.evidenceHash) throw new Error('실패 시험 기록이 바뀌었습니다.');
+  if (hash(bytes) !== failure.evidenceHash) {
+    throw refusal('GATE-FAILURE-CHANGED', 'INTEGRITY', '실패 시험 기록이 바뀌었습니다.', {
+      cause: SAME, next: 'lubyanka verify <Git 루트> <plan|feature|merge>로 시험을 다시 실행해 실패 기록을 새로 만든 뒤 lubyanka finish <Git 루트> failure를 다시 실행하세요.',
+    });
+  }
   const evidence = readFormat('evidence', json(bytes, failure.filename), path).value;
   const ran = [...evidence.checks, evidence.planReview].some(item =>
     Number.isInteger(item?.exitCode) && item.exitCode >= 0 && item.exitCode < 125);
-  if (!ran || !['fail', 'pending'].includes(evidence.verdict?.status)) throw new Error('실제 시험 실패가 관측되지 않았습니다.');
+  if (!ran || !['fail', 'pending'].includes(evidence.verdict?.status)) {
+    throw refusal('GATE-FAILURE-UNOBSERVED', 'STATE', '실제 시험 실패가 관측되지 않았습니다.', {
+      cause: SAME, next: 'lubyanka verify <Git 루트> <plan|feature|merge>로 시험 명령을 실제로 실행해 실패를 관측한 뒤 lubyanka finish <Git 루트> failure를 다시 실행하세요.',
+    });
+  }
   return {
     evidence,
     summary: { stage: failure.phase, status: evidence.verdict.status, previousTask: failure.task, tree: evidence.tree, sharashka: path },
@@ -879,7 +1026,7 @@ export async function finish(root, stage, recovered) {
   return withProjectLock(root, directory, async () => {
     const { docs, state } = await current(root, directory, retireStaleRequest);
     const receipt=await cancelled(root,state.task);
-    if (receipt) throw Object.assign(Error('취소된 과업입니다.'),{code:'CANCELLED',receipt});
+    if (receipt) throw Object.assign(refusal('CANCELLED', 'STATE', '취소된 과업입니다.', { cause: SAME, next: freshNext }), { receipt });
     if (state.kind === 'development') await requireHooks(root, directory);
     const { content } = await readRegularFile(state.reviewPath, '작업 검토');
     const review = json(content, '작업 검토');
@@ -887,24 +1034,28 @@ export async function finish(root, stage, recovered) {
     const binding = submitted && await bindRequest(directory,state, gitText(root, ['write-tree']), 'finish', submitted, recovered.replay);
     const replace = binding?.supersedes && binding.supersedes === state.pendingRequest?.digest;
     if (state.pendingRequest && !recovered?.replay && !replace)
-      throw Error('이미 접수한 요청을 같은 세션에서 먼저 복구하세요.');
-    if (state.finished === 'merge' && stage === 'feature') throw Error('병합 완료 과업을 기능 단계로 되돌릴 수 없습니다.');
+      throw refusal('GATE-REQUEST-PENDING', 'STATE', '이미 접수한 요청을 같은 세션에서 먼저 복구하세요.', { cause: SAME, next: sessionNext });
+    if (state.finished === 'merge' && stage === 'feature') {
+      throw refusal('GATE-MERGE-FINISHED', 'STATE', '병합 완료 과업을 기능 단계로 되돌릴 수 없습니다.', {
+        cause: SAME, next: 'lubyanka finish <Git 루트> merge로 끝난 병합의 보고를 확인하거나, 새 지시로 lubyanka begin <Git 루트> <사용자 지시 파일>을 실행하세요.',
+      });
+    }
     if (state.finished === stage) {
       if (submitted && !isDeepStrictEqual(submitted.data,review.review))
-        throw Error('기존 종료 결과와 재요청의 소유자·근거가 다릅니다.');
+        throw finishedMismatch();
       const approved=await completedReport(root,directory,state,review,submitted);
-      if (!approved) throw Error('기존 종료 결과와 재요청의 소유자·근거가 다릅니다.');
+      if (!approved) throw finishedMismatch();
       if (submitted) return approved;
       if (!recovered) console.log(JSON.stringify(approved,null,2));
       return 0;
     }
     if (recovered) {
       if (stage !== 'feature' || state.task !== recovered.task || state.finished)
-        throw Error('종료 보고가 현재 과업·단계와 다릅니다.');
+        throw refusal('GATE-FINISH-MISMATCH', 'STATE', '종료 보고가 현재 과업·단계와 다릅니다.', { cause: SAME, next: sessionNext });
       if (hash(content) !== recovered.previousHash &&
           !(binding && recovered.replay && requestDigest(review) === state.pendingRequest.envelopeDigest)) {
         if (binding && recovered.replay) await save(directory,'task.json',{...state,pendingRequest:undefined});
-        throw Error('종료 보고 수집 중 원본이 변경됐습니다.');
+        throw refusal('GATE-FINISH-SOURCE-CHANGED', 'STATE', '종료 보고 수집 중 원본이 변경됐습니다.', { cause: SAME, next: sessionNext });
       }
       if (recovered.review!==undefined) review.review=recovered.review;
     }
@@ -915,34 +1066,44 @@ export async function finish(root, stage, recovered) {
       ...(Array.isArray(fields.remaining) ? fields.remaining : []),
       ...(Array.isArray(fields.claims) ? fields.claims.map(claim => claim?.statement) : []),
     ]);
-    if (draft.status === 'fail') throw new Error(`보고 초안을 다시 검증해야 합니다. ${reread}`);
+    if (draft.status === 'fail') throw refusal('GATE-DRAFT-RECHECK', 'STATE', `보고 초안을 다시 검증해야 합니다. ${reread}`, { cause: SAME, next: resumeNext });
     if (!hasText(fields.instruction) || fields.instruction.trim() !== state.instruction.trim())
-      throw Error('종료 기록은 현재 사용자 지시 원문과 일치해야 합니다. 같은 과업에서 instruction을 확인하고 finish를 다시 제출하세요.');
+      throw refusal('GATE-FINISH-INSTRUCTION', 'INPUT', '종료 기록은 현재 사용자 지시 원문과 일치해야 합니다. 같은 과업에서 instruction을 확인하고 finish를 다시 제출하세요.', {
+        cause: SAME, next: `작업 검토 파일(${state.reviewPath})의 review.instruction을 사용자 지시 원문으로 고친 뒤 lubyanka finish <Git 루트> ${stage}를 다시 실행하세요.`,
+      });
     if (review.review?.codeReview?.result === 'no-fix-found' && !state.resumed) {
-      throw new Error('고칠 코드가 없어 보이면 begin --resume으로 전문을 다시 읽고 재검증하세요.');
+      throw refusal('GATE-NO-FIX-FOUND', 'STATE', '고칠 코드가 없어 보이면 begin --resume으로 전문을 다시 읽고 재검증하세요.', {
+        cause: SAME, next: `${resumeNext} 전문을 다시 읽은 뒤 verify와 finish를 다시 실행하세요.`,
+      });
     }
     const allowed = state.kind === 'answer' ? ['plan'] : ['feature', 'merge'];
     const failed = stage === 'failure';
-    if (!failed && !allowed.includes(stage)) throw new Error('작업 종류에 해당하는 완료 보고 단계를 지정하세요.');
+    if (!failed && !allowed.includes(stage)) throw refusal('GATE-FINISH-STAGE', 'INPUT', '작업 종류에 해당하는 완료 보고 단계를 지정하세요.', {
+      cause: SAME, next: `lubyanka finish <Git 루트> ${allowed.join('|')}|failure에서 이 과업 종류에 맞는 단계를 지정해 다시 실행하세요.`,
+    });
     if (!failed && review.review?.codeReview?.result === 'pending') {
-      throw new Error('코드 확인을 끝내고 현재 후보에서 재검증하세요.');
+      throw refusal('GATE-CODE-REVIEW-PENDING', 'STATE', '코드 확인을 끝내고 현재 후보에서 재검증하세요.', {
+        cause: SAME, next: `작업 검토 파일의 codeReview.result를 확인을 끝낸 값으로 고치고 ${verifyNext(stage)} 그다음 lubyanka finish <Git 루트> ${stage}를 다시 제출하세요.`,
+      });
     }
     const result = failed ? await failureReport(directory, state) : await receiptFor(directory, state, stage);
     if (stage === 'plan' && (head(root) !== result.parent || gitText(root, ['write-tree']) !== result.tree)) {
-      throw new Error('답변에서 검증한 후보가 바뀌었습니다.');
+      throw refusal('GATE-ANSWER-MOVED', 'STATE', '답변에서 검증한 후보가 바뀌었습니다.', { cause: SAME, next: `${verifyNext('plan')} 그다음 lubyanka finish <Git 루트> plan을 다시 제출하세요.` });
     }
     if (stage === 'feature' && (result.tree !== gitText(root, ['write-tree']) ||
         (head(root) !== result.parent && treeOf(root, head(root)) !== result.tree))) {
-      throw new Error('보고 대상의 기능 후보가 바뀌었습니다.');
+      throw refusal('GATE-FEATURE-MOVED', 'STATE', '보고 대상의 기능 후보가 바뀌었습니다.', { cause: SAME, next: `${verifyNext('feature')} 그다음 lubyanka finish <Git 루트> feature를 다시 제출하세요.` });
     }
     if (stage === 'merge') {
       const actual = integration(root, docs);
       if (!isTestedMerge(root, result, actual)) {
-        throw new Error('시험한 병합 후보를 통합 브랜치에서 확인할 수 없습니다.');
+        throw refusal('GATE-MERGE-NOT-FOUND', 'STATE', '시험한 병합 후보를 통합 브랜치에서 확인할 수 없습니다.', {
+          cause: SAME, next: 'lubyanka verify <Git 루트> merge <기능 브랜치>로 병합 후보를 다시 검증하고, 검증한 병합 커밋이 통합 브랜치에 있는지 확인한 뒤 lubyanka finish <Git 루트> merge를 다시 제출하세요.',
+        });
       }
     }
     if (stage !== 'merge' && integration(root, docs) !== state.baseline) {
-      throw new Error(`통합 기준이 바뀌었습니다. ${reread}`);
+      throw baselineMoved();
     }
     if (failed && state.kind==='development') {
       const ledger=await latestLedger(root);
@@ -950,7 +1111,9 @@ export async function finish(root, stage, recovered) {
       const runnable=ledger?.plan?.task===state.task && selectTask(ledger);
       if (ledger?.plan?.task!==state.task || !held?.length || held.some(task=>!task.halt_proof) ||
           (runnable && runnable.state!=='QUARANTINED'))
-        throw Error('ILLEGAL_HALT · 현재 과업의 독립 정지 증명이 없습니다.');
+        throw refusal('GATE-ILLEGAL-HALT', 'STATE', 'ILLEGAL_HALT · 현재 과업의 독립 정지 증명이 없습니다.', {
+          cause: SAME, next: 'lubyanka gosplan <Git 루트> status로 격리된 태스크와 정지 증명을 확인하세요. 독립 정지 증명이 생기기 전에는 failure 보고를 받지 않습니다.',
+        });
       result.summary.halt_proof=held.map(task=>task.halt_proof);
     }
     if (binding) {
@@ -971,10 +1134,10 @@ export async function finish(root, stage, recovered) {
       const report = await verifyReport(root, docs, state, review.review, result.evidence, { failed });
       const extension = await checkFinishExtension(root, directory, docs, state, review.review, result.evidence.phase, result.evidence.tree);
       const latest = await readProject(root);
-      if (!isDeepStrictEqual(state.hashes, latest.hashes)) throw Object.assign(Error('종료 검토 중 정본이 바뀌었습니다.'),{code:'REVIEW_CONFLICT'});
+      if (!isDeepStrictEqual(state.hashes, latest.hashes)) throw reviewConflict('종료 검토 중 정본이 바뀌었습니다.');
       if (stage === 'merge' ? !isTestedMerge(root, result, integration(root, latest)) :
           !failed && (result.tree !== gitText(root, ['write-tree']) || integration(root, latest) !== state.baseline)) {
-        throw Object.assign(Error('종료 검토 중 보고 후보가 바뀌었습니다.'),{code:'REVIEW_CONFLICT'});
+        throw reviewConflict('종료 검토 중 보고 후보가 바뀌었습니다.');
       }
       summary = failed ? result.summary : { stage, tree: result.tree, sharashka: join(directory, result.filename) };
       if (!failed && state.kind === 'development') {
@@ -983,7 +1146,7 @@ export async function finish(root, stage, recovered) {
       approved = await documentReport(root, state.reviewPath, true, procedure, (name,content)=>oracleIssues(name,content,docs.config.oracleProfile), { ...summary, report, extension }, review);
       await admission(root,state.task,async ()=>{
         if (binding && hash((await readRegularFile(state.reviewPath,'작업 검토')).content) !== hash(content))
-          throw Object.assign(Error('종료 심사 중 원본이 변경됐습니다.'),{code:'REVIEW_CONFLICT'});
+          throw reviewConflict('종료 심사 중 원본이 변경됐습니다.');
         if (recovered?.review!==undefined) await save(dirname(state.reviewPath),basename(state.reviewPath),review);
         const owner = submitted ?? (stage === 'merge' && state.finishBinding?.session ? state.finishBinding :
           await nativeOwner(directory,state.task));
