@@ -1,0 +1,66 @@
+{
+  "instruction": "1. Set x.cjs to value 1.\n",
+  "codeReview": {
+    "result": "fixed",
+    "source": "Contract",
+    "argument": "The change is one line.",
+    "verification": "Verified on the signed tree.",
+    "reread": ""
+  },
+  "documents": {
+    "oracle": {
+      "path": "lubyanka-oracle.json",
+      "created": false,
+      "status": "retained",
+      "summary": "Verified the fixture contract",
+      "evidence": "Tracked contract and independent execution"
+    },
+    "selfCritique": {
+      "path": "LUBYANKA-SELF-CRITIQUE.md",
+      "created": false,
+      "status": "retained",
+      "summary": "Verified the fixture contract",
+      "evidence": "Tracked contract and independent execution"
+    }
+  },
+  "remaining": [],
+  "verification": {
+    "stage": "feature",
+    "tree": "5026f25b39ced191e0082a737cf4213a7119880b",
+    "sharashka": "/fixture/repo/.git/lubyanka/evidence-d1c56779-4330-483d-8afd-30f342ddfc4a-feature.json",
+    "workflow": {
+      "campaign": "0584aba6728ea411abba29231638b7407aa35b7eacaa8a9abe2d9eeb2e0fb47f",
+      "head": "d0963a25918e11d0de4ab0b2f5680f6bbcaf8d07",
+      "task": "d1c56779-4330-483d-8afd-30f342ddfc4a",
+      "revision": 9
+    },
+    "report": {
+      "claims": [
+        {
+          "id": "CONTRACT",
+          "case": "contract",
+          "outcome": "verified",
+          "target": "feature:5026f25b39ced191e0082a737cf4213a7119880b",
+          "statement": "Contract file is present",
+          "evidence": [
+            {
+              "kind": "source",
+              "path": "contract.md",
+              "sha256": "0c3071418e6356e614898c84ed064ca95e88551bc0811b534bdf1952ecdae534"
+            }
+          ]
+        }
+      ],
+      "decisions": [
+        {
+          "id": "CONTRACT",
+          "case": "contract",
+          "accepted": true,
+          "reason": "Checked the contract attachment"
+        }
+      ],
+      "verifierCommit": "d7d21356d20fd61474d76f01290b4724e896fb7c"
+    }
+  },
+  "oracleIssues": []
+}

@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "portProtocol": 4,
+  "retryVersion": 2,
+  "revision": 1,
+  "inputRevision": 1,
+  "campaign": "d0a2c066fd4cec7d4ba5e660b7c732eccec5af7778e06d5c853cfca78e0abb78",
+  "ref": "refs/heads/feature/plain",
+  "head": "bbac44ebb8b594e01f1e54be04799e9c641a8c8e",
+  "originHead": "bbac44ebb8b594e01f1e54be04799e9c641a8c8e",
+  "integrationHead": "bbac44ebb8b594e01f1e54be04799e9c641a8c8e",
+  "dependencies": {
+    "TASK-01": []
+  },
+  "settlements": [],
+  "plan": {
+    "task": "a8bc77f0-23e1-4b35-8879-975f9bd3b3b9",
+    "head": "bbac44ebb8b594e01f1e54be04799e9c641a8c8e",
+    "instruction": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
+    "receipt": "a5ba20bb743a8912a8eb5f4f88a5cdf0cd23227f827f6056b30f7725b67cb19a",
+    "intakeSeal": "dae4bccc6cccf1db1e4f2e7cf51e0042ca914d35b83fe335a2b61642eedee6bb"
+  },
+  "intakeSeal": "dae4bccc6cccf1db1e4f2e7cf51e0042ca914d35b83fe335a2b61642eedee6bb",
+  "digests": {
+    "orders.md": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
+    "gost.json": "ba189cc4e714d4e83e9cc53f36ad2616b4ebfaf0652e4787141434f3673c4907",
+    "scope.json": "89d9dc6d6b77dcf498b48a73be150c69049f2ac0168b840ec1d08be44d67bfe5",
+    "basis.json": "4d8b8709917c0f25ee8eef2e9a71bf3b31848fb54592cbf8437d3a81bad7dbc6",
+    "checks.json": "b3bba66e6da040f6d8873d31a3e538c8a3037eeed9c2b2fbac6b42277300e97f",
+    "intake.json": "367ba73b510b6efc0fbc9e6c0a057a8d92a2608ecc0a57afd05fec095fb667de",
+    "original.txt": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
+    "clarified_axioms.json": "71e48fecb87a2d7603f699c75464fd51776a1c9ada1b488f888b6bfd00cce94d",
+    "product-documents.json": "899bd18e8eccbcbe4764696bb345755d51e3f622a447b3ef88acf5c2b28cb806"
+  },
+  "tasks": [
+    {
+      "id": "TASK-01",
+      "start": 0,
+      "end": 25,
+      "rawStart": 0,
+      "rawEnd": 25,
+      "requiresApproval": false,
+      "state": "PENDING",
+      "attempt": 0,
+      "rawHash": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d"
+    }
+  ],
+  "invariants": []
+}

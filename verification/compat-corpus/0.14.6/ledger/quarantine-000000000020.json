@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "portProtocol": 4,
+  "retryVersion": 2,
+  "revision": 20,
+  "inputRevision": 20,
+  "campaign": "c64911c6be64180217b01be49259583e21cef710b2041fde85ffd02ac181be4d",
+  "ref": "refs/heads/feature/second",
+  "head": "175950c20585251102ee72f3c04586f7b3e217e4",
+  "originHead": "175950c20585251102ee72f3c04586f7b3e217e4",
+  "integrationHead": "175950c20585251102ee72f3c04586f7b3e217e4",
+  "dependencies": {
+    "TASK-01": []
+  },
+  "settlements": [],
+  "plan": {
+    "task": "e3e9404b-fd09-4388-9468-32f87c161eb6",
+    "head": "175950c20585251102ee72f3c04586f7b3e217e4",
+    "instruction": "4902e4711682c8d7540c05c5b0153d848b84901f119e1f0dbe577957f19d7d06",
+    "receipt": "45032979209ef8181df2f0ba2ee3a1573e8baf1069117bfeba0cf7e48cd19b7c",
+    "intakeSeal": "d91cbebe9d2ac1209612850ef840c004b4b9b6c5e2bc7dcbc6e103a7bc6eefc9"
+  },
+  "intakeSeal": "d91cbebe9d2ac1209612850ef840c004b4b9b6c5e2bc7dcbc6e103a7bc6eefc9",
+  "digests": {
+    "orders.md": "4902e4711682c8d7540c05c5b0153d848b84901f119e1f0dbe577957f19d7d06",
+    "gost.json": "ba189cc4e714d4e83e9cc53f36ad2616b4ebfaf0652e4787141434f3673c4907",
+    "scope.json": "73576c50b72a08c17ebb4018ce5f4d1fe3071bd2bcb370c9352f8b0ae93baad8",
+    "basis.json": "4d8b8709917c0f25ee8eef2e9a71bf3b31848fb54592cbf8437d3a81bad7dbc6",
+    "checks.json": "c84686001be9863937f872a13e6a9f35413cb05dc93148cc0ace1f3cb05a59d0",
+    "intake.json": "367ba73b510b6efc0fbc9e6c0a057a8d92a2608ecc0a57afd05fec095fb667de",
+    "original.txt": "4902e4711682c8d7540c05c5b0153d848b84901f119e1f0dbe577957f19d7d06",
+    "clarified_axioms.json": "5e67d61243304ce7bd3a30c5380081613894af43d298de8c674e82b87a74ea64",
+    "product-documents.json": "87482f019fb84f3007bcdbb81c81eb1e301143abd258c118882f432018f8007e",
+    "defer.json": "5fa823972882c1329235cba1b498ce54c859f90d84e82a83c3ede3de19dda2c8"
+  },
+  "tasks": [
+    {
+      "id": "TASK-01",
+      "start": 0,
+      "end": 25,
+      "rawStart": 0,
+      "rawEnd": 25,
+      "requiresApproval": false,
+      "state": "PENDING",
+      "attempt": 0,
+      "rawHash": "4902e4711682c8d7540c05c5b0153d848b84901f119e1f0dbe577957f19d7d06"
+    }
+  ],
+  "invariants": [],
+  "owed": {
+    "campaign": "ed0ab1d1066c22ef7b85c10fecb70af4576abbc2b96ccaf0f14ed328025d22c3",
+    "revision": 19,
+    "inputRevision": 1,
+    "ref": "refs/heads/feature/stuck",
+    "head": "175950c20585251102ee72f3c04586f7b3e217e4",
+    "tasks": [
+      {
+        "id": "TASK-01",
+        "write": [
+          "x.cjs"
+        ],
+        "expanded": []
+      }
+    ],
+    "originalHash": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
+    "reason": "The second order is time-sensitive."
+  }
+}

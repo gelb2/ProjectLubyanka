@@ -1,0 +1,184 @@
+{
+  "root": "/fixture/repo",
+  "task": "2f6273c9-8fbe-453a-9b50-2bbc5b16dcd6",
+  "kind": "development",
+  "intakeVersion": 1,
+  "resumed": false,
+  "instruction": "1. Set x.cjs to value 1.\n",
+  "branch": "feature/plain",
+  "head": "eb9e9d728705a14b06b16fd16db3ff9880fb92dc",
+  "baseline": "eb9e9d728705a14b06b16fd16db3ff9880fb92dc",
+  "hashes": {
+    "lubyanka.json": "8eed0aeee35085603bb922f7d76f17c753f9f4d53c9ce4e4ee66c4d3e257f513",
+    "AGENTS.md": "bfcb2a3fd558e3b9d8f199b43c7eddf027f546ba94ef74d2d0149e2dea3469c8",
+    "LUBYANKA-CONTRACT.md": "e668e6f289b93fbf0563f81cd90b80a4b5e2742a2caffa36b6cc7a0c0bd9ebde",
+    "lubyanka-oracle.json": "f754baa0f201b8a4c49facd68489f1c67213c4830f1f72e90d78307fe051ee8a",
+    "LUBYANKA-SELF-CRITIQUE.md": "8480825c0af535f2663727e787dba7f18e5a1d331b85c36e4a99f3d3fbd2bc28"
+  },
+  "reconsiderPhrases": [],
+  "reviewPath": "/fixture/repo/.git/lubyanka/review-2f6273c9-8fbe-453a-9b50-2bbc5b16dcd6.json",
+  "receipts": {
+    "plan": {
+      "tree": "8af3765601065a7e59f69bf62f29d8db3f213cc4",
+      "parent": "eb9e9d728705a14b06b16fd16db3ff9880fb92dc",
+      "filename": "evidence-2f6273c9-8fbe-453a-9b50-2bbc5b16dcd6-plan.json",
+      "evidenceHash": "cec18550c5e3a5cbb4fb1ede383341b8f856ed80d9e3429ea719a02e7bfe510e"
+    },
+    "feature": {
+      "tree": "e5c2b9d6513ea0e06955c17500b9652b418eb1ab",
+      "parent": "eb9e9d728705a14b06b16fd16db3ff9880fb92dc",
+      "completedHead": "90e42d53b32d88d9e81172576ac65134b8bd1a63",
+      "filename": "evidence-2f6273c9-8fbe-453a-9b50-2bbc5b16dcd6-feature.json",
+      "evidenceHash": "355aae820157c11505ab07ed4297c4dcda10e3132663bdbd277b64ed73c1cc19"
+    },
+    "merge": {
+      "tree": "e5c2b9d6513ea0e06955c17500b9652b418eb1ab",
+      "target": "eb9e9d728705a14b06b16fd16db3ff9880fb92dc",
+      "source": "90e42d53b32d88d9e81172576ac65134b8bd1a63",
+      "filename": "evidence-2f6273c9-8fbe-453a-9b50-2bbc5b16dcd6-merge.json",
+      "evidenceHash": "1034fc5b392086c29dd4ca28b581720dc49c70bf717e4c888801a0a452598eab"
+    }
+  },
+  "recoveryRequired": false,
+  "intake": {
+    "status": "approved",
+    "record": {
+      "task": "2f6273c9-8fbe-453a-9b50-2bbc5b16dcd6",
+      "head": "eb9e9d728705a14b06b16fd16db3ff9880fb92dc",
+      "rawHash": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
+      "inputs": {
+        "orders.md": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
+        "gost.json": "ba189cc4e714d4e83e9cc53f36ad2616b4ebfaf0652e4787141434f3673c4907",
+        "scope.json": "89d9dc6d6b77dcf498b48a73be150c69049f2ac0168b840ec1d08be44d67bfe5",
+        "basis.json": "4d8b8709917c0f25ee8eef2e9a71bf3b31848fb54592cbf8437d3a81bad7dbc6",
+        "checks.json": "b3bba66e6da040f6d8873d31a3e538c8a3037eeed9c2b2fbac6b42277300e97f",
+        "intake.json": "367ba73b510b6efc0fbc9e6c0a057a8d92a2608ecc0a57afd05fec095fb667de"
+      },
+      "mapped": {
+        "orders": "1. Set x.cjs to value 1.\n",
+        "parts": [
+          "1. Set x.cjs to value 1.\n"
+        ]
+      },
+      "draft": {
+        "axes": {
+          "boundary": [],
+          "compatibility": [],
+          "ownership": [],
+          "method": [],
+          "acceptance": [
+            {
+              "id": "CONTRACT",
+              "quote": "1. Set x.cjs to value 1.\n",
+              "uncertainty": "Which independent observation counts?",
+              "question": "Q1"
+            }
+          ]
+        },
+        "questions": [
+          {
+            "id": "Q1",
+            "prompt": "Acceptance evidence?",
+            "A": "Use the pinned host measurement",
+            "B": "Request a new specification"
+          }
+        ],
+        "unassumed": false
+      },
+      "documents": {
+        "TASK-01": [
+          {
+            "path": "docs/behavior/94dc4cf04e35025e250f.md",
+            "old_text": "",
+            "new_text": "1. Set x.cjs to value 1.\n",
+            "governs": [
+              "x.cjs"
+            ]
+          }
+        ]
+      },
+      "extraction": 1,
+      "scopeValidation": 2
+    },
+    "digest": "53cb20086811ffe71cb251ae9eede133f76d3a2012118b1b9f5b41a292d21f2f",
+    "decisions": [
+      {
+        "id": "Q1",
+        "value": "Use the pinned host measurement",
+        "selection": "A"
+      }
+    ],
+    "documents": {
+      "TASK-01": [
+        {
+          "path": "docs/behavior/94dc4cf04e35025e250f.md",
+          "old_text": "",
+          "new_text": "1. Set x.cjs to value 1.\n",
+          "governs": [
+            "x.cjs"
+          ]
+        }
+      ]
+    },
+    "seal": "8e16f3d54abde7633fa7a781ac59492910db138d67b61e44bd0f27e707dbf200"
+  },
+  "plan": {
+    "instruction": "1. Set x.cjs to value 1.\n",
+    "decisions": [
+      {
+        "id": "CONTRACT",
+        "path": "LUBYANKA-SELF-CRITIQUE.md",
+        "quote": "# 프로젝트 자아비판문",
+        "decision": "Read contract.md",
+        "reason": "Preserve the contract.",
+        "falsifier": "The contract is empty."
+      }
+    ],
+    "intake": {
+      "seal": "8e16f3d54abde7633fa7a781ac59492910db138d67b61e44bd0f27e707dbf200",
+      "documents": {
+        "TASK-01": [
+          {
+            "path": "docs/behavior/94dc4cf04e35025e250f.md",
+            "old_text": "",
+            "new_text": "1. Set x.cjs to value 1.\n",
+            "governs": [
+              "x.cjs"
+            ]
+          }
+        ]
+      },
+      "decisions": [
+        {
+          "id": "Q1",
+          "value": "Use the pinned host measurement",
+          "selection": "A"
+        }
+      ],
+      "axes": {
+        "boundary": [],
+        "compatibility": [],
+        "ownership": [],
+        "method": [],
+        "acceptance": [
+          {
+            "id": "CONTRACT",
+            "quote": "1. Set x.cjs to value 1.\n",
+            "uncertainty": "Which independent observation counts?",
+            "question": "Q1"
+          }
+        ]
+      },
+      "orders": [
+        "1. Set x.cjs to value 1.\n"
+      ]
+    }
+  },
+  "finished": "feature",
+  "finishBinding": {
+    "tree": "e5c2b9d6513ea0e06955c17500b9652b418eb1ab",
+    "baseline": "eb9e9d728705a14b06b16fd16db3ff9880fb92dc",
+    "envelopeDigest": "1b9db87c59354dd96d6c3c8fe7094ecfdbce1dd80ba6c52504c3f7f84286810a",
+    "reportHash": "a1e1b10738012d775c3b34f1575a507464bfdb6a08b2184b301e622612091714"
+  }
+}
