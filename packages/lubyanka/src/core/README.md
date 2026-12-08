@@ -91,6 +91,8 @@ ADR-001에 따라 코어는 실행 순서·격리·무결성·판정을 소유�
 
 lubyanka CLI는 프로젝트 도입(adopt), Git 훅 설치, 원장 준비·배차(gosplan), 종단 실행(execute), 개별 단계 실행(worker, voenpred, politruk, retry, settle), 사후 감사(razbor)를 로컬 작업 사본에서 처리한다. 0.12.0에서 원격 SSH 실행기와 수신기를 제거해 설치 바이너리는 lubyanka와 lubyanka-oracle 두 개만 남았다. lubyanka-oracle은 정답지와 자아비판문 스캐폴드를 생성·점검하고 종료 시 문서 변경과 검토 기록을 확인하며, 관리형 검증 역할과 별도로 evaluateOracle이 관측값을 기대값에 비교한다. 로컬 세션 등록과 종료 훅에서는 관리형 verify와 finish를 계속 수행하고, 중간 메시지 없이 확인된 결과만 전달할 때 session-run을 사용한다.
 
+세션 장치는 제품 중립 핵심과 제품별 어댑터로 나뉜다. 핵심은 `src/core/session/`에 있다. `port.mjs`는 제품 중립 사건과 결정 모델, `records.mjs`는 세션 상태 파일, `workflow.mjs`는 지시 진행과 종료 판단, `device.mjs`는 훅 판단, `mcp.mjs`는 `workflow`·`inspect` 도구를 맡는다. 핵심은 제품 이름을 쓰지 않고 도구 이름 목록도 두지 않는다. 제품별 어댑터는 `adapters/<제품>/`에 있다. 지금은 Codex 어댑터(`adapters/codex/session.json`, `session.mjs`)가 있다. `session.json`은 그 어댑터가 받는 사건과 낼 수 있는 결정을 선언한다. 어댑터는 그 제품의 사건 이름, 입력 필드, 등록 파일, 출력 모양을 맡는다. `adapters/session-kit.mjs`는 어댑터가 함께 쓰는 도우미다. 제품을 더할 때는 어댑터를 더하고 핵심은 고치지 않는다. 핵심이 제품 이름을 쓰거나 어댑터를 불러오면 `verification/architecture-boundary.mjs`가 거부한다. `session.mjs`, `session-install.mjs`, `session-run.mjs`는 옛 진입점으로 남아 Codex 어댑터를 부른다. 0.14.7이 만든 등록은 그대로 동작한다. 훅 한 번에 프로세스가 하나 더 떠서 약 50~70ms 늘어난다.
+
 [CLI](../../README.md) · [engine.mjs](../../engine.mjs) · [oracle.mjs](../../oracle.mjs) · [session-install.mjs](../../session-install.mjs) · [session-run.mjs](../../session-run.mjs) · [세션 등록](../../managed.md#codex-세션에서-개발-지시-받기) · [session-installed.mjs](../../../../verification/session-installed.mjs)
 
 ## 검증 범위
