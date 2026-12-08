@@ -3837,3 +3837,66 @@ test('a record this version stamped that lost its start is damaged: begin --resu
   assert.equal(out.code,0,out.out);
   assert.ok(JSON.parse(readFileSync(file,'utf8')).base);
 });
+
+// A refusal must be classified by the verdict as the plain Error it replaced was in 0.14.7. The released code is read
+// from the v0.14.7 tag and run on the same inputs; DELTA, FAULT, faultCode and runtimeCode must match.
+async function classifyAgainstRelease(t,failures) {
+  const old=join(mkdtempSync(join(tmpdir(),'lubyanka-v0147-')),'tree');
+  t.after(()=>rmSync(join(old,'..'),{recursive:true,force:true}));
+  mkdirSync(old);
+  const archive=spawnSync('git',['archive','v0.14.7','packages/lubyanka'],{cwd:fileURLToPath(new URL('../..',import.meta.url)),maxBuffer:256*1024*1024});
+  assert.equal(archive.status,0,'git archive v0.14.7 needs the release tag: '+String(archive.stderr));
+  assert.equal(spawnSync('tar',['-x','-C',old],{input:archive.stdout}).status,0);
+  const here=fileURLToPath(new URL('.',import.meta.url)),there=join(old,'packages','lubyanka')+'/';
+  const repo=mkdtempSync(join(tmpdir(),'lubyanka-classify-'));
+  t.after(()=>rmSync(repo,{recursive:true,force:true}));
+  const env={...process.env,GIT_CONFIG_GLOBAL:'/dev/null',GIT_AUTHOR_NAME:'x',GIT_AUTHOR_EMAIL:'x@example.invalid',GIT_COMMITTER_NAME:'x',GIT_COMMITTER_EMAIL:'x@example.invalid'};
+  const git=(...args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8',env}).trim();
+  git('init','-q');git('commit','-q','--allow-empty','-m','c');
+  const head=git('rev-parse','HEAD'),tree=git('rev-parse','HEAD^{tree}');
+  git('update-ref','refs/lubyanka/candidates/c1',tree);
+  const task={id:'T',attempt:1,token:'t',head,lockHash:'h'},candidate={id:'c1',head,attempt:1,lockHash:'h',tree};
+  const classify=async(base,make)=>{
+    const modules={voenpred:await import(pathToFileURL(base+'src/core/voenpred/voenpred.mjs').href),
+      ports:await import(pathToFileURL(base+'src/core/shared/ports.mjs').href),
+      runtime:await import(pathToFileURL(base+'native-runtime.mjs').href),
+      adapter:await import(pathToFileURL(base+'verify-adapter.mjs').href),
+      lab:await import(pathToFileURL(base+'src/core/shared/lab.mjs').href)};
+    let failure;
+    try {make(modules);} catch (error) {failure=error;}
+    assert.ok(failure,'the scenario must fail');
+    const verdict=modules.voenpred.inspect(repo,task,candidate,new Proxy({},{get:(_,key)=>{if (key==='protected_hashes.json') throw failure;}}));
+    return {type:verdict.type,faultCode:verdict.faultCode,runtimeCode:failure.runtimeCode,ruleId:verdict.rule_id,stage:verdict.stage,verdict:verdict.verdict};
+  };
+  const result={};
+  for (const [name,make] of Object.entries(failures)) {
+    const now=await classify(here,make),was=await classify(there,make);
+    assert.deepEqual(now,was,name+': classified differently from 0.14.7');
+    result[name]=now;
+  }
+  return result;
+}
+
+test('refusals are classified as 0.14.7 classified the errors they replaced: host check, native runtime, verify adapter, measurement protocol, cancellation',async t=>{
+  const row={id:'R-1',cmd:['true'],required:true},measuring={...row,measurement:{metric:'m',expected:1}};
+  const cancelFile=join(mkdtempSync(join(tmpdir(),'lubyanka-cancel-')),'cancel.json');
+  t.after(()=>rmSync(join(cancelFile,'..'),{recursive:true,force:true}));
+  writeFileSync(cancelFile,JSON.stringify({status:'cancelled',task:'t'}));
+  const result=await classifyAgainstRelease(t,{
+    'failing host check':({ports})=>ports.verifyCommands([row],()=>({exitCode:1,stdout:'',stderr:'boom'}),[]),
+    'host check outside its expected range':({ports})=>ports.verifyCommands([measuring],()=>({exitCode:0,stdout:'2',stderr:''}),[]),
+    'measurement protocol fault':({ports})=>ports.verifyCommands([measuring],()=>({exitCode:0,stdout:'x',stderr:''}),[]),
+    'native runtime fingerprint of an old image':({runtime})=>runtime.identify('old-image:latest'),
+    'native runtime refuses its configuration':({runtime})=>runtime.identify('not a configuration!'),
+    'verify adapter refuses an unknown adapter':({adapter})=>adapter.runVerification('/nonexistent','tree',{verifyAdapter:'nope'},[],1000),
+    'cancellation':({lab})=>{
+      const before=process.env.LUBYANKA_ACTIVE_CANCEL_FILE;
+      process.env.LUBYANKA_ACTIVE_CANCEL_FILE=cancelFile;
+      try {lab.checkCancellation();} finally {if (before===undefined) delete process.env.LUBYANKA_ACTIVE_CANCEL_FILE; else process.env.LUBYANKA_ACTIVE_CANCEL_FILE=before;}
+    },
+  });
+  assert.deepEqual(result['failing host check'].type,'DELTA');
+  assert.deepEqual([result.cancellation.type,result.cancellation.faultCode],['FAULT','CANCELLED']);
+  assert.deepEqual([result['measurement protocol fault'].type,result['measurement protocol fault'].runtimeCode],['FAULT','INVALID_MEASUREMENT']);
+  assert.deepEqual([result['native runtime fingerprint of an old image'].type,result['native runtime fingerprint of an old image'].faultCode],['FAULT','RUNTIME_CHANGED']);
+});
