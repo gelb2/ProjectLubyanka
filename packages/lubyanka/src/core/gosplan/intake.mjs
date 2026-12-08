@@ -464,6 +464,14 @@ export const unchangedWarnings = record => Object.keys(record?.unchangedDocument
   ? ['정찰이 변경안을 내지 않아 "이 지시로 바뀌지 않음"으로 채운 제품 문서 · '+Object.entries(record.unchangedDocuments).map(([id,paths])=>id+': '+paths.join(', ')).join(' / ')+' · 승인하면 이 문서들은 바뀌지 않습니다.']
   : [];
 
+// The documents that the user saw filled as unchanged and that the answer's re-scout now rewrites: the approval of the
+// first list does not cover them, so the card says so and waits again. The record keeps the list the user saw.
+export const rescoutedAway = record => Object.entries(record?.rescoutedFrom ?? {})
+  .map(([id,paths])=>[id,paths.filter(path=>!(record.unchangedDocuments?.[id] ?? []).includes(path))]).filter(([,paths])=>paths.length);
+export const rescoutedNotes = record => [...unchangedWarnings(record),
+  ...(rescoutedAway(record).length ? ['앞서 "이 지시로 바뀌지 않음"으로 채웠던 제품 문서는 이제 정찰이 쓴 변경안으로 바뀝니다 · '+
+    rescoutedAway(record).map(([id,paths])=>id+': '+paths.join(', ')).join(' / ')+' · 승인하면 그 변경안이 적용됩니다.'] : [])];
+
 // What the approve step checks in a reply, for the user's answer and for an approval that is written again.
 function checkApproval(previous,reply) {
   const openRead=readOpeningPaths(previous.record);
@@ -652,11 +660,12 @@ export async function intake(root, action, path) {
         // The user approved the list of filled documents they saw. A different list is shown and waited on again.
         if (amend.length || shown) {
           const {unchangedDocuments:_,...rest}=previous.record;
-          const record={...rest,...(Object.keys(unchanged).length ? {unchangedDocuments:unchanged} : {}),documents,...(amend.length ? {amendments} : {}),amendmentDecision:reply.decision,
+          const record={...rest,...(Object.keys(seen).length ? {rescoutedFrom:seen} : {}),...(Object.keys(unchanged).length ? {unchangedDocuments:unchanged} : {}),documents,...(amend.length ? {amendments} : {}),amendmentDecision:reply.decision,
             ...(actions ? {amendmentActions:actions} : {})};
           const result={status:'pending',record,digest:hash(JSON.stringify(record)),reason:'AMENDMENT_RESCOUTED'};
           await save(directory,'task.json',{...state,intake:result,plan:undefined,receipts:{}});
-          return rescoutWarnings.length ? {...result,warnings:rescoutWarnings} : result;
+          const notes=[...rescoutWarnings,...rescoutedNotes(record)];
+          return notes.length ? {...result,warnings:notes} : result;
         }
       }
       await commitPolicyPin(root,previous.record);

@@ -2233,6 +2233,8 @@ async function testIntake() {
       const again=JSON.parse(answered.stdout);
       assert.equal(again.status,'pending'); assert.equal(again.reason,'AMENDMENT_RESCOUTED');
       assert.equal(Object.hasOwn(again.record,'unchangedDocuments'),false);
+      // The output says which document the user saw as unchanged and the re-scout now rewrites.
+      assert.ok((again.warnings ?? []).some(line=>/이제 정찰이 쓴 변경안으로 바뀝니다 · TASK-01: b\.md/u.test(line)),'the rescouted pending output names b.md: '+JSON.stringify(again.warnings));
       assert.ok(again.record.documents['TASK-01'].every(row=>row.old_text!==row.new_text));
       put('reply.json',{digest:again.digest,decision:{answers:{Q1:'B'}}});
       const sealed=JSON.parse(ok(run('intake','approve',join(control,'reply.json')),'approved after seeing the new list').stdout);

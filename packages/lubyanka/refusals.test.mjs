@@ -70,15 +70,27 @@ export function scan(sources) {
     const tree = parse(source, { ecmaVersion: 'latest', sourceType: 'module', allowAwaitOutsideFunction: true, allowHashBang: true });
     // A name bound to an error class (const E = Error) is counted where it is called, as the class itself.
     const aliases = new Set();
+    const memberName = member => member.computed ? (member.property.type === 'Literal' ? member.property.value : undefined) : member.property.name;
+    const isErrorClass = node => node?.type === 'Identifier' ? bareErrors.has(node.name) || aliases.has(node.name)
+      : node?.type === 'MemberExpression' && globals.has(node.object.name) && bareErrors.has(memberName(node));
     walk(tree, node => {
-      if (node.type === 'VariableDeclarator' && node.id.type === 'Identifier' && (node.init?.type === 'Identifier' && bareErrors.has(node.init.name) ||
-        node.init?.type === 'MemberExpression' && globals.has(node.init.object.name) && bareErrors.has(node.init.property.name))) aliases.add(node.id.name);
+      if (node.type === 'VariableDeclarator' && node.id.type === 'Identifier' && isErrorClass(node.init)) aliases.add(node.id.name);
+      if (node.type === 'AssignmentExpression' && node.left.type === 'Identifier' && isErrorClass(node.right)) aliases.add(node.left.name);
+      // const { Error: E } = globalThis
+      if (node.type === 'VariableDeclarator' && node.id.type === 'ObjectPattern' && globals.has(node.init?.name))
+        for (const entry of node.id.properties) if (entry.type === 'Property' && bareErrors.has(entry.key.name ?? entry.key.value) && entry.value.type === 'Identifier') aliases.add(entry.value.name);
     });
-    const bareName = callee => callee.type === 'Identifier' ? bareErrors.has(callee.name) || aliases.has(callee.name)
-      : callee.type === 'MemberExpression' && !callee.computed && globals.has(callee.object.name) && bareErrors.has(callee.property.name);
+    const bareName = callee => isErrorClass(callee) || callee.type === 'ClassExpression' && isErrorClass(callee.superClass);
     const count = () => { if (file !== refusalHome) bare[file] = (bare[file] ?? 0) + 1; };
     walk(tree, node => {
-      if (node.type === 'ThrowStatement' && ['Literal', 'TemplateLiteral', 'ObjectExpression'].includes(node.argument.type)) count();
+      if (node.type === 'ThrowStatement' && ['Literal', 'TemplateLiteral', 'ObjectExpression', 'ArrayExpression', 'BinaryExpression'].includes(node.argument.type)) count();
+      // Error.call(...), Error.apply(...), Object.create(Error.prototype), assert.fail(...)
+      if (node.type === 'CallExpression' && node.callee.type === 'MemberExpression' && !node.callee.computed) {
+        const { object, property: member } = node.callee;
+        if (isErrorClass(object) && ['call', 'apply'].includes(member.name)) count();
+        if (object.name === 'Object' && member.name === 'create' && node.arguments[0]?.type === 'MemberExpression' && isErrorClass(node.arguments[0].object) && node.arguments[0].property.name === 'prototype') count();
+        if (object.name === 'assert' && member.name === 'fail') count();
+      }
       if (node.type === 'CallExpression' && node.callee.type === 'MemberExpression' && node.callee.object.name === 'Reflect' && node.callee.property.name === 'construct' &&
         node.arguments[0] && bareName(node.arguments[0])) count();
       if ((node.type === 'CallExpression' || node.type === 'NewExpression') && bareName(node.callee)) count();
@@ -126,8 +138,13 @@ const readJson = path => JSON.parse(readFileSync(path, 'utf8'));
 const pendingFiles = () => readJson(pendingPath).files;
 // The files whose count on a new list would be above the count on the list now.
 const grownCounts = (files, pending) => Object.entries(files).filter(([file, count]) => count > (pending[file] ?? 0));
+// The most bare Error( sites the pending list may name in all: the count it had when this ceiling was set. A list that is
+// raised by hand fails here; lowering it as sites move to refusal() is always allowed.
+const pendingTotalCeiling = 746;
 function bareProblems(bare, pending) {
   const out = [];
+  const total = Object.values(pending).reduce((sum, count) => sum + count, 0);
+  if (total > pendingTotalCeiling) out.push(`대기 목록의 합 ${total}이 상한 ${pendingTotalCeiling}을 넘습니다. 새 거부는 refusal()로 만드세요`);
   for (const [file, count] of Object.entries(pending)) {
     if (!pendingCeiling.has(file)) out.push(`${file}: 대기 목록에 더할 수 없는 파일입니다`);
     if ((bare[file] ?? 0) !== count) out.push(`${file}: Error( ${bare[file] ?? 0}곳, 목록 ${count}곳 — 새 거부는 refusal()로 만들고, 옮긴 만큼 refusals.pending.json을 줄이세요`);
@@ -158,13 +175,19 @@ test('the lint catches a scratch copy with a new bare Error( and a pending list 
   assert.equal(bareProblems(added.bare, pendingFiles()).length, 1);
   const grown = scan({ ...sources, 'managed.mjs': sources['managed.mjs'] + "\nexport const more = () => new Error('x');\n" });
   assert.equal(bareProblems(grown.bare, pendingFiles()).length, 1);
-  assert.equal(bareProblems(base.bare, { ...pendingFiles(), 'scratch.mjs': 1 }).length, 2);
+  assert.equal(bareProblems(base.bare, { ...pendingFiles(), 'scratch.mjs': 1 }).length, 3);
+  // Raising the list by hand to cover a new Error( is refused by the ceiling beside the count check.
+  const raised = { ...pendingFiles(), 'managed.mjs': pendingFiles()['managed.mjs'] + 1 };
+  assert.equal(bareProblems(grown.bare, raised).length, 1);
   assert.equal(grownCounts({ 'engine.mjs': 14 }, { 'engine.mjs': 13 }).length, 1);
   assert.equal(grownCounts({ 'new.mjs': 1 }, {}).length, 1);
   assert.equal(grownCounts({ 'engine.mjs': 12 }, { 'engine.mjs': 13 }).length, 0);
   // The forms that a plain Error( lint does not see are counted too.
   for (const form of ["throw new globalThis.Error('x')", "const E = Error; throw new E('x')", "throw 'x'", "throw { message: 'x' }",
-    "throw Reflect.construct(Error, ['x'])", "throw new SyntaxError('x')", "throw global.TypeError('x')"]) {
+    "throw Reflect.construct(Error, ['x'])", "throw new SyntaxError('x')", "throw global.TypeError('x')",
+    "throw new (class extends Error {})('x')", "let E; E = Error; throw new E('x')", "const { Error: E } = globalThis; throw new E('x')",
+    "throw new globalThis['Error']('x')", "throw ['x']", "throw 'a' + 'b'", "throw Error.call(null, 'x')", "assert.fail('x')",
+    "throw Object.create(Error.prototype)"]) {
     const scratch = scan({ ...sources, [target]: sources[target] + '\nexport function broken() { ' + form + '; }\n' });
     assert.equal(bareProblems(scratch.bare, pendingFiles()).length, 1, form);
   }
@@ -213,7 +236,9 @@ test('refusal() builds "머리말 · 원인 · 다음" and refuses a STATE refus
 test('unclassified() keeps the original message and adds a next step', () => {
   const original = Object.assign(new Error('boom\nsecond line'), { code: 'ENOENT', warnings: ['경고 하나'] });
   const wrapped = unclassified(original);
-  assert.ok(wrapped.message.startsWith('boom\nsecond line · 다음: 패키지가 분류하지 못한 실행 오류입니다.'));
+  assert.ok(wrapped.message.startsWith('boom\nsecond line · 다음: 원인을 고친 뒤 같은 명령을 다시 실행하세요.'));
+  assert.equal(wrapped.message.includes('분류하지 못한'), false);
+  assert.equal(wrapped.message.includes('바뀌지 않았습니다'), false);
   assert.deepEqual([wrapped.code, wrapped.kind, wrapped.cause, wrapped.data.originalCode, wrapped.warnings], ['UNCLASSIFIED', 'ENVIRONMENT', original, 'ENOENT', ['경고 하나']]);
   assert.equal(unclassified(wrapped), wrapped);
   const planned = refusal('TEST-CASE', 'INPUT', '머리말', { cause: SAME, next: 'x' });
@@ -247,7 +272,8 @@ test('the top-level catch of managed.mjs and oracle.mjs wraps unclassified error
     assert.match(result.stderr, / · 다음: /u, `${file}: ${result.stderr}`);
   }
   const fromManaged = run('managed.mjs', ['status', join(root, 'no-such-root-for-refusals-test')]).stderr;
-  assert.match(fromManaged, /패키지가 분류하지 못한 실행 오류입니다/u);
+  assert.match(fromManaged, /원인을 고친 뒤 같은 명령을 다시 실행하세요/u);
+  assert.equal(fromManaged.includes('분류하지 못한'), false);
   assert.equal((fromManaged.match(/ · 다음: /gu) ?? []).length, 1);
 });
 

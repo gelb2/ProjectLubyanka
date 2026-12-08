@@ -161,8 +161,17 @@ function historyFor(rows,packet) {
 // text), not read from the journal: a proposal that 0.14.7 stored has none, and the record is not what the signature rests on.
 // The fingerprint that the signature names must be the one these three give; a record that differs weakens by name.
 export const fingerprintOf=p=>hash(JSON.stringify([p.owner,p.item?.target_path,p.blob,p.content]));
+// The fingerprint is a checksum, not a seal: whoever writes the journal can compute it again. So the Git object is also read
+// from the base commit that the signature binds, and the record must name that same object.
+export function recordDiffers(p) {
+  if (p.fingerprint!==fingerprintOf(p)) return 'record-differs-from-fingerprint';
+  let object;
+  try { object=gitText(p.owner,['rev-parse',p.base+':'+p.item.target_path]); } catch { object=undefined; }
+  return object===p.blob ? undefined : 'blob-differs-from-base';
+}
 export function impactFor(p) {
-  if (p.fingerprint!==fingerprintOf(p)) return impactRecord('weakens',[{at:'',kind:'record-differs-from-fingerprint'}]);
+  const differs=recordDiffers(p);
+  if (differs) return impactRecord('weakens',[{at:'',kind:differs}]);
   let before;
   try { before=git(p.owner,['cat-file','blob',p.blob]).toString(); } catch { before=undefined; }
   return impactOf(p.item.target_path,before,p.content);
@@ -343,9 +352,9 @@ export async function decide(root,decision,path) {
     const reason=permit.reason;
     const signed=message=>{ try { return verify(null,Buffer.from(message),config.publicKey,Buffer.from(permit.signature,'base64')); } catch { return false; } };
     if (!p || typeof reason!=='string' || (decision==='reject' && !reason.trim())) throw signatureRefusal();
-    if (decision==='ratify' && p.fingerprint!==fingerprintOf(p)) throw refusal('RAZBOR-RECORD-DIFFERS', 'INTEGRITY', '변경안 기록이 서명 대상과 다릅니다', {
-      cause: '지문이 기록된 경로·Git 객체·본문에서 다시 계산한 값과 다릅니다.',
-      next: '.git/lubyanka/razbor의 일지가 고쳐졌습니다. 이 변경안은 비준하지 말고 razbor drain으로 감사를 다시 받으세요.',
+    if (decision==='ratify' && recordDiffers(p)) throw refusal('RAZBOR-RECORD-DIFFERS', 'INTEGRITY', '변경안 기록이 서명 대상과 다릅니다', {
+      cause: '지문이 기록된 경로·Git 객체·본문에서 다시 계산한 값과 다르거나, 기록의 Git 객체가 기준 커밋의 그 파일이 아닙니다.',
+      next: '이 변경안을 razbor reject로 거절하세요(판 1 서명). .git/lubyanka/razbor의 일지를 고친 주체를 확인하세요.',
     });
     const impact=decision==='ratify' ? impactFor(p) : undefined;
     if (impact && explicitClasses.includes(impact.class)) {

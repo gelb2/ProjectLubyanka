@@ -165,6 +165,52 @@ test('a journal edit of the text is refused: the fingerprint is computed again',
   assert.equal(proposal.impact.class,'adds');
 });
 
+// The fingerprint is a checksum that whoever writes the journal can compute again, so it proves nothing about forgery. Both
+// forgeries below recompute it.
+async function forge(dir,id,change) {
+  await tamper(dir,text=>text.split('\n').map(line=>{
+    if (!line.trim()) return line;
+    const row=JSON.parse(line);
+    if (row.proposals) row.proposals=row.proposals.map(p=>{
+      if (p.id!==id) return p;
+      const next=change(structuredClone(p));
+      next.fingerprint=hash(JSON.stringify([next.owner,next.item.target_path,next.blob,next.content]));
+      return next;
+    });
+    return JSON.stringify(row);
+  }).join('\n'));
+}
+
+test('a journal edit that recomputes the fingerprint cannot make a policy of another shape pass as an addition',async(t)=>{
+  const {root,dir,proposals:[proposal],submit}=await auditedRepository(t,[edit('ADD',{pointer:'/protected_paths/-',value:'tools/**'})]);
+  assert.equal(proposal.impact.class,'adds');
+  await forge(dir,proposal.id,p=>({...p,content:'[]\n'}));
+  const [stored]=(await status(root)).pending;
+  assert.equal(stored.impact.class,'weakens');
+  assert.deepEqual(stored.impact.weakens.map(row=>row.kind),['unreadable']);
+  await assert.rejects(submit(stored,'ratify','',decisionMessage(stored,'ratify','')),/약화를 명시한 서명이 필요합니다/u);
+  assert.equal(JSON.stringify(JSON.parse(await readFile(join(root,'gost.json'),'utf8')).protected_paths),JSON.stringify(guarded.protected_paths));
+});
+
+test('a journal edit that names another Git object is refused, and the next step the refusal names works',async(t)=>{
+  const {root,dir,proposals:[proposal],submit,git}=await auditedRepository(t,[edit('ADD',{pointer:'/protected_paths/-',value:'tools/**'})]);
+  const weaker=JSON.stringify({...guarded,protected_paths:['verification/**']},null,2)+'\n';
+  const file=join(dir,'forged.json');
+  await writeFile(file,weaker);
+  const forgedBlob=git('hash-object','-w',file);
+  await forge(dir,proposal.id,p=>({...p,content:weaker,blob:forgedBlob}));
+  const [stored]=(await status(root)).pending;
+  assert.equal(stored.impact.class,'weakens');
+  assert.deepEqual(stored.impact.weakens.map(row=>row.kind),['blob-differs-from-base']);
+  await assert.rejects(submit(stored,'ratify','',decisionMessage(stored,'ratify','')),
+    error=>/변경안 기록이 서명 대상과 다릅니다/u.test(error.message) && error.message.includes('razbor reject') && !error.message.includes('drain'));
+  await assert.rejects(submit(stored,'ratify','r',decisionMessageV2(stored,'ratify','r')),/변경안 기록이 서명 대상과 다릅니다/u);
+  assert.equal(JSON.stringify(JSON.parse(await readFile(join(root,'gost.json'),'utf8')).protected_paths),JSON.stringify(guarded.protected_paths));
+  // The next step: the rejection with the version 1 signature.
+  assert.equal((await submit(stored,'reject','journal was edited',decisionMessage(stored,'reject','journal was edited'))).status,'REJECTED');
+  assert.deepEqual((await status(root)).pending,[]);
+});
+
 test('a private key in the place of the public key is refused, and a stored one stops the decisions',async(t)=>{
   const {root,dir,proposals:[proposal],submit,privateKey}=await auditedRepository(t,[edit('ADD',{pointer:'/protected_paths/-',value:'tools/**'})]);
   const secret=privateKey.export({type:'pkcs8',format:'pem'});

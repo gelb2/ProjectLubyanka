@@ -10,8 +10,8 @@ const read = name => readFileSync(fileURLToPath(new URL(name, import.meta.url)),
 test('the model-free session-installed modes are registered in release.mjs and full-suite.sh', () => {
   const release = read('release.mjs');
   const suites = new Set([...release.matchAll(/\['session-installed\.mjs',image,'([a-z-]+)'\]/gu)].map(match => match[1]));
-  for (const mode of ['cancel', 'openings', 'amendments', 'actions', 'carry', 'worktree', 'device-compat', 'unchanged-questions'])
+  for (const mode of ['cancel', 'openings', 'amendments', 'actions', 'carry', 'worktree', 'device-compat', 'unchanged-questions', 'unchanged-rescouted'])
     assert.ok(suites.has(mode), mode + ' is not a suite of release.mjs');
   const full = read('full-suite.sh');
-  for (const mode of ['device-compat', 'unchanged-questions']) assert.match(full, new RegExp('session-installed\\.mjs .* native ' + mode + '\\n', 'u'), mode);
+  for (const mode of ['device-compat', 'unchanged-questions', 'unchanged-rescouted']) assert.match(full, new RegExp('session-installed\\.mjs .* native ' + mode + '\\n', 'u'), mode);
 });

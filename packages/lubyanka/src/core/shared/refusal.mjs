@@ -47,7 +47,7 @@ export function unclassified(error) {
   }
   const wrapped = refusal('UNCLASSIFIED', 'ENVIRONMENT', text, {
     cause: SAME,
-    next: '패키지가 분류하지 못한 실행 오류입니다. 과업 상태는 이 오류로 바뀌지 않았습니다. 원인을 고친 뒤 같은 명령을 다시 실행하세요. 원장이 있으면 lubyanka gosplan <Git 루트> status로 지금 상태를 확인하고, 같은 오류가 계속되면 이 문구와 실행한 명령을 유지관리자에게 보고하세요.',
+    next: '원인을 고친 뒤 같은 명령을 다시 실행하세요. 원장이 있으면 lubyanka gosplan <Git 루트> status로 지금 상태를 확인하고, 같은 오류가 계속되면 이 문구와 실행한 명령을 유지관리자에게 보고하세요.',
     data: { originalCode: original.code },
   });
   wrapped.cause = original;

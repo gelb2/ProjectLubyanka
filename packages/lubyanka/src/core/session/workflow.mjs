@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { command, git, gitText,runLab } from '../shared/lab.mjs';
 import {taskExecution,controlLease,admission,cancelled,drainedCancellation,recordCancellation} from '../control/halt.mjs';
 import { baseFile,latest } from '../gosplan/gosplan.mjs';
-import { amendmentTokens, forgetCarry, openingPaths, readOpeningPaths } from '../gosplan/intake.mjs';
+import { amendmentTokens, forgetCarry, openingPaths, readOpeningPaths, rescoutedAway } from '../gosplan/intake.mjs';
 import { noticeFor } from '../gosplan/carry.mjs';
 import { actionChoices, openingApproval } from '../shared/pipeline-contract.mjs';
 import {completedReport,mayCorrectFinish,rejectOverlappingRequest,finish as finishRecovered, verify as verifyCandidate} from '../../../gate.mjs';
@@ -72,8 +72,13 @@ const unchangedNote=record=>{
   return rows.length ? '정찰이 변경안을 내지 않아 다음 제품 문서는 "이 지시로 바뀌지 않음"으로 채웠습니다. 승인하면 바뀌지 않습니다 · '+
     rows.map(([id,paths])=>id+': '+paths.join(', ')).join(' / ')+'. ' : '';
 };
+const rescoutedNote=record=>{
+  const rows=rescoutedAway(record);
+  return rows.length ? '앞서 "이 지시로 바뀌지 않음"으로 채웠던 제품 문서는 이제 정찰이 쓴 변경안으로 바뀝니다. 승인하면 그 변경안이 적용됩니다 · '+
+    rows.map(([id,paths])=>id+': '+paths.join(', ')).join(' / ')+'. ' : '';
+};
 export function awaited(record,owner) {
-  const text=awaitedText(record,owner), note=unchangedNote(record);
+  const text=awaitedText(record,owner), note=unchangedNote(record)+rescoutedNote(record);
   if (!note) return text;
   // With questions and nothing else to wait for, the note is part of the question card: the user answers the
   // questions as before and the filled documents are sealed with that answer.

@@ -169,7 +169,10 @@ export function impactOf(path, beforeText, content) {
       const gone = before.filter(entry => !after.some(other => isDeepStrictEqual(other, entry)));
       return gone.length ? impactRecord('weakens', gone.map(entry => ({ at: '', kind: 'removed-entry', before: entry }))) : impactRecord('adds', []);
     }
-    const { weakens } = policyImpact(before, after);
+    // A side that is not an object (a list for an object, a scalar) or cannot be read is not judged: it weakens, so that the
+    // owner's explicit signature is the only way to deliver it.
+    const { weakens, unjudged } = policyImpact(before, after);
+    if (!weakens.length && unjudged.length) return impactRecord('weakens', unjudged.map(row => ({ at: row.at, kind: row.reason })));
     return impactRecord(weakens.length ? 'weakens' : 'adds', weakens);
   }
   if (!documentFile.test(path)) return impactRecord('source', []);
