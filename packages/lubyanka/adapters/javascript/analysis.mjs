@@ -4,6 +4,8 @@ import { parse } from '../../vendor/acorn/acorn.mjs';
 import { baseFile } from '../../gosplan.mjs';
 
 import { repoPath } from '../../pipeline-contract.mjs';
+import { refusal, SAME } from '../../src/core/shared/refusal.mjs';
+const reportDefect = '패키지 결함입니다. 이 문구와 실행한 명령을 함께 보고하세요.';
 
 const js = /\.(?:cjs|mjs|js)$/iu;
 export function astFor(path,text) {
@@ -71,7 +73,7 @@ const identifier=/^(?:default|[\p{ID_Start}$_][\p{ID_Continue}$\u200c\u200d]*)$/
 const data=/\.(?:json|ya?ml|toml|md|mdx|txt|rst|csv|png|jpe?g|gif|svg|webp|ico|pdf|lock|woff2?|ttf)$/iu;
 function nameOf(node) {
   const name=node?.name ?? node?.value;
-  if (typeof name!=='string' || !identifier.test(name)) throw Error('공개 이름의 정적 선언을 판독할 수 없습니다.');
+  if (typeof name!=='string' || !identifier.test(name)) throw refusal('ANALYSIS-NAME', 'TREE', '공개 이름의 정적 선언을 판독할 수 없습니다.', { cause: '공개 이름이 식별자가 아니거나 계산된 이름입니다.', next: '호스트 선언 분석기를 등록하거나 해당 선언을 정적 이름과 단순한 인자 구문으로 바꾼 뒤 같은 명령을 다시 실행하세요.' });
   return name;
 }
 function binding(node) {
@@ -80,7 +82,7 @@ function binding(node) {
   if (node.type==='RestElement') return '...'+binding(node.argument);
   if (node.type==='ObjectPattern') return '{'+node.properties.map(p=>p.type==='RestElement'?binding(p):nameOf(p.key)).join(',')+'}';
   if (node.type==='ArrayPattern') return '['+node.elements.map(p=>p ? binding(p) : '').join(',')+']';
-  throw Error('공개 선언 인자 구문을 해석할 수 없습니다.');
+  throw refusal('ANALYSIS-PARAMETER', 'TREE', '공개 선언 인자 구문을 해석할 수 없습니다.', { cause: '공개 선언의 인자 구문이 분석기가 읽는 형태가 아닙니다.', next: '호스트 선언 분석기를 등록하거나 해당 선언을 정적 이름과 단순한 인자 구문으로 바꾼 뒤 같은 명령을 다시 실행하세요.' });
 }
 function signature(name,node,names) {
   if (node?.type==='Identifier') node=names.get(node.name) ?? node;
@@ -89,7 +91,7 @@ function signature(name,node,names) {
   }
   if (['ClassDeclaration','ClassExpression'].includes(node?.type)) {
     const members=node.body.body.filter(m=>m.type!=='StaticBlock' && m.key?.type!=='PrivateIdentifier').map(m=>{
-      if (m.computed) throw Error('동적 멤버는 호스트 선언 분석기가 필요합니다.');
+      if (m.computed) throw refusal('ANALYSIS-MEMBER', 'POLICY', '동적 멤버는 호스트 선언 분석기가 필요합니다.', { cause: '클래스에 계산된 이름의 멤버가 있습니다.', next: '호스트 선언 분석기를 등록하거나 해당 선언을 정적 이름과 단순한 인자 구문으로 바꾼 뒤 같은 명령을 다시 실행하세요.' });
       const result={name:nameOf(m.key),kind:m.kind ?? 'field',static:m.static};
       if (m.value?.params) result.parameters=m.value.params.map(binding);
       return result;
@@ -126,14 +128,14 @@ export function publicJs(path,text) {
       if (isModuleExports(left)) {
         if (right.type==='ObjectExpression') {
           for (const property of right.properties) {
-            if (property.type!=='Property' || property.computed) throw Error('동적 CommonJS 공개 항목');
+            if (property.type!=='Property' || property.computed) throw refusal('ANALYSIS-CJS-ENTRY', 'TREE', '동적 CommonJS 공개 항목', { cause: 'module.exports 객체에 계산된 키나 스프레드가 있습니다.', next: '호스트 선언 분석기를 등록하거나 해당 선언을 정적 이름과 단순한 인자 구문으로 바꾼 뒤 같은 명령을 다시 실행하세요.' });
             add(nameOf(property.key),property.value);
           }
         } else if (right.type==='CallExpression' && right.callee.name==='require' && typeof right.arguments[0]?.value==='string') {
           exported.set('*',{name:'*',kind:'re-export',source:right.arguments[0].value});
         } else add('default',right);
       } else if (left.type==='MemberExpression' && (left.object.name==='exports' || isModuleExports(left.object))) {
-        if (left.computed && left.property.type!=='Literal') throw Error('동적 CommonJS 공개 이름');
+        if (left.computed && left.property.type!=='Literal') throw refusal('ANALYSIS-CJS-NAME', 'TREE', '동적 CommonJS 공개 이름', { cause: 'exports에 계산된 이름으로 대입합니다.', next: '호스트 선언 분석기를 등록하거나 해당 선언을 정적 이름과 단순한 인자 구문으로 바꾼 뒤 같은 명령을 다시 실행하세요.' });
         add(nameOf(left.property),right);
       }
     }
@@ -142,9 +144,9 @@ export function publicJs(path,text) {
     const target=node.left;
     const owner=target?.object;
     if (node.type==='AssignmentExpression' && (isModuleExports(target) || isModuleExports(owner) || owner?.name==='exports') &&
-        !acceptedAssignments.has(node)) throw Error('조건부 공개 API에는 호스트 선언 분석기가 필요합니다.');
+        !acceptedAssignments.has(node)) throw refusal('ANALYSIS-CONDITIONAL', 'POLICY', '조건부 공개 API에는 호스트 선언 분석기가 필요합니다.', { cause: '공개 API 대입이 조건문이나 함수 안에 있습니다.', next: '호스트 선언 분석기를 등록하거나 해당 선언을 정적 이름과 단순한 인자 구문으로 바꾼 뒤 같은 명령을 다시 실행하세요.' });
     if (node.type==='CallExpression' && ['defineProperty','assign','defineProperties'].includes(node.callee.property?.name) &&
-        node.arguments.some(arg=>arg.name==='exports' || isModuleExports(arg))) throw Error('동적 API에는 호스트 선언 분석기를 등록하세요.');
+        node.arguments.some(arg=>arg.name==='exports' || isModuleExports(arg))) throw refusal('ANALYSIS-DYNAMIC', 'POLICY', '동적 API에는 호스트 선언 분석기를 등록하세요.', { cause: 'exports를 인자로 넘기는 호출이 있어 공개 이름을 정적으로 알 수 없습니다.', next: '호스트 선언 분석기를 등록하거나 해당 선언을 정적 이름과 단순한 인자 구문으로 바꾼 뒤 같은 명령을 다시 실행하세요.' });
   });
   return [...exported.values()].sort((a,b)=>a.name.localeCompare(b.name,'en'));
 }
@@ -155,11 +157,11 @@ const {kind,payload}=JSON.parse(readFileSync(0,'utf8'));
 let result;
 if (kind==='imports') result=imports(payload);
 else if (kind==='interfaces') {
-  if (!data.test(payload.path) && !js.test(payload.path)) throw Error('어댑터가 지원하지 않는 파일입니다.');
+  if (!data.test(payload.path) && !js.test(payload.path)) throw refusal('ANALYSIS-FILE', 'INPUT', '어댑터가 지원하지 않는 파일입니다.', { cause: '파일 확장자가 JavaScript도 데이터 파일도 아닙니다.', next: '이 어댑터가 읽는 확장자(js·mjs·cjs와 데이터 파일)의 경로만 지정한 뒤 같은 명령을 다시 실행하세요.' });
   result={symbols:data.test(payload.path)?[]:publicJs(payload.path,payload.text)};
 } else if (kind==='sourcePatch') {
   const symbols=publicJs(payload.path,payload.old_text);
   astFor(payload.path,payload.text);
   result={valid:symbols.some(row=>row.name===payload.symbol)};
-} else throw Error('지원하지 않는 분석 포트');
+} else throw refusal('ANALYSIS-PORT', 'INTERNAL', '지원하지 않는 분석 포트', { cause: SAME, next: reportDefect });
 console.log(JSON.stringify(result));

@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { command, git, gitText } from './lab.mjs';
 import { readRegularFile, resolveDocument } from './lifecycle.mjs';
 import { firstOfRecord, isStamped, kindOfFile, preUpgradeName, read as readFormat, stamp } from './formats.mjs';
+import { refusal, SAME } from './refusal.mjs';
+const fixConfig = what => `통합 브랜치의 lubyanka.json에서 ${what}를 고쳐 반영한 뒤 같은 명령을 다시 실행하세요.`;
 
 export const configName = 'lubyanka.json';
 export const managedMarker = '<!-- lubyanka-managed -->';
@@ -36,7 +38,7 @@ export function json(content, label) {
   try {
     return JSON.parse(content);
   } catch {
-    throw new Error(`${label}을 JSON으로 읽을 수 없습니다.`);
+    throw refusal('PROJECT-JSON', 'INPUT', `${label}을 JSON으로 읽을 수 없습니다.`, { cause: SAME, next: `${label}을 올바른 JSON으로 고치거나 백업에서 되돌린 뒤 같은 명령을 다시 실행하세요.` });
   }
 }
 
@@ -50,7 +52,7 @@ export function hasText(value) {
 
 export function stateDir(root) {
   const actual = gitText(root, ['rev-parse', '--show-toplevel']);
-  if (actual !== root) throw new Error('Git 저장소의 루트 경로를 지정하세요.');
+  if (actual !== root) throw refusal('PROJECT-ROOT', 'INPUT', 'Git 저장소의 루트 경로를 지정하세요.', { cause: '지정한 경로가 Git 작업 트리의 최상위 폴더가 아닙니다.', next: 'git rev-parse --show-toplevel이 출력하는 폴더를 <Git 루트>로 지정해 같은 명령을 다시 실행하세요.' });
   return join(gitText(root, ['rev-parse', '--absolute-git-dir']), 'lubyanka');
 }
 
@@ -91,7 +93,7 @@ async function getDoc(root, name) {
   const file = await resolveDocument(root, name);
   const data = await readRegularFile(file.path, file.name);
   const content = data.content.toString('utf8');
-  if (!hasText(content)) throw new Error(`${name}이 비어 있습니다.`);
+  if (!hasText(content)) throw refusal('PROJECT-DOC-EMPTY', 'INPUT', `${name}이 비어 있습니다.`, { cause: SAME, next: `${name}에 본문을 적은 뒤 같은 명령을 다시 실행하세요.` });
   return { path: file.name, content, sha256: hash(data.content) };
 }
 
@@ -100,21 +102,21 @@ async function configFor(root) {
   // integrated has no configuration file, and says so in words.
   const file = await getDoc(root, configName).catch(error => {
     if (error.code !== 'ENOENT') throw error;
-    throw new Error(`이 작업 사본에 ${configName}이 없습니다. 설정을 통합 브랜치에 병합하고 받은 뒤 그 브랜치에서 작업하세요. 훅은 install-hooks로 다시 연결합니다.`);
+    throw refusal('PROJECT-NO-CONFIG', 'STATE', `이 작업 사본에 ${configName}이 없습니다.`, { cause: SAME, next: '설정을 통합 브랜치에 병합하고 받은 뒤 그 브랜치에서 작업하세요. 훅은 install-hooks로 다시 연결합니다.' });
   });
   const config = json(file.content, configName);
   if (config?.schemaVersion !== 1 || !hasText(config.integrationBranch) ||
       config.integrationBranch.startsWith('-') || !Array.isArray(config.pathCritiques) ||
       !config.pathCritiques.every(hasText) || !hasText(config.oracle) || !config.oracle.endsWith('.json') ||
       !hasText(config.contract) || !hasText(config.selfCritique)) {
-    throw new Error(`${configName}의 구조 또는 문서 경로가 유효하지 않습니다.`);
+    throw refusal('PROJECT-CONFIG-SHAPE', 'POLICY', `${configName}의 구조 또는 문서 경로가 유효하지 않습니다.`, { cause: SAME, next: fixConfig('구조와 문서 경로') });
   }
   for (const key of ['reconsiderPhrases','recoveryPhrases']) {
-    if (config[key]!==undefined && (!Array.isArray(config[key]) || !config[key].every(hasText))) throw Error('호스트 문구 목록 오류 · '+key);
+    if (config[key]!==undefined && (!Array.isArray(config[key]) || !config[key].every(hasText))) throw refusal('PROJECT-PHRASES', 'POLICY', `호스트 문구 목록 오류 · ${key}`, { cause: `${key}가 비어 있지 않은 문자열의 배열이 아닙니다.`, next: fixConfig(key) });
   }
   gitText(root, ['check-ref-format', `refs/heads/${config.integrationBranch}`]);
   if (config.releaseBranch !== undefined) {
-    if (!hasText(config.releaseBranch) || config.releaseBranch.startsWith('-')) throw Error('배포 브랜치 이름 오류');
+    if (!hasText(config.releaseBranch) || config.releaseBranch.startsWith('-')) throw refusal('PROJECT-RELEASE-BRANCH', 'POLICY', '배포 브랜치 이름 오류', { cause: 'releaseBranch가 문자열이 아니거나 비었거나 -로 시작합니다.', next: fixConfig('releaseBranch') });
     gitText(root, ['check-ref-format', `refs/heads/${config.releaseBranch}`]);
   }
   return { file, config };
@@ -150,7 +152,7 @@ async function agents(root) {
     const stat=await handle.stat();
     await writeFile(temp,proposed,{flag:'wx',mode:stat.mode & 0o777});
     const before=await readRegularFile(file,'AGENTS.md');
-    if (!before.content.equals(content)) throw Error('도입 중 AGENTS.md가 변경됐습니다.');
+    if (!before.content.equals(content)) throw refusal('PROJECT-AGENTS-CHANGED', 'ENVIRONMENT', '도입 중 AGENTS.md가 변경됐습니다.', { cause: '다른 편집이 도입 중에 AGENTS.md를 바꿨습니다.', next: '그 편집이 끝난 뒤 같은 명령을 다시 실행하세요.' });
     await rename(temp,file);
   } finally {
     await handle.close();
@@ -171,7 +173,7 @@ export async function adopt(root) {
       const temp = path + '.' + randomUUID();
       try {
         await writeFile(temp, JSON.stringify(config, null, 2) + '\n', {flag:'wx', mode:(await lstat(path)).mode & 0o777});
-        if ((await getDoc(root, configName)).sha256 !== file.sha256) throw Error('도입 중 실행 설정이 변경됐습니다.');
+        if ((await getDoc(root, configName)).sha256 !== file.sha256) throw refusal('PROJECT-CONFIG-CHANGED', 'ENVIRONMENT', '도입 중 실행 설정이 변경됐습니다.', { cause: '다른 편집이 도입 중에 lubyanka.json을 바꿨습니다.', next: '그 편집이 끝난 뒤 같은 명령을 다시 실행하세요.' });
         await rename(temp, path);
       } finally {
         await rm(temp, {force:true});
@@ -184,7 +186,7 @@ export async function adopt(root) {
       fileURLToPath(scaffold), 'init', root, '--oracle', config.oracle,
       '--self-critique', config.selfCritique,
     ], root);
-    if (result.status !== 0) throw new Error(result.stderr.toString().trim());
+    if (result.status !== 0) throw refusal('PROJECT-ORACLE-INIT', 'ENVIRONMENT', `${result.stderr.toString().trim() || 'oracle init 실패'}`, { cause: `oracle.mjs init이 종료 코드 ${result.status}로 끝났습니다.`, next: '위 출력의 원인을 해결한 뒤 같은 명령을 다시 실행하세요.' });
     await agents(root);
     return { status: 'adopted', configuration: configName, authority: 'unverified', pending: '호스트의 요구·검사 기준을 기입하고 Git 검증과 프로젝트 세션을 활성화하세요.' };
   });
@@ -194,7 +196,7 @@ export function projectOracle(manifest, profile) {
   if (profile === undefined) return manifest;
   const scoped = manifest.executionProfiles?.[profile];
   if (!Object.hasOwn(manifest.executionProfiles ?? {},profile) || !Array.isArray(scoped?.requirements) || !scoped.requirements.length) {
-    throw new Error('등록된 실행 정답 범위가 필요합니다.');
+    throw refusal('PROJECT-ORACLE-PROFILE', 'POLICY', '등록된 실행 정답 범위가 필요합니다.', { cause: 'oracleProfile이 가리키는 실행 정답 범위가 정답지의 executionProfiles에 없거나 요구가 비어 있습니다.', next: fixConfig('oracleProfile') });
   }
   return {schemaVersion:manifest.schemaVersion,requirements:scoped.requirements};
 }
@@ -208,8 +210,8 @@ export async function readProject(root) {
   const policies = await Promise.all([config.methodAudit, config.scenarioInventory]
     .filter(path => path !== undefined).map(path => getDoc(root, path)));
   const all = [file, instructions, contract, oracle, ...critique, ...policies];
-  if (new Set(all.map(item => item.path)).size !== all.length) throw new Error('필수 문서는 각기 다른 파일이어야 합니다.');
-  if (!instructions.content.includes(managedMarker)) throw new Error('AGENTS.md의 루비얀카 절차를 복구하세요.');
+  if (new Set(all.map(item => item.path)).size !== all.length) throw refusal('PROJECT-DOCS-DISTINCT', 'POLICY', '필수 문서는 각기 다른 파일이어야 합니다.', { cause: '설정이 가리키는 필수 문서 둘 이상이 같은 경로입니다.', next: fixConfig('문서 경로') });
+  if (!instructions.content.includes(managedMarker)) throw refusal('PROJECT-AGENTS-SECTION', 'STATE', 'AGENTS.md의 루비얀카 절차를 복구하세요.', { cause: 'AGENTS.md에 루비얀카 관리 구획(lubyanka-managed 표지)이 없습니다.', next: 'lubyanka adopt <Git 루트>를 다시 실행하면 AGENTS.md에 그 구획이 다시 적힙니다.' });
   return {
     config, instructions, contract, oracle, critique,
     manifest: projectOracle(json(oracle.content, oracle.path), config.oracleProfile),
@@ -223,7 +225,7 @@ export async function withLock(dir, action) {
   try {
     await mkdir(lock, { mode: 0o700 });
   } catch (error) {
-    if (error.code === 'EEXIST') throw new Error('다른 검증이 진행 중입니다. 중단된 작업의 lock은 소유 프로세스를 확인한 뒤 정리하세요.');
+    if (error.code === 'EEXIST') throw refusal('PROJECT-LOCK-BUSY', 'STATE', '다른 검증이 진행 중입니다. 중단된 작업의 lock은 소유 프로세스를 확인한 뒤 정리하세요.', { cause: SAME, next: `진행 중인 검증이 끝난 뒤 같은 명령을 다시 실행하세요. 중단돼 남은 lock이면 소유 프로세스가 없는 것을 확인한 뒤 ${lock} 폴더를 지우세요.` });
     throw error;
   }
   try {
@@ -240,7 +242,7 @@ export async function loadState(dir) {
   try {
     return readState(await readFile(join(dir, 'task.json')), join(dir, 'task.json'));
   } catch (error) {
-    if (error.code === 'ENOENT') throw new Error('begin으로 자아비판문 전문부터 읽으세요.');
+    if (error.code === 'ENOENT') throw refusal('PROJECT-NO-STATE', 'STATE', 'begin으로 자아비판문 전문부터 읽으세요.', { cause: '이 저장소에 작업 상태(task.json)가 없습니다.', next: 'lubyanka begin <Git 루트> <사용자 지시 파일>을 실행해 자아비판문 전문부터 읽으세요.' });
     throw error;
   }
 }
@@ -305,12 +307,14 @@ export const acceptIntegrationTip = (root, tip, acceptance) => recordTips(root, 
 export const recordReleaseTips = (root, branch, tips) => recordTips(root, 'release-tip.json', { branch, tips });
 function seen(kind, tips, tip) {
   if (tip && Array.isArray(tips) && !tips.includes(tip)) {
-    if (kind === '통합') throw new Error('통합 브랜치가 검증 훅을 거치지 않고 갱신됐습니다 · 기록 ' + (tips.at(-1) ?? '없음').slice(0, 12) + ' · 현재 ' + tip.slice(0, 12) +
-      '. 기준은 사람이 커밋을 지정해야 다시 등록됩니다. 변경 내용을 확인한 뒤 터미널에서 lubyanka install-hooks <Git 루트> --accept-tip ' + tip +
-      ' --reason "<확인한 내용>"을 실행하세요. 세션과 자동 연결은 이 기준을 옮기지 않습니다.');
-    throw new Error(kind + ' 브랜치가 검증 훅을 거치지 않고 갱신됐습니다 · 기록 ' + (tips.at(-1) ?? '없음') + ' · 현재 ' + tip +
-      '. 변경 내용을 확인한 뒤 터미널에서 lubyanka install-hooks <Git 루트> --accept-release-tip ' + tip +
-      ' --reason "<확인한 내용>"을 실행하세요. 그냥 install-hooks는 이 기준을 옮기지 않습니다.');
+    if (kind === '통합') throw refusal('PROJECT-TIP-UNRECORDED', 'INTEGRITY', `통합 브랜치가 검증 훅을 거치지 않고 갱신됐습니다 · 기록 ${(tips.at(-1) ?? '없음').slice(0, 12)} · 현재 ${tip.slice(0, 12)}. 기준은 사람이 커밋을 지정해야 다시 등록됩니다.`, {
+      cause: SAME,
+      next: `변경 내용을 확인한 뒤 터미널에서 lubyanka install-hooks <Git 루트> --accept-tip ${tip} --reason "<확인한 내용>"을 실행하세요. 세션과 자동 연결은 이 기준을 옮기지 않습니다.`,
+    });
+    throw refusal('PROJECT-RELEASE-TIP-UNRECORDED', 'INTEGRITY', `${kind} 브랜치가 검증 훅을 거치지 않고 갱신됐습니다 · 기록 ${tips.at(-1) ?? '없음'} · 현재 ${tip}.`, {
+      cause: SAME,
+      next: `변경 내용을 확인한 뒤 터미널에서 lubyanka install-hooks <Git 루트> --accept-release-tip ${tip} --reason "<확인한 내용>"을 실행하세요. 그냥 install-hooks는 이 기준을 옮기지 않습니다.`,
+    });
   }
 }
 // Hooks were linked here before when any of these remain. An integration-tip record that is then missing or unreadable

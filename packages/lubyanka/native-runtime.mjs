@@ -8,7 +8,7 @@ import {SAME,refusal} from './src/core/shared/refusal.mjs';
 import {acceptedRuntimeSeal,runtimeSeals} from './src/core/shared/formats.mjs';
 
 // The code RUNTIME_CHANGED is compared by callers: both ways the sealed runtime stops matching carry it.
-const runtimeChanged = (head, cause, next) => refusal('RUNTIME_CHANGED', 'INTEGRITY', `${head}`, { cause, next });
+const runtimeChanged = (head, cause, next) => refusal('RUNTIME_CHANGED', 'INTEGRITY', `${head}`, { cause, next, code: 'RUNTIME_CHANGED' });
 
 function platformRunner() {
   if (process.platform==='win32') throw refusal('NATIVE-HOST-UNSUPPORTED', 'ENVIRONMENT', '이 호스트에는 작업 종료를 보장하는 검증 어댑터가 필요합니다.', {

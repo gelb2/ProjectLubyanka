@@ -45,7 +45,7 @@ const finishedMismatch = () => refusal('GATE-FINISHED-MISMATCH', 'INTEGRITY', '�
   cause: SAME, next: '이미 끝난 과업의 보고는 같은 근거로만 다시 낼 수 있습니다. 다른 근거로 보고하려면 새 지시로 lubyanka begin <Git 루트> <사용자 지시 파일>을 실행하세요.',
 });
 const reviewConflict = head => refusal('REVIEW_CONFLICT', 'STATE', `${head}`, {
-  cause: SAME, next: 'lubyanka finish <Git 루트> <단계>로 현재 정본·후보에서 종료 보고를 다시 제출하세요.',
+  code: 'REVIEW_CONFLICT', cause: SAME, next: 'lubyanka finish <Git 루트> <단계>로 현재 정본·후보에서 종료 보고를 다시 제출하세요.',
 });
 
 
@@ -1026,7 +1026,7 @@ export async function finish(root, stage, recovered) {
   return withProjectLock(root, directory, async () => {
     const { docs, state } = await current(root, directory, retireStaleRequest);
     const receipt=await cancelled(root,state.task);
-    if (receipt) throw Object.assign(refusal('CANCELLED', 'STATE', '취소된 과업입니다.', { cause: SAME, next: freshNext }), { receipt });
+    if (receipt) throw Object.assign(refusal('CANCELLED', 'STATE', '취소된 과업입니다.', { code: 'CANCELLED', cause: SAME, next: freshNext }), { receipt });
     if (state.kind === 'development') await requireHooks(root, directory);
     const { content } = await readRegularFile(state.reviewPath, '작업 검토');
     const review = json(content, '작업 검토');

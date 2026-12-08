@@ -1,6 +1,8 @@
 import {createHash} from 'node:crypto';
 // The host owns the rule text, command and file selectors. This module owns their contracts.
 import {Script} from 'node:vm';
+import {refusal} from './refusal.mjs';
+const fixPolicy=key=>`통합 브랜치의 lubyanka.json(또는 gost.json)에서 ${key}를 고쳐 반영한 뒤 같은 명령을 다시 실행하세요.`;
 
 // The generation of the rules that judge the rest of a ledger's tasks. 5 is the first number written under a format
 // stamp. A ledger issued as 4 (0.12.0 through 0.14.7) is continued, not refused: its judging is the same.
@@ -13,7 +15,7 @@ const nonempty=value=>typeof value==='string' && value.trim().length>0;
 const id=value=>nonempty(value) && /^[\w.-]{1,128}$/u.test(value);
 export function globPattern(pattern) {
   if (!nonempty(pattern) || /[\\:\x00-\x1f\x7f[\]{}!]/u.test(pattern) ||
-      pattern.split('/').some(p=>!p || p==='.' || p==='..' || p.toLowerCase()==='.git')) throw Error('파일 glob 오류');
+      pattern.split('/').some(p=>!p || p==='.' || p==='..' || p.toLowerCase()==='.git')) throw refusal('PORTS-GLOB', 'POLICY', '파일 glob 오류', { cause: '경로 패턴이 비었거나 허용되지 않는 문자·.·..·.git 조각을 담고 있습니다.', next: fixPolicy('protected_paths·approval_paths·governs의 경로 패턴') });
   const tokens=pattern.normalize('NFC').match(/\*\*\/|\*\*|\*|\?|[^*?]/gu);
   return new RegExp('^'+tokens.map(p=>({
     '**/':'(?:.*/)?','**':'.*','*':'[^/]*','?':'[^/]'
@@ -32,10 +34,10 @@ export function requiresApproval(checks,policy,scope) {
 }
 
 function records(rows,fields,check,optional=[]) {
-  if (!Array.isArray(rows)) throw Error('호스트 정책 배열이 필요합니다.');
+  if (!Array.isArray(rows)) throw refusal('PORTS-ARRAY', 'POLICY', '호스트 정책 배열이 필요합니다.', { cause: '호스트 정책 항목 목록이 배열이 아닙니다.', next: fixPolicy('항목 목록') });
   const ids=new Set();
   for (const row of rows) {
-    if (!row || Object.keys(row).filter(key=>!optional.includes(key)).sort().join()!==fields || !id(row.id) || ids.has(row.id) || !check(row)) throw Error('호스트 정책 형식 또는 중복 ID 오류 · '+row?.id);
+    if (!row || Object.keys(row).filter(key=>!optional.includes(key)).sort().join()!==fields || !id(row.id) || ids.has(row.id) || !check(row)) throw refusal('PORTS-RECORD', 'POLICY', `호스트 정책 형식 또는 중복 ID 오류 · ${row?.id}`, { cause: '항목의 필드가 빠졌거나 틀렸거나 id가 올바르지 않거나 겹칩니다.', next: fixPolicy('그 항목') });
     ids.add(row.id);
   }
 }
@@ -46,7 +48,7 @@ export function commandArgs(cmd) {
 export function validateCheckOwnership(policy, checks) {
   if (policy.version === 1 || policy.version === 2) return;
   for (const key of ['build','oracle','metrics']) {
-    if (Object.hasOwn(checks,key)) throw Error(key+' · 이 검사를 GOST verify_commands에 등록하세요.');
+    if (Object.hasOwn(checks,key)) throw refusal('PORTS-OWNERSHIP', 'POLICY', `${key} · 이 검사를 GOST verify_commands에 등록하세요.`, { cause: '이 정책 판본은 checks에 적은 검사를 받지 않습니다.', next: fixPolicy('verify_commands') });
   }
 }
 
@@ -98,7 +100,7 @@ export function validatePorts(policy) {
     return Array.isArray(args) && args.length && args.every(a=>nonempty(a) && !a.includes('\0')) &&
       Number.isSafeInteger(rule.timeout_ms) && rule.timeout_ms>0 && rule.timeout_ms<=2147483647 && typeof rule.required==='boolean';
   },['measurement','local_build_pattern','goal']);
-  if ((policy.verify_commands ?? []).filter(row=>row.goal?.capture).length>1) throw Error('시각 감찰에 사용할 기준 화면 한 개를 지정하세요.');
+  if ((policy.verify_commands ?? []).filter(row=>row.goal?.capture).length>1) throw refusal('PORTS-CAPTURE-ONE', 'POLICY', '시각 감찰에 사용할 기준 화면 한 개를 지정하세요.', { cause: 'goal.capture가 있는 verify_commands 항목이 둘 이상입니다.', next: fixPolicy('verify_commands의 goal.capture') });
   for (const glob of [...policy.protected_paths,...(policy.approval_paths ?? [])]) globPattern(glob);
   return policy;
 }
@@ -106,7 +108,7 @@ export function validatePorts(policy) {
 export function verifyGoalReferences(policy,read) {
   for (const rule of policy.verify_commands ?? []) {
     if (rule.goal && createHash('sha256').update(read(rule.goal.reference)).digest('hex')!==rule.goal.sha256)
-      throw Error(rule.id+' · 등록된 목표와 기준 파일의 지문이 다릅니다.');
+      throw refusal('PORTS-GOAL-DIGEST', 'TREE', `${rule.id} · 등록된 목표와 기준 파일의 지문이 다릅니다.`, { cause: '기준 파일의 sha256이 goal.sha256과 다릅니다.', next: `${rule.id}의 기준 파일을 등록한 것으로 되돌리거나 goal.sha256을 고쳐 통합 브랜치에 반영한 뒤 같은 명령을 다시 실행하세요.` });
   }
 }
 
@@ -135,7 +137,7 @@ function measurementCommand(args) {
 
 export function verifyCommands(rows,invoke,observations,{channel='file'}={}) {
   const descriptor=channel==='descriptor';
-  if (!rows.some(r=>r.required)) throw Error('필수 검증 명령이 필요합니다.');
+  if (!rows.some(r=>r.required)) throw refusal('PORTS-REQUIRED', 'POLICY', '필수 검증 명령이 필요합니다.', { cause: 'required가 true인 verify_commands 항목이 없습니다.', next: fixPolicy('verify_commands의 required') });
   for (const row of rows) {
     let result;
     try {
@@ -153,23 +155,23 @@ export function verifyCommands(rows,invoke,observations,{channel='file'}={}) {
     const record={id:row.id,exit_code:result.exitCode,summary};
     observations.push(record);
     if (measured && result.exitCode===0 && !stdout)
-      throw Object.assign(Error(row.id+' · 측정값이 없습니다'),{ruleId:row.id,runtimeCode:'MISSING_MEASUREMENT'});
-    if (result.exitCode!==0) throw Object.assign(Error(row.id+' · exit '+result.exitCode+' · '+summary+(measured && !result.runtimeCode && !stdout ? channelHint : '')),{ruleId:row.id,runtimeCode:result.runtimeCode ?? (!measured && row.measurement && result.exitCode===120 && stdout==='LUBYANKA_MISSING_MEASUREMENT' ? 'MISSING_MEASUREMENT' : undefined),
+      throw Object.assign(refusal('PORTS-MEASUREMENT-MISSING', 'TREE', `${row.id} · 측정값이 없습니다`, { cause: '검증 명령이 성공했지만 측정값을 내지 않았습니다.', next: `${row.id}의 검증 명령이 측정값을 내도록 고쳐 후보에 반영하세요.` }),{ruleId:row.id,runtimeCode:'MISSING_MEASUREMENT'});
+    if (result.exitCode!==0) throw Object.assign(refusal('PORTS-COMMAND-FAILED', 'TREE', `${row.id} · exit ${result.exitCode} · ${summary}${measured && !result.runtimeCode && !stdout ? channelHint : ''}`, { cause: `검증 명령 ${row.id}이 종료 코드 ${result.exitCode}로 끝났습니다.`, next: `위 출력의 원인을 고쳐 ${row.id}가 통과하게 한 뒤 후보를 다시 검증하세요.` }),{ruleId:row.id,runtimeCode:result.runtimeCode ?? (!measured && row.measurement && result.exitCode===120 && stdout==='LUBYANKA_MISSING_MEASUREMENT' ? 'MISSING_MEASUREMENT' : undefined),
         localBuild:result.exitCode===1 && row.local_build_pattern!==undefined && patternMatches(row.local_build_pattern,stderr)});
     if (row.measurement) {
       let observed;
       try { observed=JSON.parse(stdout); } catch { observed=null; }
       if (row.goal) {
         if (!observed || observed.environment!==row.goal.environment || observed.reference_sha256!==row.goal.sha256)
-          throw Object.assign(Error('등록한 환경과 기준판의 측정 증거가 필요합니다.'),{ruleId:row.id,runtimeCode:'EVIDENCE_BINDING'});
+          throw Object.assign(refusal('PORTS-EVIDENCE-BINDING', 'TREE', '등록한 환경과 기준판의 측정 증거가 필요합니다.', { cause: '측정 출력의 environment나 reference_sha256이 등록한 goal과 다릅니다.', next: `${row.id}의 측정 명령이 등록한 environment와 기준판 지문을 내도록 고쳐 후보에 반영하세요.` }),{ruleId:row.id,runtimeCode:'EVIDENCE_BINDING'});
         record.goal={id:row.id,environment:observed.environment,reference_sha256:observed.reference_sha256};
         observed=observed.value;
       }
-      if (!Number.isFinite(observed)) throw Object.assign(Error('유한한 수치 관측 파일이 필요합니다.'),{ruleId:row.id,runtimeCode:'INVALID_MEASUREMENT'});
+      if (!Number.isFinite(observed)) throw Object.assign(refusal('PORTS-MEASUREMENT-INVALID', 'TREE', '유한한 수치 관측 파일이 필요합니다.', { cause: '측정 출력이 유한한 수치가 아닙니다.', next: `${row.id}의 측정 명령이 유한한 수치를 내도록 고쳐 후보에 반영하세요.` }),{ruleId:row.id,runtimeCode:'INVALID_MEASUREMENT'});
       const {metric,expected}=row.measurement;
       record.measurement={metric,expected,observed,measurementHash:createHash('sha256').update(measured ? String(result.measurement) : result.stdout).digest('hex'),channel,...(measured ? {} : {forgeable:true})};
       const ok=typeof expected==='number' ? observed===expected : observed>=(expected.min ?? -Infinity) && observed<=(expected.max ?? Infinity);
-      if (!ok) throw Object.assign(Error(row.id+' · '+metric+' 실측 '+observed),{ruleId:row.id,delta:record.measurement});
+      if (!ok) throw Object.assign(refusal('PORTS-DELTA', 'TREE', `${row.id} · ${metric} 실측 ${observed}`, { cause: '실측이 기대 범위를 벗어났습니다.', next: `${metric}이 기대 범위에 들도록 후보를 고쳐 다시 검증하세요.` }),{ruleId:row.id,delta:record.measurement});
     }
   }
 }

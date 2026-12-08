@@ -1,6 +1,7 @@
 import {dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {verify} from '../native/verify.mjs';
+import {refusal} from '../../src/core/shared/refusal.mjs';
 
 const target=fileURLToPath(new URL('../native/target.mjs',import.meta.url));
 
@@ -20,5 +21,5 @@ function launch({source,scratch,writable,tools,node,env,args,readPaths}) {
     '(allow file-write* '+selectors('subpath',writable?[scratch,source]:[scratch])+' (literal "/dev/null"))';
   return {executable:'/usr/bin/sandbox-exec',args:['-p',profile,node,target,...args],env};
 }
-if (process.platform!=='darwin') throw Error('현재 호스트에는 이 검증 어댑터가 없습니다.');
+if (process.platform!=='darwin') throw refusal('MACOS-VERIFY-PLATFORM', 'ENVIRONMENT', '현재 호스트에는 이 검증 어댑터가 없습니다.', { cause: 'macOS가 아닌 호스트입니다.', next: 'macOS 호스트에서 같은 명령을 다시 실행하세요.' });
 await verify(launch);
