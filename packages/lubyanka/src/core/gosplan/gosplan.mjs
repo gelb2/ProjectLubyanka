@@ -4,9 +4,8 @@ import {applyDocumentEdit,editedDocument,readProductDocument,validateAmendment} 
 import {amendmentKind} from '../sharashka/worker-space.mjs';
 import {registeredChecks,verifyGoalReferences} from '../shared/ports.mjs';
 import {admission,leaseProcess,limits,retryBudget,validateHalts,cancelled} from '../control/halt.mjs';
-import {packageVersion} from '../shared/version.mjs';
 import {acceptsProtocol,policyFiles,portProtocol,protectedPath,requiresApproval} from '../shared/ports.mjs';
-import {firstOfRecord,floorProblem,instructionDigest,originOf,stamp} from '../shared/formats.mjs';
+import {firstOfRecord,floorProblem,instructionDigest,stamp} from '../shared/formats.mjs';
 import {graceFor,graceHolds,isLegacyLedger,legacyWarning,ledgerDamage,ledgerGrace,restartFromTip,taskDamage} from '../shared/legacy-inventory.mjs';
 import { dependencyGraph, selectTask } from './dispatch.mjs';
 import { projectInterface } from './interface-handoff.mjs';
@@ -23,7 +22,7 @@ import { randomUUID } from 'node:crypto';
 import { command, git, gitText, hostLimitsOf, imageId, runLab } from '../shared/lab.mjs';
 import { readRegularFile } from '../shared/lifecycle.mjs';
 import { providerModelsOf, useProviderModels } from '../shared/provider.mjs';
-import { checkIntegrationTip, configName, hasWorktreeChanges, hash, hasText, integrationTipRecorded, json, loadState, save, stateDir } from '../shared/project.mjs';
+import { checkIntegrationTip, configName, hasWorktreeChanges, hash, hasText, integrationTipRecorded, json, loadState, stateDir } from '../shared/project.mjs';
 import { pathsOverlap, repoPath, validateGost, validateScope } from '../shared/pipeline-contract.mjs';
 import { orderPaths, overlappingOwedPath, validateDefer } from './owed.mjs';
 
@@ -516,10 +515,7 @@ async function reissuedAfterLoss(root, previous, owner, ref, integrationRef, tip
   // for something other than a quarantine.
   if (previous.ref === ref || (rest.kind === 'quarantined' && branchHead(root, previous.ref) !== undefined)) return false;
   if (!await cleanIntegrationBase(root, owner, ref, integrationRef, tip)) return false;
-  if (!await orderFollows(root, previous, owner)) return false;
-  // A quarantined ledger is issued again only with something changed: the same order on the same tree and package would only give its
-  // attempts again (decision 71).
-  return rest.kind !== 'quarantined' || refreshesBudget(root, previous, owner, previous.originHead ?? previous.head, tip);
+  return orderFollows(root, previous, owner);
 }
 
 // A piece of an order as it was, whatever white space ends it, or with something added from the next line on.
@@ -549,26 +545,6 @@ async function sectionsFollow(root, previous, parts) {
   if (parts.length < previous.tasks.length) return false;
   return previous.tasks.every((task, index) => Number.isSafeInteger(task.rawStart) && Number.isSafeInteger(task.rawEnd) &&
     sectionFollows(original.subarray(task.rawStart, task.rawEnd).toString('utf8'), parts[index]));
-}
-
-// Where an earlier ledger's order gave a task its text: the earlier task whose section is the new task's, or that section with lines added
-// (decision 72). A task is matched by what it says, not by its number: an order begun again as a new task finds its earlier one.
-// `used` keeps one earlier task from carrying into two.
-function earlierTask(previous, original, task, part, used) {
-  const same = previous.tasks.find(row => !used.has(row) && row.rawHash === task.rawHash);
-  if (same) return {prior: same, same: true};
-  const added = previous.tasks.find(row => !used.has(row) && Number.isSafeInteger(row.rawStart) && Number.isSafeInteger(row.rawEnd) &&
-    sectionFollows(original.subarray(row.rawStart, row.rawEnd).toString('utf8'), part));
-  return added ? {prior: added, same: false} : undefined;
-}
-
-// A quarantined ledger gets a new attempt budget only when something it ran on changed: the order's text, the tree it began from, or the
-// package (decision 71). Otherwise a replacement would only give the same attempts again.
-async function refreshesBudget(root, previous, owner, was, head) {
-  if (originOf(previous)?.by !== packageVersion) return true;
-  const tree = commit => { try { return gitText(root, ['rev-parse', commit + '^{tree}']); } catch { return undefined; } };
-  if (!tree(was) || tree(was) !== tree(head)) return true;
-  return owner.instruction.trimEnd() !== (await sealedOriginal(root, previous)).toString('utf8').trimEnd();
 }
 
 // The integrated history has changed what each remaining task was to write, after the order was
@@ -626,7 +602,7 @@ const restLabels = {waiting:'제공자 응답 대기', 'provider-refusal':'제�
 function holdingBack(previous, rest) {
   const branch = String(previous.ref ?? '').replace(/^refs\/heads\//u, '');
   const where = '원장 ' + previous.campaign.slice(0, 12) + '(브랜치 ' + branch + ', ' + previous.tasks.filter(task => task.state !== 'DONE').map(task => task.id + ' ' + task.state).join(', ') + ')';
-  if (!rest) return ' 원인: ' + where + '는 실행할 수 있는 과업이 남아 있어 끝나지 않았습니다. 다음: 그 브랜치(' + branch + ')에서 execute로 이어 가세요. 그 브랜치의 현재 과업이 이 원장의 지시와 다르면 먼저 그 지시의 원문으로 begin을 다시 하세요(같은 지시이면 execute가 원장에 다시 묶입니다). 이 상태의 원장은 미룰 수 없습니다.';
+  if (!rest) return ' 원인: ' + where + '는 실행할 수 있는 과업이 남아 있어 끝나지 않았습니다. 다음: 그 브랜치(' + branch + ')에서 execute로 이어 가세요. 이 상태의 원장은 미룰 수 없습니다.';
   const ways = {
     waiting: ['원인을 고친 뒤, 그 브랜치에서 다른 지시를 begin하지 않았다면 그 브랜치에서 execute로 이어 가기(다른 지시를 begin한 뒤에는 이 길이 같은 거부로 돌아오니 (2)를 쓰세요)', '그 브랜치에서 gosplan replace <지시 폴더>로 같은 지시(또는 원문에 줄을 더한 지시)로 대신하기', '통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin한 뒤 execute로 다시 발령하기'],
     'settings-changed': ['통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin한 뒤 execute로 다시 발령하기(이 브랜치에서는 대신할 수 없습니다)'],
@@ -638,28 +614,6 @@ function holdingBack(previous, rest) {
   ways['unrun-legacy'] = ['그 브랜치가 병합 검사를 통과하면 그 브랜치에서 execute로 이어 가기', '통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin한 뒤 execute로 다시 발령하기'];
   const open = ways[rest.settingsChanged?.length ? 'settings-changed' : rest.kind] ?? ['통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin한 뒤 execute로 다시 발령하기'];
   return ' 원인: ' + where + '가 멈춰 있습니다 · ' + (restLabels[rest.kind] ?? rest.kind) + ' · ' + rest.detail + '. 다음: ' + open.map((way, index) => '(' + (index + 1) + ') ' + way).join('; ') + '. 다른 지시를 먼저 열려면 지시 폴더에 defer.json으로 그 campaign과 이유를 적어 미루세요.';
-}
-
-// A task begun again on the branch of an order that was issued, with the same order, goes back to that order's ledger (decision 75): the
-// ledger is what the order is, and one that is not resting (in progress, or a rejection waiting for its next attempt) is continued, not
-// replaced. Nothing is carried over but the binding. Returns the ledger it bound to, or undefined where nothing is to be bound.
-export async function rebindLedger(root) {
-  const ledger = await latest(root, {repairInvalidStop: true});
-  if (!ledger?.plan?.task || !ledger.intakeSeal || !ledger.digests?.['original.txt'] || ledger.tasks.every(task => task.state === 'DONE')) return undefined;
-  const state = await loadState(stateDir(root));
-  if (!state.task || state.task === ledger.plan.task || ledger.ref !== 'refs/heads/' + state.branch ||
-      ledger.digests['original.txt'] !== hash(state.instruction) || await cancelled(root, ledger.plan.task)) return undefined;
-  // The new task's own approval of the same order seals it again: the ledger takes that seal with the task, nothing else of it.
-  let approved, seal;
-  try {
-    seal = approvedIntake(state).seal;
-    approved = await approvedPlan(root, {...ledger, plan: undefined, intakeSeal: seal});
-  } catch { return undefined; }
-  if (await restingLedger(root, ledger, approved.integrationRef)) return undefined;
-  const at = new Date().toISOString();
-  const next = await publish(root, {...ledger, plan: approved.binding, intakeSeal: seal, reboundFrom: {task: ledger.plan.task, at}});
-  await save(stateDir(root), 'task.json', {...state, reboundFrom: {task: ledger.plan.task, at}});
-  return next;
 }
 
 export async function prepare(root, control, replace = false, warnings = []) {
@@ -765,11 +719,6 @@ export async function prepare(root, control, replace = false, warnings = []) {
     if (previous.intakeSeal && previous.digests['original.txt'] && rest?.kind !== 'quarantined' && !await orderFollows(root, previous, owner) && !await sectionsFollow(root, previous, intake.record.mapped.parts)) {
       throw new Error('gosplan replace는 같은 지시이거나 원문에 줄을 더한 지시에만 쓸 수 있습니다 · 원인: 이 브랜치의 지시가 앞 지시(원장 ' + previous.campaign.slice(0, 12) + ')와 다릅니다. 앞 지시는 끝나지 않아 빚으로 남아야 하는데 replace는 빚을 남기지 않습니다. 다음: 새 지시의 지시 폴더에 defer.json으로 앞 지시의 campaign(' + previous.campaign + ')과 이유를 적고, 통합 브랜치의 끝에서 만든 새 브랜치에서 새 지시를 발령하세요(execute). 앞 지시를 이어 가려면 그 지시 그대로 replace하세요.');
     }
-    // Only a ledger that rests is replaced (decision 71): one that is in progress, or that a rejection left waiting for its next attempt, goes on.
-    if (!rest) {
-      throw new Error('gosplan replace는 멈춰 있는 원장에만 쓸 수 있습니다 · 원인: 원장 ' + previous.campaign.slice(0, 12) + '의 과업 ' + held.id + '은(는) 상태 ' + held.state +
-        '로 이어 갈 수 있습니다. 쉬는 원장은 대기·제공자 거부·시간 초과 거부·재시도 소진 격리처럼 이어 갈 수 없는 원장입니다. 대신하면 시도 횟수가 새로 시작해 격리를 피하게 됩니다. 다음: execute로 이어 가세요.');
-    }
     const {binding} = approved;
     const {'defer.json': priorDefer, ...priorDigests} = previous.digests;
     const unchanged = priorDefer ? isDeepStrictEqual(priorDigests, digests) : previous.campaign === campaign;
@@ -777,13 +726,6 @@ export async function prepare(root, control, replace = false, warnings = []) {
     // a changed order (decision 58). One whose settings changed since it was sealed would stop at the same place again.
     if (rest?.settingsChanged?.length) {
       throw new Error('통합 브랜치의 설정이 이 지시를 발령한 뒤 바뀌어 같은 브랜치에서 대신할 수 없습니다 · 원인: 통합 브랜치의 설정이 발령한 뒤 바뀌었습니다 · ' + rest.settingsChanged.join(', ') + '. 대신하는 원장도 이 브랜치를 시작할 때 봉인한 설정을 이어 받아 같은 곳에서 다시 멈춥니다. 다음: 통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin부터 시작하세요. 그 브랜치의 execute가 이 원장을 대신합니다.');
-    }
-    // A quarantined ledger is replaced by a changed order, or on a changed tree or package; the same order again would give its attempts
-    // back (decision 71).
-    if (rest.kind === 'quarantined' && (previous.intakeSeal && previous.digests['original.txt'] ? !await refreshesBudget(root, previous, owner, previous.head, head) : unchanged)) {
-      // The same task's refusal keeps the words it always had; an order begun again as a new task is told why.
-      if (binding.task === previous.plan?.task) throw new Error('격리 작업에는 변경한 지시와 새 계획 승인이 필요합니다.');
-      throw new Error('격리 작업에는 변경한 지시와 새 계획 승인이 필요합니다. 원인: 지시 · 기준 트리 · 패키지가 격리된 원장(' + previous.campaign.slice(0, 12) + ')과 같아 대신하면 시도 횟수만 되살아납니다. 다음: 지시 원문을 고쳐(줄을 더하거나 바꾸어) 다시 begin한 뒤 gosplan replace하세요.');
     }
     const replaceable = ['waiting', 'provider-refusal', 'timeout-refusal'].includes(rest?.kind);
     if (binding.task === previous.plan?.task && !replaceable && (held.state !== 'QUARANTINED' || unchanged)) {
@@ -923,36 +865,26 @@ export async function prepare(root, control, replace = false, warnings = []) {
     }
   }
   // A ledger that waited or was refused is replaced by the same order without the attempts it spent and the bans its rejections left
-  // being cleared (decision 66). Each task finds its earlier one by what it says (decision 72): one whose order is unchanged keeps its
-  // attempts and bans, one whose order gained lines keeps its bans only, with its attempts new.
-  let carriedFrom;
+  // being cleared (decision 66): a task whose order is unchanged keeps its attempts, one whose order gained lines keeps its bans.
   if ((replace || reissued) && ['waiting', 'provider-refusal', 'timeout-refusal'].includes(rest?.kind) && previous.intakeSeal) {
-    const original = await sealedOriginal(root, previous);
-    const used = new Set();
-    for (const [index, task] of tasks.entries()) {
-      const found = task.state === 'PENDING' ? earlierTask(previous, original, task, intake.record.mapped.parts[index], used) : undefined;
-      if (!found || found.prior.state === 'DONE') continue;
-      const {prior, same} = found;
-      used.add(prior);
+    for (const task of tasks) {
+      const prior = previous.tasks.find(row => row.id === task.id);
+      if (!prior || prior.state === 'DONE' || task.state !== 'PENDING') continue;
       if (prior.priorRecord) {
         const bytes = await controlFile(recordDir(root, prior.priorRecord.revision), 'anti_priors.json');
         if (hash(bytes) !== prior.priorRecord.digest) throw new Error('재시도 금지 조건 지문이 다릅니다.');
         task.priorRecord = prior.priorRecord;
-        // The rejections of the ledger that is replaced stay counted where its attempts are carried: the halt proof of an exhaustion adds
-        // them to the ones made here, and reads them again from the record that carried them.
-        task.carriedBans = json(bytes, '재시도 금지 조건').length;
-        task.carriedPurges = same ? task.carriedBans : 0;
-        task.carriedFromTask = prior.id;
-        carriedFrom ??= {revision: previous.revision, digest: hash(await controlFile(recordDir(root, previous.revision), 'ledger.json'))};
+        // The rejections of the ledger that is replaced stay counted: the halt proof of an exhaustion adds them to the ones made here.
+        task.carriedPurges = json(bytes, '재시도 금지 조건').length;
       }
       if (prior.preferred) task.preferred = prior.preferred;
       // A run that was dispatched and has not ended spent no attempt yet.
-      if (same) task.attempt = ['PENDING', 'PURGED', 'PURGING', 'QUARANTINED'].includes(prior.state) ? prior.attempt : Math.max(0, prior.attempt - 1);
+      if (prior.rawHash === task.rawHash) task.attempt = ['PENDING', 'PURGED', 'PURGING', 'QUARANTINED'].includes(prior.state) ? prior.attempt : Math.max(0, prior.attempt - 1);
     }
   }
   const revision = active?.revision ?? 0;
   return publish(root, { version: 1, portProtocol, retryVersion:replace ? retryBudget(previous.retryVersion).version : limits.version, revision, inputRevision: revision + 1,
-    campaign:files['defer.json'] ? hash(JSON.stringify(digests)) : campaign, ref, head, originHead, integrationHead, ...(owner.baseline ? {settings:sealSettings(root,owner.baseline)} : {}),...(grace ? {legacyGrace:grace} : {}), dependencies,settlements:[],carry,...(carriedFrom ? {carriedFrom} : {}),plan:approved.binding, intakeSeal:intake.seal, digests, tasks,
+    campaign:files['defer.json'] ? hash(JSON.stringify(digests)) : campaign, ref, head, originHead, integrationHead, ...(owner.baseline ? {settings:sealSettings(root,owner.baseline)} : {}),...(grace ? {legacyGrace:grace} : {}), dependencies,settlements:[],carry,plan:approved.binding, intakeSeal:intake.seal, digests, tasks,
     invariants:active?.invariants ?? [], supersedes:replace || amended || settled || reissued ? previous.campaign : activeHalted ? active.campaign : undefined,
     ...((replace || amended || settled || reissued) && rest ? {supersededStop:{kind:rest.kind, reason:rest.detail}} : {}),
     settledElsewhere:settled || undefined, reissued:reissued || undefined, ...(owed ? {owed} : {}) }, files);

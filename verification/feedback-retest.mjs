@@ -694,14 +694,13 @@ async function owedOrders(mode) {
   const second = '1. Return one from the second file.\n';
   const third = '1. Return one from the third file.\n';
   const continued = first + 'Keep the public function name.\n';
-  const changedSecond = second + 'Keep the public function name.\n';
   const zero = 'exports.value=()=>0;\n', one = 'exports.value=()=>1;\n';
   const p = project({order:first,config(config,root) {
     mkdirSync(join(root,'src'));
     writeFileSync(join(root,a),zero);
     writeFileSync(join(root,b),`require('./${a}'); ` + zero);
     writeFileSync(join(root,c),zero);
-    writeFileSync(join(root,'accepted-orders.json'),JSON.stringify([first,second,third,continued,changedSecond]));
+    writeFileSync(join(root,'accepted-orders.json'),JSON.stringify([first,second,third,continued]));
     if (mode==='document-overlap') config.productDocuments=[{path:a,governs:[c]}];
     config.analysisTools={scopeProof:['node','-e',`
 const q=JSON.parse(require('node:fs').readFileSync(0));
@@ -902,17 +901,14 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
     refused(new RegExp(legacy.source+' '+unfinishedCarrier+'$','u'));
     refused(new RegExp('^기존 작업과 같은 브랜치와 기준에서 재발령하세요\\. '+unfinishedCarrier+'$','u'),undefined,'replace');
     ok(p.git('branch','-D','feature/second'),'B lost its branch');
-    // B's order is issued again with a line added (decision 71): the same order on the same tree and package would only give B its attempts back.
     for (const [name,reason] of [[orderA,debtBranch],['main',releaseBranch]]) {
       ok(p.git('switch','-q',name),name);
-      staged(changedSecond,b);
+      staged(second,b);
       refused(legacy,reason);
     }
     assert.equal(value('gosplan','status').revision,current.revision);
     branch('feature/second-reissued');
     staged(second,b);
-    refused(legacy);
-    staged(changedSecond,b);
     const again = prepare();
     assert.equal(again.reissued,true);
     assert.deepEqual(again.owed,opened.owed);
@@ -928,8 +924,7 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
   }
   if (mode==='replace') {
     rmSync(deferPath);
-    // B was stopped by a valid abort: it is replaced by its order with a line added, as the same order would only give B its attempts back (decision 71).
-    staged(changedSecond,b);
+    staged(second,b);
     const replaced = value('gosplan','replace',control);
     assert.notEqual(replaced.plan.task,opened.plan.task);
     assert.equal(replaced.supersedes,opened.campaign);
@@ -1569,12 +1564,7 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     // The same order does, as it was or with something added after it. It starts over from the integration tip.
     p.git('switch','-qc','feature/reissued');
     // White space after the order does not make it another order.
-    // A quarantined order issued again as it was gives its attempts back, so it is refused (decision 71); a line added after it is accepted.
-    if (variant==='same') {
-      const unchanged=issue(spaced,'a.cjs',failing);
-      assert.notEqual(unchanged.code,0,'the order as it was is refused'); assert.match(unchanged.out,/미완료 원장/u);
-    }
-    const again=JSON.parse(ok(issue(longer,'a.cjs',failing),'the order issued again · '+variant).stdout);
+    const again=JSON.parse(ok(issue(variant==='same' ? spaced : longer,'a.cjs',failing),'the order issued again · '+variant).stdout);
     assert.equal(again.supersedes,stuck.campaign); assert.equal(again.reissued,true); assert.equal(again.tasks[0].state,'PENDING'); assert.equal(again.tasks[0].attempt,0);
     assert.equal(again.originHead,tip); assert.equal(again.integrationHead,tip);
   }

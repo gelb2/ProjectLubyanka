@@ -372,28 +372,23 @@ async function eventsFor(root,ledger,task,files) {
 }
 
 // The rejections a replacement counts from the ledger it replaced are not taken from the number it stored: they are read again from that
-// ledger's own record. A task whose order is unchanged counts every ban its predecessor made; one whose order gained lines counts none
-// (its bans are carried, its attempts are not).
+// ledger's own record. The task of the same id in the ledger the proof's ledger supersedes made as many bans as the number says (decision 66).
 async function carriedRejections(root,ledger,task) {
   const stored=task.carriedPurges ?? 0;
-  if (!task.carriedFromTask) {
-    if (stored!==0) throw invalid();
-    return 0;
+  if (!stored) return 0;
+  // Only a replacement of a ledger that waited or was refused carries rejections.
+  if (!Number.isSafeInteger(stored) || stored<0 || typeof ledger.supersedes!=='string' ||
+      !['waiting','provider-refusal','timeout-refusal'].includes(ledger.supersededStop?.kind)) throw invalid();
+  let before;
+  for (let revision=ledger.inputRevision-1; revision>=1 && !before; revision--) {
+    const earlier=await ledgerAt(recordDir(root,revision)).catch(()=>undefined);
+    if (earlier?.campaign===ledger.supersedes) before=earlier;
   }
-  const source=ledger.carriedFrom;
-  if (!Number.isSafeInteger(source?.revision) || source.revision<1 || source.revision>=ledger.inputRevision) throw invalid();
-  const file=join(recordDir(root,source.revision),'ledger.json');
-  if (hash(await readFile(file))!==source.digest) throw invalid();
-  const before=(await ledgerAt(recordDir(root,source.revision))).tasks?.find(row=>row.id===task.carriedFromTask);
-  if (!before) throw invalid();
-  let expected=0;
-  if (before.rawHash===task.rawHash && before.priorRecord) {
-    const bytes=await readFile(join(recordDir(root,before.priorRecord.revision),'anti_priors.json'));
-    if (hash(bytes)!==before.priorRecord.digest) throw invalid();
-    expected=JSON.parse(bytes).length;
-  }
-  if (stored!==expected) throw invalid();
-  return expected;
+  const prior=before?.tasks?.find(row=>row.id===task.id)?.priorRecord;
+  if (!prior) throw invalid();
+  const bytes=await readFile(join(recordDir(root,prior.revision),'anti_priors.json'));
+  if (hash(bytes)!==prior.digest || JSON.parse(bytes).length!==stored) throw invalid();
+  return stored;
 }
 
 export async function makeHaltProof(root,ledger,task,reason,files) {

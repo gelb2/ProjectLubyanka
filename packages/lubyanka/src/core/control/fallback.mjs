@@ -308,10 +308,7 @@ export async function exhaustionNote(root,task) {
 
 async function finishPurge(root,ledger,task,priors) {
   for (const id of task.obsolete) git(root,['update-ref','-d','refs/lubyanka/candidates/' + id]);
-  // The bans a replacement carried count as rejections only where it also carried the attempts (carriedPurges); a task whose order gained
-  // lines reads them and starts its rejections new.
-  const counted=priors.length-(task.carriedBans ?? task.carriedPurges ?? 0)+(task.carriedPurges ?? 0);
-  if (counted>=retryBudget(ledger.retryVersion).purges) {
+  if (priors.length>=retryBudget(ledger.retryVersion).purges) {
     const result=await quarantine(root,ledger,task,'PURGES_EXHAUSTED',{});
     return {...result,...await exhaustionNote(root,task),priors};
   }
