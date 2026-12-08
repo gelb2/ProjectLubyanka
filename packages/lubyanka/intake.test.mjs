@@ -394,6 +394,8 @@ test('예심 봉인은 과업별 열린 경로와 사용자가 승인한 정렬 
   for (const [list,parts] of [[open,legacy],[undefined,legacy],[wrong,[...legacy,wrong]]]) {
     const intake={...state.intake,open:list,seal:hash(JSON.stringify(parts))};
     assert.throws(()=>approvedIntake({...state,intake}),/승인된 고스플란 예심/u);
+    // The refusal says why and what to do next.
+    assert.throws(()=>approvedIntake({...state,intake}),/원인: .*다음: intake scan <지시 폴더>/u);
   }
   const {openings:_,...oldRecord}=record;
   const oldDigest=hash(JSON.stringify(oldRecord));
@@ -487,4 +489,23 @@ test('the abort review instruction adds the bound-check sentence only when an ac
   assert.ok(!plain.includes('bound to a check'));
   assert.ok(plain.endsWith('This does not approve a code candidate.'));
   assert.ok(bound.startsWith(plain) && bound.includes('an action bound to a check cannot be performed is FAKE_ABORT'));
+});
+
+test('a documentsOnly record joins the intake seal when there is one: a task state edited after sealing fails the seal check',()=>{
+  const state={task:'task',head:'head',instruction:'원문'};
+  const record={task:state.task,head:state.head,rawHash:hash(state.instruction)};
+  const base={status:'approved',record,digest:hash(JSON.stringify(record)),decisions:[],documents:{}};
+  base.seal=sealFor(base);
+  // Without the record the seal is the one every earlier approval has.
+  assert.equal(sealFor({...base,documentsOnly:[]}),base.seal);
+  assert.equal(approvedIntake({...state,intake:base}),base);
+  // The record written into the approved row afterwards does not match the seal made without it.
+  assert.throws(()=>approvedIntake({...state,intake:{...base,documentsOnly:['TASK-01']}}),/승인된 고스플란 예심/u);
+  // Sealed with the record, the row is accepted; changing, adding to or deleting the record breaks the seal.
+  const declared={...base,documentsOnly:['TASK-01']};
+  declared.seal=sealFor(declared);
+  assert.notEqual(declared.seal,base.seal);
+  assert.equal(approvedIntake({...state,intake:declared}),declared);
+  for (const edited of [{...declared,documentsOnly:['TASK-01','TASK-02']},{...declared,documentsOnly:['TASK-02']},(({documentsOnly,...rest})=>rest)(declared)])
+    assert.throws(()=>approvedIntake({...state,intake:edited}),/승인된 고스플란 예심/u);
 });

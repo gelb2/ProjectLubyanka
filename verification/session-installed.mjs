@@ -50,6 +50,115 @@ function headlessBrowser() {
   }
   throw Error('Set LUBYANKA_TEST_BROWSER to the installed headless Chromium executable.');
 }
+// Worktrees made before and after install-hooks are both guarded; a broken wrapper is repaired; only a person moves the tip.
+async function worktreeScenario() {
+  const common = join(root, '.git', 'lubyanka');
+  const gitEnv = { ...env, GIT_AUTHOR_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 'fixture@example.invalid', GIT_COMMITTER_NAME: 'Fixture', GIT_COMMITTER_EMAIL: 'fixture@example.invalid' };
+  const sh = (program, args, cwd, extra = {}) => {
+    const result = spawnSync(program, args, { cwd, env: { ...gitEnv, ...extra }, encoding: 'utf8', timeout: 120000 });
+    return { code: result.status, out: (result.stdout ?? '') + (result.stderr ?? ''), stdout: result.stdout ?? '' };
+  };
+  const cli = (...args) => sh(process.execPath, [bin, ...args], root);
+  const before = join(temp, 'before'), after = join(temp, 'after');
+  git('worktree', 'add', '--quiet', '-b', 'feature/before', before);
+  const hostHooks = join(temp, 'host-hooks'), marker = join(temp, 'host-hook.log');
+  mkdirSync(hostHooks);
+  writeFileSync(join(hostHooks, 'post-checkout'), '#!/bin/sh\necho "$PWD" >> ' + JSON.stringify(marker) + '\n', { mode: 0o755 });
+  git('config', '--local', 'core.hooksPath', hostHooks);
+  const installed = cli('install-hooks', root);
+  assert.equal(installed.code, 0, installed.out);
+  const report = JSON.parse(installed.stdout);
+  assert.deepEqual(report.worktrees.map(row => row.hooks), ['shared', 'shared']);
+  git('worktree', 'add', '--quiet', '-b', 'feature/after', after);
+  const sharedHooks = join(common, 'hooks');
+  for (const wt of [root, before, after]) {
+    assert.equal(sh('git', ['config', '--get', 'core.hooksPath'], wt).stdout.trim(), sharedHooks, wt);
+  }
+  // The host's own post-checkout still runs in every working tree.
+  for (const [wt, name] of [[before, 'probe-before'], [after, 'probe-after']]) assert.equal(sh('git', ['switch', '-qc', name], wt).code, 0);
+  const marks = readFileSync(marker, 'utf8');
+  assert.match(marks, /before/u); assert.match(marks, /after/u);
+  const refused = (wt, label) => {
+    writeFileSync(join(wt, 'x.txt'), label + '\n');
+    sh('git', ['add', 'x.txt'], wt);
+    const commit = sh('git', ['commit', '-qm', label], wt);
+    assert.notEqual(commit.code, 0, label + ' plain commit: ' + commit.out);
+    assert.match(commit.out, /lubyanka|begin|install-hooks|검증/u, commit.out);
+    sh('git', ['rm', '-qf', '--cached', 'x.txt'], wt); rmSync(join(wt, 'x.txt'), { force: true });
+    const tree = sh('git', ['rev-parse', 'HEAD^{tree}'], wt).stdout.trim();
+    const parent = sh('git', ['rev-parse', 'HEAD'], wt).stdout.trim();
+    const other = sh('git', ['commit-tree', tree, '-p', parent, '-m', 'direct'], wt).stdout.trim();
+    const moved = sh('git', ['update-ref', 'refs/heads/develop', other], wt);
+    assert.notEqual(moved.code, 0, label + ' direct update-ref: ' + moved.out);
+  };
+  const tip = git('rev-parse', 'develop');
+  refused(before, 'before'); refused(after, 'after');
+  assert.equal(git('rev-parse', 'develop'), tip);
+
+  // The wrapper pins the Node of install time. When that Node is gone it resolves node from PATH.
+  const wrapperPath = join(sharedHooks, 'pre-commit'), receiptPath = join(common, 'hook-receipt.json');
+  const pinned = readFileSync(wrapperPath, 'utf8');
+  const sha = text => createHash('sha256').update(text).digest('hex');
+  const gone = pinned.replace(/^node_recorded='.*'$/mu, "node_recorded='/nonexistent/old-node/bin/node'");
+  assert.notEqual(gone, pinned);
+  const rewrite = text => {
+    writeFileSync(wrapperPath, text, { mode: 0o755 });
+    const receipt = JSON.parse(readFileSync(receiptPath, 'utf8'));
+    receipt['pre-commit'] = sha(text);
+    writeFileSync(receiptPath, JSON.stringify(receipt));
+  };
+  rewrite(gone);
+  writeFileSync(join(before, 'x.txt'), 'path\n'); sh('git', ['add', 'x.txt'], before);
+  const viaPath = sh('git', ['commit', '-qm', 'path'], before);
+  assert.notEqual(viaPath.code, 0); assert.doesNotMatch(viaPath.out, /Node 실행 파일이 없습니다/u, 'node resolved from PATH: ' + viaPath.out);
+  assert.match(viaPath.out, /lubyanka|begin|install-hooks|검증/u);
+  // No node anywhere: the guard fails closed with a message that names the repair.
+  const bareDirs = ['/usr/bin', '/bin'].filter(dir => !readdirSync(dir).includes('node'));
+  const lonely = sh('git', ['commit', '-qm', 'no node'], before, { PATH: bareDirs.join(':') });
+  assert.notEqual(lonely.code, 0);
+  assert.match(lonely.out, /Node 실행 파일이 없습니다.*lubyanka install-hooks/su, lonely.out);
+  sh('git', ['rm', '-qf', '--cached', 'x.txt'], before); rmSync(join(before, 'x.txt'), { force: true });
+  // A package command repairs the wrapper before it needs the hooks, with no manual step.
+  const repaired = sh(process.execPath, [bin, 'intake', after, 'status'], after);
+  void repaired;
+  assert.match(readFileSync(wrapperPath, 'utf8'), new RegExp("^node_recorded='" + process.execPath.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&') + "'$", 'mu'));
+  assert.equal(JSON.parse(readFileSync(receiptPath, 'utf8'))['pre-commit'], sha(readFileSync(wrapperPath, 'utf8')));
+  // install-hooks repairs a wrapper whose recorded Node is gone, too.
+  rewrite(gone);
+  assert.equal(cli('install-hooks', before).code, 0);
+  assert.equal(readFileSync(wrapperPath, 'utf8'), pinned);
+
+  // A session's begin in a fresh working tree never moves the accepted tip.
+  const record = join(common, 'integration-tip.json');
+  const recorded = readFileSync(record, 'utf8');
+  const fresh = join(temp, 'fresh');
+  git('worktree', 'add', '--quiet', '-b', 'feature/fresh', fresh);
+  assert.equal(sh('git', ['-c', 'core.hooksPath=/dev/null', 'commit', '--allow-empty', '-qm', 'hooks off'], root).code, 0);
+  const moved = git('rev-parse', 'develop');
+  assert.notEqual(moved, tip);
+  const {sessionHooks} = await import(new URL('./hooks.mjs', pathToFileURL(entry)));
+  await assert.rejects(() => sessionHooks(fresh), /--accept-tip/u);
+  assert.equal(readFileSync(record, 'utf8'), recorded);
+  const pending = cli('install-hooks', fresh);
+  assert.equal(pending.code, 2, pending.out);
+  assert.equal(readFileSync(record, 'utf8'), recorded);
+  assert.match(pending.out, /--accept-tip/u);
+  // Only a person who names the commit and gives a reason moves it.
+  const noReason = cli('install-hooks', root, '--accept-tip', moved);
+  assert.notEqual(noReason.code, 0); assert.match(noReason.out, /--reason/u);
+  assert.notEqual(cli('install-hooks', root, '--accept-tip', tip, '--reason', 'wrong commit').code, 0);
+  assert.notEqual(cli('install-hooks', root, '--reason', 'no commit named').code, 0);
+  assert.equal(readFileSync(record, 'utf8'), recorded);
+  const accepted = cli('install-hooks', root, '--accept-tip', moved, '--reason', 'checked the empty commit');
+  assert.equal(accepted.code, 0, accepted.out);
+  const now = JSON.parse(readFileSync(record, 'utf8'));
+  assert.deepEqual(now.tips, [moved]);
+  const receipts = readdirSync(join(common, 'tip-acceptances')).filter(name => !name.endsWith('bootstrap.json'));
+  assert.equal(receipts.length, 1); assert.equal(now.acceptance, receipts[0]);
+  assert.equal(JSON.parse(readFileSync(join(common, 'tip-acceptances', receipts[0]), 'utf8')).reason, 'checked the empty commit');
+  assert.equal(await sessionHooks(fresh), undefined);
+  console.log('Installed worktrees: guarded before and after install, wrapper repaired, accepted tip moved only by --accept-tip.');
+}
 async function trial(amendmentReply) {
   temp=realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-session-')));
   root=join(temp,"host's files");
@@ -199,6 +308,10 @@ try {
     await nativeCalibration(root,bin,order,env,mode,client);
     return;
   }
+  if (mode==='worktree') {
+    await worktreeScenario();
+    return;
+  }
   run(process.execPath, [bin, 'session-install', root]);
   assert.deepEqual(git('ls-files', '--others', '--exclude-standard').split('\n'),
     ['.codex/config.toml', '.codex/hooks.json']);
@@ -222,9 +335,13 @@ try {
   mkdirSync(hostHooks);
   git('config','--local','core.hooksPath',hostHooks);
   run(process.execPath,[bin,'install-hooks',sibling]);
-  assert.equal(git('config','--get','core.hooksPath'),hostHooks);
+  // install-hooks connects every working tree of the repository: both read the package's shared hook folder
+  // and the host's own hook path is the previous hook the wrappers continue to call.
+  const sharedHooks = join(root,'.git','lubyanka','hooks');
+  assert.equal(git('config','--get','core.hooksPath'),sharedHooks);
   const siblingHooks = run('git',['-C',sibling,'config','--get','core.hooksPath']).trim();
-  assert.notEqual(siblingHooks,hostHooks);
+  assert.equal(siblingHooks,sharedHooks);
+  assert.equal(JSON.parse(readFileSync(join(root,'.git','lubyanka','hook-origin.json'))).previous,hostHooks);
   const before = git('rev-parse', 'HEAD');
   const { hasWorktreeChanges, stateDir } = await import(new URL('./src/core/shared/project.mjs', pathToFileURL(entry)));
   const registration = join(stateDir(root), 'session-workspace.json');
@@ -287,18 +404,21 @@ try {
     }
     const hostConfig = JSON.parse(readFileSync(join(root, 'lubyanka.json'), 'utf8'));
     const setTools = sessionTools => writeFileSync(join(root, 'lubyanka.json'), JSON.stringify({ ...hostConfig, sessionTools }));
+    // These edits stand in for a host that changes the integration branch outside the hooks, then puts it back: the working
+    // tree is guarded now, so they run with the hooks off and the recorded tip is the one every step returns to.
+    const hostGit = (...args) => git('-c', 'core.hooksPath=/dev/null', ...args);
     const integration = git('symbolic-ref', '--short', 'HEAD');
-    const restore = () => { git('switch', '-q', integration); git('reset', '-q', '--hard', before); };
+    const restore = () => { git('switch', '-q', integration); hostGit('reset', '-q', '--hard', before); };
     // A list that only the work branch carries opens nothing.
     git('switch', '-qc', 'feature/session-tools');
     setTools(['image_gen']);
-    git('commit', '-qam', 'work branch list');
+    hostGit('commit', '-qam', 'work branch list');
     assert.equal(denied('image_gen').permissionDecision, 'deny');
     restore();
     git('branch', '-qD', 'feature/session-tools');
     // The integration branch's list opens the named tools only; the session's own tool stays checked.
     setTools(['image_gen', 'mcp__lubyanka__workflow', '', 7]);
-    git('commit', '-qam', 'session tools');
+    hostGit('commit', '-qam', 'session tools');
     // A registered tool leaves no activity or ticket record.
     const files = dir => readdirSync(dir, { recursive: true }).map(name => name + ':' + (statSync(join(dir, name)).isFile() ? readFileSync(join(dir, name), 'utf8') : '')).sort();
     const recorded = files(stateDir(root));
@@ -316,11 +436,11 @@ try {
         .hookSpecificOutput.permissionDecision,
       'deny',
     );
-    git('reset', '-q', '--hard', before);
+    hostGit('reset', '-q', '--hard', before);
     setTools('image_gen');
-    git('commit', '-qam', 'session tools not a list');
+    hostGit('commit', '-qam', 'session tools not a list');
     assert.equal(denied('image_gen').permissionDecision, 'deny');
-    git('reset', '-q', '--hard', before);
+    hostGit('reset', '-q', '--hard', before);
     assert.equal(git('status', '--porcelain', '--', 'lubyanka.json'), '');
   }
   assert.deepEqual(
@@ -375,7 +495,7 @@ try {
   });
   assert.equal(begun.instruction, order);
   assert.equal(run('git',['-C',sibling,'config','--get','core.hooksPath']).trim(),siblingHooks);
-  assert.equal(git('config','--local','--get','core.hooksPath'),hostHooks);
+  assert.equal(git('config','--local','--get','core.hooksPath'),sharedHooks);
   assert.equal(workflow('begin').task, begun.task);
   assert.throws(() => workflow('execute'));
   const scope = {
@@ -482,7 +602,8 @@ try {
     git('remote','add','origin',remote);
     git('fetch','-q');
     git('branch','--set-upstream-to=origin/develop','develop');
-    run(process.execPath,[bin,'install-hooks',root]);
+    // A remote added after installation is a new place to trust: only a person accepts it (rule 5-19).
+    run(process.execPath,[bin,'install-hooks',root,'--accept-remotes','--reason','the fixture host added its remote']);
     git('clone','-q','-b','develop',remote,clone);
     run('git',['-C',clone,'config','user.email','fixture@example.invalid']);
     run('git',['-C',clone,'config','user.name','Fixture']);

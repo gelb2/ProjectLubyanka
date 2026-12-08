@@ -1,10 +1,12 @@
-import {controllerDir,recordDir,revision,taskLock} from '../shared/ledger-paths.mjs';
+import {controllerDir,readLedgerFile,recordDir,revision,taskLock} from '../shared/ledger-paths.mjs';
 export {controllerDir,recordDir,taskLock} from '../shared/ledger-paths.mjs';
 import {applyDocumentEdit,editedDocument,readProductDocument,validateAmendment} from './product-documents.mjs';
 import {amendmentKind} from '../sharashka/worker-space.mjs';
 import {registeredChecks,verifyGoalReferences} from '../shared/ports.mjs';
-import {admission,limits,retryBudget,validateHalts,cancelled} from '../control/halt.mjs';
-import {policyFiles,portProtocol,protectedPath,requiresApproval} from '../shared/ports.mjs';
+import {admission,leaseProcess,limits,retryBudget,validateHalts,cancelled} from '../control/halt.mjs';
+import {acceptsProtocol,policyFiles,portProtocol,protectedPath,requiresApproval} from '../shared/ports.mjs';
+import {firstOfRecord,floorProblem,instructionDigest,stamp} from '../shared/formats.mjs';
+import {graceFor,graceHolds,isLegacyLedger,legacyWarning,ledgerDamage,ledgerGrace,restartFromTip,taskDamage} from '../shared/legacy-inventory.mjs';
 import { dependencyGraph, selectTask } from './dispatch.mjs';
 import { projectInterface } from './interface-handoff.mjs';
 import { workerLimits } from '../sharashka/leash.mjs';
@@ -19,7 +21,8 @@ import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { command, git, gitText, hostLimitsOf, imageId, runLab } from '../shared/lab.mjs';
 import { readRegularFile } from '../shared/lifecycle.mjs';
-import { hasWorktreeChanges, hash, hasText, integrationTipRecorded, json, loadState, stateDir } from '../shared/project.mjs';
+import { providerModelsOf, useProviderModels } from '../shared/provider.mjs';
+import { checkIntegrationTip, configName, hasWorktreeChanges, hash, hasText, integrationTipRecorded, json, loadState, stateDir } from '../shared/project.mjs';
 import { pathsOverlap, repoPath, validateGost, validateScope } from '../shared/pipeline-contract.mjs';
 import { orderPaths, overlappingOwedPath, validateDefer } from './owed.mjs';
 
@@ -54,7 +57,7 @@ export function splitOrders(bytes) {
 }
 
 async function readLedger(directory, number) {
-  const ledger = json(await readFile(join(directory, 'ledger.json')), 'ledger.json');
+  const ledger = await readLedgerFile(directory);
   if (ledger.version !== 1 || ledger.revision !== number || !Array.isArray(ledger.tasks) || !ledger.tasks.length) {
     throw new Error('고스플란 원장 판본이 손상되었습니다.');
   }
@@ -77,17 +80,17 @@ async function readLatestLedger(root) {
 export async function latest(root,{repairInvalidStop=false, onInvalidHalt}={}) {
   const ledger = await readLatestLedger(root);
   if (!ledger) return undefined;
-  if (ledger.portProtocol===portProtocol) {
-    const origin=ledger.inputRevision===ledger.revision ? ledger : json(await readFile(join(recordDir(root,ledger.inputRevision),'ledger.json')),'발령 원장');
+  if (acceptsProtocol(ledger.portProtocol)) {
+    const origin=ledger.inputRevision===ledger.revision ? ledger : await readLedgerFile(recordDir(root,ledger.inputRevision));
     if (origin.campaign!==ledger.campaign || origin.retryVersion!==ledger.retryVersion) throw Error('발령 당시 재시도 예산 판본이 다릅니다.');
     try { await validateHalts(root,ledger); }
     catch (error) {
       if (onInvalidHalt) throw await onInvalidHalt(error, ledger);
       if (!repairInvalidStop || !error.message.startsWith('ILLEGAL_HALT') || ledger.revision<2) throw error;
-      const prior=JSON.parse(await readFile(join(recordDir(root,ledger.revision-1),'ledger.json')));
+      const prior=await readLedgerFile(recordDir(root,ledger.revision-1));
       const changed=ledger.tasks.filter((task,i)=>!isDeepStrictEqual(task,prior.tasks[i]));
       // Replay a rejected halt proposal only from the adjacent, still-current task and tree.
-      if (prior.portProtocol!==portProtocol || prior.revision!==ledger.revision-1 ||
+      if (!acceptsProtocol(prior.portProtocol) || prior.revision!==ledger.revision-1 ||
           prior.campaign!==ledger.campaign || prior.inputRevision!==ledger.inputRevision || prior.ref!==ledger.ref ||
           prior.tasks.length!==ledger.tasks.length || prior.head!==ledger.head || gitText(root,['rev-parse',prior.ref])!==prior.head ||
           changed.length!==1 || changed[0].state!=='QUARANTINED' || changed[0].id!==selectTask(prior)?.id) throw error;
@@ -106,7 +109,9 @@ export async function publish(root, ledger, files = {}) {
   const dir = controllerDir(root);
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const temp = await mkdtemp(join(dir, '.prepare-'));
-  const next = { ...ledger, revision: ledger.revision + 1 };
+  // A ledger a released version opened is continued under the inventory; each revision written for it records that.
+  const carried = ledgerGrace(root, ledger);
+  const next = { ...ledger, ...(carried ? { legacyGrace: carried } : {}), revision: ledger.revision + 1 };
   let wake;
   try {
     wake = await sealRevision(root,ledger,files);
@@ -115,13 +120,16 @@ export async function publish(root, ledger, files = {}) {
       await mkdir(dirname(path), { recursive: true, mode: 0o700 });
       await writeFile(path, bytes, { mode: 0o400, flag: 'wx' });
     }
-    await writeFile(join(temp, 'ledger.json'), JSON.stringify(next, null, 2) + '\n', { mode: 0o400 });
+    // A ledger that opens a new order is first written now. Later revisions keep what the one before them said.
+    const first = next.inputRevision === next.revision ? undefined
+      : await readFile(join(recordDir(root, ledger.revision), 'ledger.json')).then(bytes => firstOfRecord(bytes.toString('utf8'), value => value.campaign === next.campaign), () => undefined);
+    await writeFile(join(temp, 'ledger.json'), JSON.stringify(stamp('ledger', next, first), null, 2) + '\n', { mode: 0o400 });
     try {
       const commit=()=>rename(temp,join(dir,revision(next.revision)));
       if (ledger.plan?.task) await admission(root,ledger.plan.task,commit);
       else await commit();
     } catch (error) {
-      if (['EEXIST', 'ENOTEMPTY'].includes(error.code)) throw new Error('같은 원장 판본을 다른 요청이 먼저 갱신했습니다.');
+      if (['EEXIST', 'ENOTEMPTY'].includes(error.code)) throw new Error('같은 원장 판본을 다른 요청이 먼저 갱신했습니다 · 원인: 같은 저장소의 다른 작업 트리나 명령이 이 원장을 먼저 바꿨습니다. 다음: gosplan status로 원장의 현재 상태를 확인하고, 이어 갈 일이면 execute를 다시 실행하세요.');
       throw error;
     }
   } finally {
@@ -148,6 +156,160 @@ export function baseFile(root, commit, path) {
   const rows = linesAt(root, commit, path);
   if (rows.length !== 1 || rows[0].path !== path) throw new Error('기준 커밋에 일반 파일이 필요합니다 · ' + path);
   return git(root, ['cat-file', 'blob', rows[0].oid]);
+}
+
+// The settings of an order come from one commit: the integration baseline sealed when the order was
+// prepared. An order started by 0.14.7 or earlier has no seal: it reads the integration tip it recorded,
+// which is what the intake showed the user, and falls back to the base commit only when that is gone.
+// A ledger that carries `settings` reads host settings from the commit it sealed. One opened by 0.14.7 or
+// earlier keeps reading them where that version did, at the commit the order started from: its worker space and
+// its limits do not change halfway.
+export function settingsCommit(root, ledger) {
+  if (ledger.settings?.commit) return ledger.settings.commit;
+  const damaged = ledgerDamage(root, ledger);
+  if (damaged) throw new Error(damaged);
+  return ledger.originHead ?? ledger.head;
+}
+// The model order of an order's calls, from the same sealed settings its limits come from (decision 46).
+export function providerModelsAt(root, commit) {
+  let text;
+  try { text = baseFile(root, commit, 'lubyanka.json'); } catch { return providerModelsOf({}); }
+  return providerModelsOf(json(text, '기준 설정'));
+}
+export const providerModelsFor = (root, ledger) => providerModelsAt(root, settingsCommit(root, ledger));
+export const useModelsAt = (root, commit) => useProviderModels({providerModels: providerModelsAt(root, commit)});
+export const useModelsFor = (root, ledger) => useProviderModels({providerModels: providerModelsFor(root, ledger)});
+const settingNames = ['lubyanka.json', ...policyFiles];
+const blobAt = (root, commit, name) => {
+  const shown = command('git', ['rev-parse', '--verify', '--quiet', commit + ':' + name], root);
+  return shown.status === 0 ? shown.stdout.toString().trim() : null;
+};
+export function sealSettings(root, baseline) {
+  if (!baseline) return undefined;
+  const files = {};
+  for (const name of settingNames) { const oid = blobAt(root, baseline, name); if (oid) files[name] = oid; }
+  return {commit: baseline, files};
+}
+const changedKeys = (root, from, to) => {
+  try {
+    const a = JSON.parse(git(root, ['cat-file', 'blob', from]).toString()), b = JSON.parse(git(root, ['cat-file', 'blob', to]).toString());
+    const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(key => !isDeepStrictEqual(a[key], b[key]));
+    return keys.join(', ') || '(내용)';
+  } catch { return '(내용)'; }
+};
+const settingsDiffer = (root, left, right) => settingNames.filter(name => blobAt(root, left, name) !== blobAt(root, right, name));
+// Returns {refuse}, {stop}, {warn} or {}.
+// The base commit of a work branch must carry the settings of the integration baseline. Returns the refusal text.
+// `legacy` is for a task begun before stamps: it is not refused, and the text says what it does read.
+export function settingsRefusal(root, head, baseline, integrationRef, legacy = false) {
+  integrationRef ??= (() => { try { return JSON.parse(baseFile(root, baseline, 'lubyanka.json')).integrationBranch; } catch { return undefined; } })();
+  for (const name of settingNames) {
+    const had = blobAt(root, head, name), now = blobAt(root, baseline, name);
+    if (had !== now) {
+      return '작업 브랜치의 기준 커밋이 가진 설정이 통합 기준과 다릅니다 · ' + name + '(' + (had && now ? changedKeys(root, had, now) : '(내용)') +
+        ') · 기준 커밋 ' + head.slice(0, 12) + ' · 통합 기준 ' + baseline.slice(0, 12) + '(' + (integrationRef ?? '통합 브랜치') +
+        (legacy ? '). 이 지시는 설정을 봉인하는 판 이전에 시작해 이어 갑니다. 이미 연 원장은 그 원장이 시작한 기준 커밋의 설정을 그대로 읽고, 새로 여는 원장은 통합 기준의 설정을 봉인하며 그 원장이 옛 지시를 위해 열렸다는 사실(legacyGrace)을 남겨 발령부터 정산까지 경고로 이어 갑니다. 다음: 가능하면 통합 브랜치의 끝에서 작업 브랜치를 다시 만들어 begin부터 시작하세요.'
+          : '). 워커가 보는 범위와 검사 한도는 통합 기준의 설정으로 정합니다. 다음: 통합 브랜치의 끝에서 작업 브랜치를 다시 만들어 begin부터 시작하세요.');
+    }
+  }
+}
+// The seal a ledger carries for a task the inventory lists holds only for the order and the branch the listing records:
+// the ledger's own original instruction (checked against its sealed digest) and ref are what the seal is tested against.
+async function holdsGrace(root, ledger) {
+  if (typeof ledger?.legacyGrace?.task !== 'string') return false;
+  try {
+    const original = await controlFile(recordDir(root, ledger.inputRevision), 'original.txt');
+    if (hash(original) !== ledger.digests?.['original.txt']) return false;
+    return graceHolds(root, ledger, {instruction: instructionDigest(original.toString('utf8')), ref: ledger.ref});
+  } catch { return false; }
+}
+
+// A listed task can be continued by one order only (decision 42). The ledgers on record that carry the seal of this task,
+// other than the chain of orders the active one replaces, are an earlier claim.
+async function refuseSecondClaim(root, grace, active) {
+  const directory = controllerDir(root), found = new Map();
+  for (const name of (await readdir(directory).catch(() => [])).filter(row => /^\d{12}$/u.test(row)).sort()) {
+    try {
+      const value = JSON.parse(await readFile(join(directory, name, 'ledger.json'), 'utf8'));
+      if (typeof value.campaign === 'string') found.set(value.campaign, value);
+    } catch { /* an unreadable revision is not a claim */ }
+  }
+  const chain = new Set();
+  for (let at = active?.campaign; at && !chain.has(at); at = found.get(at)?.supersedes) chain.add(at);
+  const taken = [...found.values()].find(value => value.legacyGrace?.task === grace.task && !chain.has(value.campaign));
+  if (taken) throw new Error('이 옛 과업은 이미 다른 원장이 이어받았습니다 · 원인: 옛 과업 목록의 항목 ' + grace.task.slice(0, 8) + '을 원장 ' + taken.campaign.slice(0, 12) +
+    '이 이어받았고(과업 ' + String(taken.plan?.task ?? '').slice(0, 8) + '), 같은 항목을 두 번째 원장이 이어받을 수 없습니다. 다음: 그 원장을 같은 브랜치에서 이어 가려면 gosplan replace를 쓰고, 새로 하려면 통합 브랜치의 끝에서 새 브랜치를 만들어 지시 원문으로 새 과업을 begin하세요(--resume 없이).');
+}
+
+// A task 0.14.7 began cannot be merged from a branch whose recorded documents differ from the integration tip's: the merge
+// candidate carries the tip's, and the merge check compares it with what the task recorded. Said before any worker runs.
+function unmergeablePaths(root, owner) {
+  return Object.entries(owner.hashes ?? {}).filter(([path, digest]) => {
+    try { return hash(git(root, ['show', owner.baseline + ':' + path])) !== digest; } catch { return true; }
+  }).map(([path]) => path);
+}
+
+// The refusal for a task that cannot be merged from its branch, with the way out.
+export function unmergeableRefusal(root, owner, differing, ran = false) {
+  let integration; try { integration = JSON.parse(baseFile(root, owner.baseline, 'lubyanka.json')).integrationBranch; } catch { /* named without it */ }
+  return '이 지시는 이 브랜치로 병합 검증을 통과할 수 없어 ' + (ran ? '다음 워커를 돌리기 전에' : '워커를 돌리기 전에') + ' 멈춥니다 · 원인: 0.14.7이 시작한 과업이고 작업 브랜치의 ' + differing.join(', ') +
+    '가 통합 브랜치' + (integration ? '(' + integration + ')' : '') + ' 끝의 것과 다릅니다. 병합 후보는 통합 브랜치 끝의 정본을 가지므로 verify merge가 "시험 후보에서 정본이나 정답지가 달라졌습니다"로 거부합니다(0.14.7도 같습니다). ' + restartFromTip(integration);
+}
+
+// A ledger a released version opened, or one this code opened for a listed task, is held to the same test as a new order
+// (decision 47): refused before any worker runs when its branch cannot pass the merge check.
+// Only where no worker has run: a ledger a worker ran in goes on to its end with the legacy warning, and the refusal of
+// verify merge names the way out (decision 52). The refusal says "before any worker runs" only where that is true.
+export const noWorkerYet = ledger => ledger.tasks.every(task => task.state === 'PENDING' || task.state === 'PURGED' || (task.state === 'IN_PROGRESS' && !task.worker && task.attempt <= 1));
+// Whether a worker has run in the ledger at some time, read from what the history keeps and not from the worker record that
+// the run clears after a correction, a purge, a recovery or a wait (decision 63).
+export const workerRan = ledger => ledger.tasks.some(task => task.worker || task.state === 'PURGED' || task.attempt > 1 || task.priorRecord || task.patchTree ||
+  task.patchRef || task.retained?.length || task.obsolete?.length || task.decisions?.length);
+export async function legacyMergeRefusal(root, ledger) {
+  if (!ledger?.plan?.task || !noWorkerYet(ledger)) return undefined;
+  const legacy = ledger.settings ? await holdsGrace(root, ledger) : isLegacyLedger(root, ledger);
+  if (!legacy) return undefined;
+  let owner;
+  try { owner = await loadState(stateDir(root)); } catch { return undefined; }
+  if (owner?.task !== ledger.plan.task || !owner.baseline) return undefined;
+  const differing = unmergeablePaths(root, owner);
+  return differing.length ? unmergeableRefusal(root, owner, differing, workerRan(ledger)) : undefined;
+}
+
+export async function settingsGuard(root, ledger, integrationRef) {
+  const base = ledger.originHead ?? ledger.head;
+  const tip = integrationRef ? branchHead(root, integrationRef) : undefined;
+  if (tip) await checkIntegrationTip(root, tip);
+  // A ledger without its settings seal is older than the seal only when the inventory lists its campaign. Any other is damaged.
+  const damaged = ledgerDamage(root, ledger);
+  if (damaged) return {refuse: damaged};
+  const unmergeable = await legacyMergeRefusal(root, ledger);
+  if (unmergeable) return {refuse: unmergeable};
+  if (ledger.settings) {
+    const sealed = ledger.settings;
+    // A ledger this code opened for a task the inventory lists carries the proof of it (legacyGrace): what would
+    // refuse or stop a new order is a warning here, from dispatch through settlement.
+    const grace = await holdsGrace(root, ledger);
+    const refusal = settingsRefusal(root, base, sealed.commit, integrationRef);
+    if (refusal) return grace ? {warn: refusal.replace(/ 다음: .*$/u, '') + ' · 이 지시는 설정을 봉인하는 판 이전에 시작했고 원장이 그 사실(legacyGrace)을 담고 있어 이어 갑니다. 워커 공간과 한도는 원장이 봉인한 통합 기준의 설정을 씁니다. 다음: 가능하면 통합 브랜치의 끝에서 새로 시작하세요.'} : {refuse: refusal};
+    if (tip) for (const name of Object.keys(sealed.files)) {
+      const now = blobAt(root, tip, name);
+      if (now !== sealed.files[name]) {
+        const text = '통합 브랜치의 설정이 이 지시를 발령한 뒤 바뀌었습니다 · ' + name + '(' +
+          (now ? changedKeys(root, sealed.files[name], now) : '(내용)') + ') · 발령 때 ' + sealed.files[name].slice(0, 12) + ' · 지금 ' + (now ?? '없음').slice(0, 12) +
+          '(' + tip.slice(0, 12) + ').';
+        if (grace) return {warn: text + ' 이 지시는 설정을 봉인하는 판 이전에 시작했고 원장이 그 사실(legacyGrace)을 담고 있어 발령 때 봉인한 설정으로 이어 갑니다. 다음: 가능하면 통합 브랜치의 끝에서 새로 시작하세요.'};
+        return {stop: text + ' 바뀐 설정으로 워커 공간과 검사를 다시 정해야 해서 멈춥니다. 다음: 통합 브랜치의 끝에서 작업 브랜치를 다시 만들어 같은 지시로 begin부터 시작하세요. 설정이 바뀌어 예심의 입력이 달라지므로 승인은 새로 받습니다.'};
+      }
+    }
+    return grace ? {warn: legacyWarning('원장 · legacyGrace')} : {};
+  }
+  // Started by 0.14.7 or earlier: continue, and say what differs.
+  const seen = settingsCommit(root, ledger);
+  const differing = [...new Set([...settingsDiffer(root, base, seen), ...(tip ? settingsDiffer(root, seen, tip) : [])])];
+  return {warn: differing.length ? '이 지시는 설정을 하나로 봉인하는 판 이전에 시작해, 설정이 달라도 이어 갑니다 · ' + differing.join(', ') +
+    ' · 기준 커밋 ' + base.slice(0, 12) + ' · 통합 기준 ' + (tip ?? seen).slice(0, 12) + '. 워커 공간과 한도는 이 지시가 발령된 때 읽던 기준 커밋의 설정을 그대로 씁니다. 다음: 가능하면 통합 브랜치의 끝에서 새로 시작하세요.'
+    : legacyWarning('원장 · 설정 봉인 없음')};
 }
 
 function verifyTarget(root, head, name) {
@@ -261,16 +423,80 @@ function branchHead(root, ref) {
   return shown.status === 0 ? shown.stdout.toString().trim() : undefined;
 }
 
-// What is left of a ledger is quarantined, or waits behind a quarantined task and cannot start: nothing can
-// run. Returns the tasks that are left, or null when something can still run or nothing is quarantined.
-function stalled(ledger) {
+// A ledger a released version opened that no worker has run for: nothing in it has been spent, and the way out that
+// the refusal of an unmergeable branch names (the same order, issued again from a branch at the integration tip) replaces it.
+function unrunLegacy(ledger, root) {
+  return Boolean(root && ledger.plan && !ledger.settings && isLegacyLedger(root, ledger) &&
+    noWorkerYet(ledger));
+}
+
+// The one judgement of a ledger that stands still with work left in it (decision 58). Returns null when the ledger can go on,
+// and otherwise {open, kind, detail}: the tasks that are left, why it rests, and what the person reads of that. `kind`:
+//   waiting            a provider that comes back (a quota, an overload, a timeout) is waited for
+//   provider-refusal   a provider the user has to fix (a login, a missing command)
+//   timeout-refusal    the calls did not come back in their time three times in a row: a setting has to change
+//   settings-changed   the integration branch's settings changed after the order was issued
+//   unrun-legacy       an order a released version opened that no worker has run for, refused before any worker (decisions 47, 52)
+//   damaged            a record that lost its settings seal, refused by every command that would run it
+//   below-floor        a record older than the floor, which this version does not continue
+//   quarantined        every task that is left is quarantined: nothing can run
+// A resting ledger is replaced by `gosplan replace` on its branch or by the same order issued again from the integration tip.
+// `integrationRef` is the integration branch, to judge a change of its settings against the seal.
+export const timeoutRefusals = 3;
+// A worker, an abort review or an audit that is running now (decision 65): its reservation names a process that is alive. Such a ledger
+// does not rest, whatever record of an earlier hold it still carries.
+// The process is the one that wrote the reservation (its start time is compared with the recorded one, as a lease is). Where that cannot be
+// told (another user's process, ps not allowed) it does not count as running, and `warn` is told why (decision 74).
+export function runningTask(task, warn, start) {
+  const lease = task.politruk?.status === 'RUNNING' ? task.politruk : task.worker;
+  if (!['RUNNING', 'CHECKING_ABORT'].includes(lease?.status) || !Number.isSafeInteger(lease.pid) || lease.pid < 1) return false;
+  const found = leaseProcess(lease.pid, lease.started, start);
+  if (found === 'unknown') warn?.('과업 ' + task.id + '의 실행 예약(pid ' + lease.pid + ')이 지금도 도는지 확인할 수 없어(다른 사용자의 프로세스이거나 ps를 쓸 수 없음) 실행 중으로 보지 않았습니다. 그 프로세스가 이 원장의 실행이면 끝나기를 기다린 뒤 이어 가세요.');
+  return found === 'alive';
+}
+// The step that restarts a ledger that waits ends the wait there (decision 65). What it counted stays, so that a wait that goes on keeps its
+// first start and the waits that did not come back in their time still add up to the refusal.
+export function resumeRun(task) {
+  if (task.waiting) { task.waitedBefore = task.waiting; delete task.waiting; }
+}
+// The cause a hold recorded, without the closing sentences of the message it came in (what was not spent, and its own next step).
+const stopCause = reason => String(reason ?? '').replace(/\s+/gu, ' ').split(/\. 시도 횟수를 쓰지 않았고/u)[0].slice(0, 300);
+export async function restingLedger(root, ledger, integrationRef, warn) {
   const open = ledger.tasks.filter(task => task.state !== 'DONE');
+  if (!open.length) return null;
+  // A run that is alive is no rest, whatever it still carries of an earlier wait or refusal (decision 65).
+  if (open.some(task => runningTask(task, warn))) return null;
+  // The settings of the integration branch that differ from the ones this ledger sealed: a ledger in that state stops where it
+  // dispatches or settles, whatever else it waits for, and a replacement on the same branch would seal the old ones again.
+  const settingsChanged = async () => {
+    if (!root || !integrationRef || !ledger.settings || !ledger.plan) return [];
+    const tip = branchHead(root, integrationRef);
+    const changed = tip ? Object.keys(ledger.settings.files).filter(name => blobAt(root, tip, name) !== ledger.settings.files[name]) : [];
+    return changed.length && !await holdsGrace(root, ledger) ? changed : [];
+  };
+  const rest = async (kind, detail) => ({open, kind, detail, settingsChanged: await settingsChanged()});
+  if (unrunLegacy(ledger, root)) return rest('unrun-legacy', '0.14.7 이하가 발령한 원장에서 워커가 아직 돌지 않았습니다');
+  // A ledger that lost its settings seal is refused by every command that would run it: its order is open too, and the
+  // refusal names the way out (the same order issued again).
+  const damage = ledger.plan && root && ledgerDamage(root, ledger);
+  if (damage) return rest('damaged', String(damage).split(' 다음: ')[0].slice(0, 300));
+  // A ledger older than the floor is not continued by this version, so nothing in it can run: its order is open,
+  // and issuing the same order again is the way out that its refusal names.
+  if (ledger.plan && !acceptsProtocol(ledger.portProtocol) && floorProblem({...ledger,version:1})) return rest('below-floor', '이 판이 이어 가는 하한보다 오래된 원장입니다');
+  const held = open.find(task => task.providerRefusal || task.waiting);
+  if (held?.providerRefusal) {
+    const timedOut = (held.providerRefusal.timeouts ?? 0) >= timeoutRefusals;
+    return rest(timedOut ? 'timeout-refusal' : 'provider-refusal', '과업 ' + held.id + ' · ' + stopCause(held.providerRefusal.reason));
+  }
+  if (held?.waiting) return rest('waiting', '과업 ' + held.id + ' · ' + stopCause(held.waiting.reason));
+  const changed = await settingsChanged();
+  if (changed.length) return rest('settings-changed', '통합 브랜치의 설정이 발령한 뒤 바뀌었습니다 · ' + changed.join(', '));
   if (!open.some(task => task.state === 'QUARANTINED')) return null;
   try {
     const runnable = selectTask(ledger);
     if (runnable && runnable.state !== 'QUARANTINED') return null;
   } catch { return null; }
-  return open;
+  return rest('quarantined', open.filter(task => task.state === 'QUARANTINED').map(task => '과업 ' + task.id + ' · ' + (task.hold ?? '격리')).join(', '));
 }
 
 async function cleanIntegrationBase(root, owner, ref, integrationRef, tip) {
@@ -278,30 +504,59 @@ async function cleanIntegrationBase(root, owner, ref, integrationRef, tip) {
     await integrationTipRecorded(root, tip) && !await hasWorktreeChanges(root);
 }
 
-// The order's branch is gone, and with it the place to continue or replace the order. The same order, as it
-// was or with something added, is issued again from the integration tip. It is not closed: it goes on.
-async function reissuedAfterLoss(root, previous, owner, ref, integrationRef, tip) {
-  if (!previous.intakeSeal || !previous.plan?.task || previous.plan.task === owner.task || !stalled(previous)) return false;
-  if (previous.ref === ref || branchHead(root, previous.ref) !== undefined) return false;
+// The order's ledger rests (restingLedger). Where it was quarantined its branch is gone, and with it the place to continue or replace
+// the order. Where it waits, was refused or stopped, its branch may still stand: the order is replaced from there or, as here, issued
+// again from the integration tip. The same order, as it was or with something added, goes on. It is not closed.
+async function reissuedAfterLoss(root, previous, owner, ref, integrationRef, tip, rest) {
+  // A ledger below the floor, and one damaged beyond running, count the same: neither is continued.
+  const belowFloor = ['unrun-legacy', 'damaged', 'below-floor'].includes(rest?.kind);
+  if (!rest || (!previous.intakeSeal && !belowFloor) || !previous.plan?.task || previous.plan.task === owner.task) return false;
+  // A ledger below the floor counts as one whose branch is gone, whether or not the branch still exists; so does one that rests
+  // for something other than a quarantine.
+  if (previous.ref === ref || (rest.kind === 'quarantined' && branchHead(root, previous.ref) !== undefined)) return false;
   if (!await cleanIntegrationBase(root, owner, ref, integrationRef, tip)) return false;
+  return orderFollows(root, previous, owner);
+}
+
+// A piece of an order as it was, whatever white space ends it, or with something added from the next line on.
+export function sectionFollows(was, now) {
+  const text = String(was).trimEnd();
+  if (!text) return false;
+  if (String(now).trimEnd() === text) return true;
+  const addition = String(now).slice(text.length);
+  return String(now).startsWith(text) && Boolean(addition.trim()) && /^[^\S\r\n]*[\r\n]/u.test(addition);
+}
+
+async function sealedOriginal(root, previous) {
   const original = await controlFile(recordDir(root, previous.inputRevision), 'original.txt');
   if (hash(original) !== previous.digests['original.txt']) throw Error('격리된 원문의 지문이 다릅니다.');
-  // The same order: as it was, whatever white space ends it, or with something added from the next line on.
-  const text = original.toString('utf8').trimEnd();
-  if (!text) return false;
-  if (owner.instruction.trimEnd() === text) return true;
-  const addition = owner.instruction.slice(text.length);
-  return owner.instruction.startsWith(text) && Boolean(addition.trim()) && /^[^\S\r\n]*[\r\n]/u.test(addition);
+  return original;
+}
+
+// The same order as the one a ledger sealed: as it was, whatever white space ends it, or with something added from the next line on.
+async function orderFollows(root, previous, owner) {
+  return sectionFollows((await sealedOriginal(root, previous)).toString('utf8'), owner.instruction);
+}
+
+// Each task of the earlier order is, in the new one, the same section or that section with lines added (decision 73). A task that is
+// done does not make another one's rewrite the same order. The sections of the earlier order are told by where its tasks began and ended.
+async function sectionsFollow(root, previous, parts) {
+  const original = await sealedOriginal(root, previous);
+  if (parts.length < previous.tasks.length) return false;
+  return previous.tasks.every((task, index) => Number.isSafeInteger(task.rawStart) && Number.isSafeInteger(task.rawEnd) &&
+    sectionFollows(original.subarray(task.rawStart, task.rawEnd).toString('utf8'), parts[index]));
 }
 
 // The integrated history has changed what each remaining task was to write, after the order was
 // opened: the order was settled by another route the hooks accepted, a merge on the remote for one.
 // Its ledger then no longer holds a different order back. An order that was only given up leaves its
 // targets as they were, and stays owed: it continues by an amended order or a replacement.
-async function settledElsewhere(root, previous, owner, tip) {
+async function settledElsewhere(root, previous, owner, tip, rest) {
   if (!previous.plan?.task || previous.plan.task === owner.task) return false;
-  const open = stalled(previous);
-  if (!open) return false;
+  // Only a ledger quarantined for exhausted retries can be closed by a change made elsewhere (decision 68). One that waits for a provider,
+  // was refused, timed out or stopped on a setting comes back when its cause is gone: a changed target does not say its order was met.
+  if (rest?.kind !== 'quarantined') return false;
+  const open = rest.open;
   if (!tip || tip !== owner.head || !await integrationTipRecorded(root, tip)) return false;
   // The change must come after every point the order itself reached: the integration tip when its ledger
   // was opened, and the head its own work had. A ledger opened by an earlier version has no record of the
@@ -340,7 +595,30 @@ async function settledElsewhere(root, previous, owner, tip) {
   return { tip, since: opened, tasks };
 }
 
-export async function prepare(root, control, replace = false) {
+// The stops whose ledger is replaced with what it spent and banned carried over (decisions 66 and 79).
+export const resumingKinds = ['waiting', 'provider-refusal', 'timeout-refusal', 'settings-changed'];
+const restLabels = {waiting:'제공자 응답 대기', 'provider-refusal':'제공자 거부(로그인·명령)', 'timeout-refusal':'시간 초과 거부(설정을 올려야 함)',
+  'settings-changed':'설정 변경 멈춤', 'unrun-legacy':'0.14.7 이하가 발령해 워커가 아직 돌지 않은 원장', damaged:'손상', 'below-floor':'하한보다 오래된 원장', quarantined:'격리'};
+// What the refusal to open a new order says about the ledger that holds it back: which one, in what state, why it stands, and the
+// commands that are open in that state (decision 59). The head of the refusal does not change.
+function holdingBack(previous, rest) {
+  const branch = String(previous.ref ?? '').replace(/^refs\/heads\//u, '');
+  const where = '원장 ' + previous.campaign.slice(0, 12) + '(브랜치 ' + branch + ', ' + previous.tasks.filter(task => task.state !== 'DONE').map(task => task.id + ' ' + task.state).join(', ') + ')';
+  if (!rest) return ' 원인: ' + where + '는 실행할 수 있는 과업이 남아 있어 끝나지 않았습니다. 다음: (1) 그 브랜치(' + branch + ')에서 execute로 이어 가세요; (2) 그 브랜치에서 같은 지시를 다시 begin했다면 gosplan replace <지시 폴더>로 이 원장을 대신하세요. 이 상태의 원장은 미룰 수 없습니다.';
+  const ways = {
+    waiting: ['원인을 고친 뒤, 그 브랜치에서 다른 지시를 begin하지 않았다면 그 브랜치에서 execute로 이어 가기(다른 지시를 begin한 뒤에는 이 길이 같은 거부로 돌아오니 (2)를 쓰세요)', '그 브랜치에서 gosplan replace <지시 폴더>로 같은 지시(또는 원문에 줄을 더한 지시)로 대신하기', '통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin한 뒤 execute로 다시 발령하기'],
+    'settings-changed': ['통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin한 뒤 execute로 다시 발령하기(이 브랜치에서는 대신할 수 없습니다)'],
+    quarantined: ['지시를 바꾸고 새 계획 승인을 받은 뒤 그 브랜치에서 gosplan replace <지시 폴더>로 대신하기', '그 브랜치를 병합하고 지운 뒤 통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin해 다시 발령하기'],
+  };
+  ways['provider-refusal'] = ways.waiting;
+  // The same sealed limits are read again by the branch itself and by replace: only a raised setting and a new branch end the refusal.
+  ways['timeout-refusal'] = ['통합 브랜치의 lubyanka.json에서 거부가 말한 설정(model_timeout 또는 audit_timeout)을 올린 뒤, 그 끝에서 새 브랜치를 만들어 같은 지시로 begin하고 execute로 다시 발령하기(이 브랜치의 execute와 replace는 봉인한 한도를 다시 써서 같은 거부로 돌아옵니다)'];
+  ways['unrun-legacy'] = ['그 브랜치가 병합 검사를 통과하면 그 브랜치에서 execute로 이어 가기', '통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin한 뒤 execute로 다시 발령하기'];
+  const open = ways[rest.settingsChanged?.length ? 'settings-changed' : rest.kind] ?? ['통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin한 뒤 execute로 다시 발령하기'];
+  return ' 원인: ' + where + '가 멈춰 있습니다 · ' + (restLabels[rest.kind] ?? rest.kind) + ' · ' + rest.detail + '. 다음: ' + open.map((way, index) => '(' + (index + 1) + ') ' + way).join('; ') + '. 다른 지시를 먼저 열려면 지시 폴더에 defer.json으로 그 campaign과 이유를 적어 미루세요.';
+}
+
+export async function prepare(root, control, replace = false, warnings = []) {
   const unfinished = '미완료 원장이 있어 새 지시 묶음을 열 수 없습니다.';
   const blockedBy = error => replace ? error : Error(unfinished + ' ' + error.message, {cause:error});
   const readDefer = () => !replace && controlFile(control, 'defer.json').catch(error => {
@@ -358,7 +636,7 @@ export async function prepare(root, control, replace = false) {
   files['original.txt']=Buffer.from(owner.instruction);
   const actions=clarifiedActions(intake.record,intake.actions);
   files['clarified_axioms.json']=Buffer.from(JSON.stringify({seal:intake.seal, axes:intake.record.draft.axes, decisions:intake.decisions,
-    ...(actions?.length ? {actions} : {}),...(intake.carried ? {carried:intake.carried} : {})}));
+    ...(actions?.length ? {actions} : {}),...(Array.isArray(intake.documentsOnly) && intake.documentsOnly.length ? {documentsOnly:intake.documentsOnly} : {}),...(intake.carried ? {carried:intake.carried} : {})}));
   const documents=intake.documents ?? intake.record.documents;
   const openings=intake.record.openings;
   const readOpenings=intake.record.readOpenings;
@@ -401,39 +679,74 @@ export async function prepare(root, control, replace = false) {
   const held = !activeEnded && previous?.tasks.find(t=>t.state !== 'DONE');
   const head = gitText(root, ['rev-parse', ref]);
   const originHead=owner.head;
+  // A task the inventory lists (begun by 0.14.7 or earlier) continues: the ledger opened for it seals the integration
+  // baseline's settings and says why (legacyGrace), and the output carries the warnings. Another task without its base is damaged.
+  const grace = owner.baseline ? graceFor(root, owner) : undefined;
+  if (owner.baseline) {
+    const damaged = taskDamage(root, owner);
+    if (damaged) throw new Error(damaged);
+    if (grace) {
+      const differing = unmergeablePaths(root, owner);
+      if (differing.length) throw new Error(unmergeableRefusal(root, owner, differing));
+      // The order this one replaces, or the same task prepared again, is no second claim; any other earlier order is.
+      await refuseSecondClaim(root, grace, replace || active?.plan?.task === owner.task ? active : undefined);
+    }
+    const refusal = settingsRefusal(root, owner.head, owner.baseline, undefined, grace !== undefined);
+    if (grace) warnings.push(legacyWarning('gosplan prepare'));
+    if (refusal && grace === undefined) throw new Error(refusal);
+    if (refusal) warnings.push(refusal);
+  }
   const approved = await approvedPlan(root,{head,originHead,ref,digests,tasks,intakeSeal:intake.seal});
   if (head!==originHead) throw Error('예심 기준 커밋이 이동했습니다.');
+  // A record of the earlier order that cannot be read is the reason given to an order that defers or carries a debt.
+  const judged = async check => {
+    try { return await check(); }
+    catch (error) { throw owed || deferInput ? blockedBy(error) : error; }
+  };
+  // Whether the ledger that holds the order back rests, and why (decision 58).
+  const rest = held ? await judged(() => restingLedger(root, previous, approved.integrationRef, text => warnings.push(text))) : null;
   if (replace) {
     if (!held || previous.ref !== ref || previous.head !== head ||
         (!previous.plan && !previous.tasks.some(t=>t.attempt > 0) && previous.campaign === campaign)) {
       throw new Error('기존 작업과 같은 브랜치와 기준에서 재발령하세요.' +
         (unfinishedCarrier && owed.ref === ref ? ' ' + unfinishedCarrier : ''));
     }
+    // A run that is going on is not replaced under its own feet: its result would be thrown away (decision 65).
+    if (previous.tasks.some(task => runningTask(task, text => warnings.push(text)))) {
+      throw new Error('실행 중인 원장은 대신할 수 없습니다 · 원인: 과업 ' + held.id + '의 워커나 감찰이 지금 돌고 있습니다(원장 ' + previous.campaign.slice(0, 12) + '). 대신하면 그 결과가 버려집니다. 다음: 그 실행이 끝나기를 기다린 뒤 gosplan status로 상태를 확인하세요. 멈춘 것이면 execute를 다시 실행해 이어 가세요.');
+    }
+    // Only the same order, or the order with lines added, replaces a ledger (decision 67): another order leaves the earlier one owed.
+    // A quarantine is the one stop that asks for a changed order: the user takes the order over and rewrites it (the refusal of a replace that
+    // changes nothing says so), so a quarantined ledger is replaced by a changed order as before.
+    if (previous.intakeSeal && previous.digests['original.txt'] && rest?.kind !== 'quarantined' && !await orderFollows(root, previous, owner) && !await sectionsFollow(root, previous, intake.record.mapped.parts)) {
+      throw new Error('gosplan replace는 같은 지시이거나 원문에 줄을 더한 지시에만 쓸 수 있습니다 · 원인: 이 브랜치의 지시가 앞 지시(원장 ' + previous.campaign.slice(0, 12) + ')와 다릅니다. 앞 지시는 끝나지 않아 빚으로 남아야 하는데 replace는 빚을 남기지 않습니다. 다음: 새 지시의 지시 폴더에 defer.json으로 앞 지시의 campaign(' + previous.campaign + ')과 이유를 적고, 통합 브랜치의 끝에서 만든 새 브랜치에서 새 지시를 발령하세요(execute). 앞 지시를 이어 가려면 그 지시 그대로 replace하세요.');
+    }
     const {binding} = approved;
     const {'defer.json': priorDefer, ...priorDigests} = previous.digests;
     const unchanged = priorDefer ? isDeepStrictEqual(priorDigests, digests) : previous.campaign === campaign;
-    if (binding.task === previous.plan?.task && (held.state !== 'QUARANTINED' || unchanged)) {
+    // A ledger that waits or was refused is replaced by the same order or by it with lines added; it is no quarantine that needs
+    // a changed order (decision 58). One whose settings changed since it was sealed would stop at the same place again.
+    if (rest?.settingsChanged?.length) {
+      throw new Error('통합 브랜치의 설정이 이 지시를 발령한 뒤 바뀌어 같은 브랜치에서 대신할 수 없습니다 · 원인: 통합 브랜치의 설정이 발령한 뒤 바뀌었습니다 · ' + rest.settingsChanged.join(', ') + '. 대신하는 원장도 이 브랜치를 시작할 때 봉인한 설정을 이어 받아 같은 곳에서 다시 멈춥니다. 다음: 통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin부터 시작하세요. 그 브랜치의 execute가 이 원장을 대신합니다.');
+    }
+    const replaceable = ['waiting', 'provider-refusal', 'timeout-refusal'].includes(rest?.kind);
+    if (binding.task === previous.plan?.task && !replaceable && (held.state !== 'QUARANTINED' || unchanged)) {
       throw new Error('격리 작업에는 변경한 지시와 새 계획 승인이 필요합니다.');
     }
     if (await hasWorktreeChanges(root)) throw new Error('기존 변경을 보존하고 깨끗한 작업 트리에서 재발령하세요.');
   }
-  // A record of the earlier order that cannot be read is the reason given to an order that defers or carries a debt.
-  const judged = async check => {
-    try { return await check(); }
-    catch (error) { throw owed || deferInput ? blockedBy(error) : error; }
-  };
   const amended = !replace && held && await judged(() => followsQuarantinedOrder(root,previous,owner,ref,approved.integrationRef,scopes));
   // The integration tip is read once: the settlement is judged against it and the ledger records it.
   const integrationHead = branchHead(root, approved.integrationRef);
-  const settled = !replace && held && !amended && await judged(() => settledElsewhere(root,previous,owner,integrationHead));
+  const settled = !replace && held && !amended && await judged(() => settledElsewhere(root,previous,owner,integrationHead,rest));
   // An order issued again may also find its targets changed since: the ledger then records both.
-  const reissued = !replace && held && !amended && await judged(() => reissuedAfterLoss(root,previous,owner,ref,approved.integrationRef,integrationHead));
+  const reissued = !replace && held && !amended && await judged(() => reissuedAfterLoss(root,previous,owner,ref,approved.integrationRef,integrationHead,rest));
   const blocked = !replace && held && !amended && !settled && !reissued;
   let deferTasks;
   if (owedReady && (replace || amended || settled || reissued)) {
     owed = undefined;
   } else if (!owedReady && blocked) {
-    if (!deferInput) throw unfinishedCarrier ? blockedBy(Error(unfinishedCarrier)) : Error(unfinished);
+    if (!deferInput) throw unfinishedCarrier ? blockedBy(Error(unfinishedCarrier)) : Error(unfinished + holdingBack(previous, rest));
     if (owed) throw Error(unfinished + ' 이미 미뤄 둔 지시가 있습니다 · ' + owed.campaign.slice(0,12));
     if (await haltedWithProof(root, previous)) throw blockedBy(Error('실행 불가 판정으로 끝난 원장은 미룰 수 없습니다.'));
     // The integration and release branches move on under such an order, and no place is left to continue it.
@@ -441,15 +754,15 @@ export async function prepare(root, control, replace = false) {
       throw blockedBy(Error('통합 브랜치나 배포 브랜치에서 발령한 원장은 미룰 수 없습니다.'));
     }
     if (!previous.intakeSeal) throw blockedBy(Error('예심 없이 발령한 원장은 미룰 수 없습니다.'));
-    deferTasks = stalled(previous);
-    if (!deferTasks) throw blockedBy(Error('실행할 수 있는 과업이 남은 원장은 미룰 수 없습니다.'));
+    deferTasks = rest?.open;
+    if (!deferTasks) throw blockedBy(Error('실행할 수 있는 과업이 남은 원장은 미룰 수 없습니다 · 원인: 원장 ' + previous.campaign.slice(0, 12) + '의 워커나 감찰이 돌고 있거나 이어 갈 수 있는 상태입니다. 다음: 그 브랜치에서 execute로 이어 가거나 실행이 끝나기를 기다린 뒤 다시 하세요.'));
     try { await validateHalts(root, previous); }
     catch (error) { throw blockedBy(error); }
   }
   const deferring = deferTasks || owed && !replace && !amended && !reissued;
   if (deferring) {
     if (!deferInput) throw blockedBy(Error('빚진 지시가 있습니다 · '+owed.campaign.slice(0,12)+
-      ' · 그 지시를 이어 가거나, 미루려면 지시 폴더에 defer.json 으로 그 campaign 과 이유를 적으세요'));
+      ' · 그 지시를 이어 가려면 그 지시의 브랜치(' + String(owed.ref ?? '').replace(/^refs\/heads\//u, '') + ')에서 gosplan replace <지시 폴더>를 실행하고, 미루려면 지시 폴더에 defer.json 으로 그 campaign 과 이유를 적으세요'));
     const debt = owed ?? previous;
     try {
       if (!defer) throw deferInput;
@@ -553,10 +866,38 @@ export async function prepare(root, control, replace = false) {
       }
     }
   }
+  // A ledger that waited or was refused is replaced by the same order without the attempts it spent and the bans its rejections left
+  // being cleared (decision 66): a task whose order is unchanged keeps its attempts, one whose order gained lines keeps its bans.
+  // A ledger that stopped on a changed setting is replaced the same way (decision 79).
+  if ((replace || reissued) && resumingKinds.includes(rest?.kind) && previous.intakeSeal) {
+    // A task that is quarantined for exhausted retries carries nothing (decision 78): with its order section changed it is issued with
+    // a fresh count (decision 70). With the section unchanged it stays quarantined, and the new ledger cannot hold the quarantine
+    // (its halt proof is bound to the ledger that made it), so the replacement is refused and the quarantine stays where it is.
+    const stuck = tasks.filter(task => previous.tasks.some(row => row.id === task.id && row.state === 'QUARANTINED' && row.rawHash === task.rawHash));
+    if (stuck.length) {
+      const ids = stuck.map(task => task.id).join(', ');
+      throw new Error('격리된 과업을 그대로 두고는 대신할 수 없습니다 · 원인: 과업 ' + ids + '은 재시도 소진으로 격리되었고 이 지시에서 그 구간이 바뀌지 않았습니다. 대신하면 격리가 풀려 같은 지시로 시도 횟수를 새로 받습니다(원장 ' + previous.campaign.slice(0, 12) + '). 다음: 그 과업의 지시를 고치고 새 계획 승인을 받은 뒤 다시 대신하거나, 멈춘 과업은 원인을 고친 뒤 그 브랜치(' + String(previous.ref ?? '').replace(/^refs\/heads\//u, '') + ')에서 execute로 이어 가세요.');
+    }
+    for (const task of tasks) {
+      const prior = previous.tasks.find(row => row.id === task.id);
+      if (!prior || prior.state === 'DONE' || prior.state === 'QUARANTINED' || task.state !== 'PENDING') continue;
+      if (prior.priorRecord) {
+        const bytes = await controlFile(recordDir(root, prior.priorRecord.revision), 'anti_priors.json');
+        if (hash(bytes) !== prior.priorRecord.digest) throw new Error('재시도 금지 조건 지문이 다릅니다.');
+        task.priorRecord = prior.priorRecord;
+        // The rejections of the ledger that is replaced stay counted: the halt proof of an exhaustion adds them to the ones made here.
+        task.carriedPurges = json(bytes, '재시도 금지 조건').length;
+      }
+      if (prior.preferred) task.preferred = prior.preferred;
+      // A run that was dispatched and has not ended spent no attempt yet.
+      if (prior.rawHash === task.rawHash) task.attempt = ['PENDING', 'PURGED', 'PURGING', 'QUARANTINED'].includes(prior.state) ? prior.attempt : Math.max(0, prior.attempt - 1);
+    }
+  }
   const revision = active?.revision ?? 0;
   return publish(root, { version: 1, portProtocol, retryVersion:replace ? retryBudget(previous.retryVersion).version : limits.version, revision, inputRevision: revision + 1,
-    campaign:files['defer.json'] ? hash(JSON.stringify(digests)) : campaign, ref, head, originHead, integrationHead, dependencies,settlements:[],carry,plan:approved.binding, intakeSeal:intake.seal, digests, tasks,
+    campaign:files['defer.json'] ? hash(JSON.stringify(digests)) : campaign, ref, head, originHead, integrationHead, ...(owner.baseline ? {settings:sealSettings(root,owner.baseline)} : {}),...(grace ? {legacyGrace:grace} : {}), dependencies,settlements:[],carry,plan:approved.binding, intakeSeal:intake.seal, digests, tasks,
     invariants:active?.invariants ?? [], supersedes:replace || amended || settled || reissued ? previous.campaign : activeHalted ? active.campaign : undefined,
+    ...((replace || amended || settled || reissued) && rest ? {supersededStop:{kind:rest.kind, reason:rest.detail}} : {}),
     settledElsewhere:settled || undefined, reissued:reissued || undefined, ...(owed ? {owed} : {}) }, files);
 }
 
@@ -580,6 +921,18 @@ export function observe(root, head, basis, scope, limits = {}) {
   return snapshot;
 }
 
+// The descriptor measurement channel has been run on the macOS runner only. Anywhere else a newly dispatched task keeps
+// the file channel, whose measurement a candidate can forge, and says so, until the host opts in with
+// "measurementChannel": "descriptor" in the configuration of the integration branch.
+export const descriptorPlatform = 'darwin';
+export function measurementChannelFor(config, platform = process.platform) {
+  const setting = config?.measurementChannel;
+  if (setting !== undefined && setting !== 'descriptor')
+    throw new Error('measurementChannel 설정 오류 · 원인: 값 ' + JSON.stringify(setting) + '은 지원하지 않습니다. "descriptor"만 지정할 수 있습니다 · 다음: 통합 브랜치의 ' + configName + '에서 측정 통로 설정을 지우거나 "descriptor"로 고치세요.');
+  if (platform === descriptorPlatform || setting === 'descriptor') return { channel: 'descriptor' };
+  return { channel: 'file', warning: '이 과업의 측정은 파일 통로로 봉인됩니다. 후보가 측정값을 위조할 수 있어 관측 기록에 forgeable 표시가 붙습니다 · 원인: 서술자 통로는 ' + descriptorPlatform + '에서만 시험했고 이 플랫폼은 ' + platform + '입니다 · 다음: 이 플랫폼에서 서술자 통로를 확인했다면 통합 브랜치의 ' + configName + '에 "measurementChannel": "descriptor"를 적어 켜세요.' };
+}
+
 export async function dispatch(root) {
   const ledger = await latest(root);
   if (!ledger) throw new Error('먼저 고스플란 원장을 준비하세요.');
@@ -589,6 +942,9 @@ export async function dispatch(root) {
   if (gitText(root,['symbolic-ref','HEAD']) !== ledger.ref) throw new Error('배차할 작업 브랜치가 다릅니다.');
   const approved = await approvedPlan(root, ledger);
   if (ledger.ref === approved.releaseRef) throw new Error('배포 브랜치에서는 생산을 배차할 수 없습니다. 기능 브랜치에서 시작하세요.');
+  const guard = await settingsGuard(root, ledger, approved.integrationRef);
+  if (guard.refuse || guard.stop) throw new Error(guard.refuse ?? guard.stop);
+  const settingsAt = settingsCommit(root, ledger);
   if (ledger.dependencies) ledger.active=task.id;
   ledger.plan = approved.binding;
   const source = recordDir(root, ledger.inputRevision);
@@ -630,14 +986,14 @@ export async function dispatch(root) {
   for (const path of scope.read) baseFile(root, ledger.head, path);
   const fixtures = Object.fromEntries(scope.snapshots.map(path => [path, hash(baseFile(root, ledger.head, path))]));
   const baseline = observe(root, ledger.head, basis, scope,
-    hostLimitsOf(json(baseFile(root, ledger.originHead ?? ledger.head, 'lubyanka.json'), '기준 설정')));
+    hostLimitsOf(json(baseFile(root, settingsAt, 'lubyanka.json'), '기준 설정')));
   const files = { 'raw_order.txt': raw, 'scope.json': JSON.stringify(scope), 'gost.json': JSON.stringify(policy),
     'protected_hashes.json': undefined, 'baseline.json': JSON.stringify({ baseline, fixtures }) };
   let axioms;
   if (ledger.intakeSeal) {
     const last=ledger.tasks.find(t=>t.state==='DONE' && t.merged===ledger.head);
-    files['interface-handoff.json']=JSON.stringify(projectInterface(root,last,ledger.originHead));
-    files['worker-limits.json']=JSON.stringify(workerLimits(json(baseFile(root,ledger.originHead,'lubyanka.json'),'기준 설정'),scope));
+    files['interface-handoff.json']=JSON.stringify(projectInterface(root,last,settingsAt));
+    files['worker-limits.json']=JSON.stringify(workerLimits(json(baseFile(root,settingsAt,'lubyanka.json'),'기준 설정'),scope));
     files['orders.md']=inputs['orders.md'].subarray(task.start,task.end);
     axioms=taskAxioms(json(inputs['clarified_axioms.json'],'공리'),task,inputs['original.txt']);
     files['clarified_axioms.json']=JSON.stringify(axioms);
@@ -647,6 +1003,12 @@ export async function dispatch(root) {
     if (hash(bytes) !== task.priorRecord.digest) throw new Error('재시도 금지 조건 지문이 다릅니다.');
     files['anti_priors.json'] = bytes;
   }
+  const warnings = guard.warn ? [guard.warn] : [];
+  const channelFor = config => {
+    const decided = measurementChannelFor(config);
+    if (decided.warning && !warnings.includes(decided.warning)) warnings.push(decided.warning);
+    return decided.channel;
+  };
   if (inputs['checks.json']) {
     const checks = json(inputs['checks.json'], 'checks.json')[task.id];
     if (!checks || (!checks.image && !policy.verify_commands?.length)) throw new Error('태스크의 독립 검사 설정이 없습니다.');
@@ -658,13 +1020,23 @@ export async function dispatch(root) {
       if (!policy.protected_paths.some(pattern=>protectedPath(pattern,checks.gate_rules))) throw Error('검측 규칙 파일을 보호하세요.');
       files['gate-rules.json'] = JSON.stringify(ruleSet(JSON.parse(baseFile(root,ledger.head,checks.gate_rules))));
     }
-    const owner=json(baseFile(root,ledger.originHead ?? ledger.head,'lubyanka.json'),'기준 설정');
-    files['checks.json'] = JSON.stringify({...checks,image:checks.image && imageId(root,checks.image),verifyTools:owner.verifyTools,checkTimeoutMs:owner.checkTimeoutMs});
+    const owner=json(baseFile(root,settingsAt,'lubyanka.json'),'기준 설정');
+    files['checks.json'] = JSON.stringify({...checks,image:checks.image && imageId(root,checks.image),measurementChannel:channelFor(owner),verifyTools:owner.verifyTools,checkTimeoutMs:owner.checkTimeoutMs});
   }
   if (policy.verify_commands?.length) {
-    const config=json(baseFile(root,ledger.originHead,'lubyanka.json'),'기준 설정');
+    const config=json(baseFile(root,settingsAt,'lubyanka.json'),'기준 설정');
     const checks=JSON.parse(files['checks.json'] ?? '{}');
-    files['checks.json']=JSON.stringify({...checks,image:checks.image ?? imageId(root,config.image),verifyAdapter:config.verifyAdapter,verifyTools:config.verifyTools,checkTimeoutMs:config.checkTimeoutMs});
+    files['checks.json']=JSON.stringify({...checks,image:checks.image ?? imageId(root,config.image),verifyAdapter:config.verifyAdapter,measurementChannel:channelFor(config),verifyTools:config.verifyTools,checkTimeoutMs:config.checkTimeoutMs});
+  }
+  if (files['checks.json']) {
+    // Which checks the order brought and which the policy registered: a later reader weighs them differently.
+    const sealedChecks=JSON.parse(files['checks.json']);
+    const origins={};
+    for (const key of ['build','oracle','metrics']) if (sealedChecks[key]) origins['checks:'+key]='order';
+    if (sealedChecks.visual?.command) origins['visual.command']='order';
+    if (sealedChecks.bindings) origins.bindings='order';
+    for (const rule of policy.verify_commands ?? []) origins['verify:'+rule.id]='policy';
+    files['checks.json']=JSON.stringify({...sealedChecks,origins});
   }
   if (axioms?.actions?.some(action=>action.choice==='check')) {
     const registered=registeredChecks(policy,JSON.parse(files['checks.json'] ?? '{}'));
@@ -698,7 +1070,7 @@ export async function dispatch(root) {
   const openedRead=inputs['read-openings.json'] && json(inputs['read-openings.json'],'읽기 열림 경로')[task.id];
   if (openedRead?.length) files['opened-read.json']=JSON.stringify(openedRead.map(row=>row.path));
   if (amendments?.length) {
-    const {contract}=json(baseFile(root,ledger.originHead,'lubyanka.json'),'기준 설정');
+    const {contract}=json(baseFile(root,settingsAt,'lubyanka.json'),'기준 설정');
     const sealed=amendments.map(({path,text,sha256})=>{
       const kind=amendmentKind(path,contract);
       if (!kind || !scope.write.includes(path) || typeof text!=='string' || hash(text)!==sha256)
@@ -724,12 +1096,15 @@ export async function dispatch(root) {
   const locks = Object.fromEntries(Object.entries(files).map(([name, bytes]) => ['lock/' + task.id + '/' + name, bytes]));
   if (gitText(root, ['rev-parse', ledger.ref]) !== ledger.head) throw new Error('관측 도중 기준 커밋이 변경되었습니다.');
   await publish(root, ledger, locks);
-  return { id: task.id, state: task.state, attempt: task.attempt, lockHash: task.lockHash, lock: taskLock(root, task) };
+  return { id: task.id, state: task.state, attempt: task.attempt, lockHash: task.lockHash, lock: taskLock(root, task), ...(guard.warn ? {warning: guard.warn} : {}), ...(warnings.length ? {warnings} : {}) };
 }
 
 export async function gosplan(root, action, control) {
-  if (action === 'prepare' && control) return prepare(root, control);
-  if (action === 'replace' && control) return prepare(root, control,true);
+  if ((action === 'prepare' || action === 'replace') && control) {
+    const warnings = [];
+    const ledger = await prepare(root, control, action === 'replace', warnings);
+    return warnings.length ? { ...ledger, warnings } : ledger;
+  }
   if (action === 'dispatch' && !control) return dispatch(root);
   if (action === 'status' && !control) {
     const ledger = await latest(root);

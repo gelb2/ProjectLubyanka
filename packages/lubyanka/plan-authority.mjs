@@ -8,6 +8,7 @@ import { baseFile } from './gosplan.mjs';
 import { readRegularFile, resolveDocument } from './src/core/shared/lifecycle.mjs';
 import { hash, json, loadState, readProject, save, stateDir } from './src/core/shared/project.mjs';
 import { requireHooks } from './hooks.mjs';
+import { read as readFormat } from './src/core/shared/formats.mjs';
 
 export const reread = '자아비판문 전문을 다시 읽고 begin부터 시작하세요.';
 
@@ -42,7 +43,9 @@ export async function receiptFor(directory, state, phase) {
   const filename = `evidence-${state.task}-${phase}.json`;
   if (!receipt || receipt.filename !== filename) throw new Error(`${phase} 시험의 통과 기록이 없습니다.`);
   const content = await readFile(join(directory, filename));
-  const evidence = json(content, filename);
+  // A record whose bytes no longer match the receipt was altered: say so before judging its format.
+  if (hash(content) !== receipt.evidenceHash) throw new Error(`${phase} 시험 기록이 바뀌었습니다. 다시 검증하세요.`);
+  const evidence = readFormat('evidence', json(content, filename), join(directory, filename)).value;
   if (hash(content) !== receipt.evidenceHash || evidence.task !== state.task || evidence.phase !== phase ||
       evidence.tree !== receipt.tree || evidence.verdict?.status !== 'pass') {
     throw new Error(`${phase} 시험 기록이 바뀌었습니다. 다시 검증하세요.`);
