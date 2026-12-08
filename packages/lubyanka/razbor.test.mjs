@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { dryPatch, validateECN, ruleSet, matchesRule } from './ecn.mjs';
 import { trigger } from './src/core/razbor/razbor-evidence.mjs';
+import { unavailableAudits } from './src/core/razbor/razbor.mjs';
+import { readFileSync } from 'node:fs';
 import { validateGost } from './pipeline-contract.mjs';
 import { governs, section } from './ssot.mjs';
 
@@ -63,4 +65,20 @@ test('three distinct incidents require an executable gate and opposing samples',
   const rule={action:'ADD',concrete_patch:{kind:'json',pointer:'/method_locks/-',value:'Preserve units'}};
   assert.ok(validateGost(JSON.parse(dryPatch(policy,rule))));
   assert.throws(()=>dryPatch(policy,{...rule,concrete_patch:{...rule.concrete_patch,pointer:'/__proto__/x'}}));
+});
+
+test('a post-run audit no provider could make is told in the output of the command, with its cause',()=>{
+  const reason='사후 감사를 마칠 수 없습니다 · 원인: claude 로그인이 풀렸습니다. 다음: claude에 다시 로그인한 뒤 같은 명령을 다시 실행하세요.';
+  const audit={configured:true,events:[{id:'e1',audits:[{id:'e1/task',status:'UNAVAILABLE',reason},{id:'e1/batch',status:'AUDIT'}]},{id:'e2',audits:[]}],pending:[]};
+  assert.deepEqual(unavailableAudits(audit),[{event:'e1',audit:'e1/task',reason}]);
+  assert.deepEqual(unavailableAudits({events:[{id:'e',audits:[{id:'e/task',status:'SKIPPED'}]}]}),[]);
+  assert.deepEqual(unavailableAudits(undefined),[]);
+  // A failure that a later audit of the same id made good is not told again; one that came after the success, and the
+  // failure of another id, still are (decision 63).
+  const later={configured:true,events:[{id:'e1',audits:[{id:'e1/task',status:'UNAVAILABLE',reason},{id:'e1/task',status:'AUDIT'},
+    {id:'e1/batch',status:'UNAVAILABLE',reason},{id:'e1/batch',status:'INPUT_ERROR'}]},
+    {id:'e2',audits:[{id:'e2/task',status:'AUDIT'},{id:'e2/task',status:'UNAVAILABLE',reason}]}],pending:[]};
+  assert.deepEqual(unavailableAudits(later),[{event:'e1',audit:'e1/batch',reason},{event:'e2',audit:'e2/task',reason}]);
+  // The end of a run puts them in its output.
+  assert.match(readFileSync(new URL('./src/core/control/execute.mjs',import.meta.url),'utf8'),/post_audit_unavailable:unavailable/u);
 });

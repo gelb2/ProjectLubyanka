@@ -133,8 +133,8 @@ async function testPipeline() {
     assert.equal(git('show',candidate.tree+':'+doc.path).trim(),doc.text.trim());
     reject([{path:doc.path,text:'A stale description.'}],'TAMPER');
     reject([{path:doc.path,remove:true}],'TAMPER');
-    // The approved document without the behavior it describes: the measurement rejects it, not a rule that code must change.
-    reject([{path:'app.js',text:git('show',original+':app.js').trimEnd()+'\n'}],'ORACLE');
+    // The approved document without the behavior it describes: no write-scope file changed and the task was not sealed as document-only.
+    reject([{path:'app.js',text:git('show',original+':app.js').trimEnd()+'\n'}],'TAMPER');
     reject([{path:'reference.txt',text:'untoucheD'}],'TAMPER');
     reject([{path:'other.txt',text:'new'}],'TAMPER');
     reject([{path:'app.js',text:"try { throw 1 } catch {\n}\n"}],'ANTI_CHEAT');
@@ -149,7 +149,7 @@ async function testPipeline() {
     const { reviewPacket, checkEvidence } = await import(new URL('./politruk.mjs',pathToFileURL(binary)));
     const row = measured.reports[0];
     const {packet} = reviewPacket(root,task,candidate,locked,row);
-    assert.deepEqual(Object.keys(packet).sort(),['adjacent','clarified_axioms','contract','diff','gost','id','measurements','product_documents','raw_order','scope']);
+    assert.deepEqual(Object.keys(packet).sort(),['adjacent','clarified_axioms','contract','coverage','diff','gost','id','measurements','product_documents','raw_order','scope']);
     assert.throws(()=>reviewPacket(root,task,candidate,locked,{...row,target:{...row.target,token:'older'}}),/다릅니다/);
     assert.throws(()=>reviewPacket(root,task,candidate,{...locked,'scope.json':{...scope,visual:true}},row),/화면/);
     const okay = {verdict:'PASS',category:'NONE',evidence:'app.js:1 - measured correction'};

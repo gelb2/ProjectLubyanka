@@ -4,9 +4,10 @@ import { mkdir, readFile, realpath, readdir, lstat } from 'node:fs/promises';
 import { join, isAbsolute, dirname, basename } from 'node:path';
 import { auditDir, terminalPacket, trigger } from './razbor-evidence.mjs';
 import { atomicFile, exclusive, journal, pending } from './razbor-store.mjs';
-import { baseFile, controllerDir, recordDir } from '../gosplan/gosplan.mjs';
+import { baseFile, controllerDir, recordDir, useModelsAt } from '../gosplan/gosplan.mjs';
 import { command, gitText, imageId } from '../shared/lab.mjs';
 import { hash } from '../shared/project.mjs';
+import { readLedgerFile } from '../shared/ledger-paths.mjs';
 import { layers, validateECN } from './ecn.mjs';
 import { repoPath } from '../shared/pipeline-contract.mjs';
 import { sealAuditProviders } from '../../../razbor-sandbox.mjs';
@@ -82,7 +83,7 @@ async function events(root) {
   catch (e) { if (e.code==='ENOENT') return []; throw e; }
   const result=[];
   for (const dir of dirs.filter(s=>/^\d{12}$/u.test(s)).sort()) {
-    const ledger=JSON.parse(await readFile(join(recordDir(root,Number(dir)),'ledger.json')));
+    const ledger=await readLedgerFile(recordDir(root,Number(dir)));
     for (const task of ledger.tasks.filter(t=>t.razborTerminal?.revision===ledger.revision)) result.push(task);
   }
   return result;
@@ -121,7 +122,7 @@ export function inspectAudit(config,payload) {
     files:payload.attempts.flatMap(a=>(a.candidates ?? []).map(c=>({attempt:a.attempt,id:c.id,bounds:c.coords}))),
   };
   const guide=' Copy exactly ONE reports[].gate_log_ref as gate_log_ref, or use the empty string. Never join refs or add a sentence. If documents is empty, doc_coord MUST be the empty string even when editing a policy target. For other optional coordinates also use the empty string if unsure. No array or null values for coordinates.';
-  return assign(config.provider,name=>oneShot(name,instruction+guide,{...payload,coordinates},[],config));
+  return assign(config.provider,name=>oneShot(name,instruction+guide,{...payload,coordinates},[],config),{lead:'사후 감사를 마칠 수 없습니다',again:'같은 명령을 다시 실행하세요'});
 }
 
 async function auditEvent(root,config,log,task,kind,batchTasks) {
@@ -157,6 +158,8 @@ async function auditEvent(root,config,log,task,kind,batchTasks) {
     if (kind==='batch') payload.history=log.rows.map(summary);
     const session=randomUUID();
     failure='UNAVAILABLE';
+    // The audited projects' integration baseline sets the model order of this call (decision 46).
+    if (config.targets?.[0]) useModelsAt(config.targets[0].owner,config.targets[0].ref);
     const result=inspectAudit(config,payload);
     failure='INVALID_RAZBOR';
     const changes=validateECN(result.response,payload,targets,counts,payload.due);
@@ -168,7 +171,7 @@ async function auditEvent(root,config,log,task,kind,batchTasks) {
       const target=targets.find(t=>t.path===change.item.target_path);
       proposals.push({...change,base:target.base,id:hash(id+change.fingerprint),event:packet.event.id});
     }
-    await log.append({id,kind,event:packet.event.id,session,provider:result.provider,calls:result.calls,providerSha256:config.providers[result.provider].sha256,runtime:config.image,status:result.response.status,
+    await log.append({id,kind,event:packet.event.id,session,provider:result.provider,model:result.model,...(result.move ? {move:result.move} : {}),calls:result.calls,providerSha256:config.providers[result.provider].sha256,runtime:config.image,status:result.response.status,
       tags:[...new Set(changes.map(c=>c.item.defect_code))],symptoms,proposals,suppressed});
   } catch (error) {
     if (error instanceof SyntaxError && failure==='UNAVAILABLE') failure='INVALID_RAZBOR';
@@ -207,6 +210,16 @@ export async function status(root) {
   } catch (error) { if (error.code!=='ENOENT') throw error; }
   return {configured:!!config,events:tasks.map(t=>({id:t.razborTerminal.id,task:t.id,state:t.state,reason:t.hold,
     audits:rows.filter(r=>r.event===t.razborTerminal.id).map(summary)})),pending:pending(rows)};
+}
+
+// The post-run audits that could not be made (a provider that is not installed or signed in, a quota): the command that
+// ends a run says so, not only the audit log. Each row carries its cause and what to do next.
+// A failure that a later audit of the same id made good is no longer told: the login was fixed and the audit ran.
+const failedAudit=['INPUT_ERROR','UNAVAILABLE','INVALID_RAZBOR'];
+export function unavailableAudits(audit) {
+  return (audit?.events ?? []).flatMap(event=>(event.audits ?? []).filter((row,index,rows)=>row.status==='UNAVAILABLE' &&
+    !rows.slice(index+1).some(later=>later.id===row.id && !failedAudit.includes(later.status)))
+    .map(row=>({event:event.id,audit:row.id,reason:row.reason})));
 }
 
 export function decisionMessage(p,action,reason) {

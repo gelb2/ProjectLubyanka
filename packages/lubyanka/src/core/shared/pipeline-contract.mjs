@@ -44,7 +44,7 @@ export function validateGost(policy) {
   const fields=portable ? ['method_locks','protected_paths','ssot_docs','forbidden_patterns','verify_commands']
     : ['version','method_locks','forbidden_shortcuts','protected_paths','visual_tokens'];
   if (policy?.version===2) fields.push('ssot_docs');
-  requireFields(policy,fields,['version','approval_paths','forbidden_patterns','verify_commands']);
+  requireFields(policy,fields,['version','approval_paths','forbidden_patterns','verify_commands','channel_reference_paths']);
   if (!portable && ![1,2].includes(policy.version)) throw Error('지원하지 않는 GOST 버전');
   if (Object.hasOwn(policy, 'ssot_docs')) registry(policy.ssot_docs,portable);
   list(policy.method_locks,'method_locks',hasText);
@@ -54,6 +54,8 @@ export function validateGost(policy) {
   }
   list(policy.protected_paths,'protected_paths',repoPath);
   if (policy.approval_paths!==undefined) list(policy.approval_paths,'approval_paths',repoPath);
+  // Paths whose files may name the measurement channel variables; the one exemption of the tripwire.
+  if (policy.channel_reference_paths!==undefined) list(policy.channel_reference_paths,'channel_reference_paths',repoPath);
   validatePorts(policy);
   if (portable && !policy.verify_commands.some(r=>r.required)) throw Error('필수 검증 명령이 필요합니다.');
   return policy;
@@ -64,9 +66,10 @@ export function overlapsGoalReference(policy, path) {
 }
 
 export function validateScope(scope, policy, originalOrder, isAmendment = () => false) {
-  requireFields(scope, ['write', 'read', 'snapshots', 'intentional_constraints'], ['candidates', 'visual', 'difficulty', 'depends_on']);
+  requireFields(scope, ['write', 'read', 'snapshots', 'intentional_constraints'], ['candidates', 'visual', 'difficulty', 'depends_on', 'documents_only']);
   if ('depends_on' in scope) list(scope.depends_on,'depends_on',id=>typeof id==='string' && /^TASK-[0-9]+$/u.test(id));
   if ('difficulty' in scope && !['simple','standard','complex'].includes(scope.difficulty)) throw Error('워커 난이도가 올바르지 않습니다.');
+  if ('documents_only' in scope && typeof scope.documents_only !== 'boolean') throw Error('documents_only는 불리언입니다.');
   if ('visual' in scope && typeof scope.visual !== 'boolean') throw new Error('visual은 불리언입니다.');
   if ('candidates' in scope && ![1, 2].includes(scope.candidates)) throw new Error('허용 후보 수는 1 또는 2입니다.');
   for (const key of ['write', 'read', 'snapshots']) list(scope[key], key, repoPath);
@@ -115,6 +118,30 @@ export function validateVerdict(value, {product_documents=[]} = {}) {
 export function offersDocumentsOnly(changes, sealedDocuments, correcting) {
   return Array.isArray(changes) && changes.length === 0 && !correcting &&
     Array.isArray(sealedDocuments) && sealedDocuments.some(document => document?.changed === true);
+}
+
+// A worker answer that changed no file. Where the task has no writable file or is declared documents-only, the
+// controller's approved text is the whole deliverable and the answer offers it. Elsewhere one empty answer is
+// not enough: the other provider is asked again, and only two providers that both changed nothing, with an
+// approved document changed, offer the documents alone. A task that is being corrected offers nothing.
+// Returns the record of why the tree was offered, or undefined when no candidate is offered.
+export function emptyAnswerOffer({basis, documentsChanged, correcting, providers}) {
+  if (correcting || !documentsChanged) return undefined;
+  if (['NO_WRITABLE','DECLARED','FIXTURE'].includes(basis)) return {basis, providers:[...new Set(providers)]};
+  const agreed = [...new Set(providers)];
+  return agreed.length >= 2 ? {basis:'AGREED', providers:agreed} : undefined;
+}
+
+// The word of the scope file alone does not make a task documents-only: the agent writes that file. The
+// approved intake result must list the task in a documentsOnly record, which the controller seals with the
+// order. Nothing writes that record yet; until it exists the flag changes nothing.
+export function declaredDocumentsOnly(scope, clarified, taskId) {
+  return scope?.documents_only === true && Array.isArray(clarified?.documentsOnly) && clarified.documentsOnly.includes(taskId);
+}
+
+// Why a task's worker may answer with no change at once. Decided at dispatch, never by the model.
+export function emptyAnswerBasis({writable, declared, fixture}) {
+  return fixture ? 'FIXTURE' : !writable.length ? 'NO_WRITABLE' : declared === true ? 'DECLARED' : undefined;
 }
 
 // The user's reply to an intake draft that opens paths. It ends with the approval word followed by every path
