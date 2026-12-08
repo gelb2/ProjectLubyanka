@@ -1,13 +1,13 @@
 {
   "root": "/fixture/repo",
-  "task": "e81fcdc7-b50d-4739-8281-037c6917f774",
+  "task": "fae42cfd-aabb-4a5d-975e-c97ebf8ff39d",
   "kind": "development",
   "intakeVersion": 1,
   "resumed": false,
   "instruction": "1. Set x.cjs to value 1.\n",
   "branch": "feature/stuck",
-  "head": "0b1b3a7949795dab6f7afcb5c6502eab676657e5",
-  "baseline": "0b1b3a7949795dab6f7afcb5c6502eab676657e5",
+  "head": "175950c20585251102ee72f3c04586f7b3e217e4",
+  "baseline": "175950c20585251102ee72f3c04586f7b3e217e4",
   "hashes": {
     "lubyanka.json": "8eed0aeee35085603bb922f7d76f17c753f9f4d53c9ce4e4ee66c4d3e257f513",
     "AGENTS.md": "bfcb2a3fd558e3b9d8f199b43c7eddf027f546ba94ef74d2d0149e2dea3469c8",
@@ -16,21 +16,21 @@
     "LUBYANKA-SELF-CRITIQUE.md": "8480825c0af535f2663727e787dba7f18e5a1d331b85c36e4a99f3d3fbd2bc28"
   },
   "reconsiderPhrases": [],
-  "reviewPath": "/fixture/repo/.git/lubyanka/review-e81fcdc7-b50d-4739-8281-037c6917f774.json",
+  "reviewPath": "/fixture/repo/.git/lubyanka/review-fae42cfd-aabb-4a5d-975e-c97ebf8ff39d.json",
   "receipts": {
     "plan": {
-      "tree": "27461664db9a809f3b1048a0395c702d71f059e7",
-      "parent": "0b1b3a7949795dab6f7afcb5c6502eab676657e5",
-      "filename": "evidence-e81fcdc7-b50d-4739-8281-037c6917f774-plan.json",
-      "evidenceHash": "aec19dd0f10b0555e07680338ff263a9d69f2df664282a77ef0522f0b87bcbb7"
+      "tree": "52accf6c3f112dbeaa7a2b4e5580d31971427ba7",
+      "parent": "175950c20585251102ee72f3c04586f7b3e217e4",
+      "filename": "evidence-fae42cfd-aabb-4a5d-975e-c97ebf8ff39d-plan.json",
+      "evidenceHash": "a6e6706bafe0f76f348a1df02690033a9232ba7bf7f8f82dae60a4ea6570a10d"
     }
   },
   "recoveryRequired": false,
   "intake": {
     "status": "approved",
     "record": {
-      "task": "e81fcdc7-b50d-4739-8281-037c6917f774",
-      "head": "0b1b3a7949795dab6f7afcb5c6502eab676657e5",
+      "task": "fae42cfd-aabb-4a5d-975e-c97ebf8ff39d",
+      "head": "175950c20585251102ee72f3c04586f7b3e217e4",
       "rawHash": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
       "inputs": {
         "orders.md": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
@@ -86,7 +86,7 @@
       "extraction": 1,
       "scopeValidation": 2
     },
-    "digest": "7e3a9527f95acf9157af0e42c06a5f6767453147ef03f93f81abc782d3b548a5",
+    "digest": "334400a3193cffeca011fba12101f2de2726b854a547b33331fc18ee6a62fc6d",
     "decisions": [
       {
         "id": "Q1",
@@ -106,7 +106,7 @@
         }
       ]
     },
-    "seal": "8e7785f46439bc208acf6381a546f6899c930b59a3ebccf63a7cd03cd5142dfd"
+    "seal": "ac3032e71d8bf31aba5a8fe09948eeeff1bb0fa3aed21e7297c9a94a10434eb2"
   },
   "plan": {
     "instruction": "1. Set x.cjs to value 1.\n",
@@ -121,7 +121,7 @@
       }
     ],
     "intake": {
-      "seal": "8e7785f46439bc208acf6381a546f6899c930b59a3ebccf63a7cd03cd5142dfd",
+      "seal": "ac3032e71d8bf31aba5a8fe09948eeeff1bb0fa3aed21e7297c9a94a10434eb2",
       "documents": {
         "TASK-01": [
           {

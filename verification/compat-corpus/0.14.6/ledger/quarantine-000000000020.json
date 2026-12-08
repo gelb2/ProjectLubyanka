@@ -4,23 +4,23 @@
   "retryVersion": 2,
   "revision": 20,
   "inputRevision": 20,
-  "campaign": "cfe529de56cf9ed5d52bb3c353f44ea13b22e7ce6d3f4fb84e7934c644ed5bbb",
+  "campaign": "c64911c6be64180217b01be49259583e21cef710b2041fde85ffd02ac181be4d",
   "ref": "refs/heads/feature/second",
-  "head": "0b1b3a7949795dab6f7afcb5c6502eab676657e5",
-  "originHead": "0b1b3a7949795dab6f7afcb5c6502eab676657e5",
-  "integrationHead": "0b1b3a7949795dab6f7afcb5c6502eab676657e5",
+  "head": "175950c20585251102ee72f3c04586f7b3e217e4",
+  "originHead": "175950c20585251102ee72f3c04586f7b3e217e4",
+  "integrationHead": "175950c20585251102ee72f3c04586f7b3e217e4",
   "dependencies": {
     "TASK-01": []
   },
   "settlements": [],
   "plan": {
-    "task": "69978f3b-19a5-4ef9-a510-84dcff1d07b6",
-    "head": "0b1b3a7949795dab6f7afcb5c6502eab676657e5",
+    "task": "e3e9404b-fd09-4388-9468-32f87c161eb6",
+    "head": "175950c20585251102ee72f3c04586f7b3e217e4",
     "instruction": "4902e4711682c8d7540c05c5b0153d848b84901f119e1f0dbe577957f19d7d06",
-    "receipt": "5733d1dc5b609506a7405a9d1b5af19db09c069c61a5ee3f64d517a3a48784a4",
-    "intakeSeal": "c73e469901f41ebf5b0e4eba6a3cd84c83dad0837e408f507b19d4f05b6cf703"
+    "receipt": "45032979209ef8181df2f0ba2ee3a1573e8baf1069117bfeba0cf7e48cd19b7c",
+    "intakeSeal": "d91cbebe9d2ac1209612850ef840c004b4b9b6c5e2bc7dcbc6e103a7bc6eefc9"
   },
-  "intakeSeal": "c73e469901f41ebf5b0e4eba6a3cd84c83dad0837e408f507b19d4f05b6cf703",
+  "intakeSeal": "d91cbebe9d2ac1209612850ef840c004b4b9b6c5e2bc7dcbc6e103a7bc6eefc9",
   "digests": {
     "orders.md": "4902e4711682c8d7540c05c5b0153d848b84901f119e1f0dbe577957f19d7d06",
     "gost.json": "ba189cc4e714d4e83e9cc53f36ad2616b4ebfaf0652e4787141434f3673c4907",
@@ -29,9 +29,9 @@
     "checks.json": "c84686001be9863937f872a13e6a9f35413cb05dc93148cc0ace1f3cb05a59d0",
     "intake.json": "367ba73b510b6efc0fbc9e6c0a057a8d92a2608ecc0a57afd05fec095fb667de",
     "original.txt": "4902e4711682c8d7540c05c5b0153d848b84901f119e1f0dbe577957f19d7d06",
-    "clarified_axioms.json": "60b56a32a92ef3f57a921a0416d54cc19028802988d108d7b9c11facb0c71015",
+    "clarified_axioms.json": "5e67d61243304ce7bd3a30c5380081613894af43d298de8c674e82b87a74ea64",
     "product-documents.json": "87482f019fb84f3007bcdbb81c81eb1e301143abd258c118882f432018f8007e",
-    "defer.json": "5e0ad038169ddaf95144244b0cd8bb5f545e0e0eccd37f0bce902b04d2ff9a60"
+    "defer.json": "5fa823972882c1329235cba1b498ce54c859f90d84e82a83c3ede3de19dda2c8"
   },
   "tasks": [
     {
@@ -48,11 +48,11 @@
   ],
   "invariants": [],
   "owed": {
-    "campaign": "42db5ccf9c1a9671d70e6278f38ac8ed87fb12e50fce641baa41937b2bdd4036",
+    "campaign": "ed0ab1d1066c22ef7b85c10fecb70af4576abbc2b96ccaf0f14ed328025d22c3",
     "revision": 19,
     "inputRevision": 1,
     "ref": "refs/heads/feature/stuck",
-    "head": "0b1b3a7949795dab6f7afcb5c6502eab676657e5",
+    "head": "175950c20585251102ee72f3c04586f7b3e217e4",
     "tasks": [
       {
         "id": "TASK-01",

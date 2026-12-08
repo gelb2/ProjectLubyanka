@@ -1,5 +1,5 @@
 {
-  "pre-commit": "5152472a40cb3a0188158b57a5c209a41ab66deac5bcb85a9ca11d8e5d6beaa9",
-  "reference-transaction": "b32384c93f50922c7fe1be598fcc37018f158007f59c2f94971750a72ce5c787",
-  "pre-push": "789b39240562ab1c90f4267f95e326356beff651f063d873c6ef21ca658ea415"
+  "pre-commit": "1ebfc0789147ec74f49b684d314026c7e98cb95a6e6e49e399dcbe598330d676",
+  "reference-transaction": "24b8d4f0a2e07520c8f78425fe2908c32cc9f61477e3f6489bb7a97c711612a2",
+  "pre-push": "d1c2198bb35d06af0ffa13ec3ca6775dcc2b9c17e00cd3bbc0e47b24eaea9af9"
 }

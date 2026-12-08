@@ -4,7 +4,7 @@
 import {strict as assert} from 'node:assert';
 import test from 'node:test';
 import {createHash} from 'node:crypto';
-import {execFileSync} from 'node:child_process';
+import {execFileSync, spawnSync} from 'node:child_process';
 import {cpSync,existsSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
@@ -40,6 +40,9 @@ const damage = {
   'hook-origin': value => { const {previous, ...rest} = value; return rest; },
   tips: value => { const {tips, ...rest} = value; return rest; },
   remotes: value => ({...value, origin: 1}),
+  report: value => [value],
+  'draft-recheck': value => { const {draftHash, ...rest} = value; return rest; },
+  cancel: value => { const {task, ...rest} = value; return rest; },
 };
 const readKinds = Object.keys(damage);
 
@@ -58,7 +61,7 @@ test('every released version has a corpus whose samples are the recorded bytes',
     for (const row of manifest.samples) assert.equal(sha256(readFileSync(join(corpus, version, row.file))), row.sha256, row.file);
     // What a released version can produce, by kind.
     const kindsHere = new Set(manifest.samples.map(row => row.kind));
-    for (const kind of ['task', 'ledger', 'evidence', 'hook-receipt', 'hook-origin', 'tips', 'remotes', 'review', 'lock', 'journal']) assert.ok(kindsHere.has(kind), version + ' has no ' + kind);
+    for (const kind of ['task', 'ledger', 'evidence', 'hook-receipt', 'hook-origin', 'tips', 'remotes', 'review', 'lock', 'journal', 'report', 'draft-recheck', 'cancel']) assert.ok(kindsHere.has(kind), version + ' has no ' + kind);
     const ledgers = manifest.samples.filter(row => row.kind === 'ledger');
     assert.ok(ledgers.some(row => row.stages.includes('issued')) && ledgers.some(row => row.stages.includes('dispatched')) && ledgers.some(row => row.stages.includes('settled')), version + ': ledger stages');
     assert.ok(ledgers.some(row => row.states?.includes('QUARANTINED') && row.haltProof), version + ': no quarantined ledger with a halt proof');
@@ -171,6 +174,39 @@ test('the halt proof of a quarantined ledger of every version is confirmed by th
         task.halt_proof = {...task.halt_proof, reason: task.halt_proof.reason === 'PURGES_EXHAUSTED' ? 'VALID_ABORT' : 'PURGES_EXHAUSTED'};
         await assert.rejects(validateHalts(root, changed), /ILLEGAL_HALT/u, version + ': a changed proof');
       }
+    } finally { rmSync(root, {recursive: true, force: true}); }
+  }
+});
+
+test('the current CLI reads a restored 0.14.x ledger history without changing it (gosplan status)', () => {
+  const managed = join(lib, 'managed.mjs');
+  for (const version of versions) {
+    const root = scratch();
+    try {
+      // The normalised paths are turned back into this scratch repository's path, the same way every time.
+      const back = bytes => bytes.toString('utf8').split(manifests[version].normalised.root).join(root);
+      const env = {PATH: process.env.PATH, HOME: process.env.HOME, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1'};
+      execFileSync('git', ['init', '-q', '-b', 'develop', root], {env});
+      const state = join(root, '.git', 'lubyanka'), at = rev => join(state, 'gosplan', String(rev).padStart(12, '0'));
+      const mine = samples.filter(row => row.version === version);
+      const ledgers = mine.filter(row => row.kind === 'ledger' && row.scenario === 'quarantine');
+      for (const row of ledgers) { mkdirSync(at(row.revision), {recursive: true}); writeFileSync(join(at(row.revision), 'ledger.json'), back(row.bytes)); }
+      for (const row of mine.filter(row => row.kind === 'journal')) writeFileSync(join(at(row.revision), row.name), back(row.bytes));
+      for (const row of mine.filter(row => row.kind === 'lock')) { mkdirSync(join(at(row.lockRevision), 'lock', row.task), {recursive: true}); writeFileSync(join(at(row.lockRevision), 'lock', row.task, 'retry-budget.json'), back(row.bytes)); }
+      const files = () => Object.fromEntries(readdirSync(state, {recursive: true}).filter(name => /\.[a-z]+$/u.test(name)).sort().map(name => [name, sha256(readFileSync(join(state, name)))]));
+      const before = files();
+      const result = spawnSync(process.execPath, [managed, 'gosplan', root, 'status'], {env, encoding: 'utf8', timeout: 120000});
+      assert.equal(result.status, 0, version + ' · ' + result.stderr.slice(-400));
+      const status = JSON.parse(result.stdout);
+      const newest = ledgers.at(-1);
+      assert.equal(status.revision, newest.revision, version);
+      assert.deepEqual(status.tasks.map(task => task.state), newest.states, version);
+      // No restored record changes; the one file the current code adds is its inventory of the old state it found.
+      const after = files();
+      assert.deepEqual(Object.keys(after).filter(name => !(name in before)), ['legacy-inventory.json'], version);
+      assert.deepEqual(Object.fromEntries(Object.entries(after).filter(([name]) => name in before)), before, version + ': gosplan status changed the records');
+      // The status of the quarantined revision itself shows the proof.
+      if (!newest.haltProof) assert.ok(ledgers.some(row => row.haltProof), version);
     } finally { rmSync(root, {recursive: true, force: true}); }
   }
 });

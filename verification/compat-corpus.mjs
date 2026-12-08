@@ -43,7 +43,7 @@ if(path.basename(process.argv[1])==='claude')console.log(JSON.stringify({subtype
 else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(r));console.log('{"type":"turn.completed"}');}
 `;
 
-function fixture(version, work) {
+function fixture(version, work, options = {}) {
   const bin = join(work, 'package', 'packages', 'lubyanka', 'managed.mjs');
   const base = realpathSync(mkdtempSync(join(work, 'run-')));
   const env = {PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: base, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
@@ -61,6 +61,7 @@ function fixture(version, work) {
   configureWorkflow(root, bin, env, 'native', 'develop', [first, second]);
   const settingsPath = join(root, 'lubyanka.json'), settings = JSON.parse(readFileSync(settingsPath, 'utf8'));
   settings.releaseBranch = 'main';
+  if (options.reconsiderPhrases) settings.reconsiderPhrases = options.reconsiderPhrases;
   writeFileSync(settingsPath, JSON.stringify(settings));
   for (const [name, text] of [['contract.md', 'fixed\n'], ['README.md', 'a\n'], ['x.cjs', 'exports.value=()=>0;\n'], ['y.cjs', 'exports.value=()=>0;\n']]) writeFileSync(join(root, name), text);
   git('add', '.'); must(git('commit', '-qm', 'baseline'), 'baseline'); git('branch', 'main');
@@ -82,7 +83,7 @@ function fixture(version, work) {
     put('checks.json', {'TASK-01': {image: 'native', build: fails ? ['node', '-e', 'process.exit(1)'] : ['node', '--check', file],
       oracle: {command: ['node', '-e', 'console.log(JSON.stringify({value:require("./' + file + '").value()}))'], expected: {value: 1}}}});
   };
-  return {base, root, git, run, put, control, sh, must, e, stage, first, second, bin};
+  return {base, root, git, run, put, control, sh, must, e, stage, first, second, bin, env: e, begun: undefined};
 }
 
 // One scenario: named steps; after each, the task state bytes and the newest ledger revision are noted.
@@ -90,7 +91,8 @@ function walk(fx, steps) {
   const stages = [];
   const state = join(fx.root, '.git', 'lubyanka');
   for (const [name, action] of steps) {
-    const outcome = action();
+    let outcome;
+    try { outcome = action(); } catch (error) { error.step ??= name; throw error; }
     const task = existsSync(join(state, 'task.json')) ? readFileSync(join(state, 'task.json')) : undefined;
     const revisions = existsSync(join(state, 'gosplan')) ? readdirSync(join(state, 'gosplan')).filter(n => /^\d{12}$/u.test(n)).map(Number).sort((a, b) => a - b) : [];
     stages.push({stage: name, outcome, task, revision: revisions.at(-1)});
@@ -102,7 +104,7 @@ function planSteps(fx, version, order) {
   let begun, draft;
   const scan = () => { const r = fx.run('intake', 'scan', fx.control); if (![0, 2].includes(r.code)) fx.must(r, 'intake scan'); draft = JSON.parse(r.stdout); return r.code; };
   return [
-    ['begin', () => { begun = JSON.parse(fx.must(fx.run('begin', join(fx.control, 'orders.md')), 'begin').stdout); }],
+    ['begin', () => { begun = fx.begun = JSON.parse(fx.must(fx.run('begin', join(fx.control, 'orders.md')), 'begin').stdout); }],
     ['intake-draft', scan],
     ['intake-approved', () => {
       if (draft.status !== 'approved') {
@@ -130,7 +132,19 @@ function plain(fx, version) {
     ['voenpred', () => { fx.must(fx.run('voenpred'), 'voenpred'); }],
     ['politruk', () => { fx.must(fx.run('politruk'), 'politruk'); }],
     ['settled', () => { const r = fx.must(fx.run('execute'), 'execute'); assert.equal(JSON.parse(r.stdout).status, 'done', r.out.slice(-300)); }],
-    ['verify-feature', () => { fx.must(fx.run('verify', 'feature'), 'verify feature'); }],
+    ['verify-feature', () => { fx.verified = JSON.parse(fx.must(fx.run('verify', 'feature'), 'verify feature').stdout); }],
+    // A finish report the host's reviewer accepts: the released `finish` writes report-<task>-feature.json.
+    ['finish-feature', () => {
+      const note = {status: 'retained', summary: 'Verified the fixture contract', evidence: 'Tracked contract and independent execution'};
+      const record = JSON.parse(readFileSync(fx.begun.reviewPath, 'utf8'));
+      record.review = {instruction: fx.begun.instruction, oracle: note, selfCritique: note, remaining: [],
+        codeReview: {result: 'fixed', source: 'Contract', argument: 'The change is one line.', verification: 'Verified on the signed tree.'},
+        target: {task: record.task ?? JSON.parse(readFileSync(join(fx.root, '.git', 'lubyanka', 'task.json'), 'utf8')).task, phase: 'feature', tree: fx.verified.tree},
+        claims: [{id: 'CONTRACT', case: 'contract', outcome: 'verified', target: 'feature:' + fx.verified.tree, statement: 'Contract file is present',
+          evidence: [{kind: 'source', path: 'contract.md', sha256: createHash('sha256').update(readFileSync(join(fx.root, 'contract.md'))).digest('hex')}]}]};
+      writeFileSync(fx.begun.reviewPath, JSON.stringify(record));
+      fx.must(fx.run('finish', 'feature'), 'finish feature');
+    }],
     ['verify-merge', () => { fx.must(fx.run('verify', 'merge', branch), 'verify merge'); }],
   ]);
 }
@@ -183,7 +197,62 @@ function normalise(bytes, fx, work) {
   return Buffer.from(text);
 }
 
-const scenarios = {plain, quarantine};
+// A finish report whose draft holds a phrase the host registered for reconsideration: the released `finish` refuses it
+// and writes draft-recheck-<task>.json.
+function draft(fx, version) {
+  fx.stage(fx.first, 'x.cjs', false);
+  fx.must(fx.git('switch', '-qc', 'feature/draft'), 'branch'); fx.must(fx.run('install-hooks'), 'install-hooks');
+  return walk(fx, [
+    ...planSteps(fx, version, fx.first),
+    ['draft-refused', () => {
+      const record = JSON.parse(readFileSync(fx.begun.reviewPath, 'utf8'));
+      record.review = {draft: '근거는 없습니다'};
+      writeFileSync(fx.begun.reviewPath, JSON.stringify(record));
+      const r = fx.run('finish', 'feature');
+      assert.notEqual(r.code, 0, 'the draft must be refused');
+      assert.match(r.out, /draft|초안|재검증/u);
+    }],
+  ]);
+}
+
+// A cancellation by the user through the session path of the version: a prompt that names the task.
+function cancel(fx, version) {
+  // The session path reads the policy from the repository: commit it with the order's folder files.
+  writeFileSync(join(fx.root, 'gost.json'), JSON.stringify({version: 3, method_locks: [], protected_paths: ['contract.md'], ssot_docs: [], forbidden_patterns: [], verify_commands: []}));
+  fx.git('add', '--', '.'); fx.must(fx.git('commit', '-qm', 'host policy'), 'policy');
+  fx.must(fx.run('session-install'), 'session-install');
+  const hooks = JSON.parse(readFileSync(join(fx.root, '.codex', 'hooks.json'), 'utf8')).hooks;
+  const hook = (type, fields) => {
+    const handler = hooks[type].flatMap(group => group.hooks)[0];
+    const r = spawnSync('/bin/sh', ['-c', handler.command], {cwd: fx.root, env: fx.e, encoding: 'utf8', input: JSON.stringify({hook_event_name: type, cwd: fx.root, session_id: 'fixture', ...fields}), timeout: 120000});
+    assert.equal(r.status, 0, type + ' · ' + r.stderr);
+    return JSON.parse(r.stdout);
+  };
+  const call = (name, args) => {
+    const r = spawnSync(process.execPath, [join(dirname(fx.bin), 'session.mjs'), 'serve'], {cwd: fx.root, env: fx.e, encoding: 'utf8', timeout: 120000,
+      input: JSON.stringify({jsonrpc: '2.0', id: 1, method: 'tools/call', params: {name, arguments: args}}) + '\n'});
+    if (!r.stdout) throw Error('serve · ' + r.stderr.slice(-500));
+    const {result} = JSON.parse(r.stdout);
+    if (result.isError) throw Error(result.content[0].text);
+    return JSON.parse(result.content[0].text);
+  };
+  let session, begun;
+  return walk(fx, [
+    ['session-prompt', () => {
+      const out = hook('UserPromptSubmit', {prompt: fx.first});
+      session = out.hookSpecificOutput.additionalContext.match(/Session: ([a-f0-9]{64})/u)[1];
+    }],
+    ['session-begin', () => {
+      const args = {session, action: 'begin'};
+      hook('PreToolUse', {tool_name: 'mcp__lubyanka__workflow', tool_input: args});
+      begun = call('workflow', args);
+    }],
+    ['cancelled', () => { hook('UserPromptSubmit', {prompt: '취소 ' + begun.task + (at(version, 0, 14, 1) ? ' 시험에서 과업을 멈춘다' : '')});
+      assert.ok(readdirSync(join(fx.root, '.git', 'lubyanka')).some(name => /^cancel-.+\.json$/u.test(name)), 'the cancellation receipt must exist'); }],
+  ]);
+}
+
+const scenarios = {plain, quarantine, draft, cancel};
 
 function build(version) {
   const work = realpathSync(mkdtempSync(join(tmpdir(), 'lubyanka-compat-')));
@@ -203,7 +272,7 @@ function build(version) {
       samples.push({file, kind, ...row, sha256: sha256(clean)});
     };
     for (const [scenario, fn] of Object.entries(scenarios)) {
-      const fx = fixture(version, work);
+      const fx = fixture(version, work, scenario === 'draft' ? {reconsiderPhrases: ['근거는 없습니다']} : {});
       let stages;
       try { stages = fn(fx, version); }
       catch (error) { note.push({scenario, failedStep: error.step ?? 'script', message: String(error.message).slice(0, 400)}); continue; }
@@ -216,7 +285,7 @@ function build(version) {
       }
       // Ledger: published revisions are append-only, so every revision is a sample; the stage names the newest one after each step.
       const gosplan = join(state, 'gosplan');
-      const revisions = readdirSync(gosplan).filter(n => /^\d{12}$/u.test(n)).sort();
+      const revisions = !existsSync(gosplan) ? [] : readdirSync(gosplan).filter(n => /^\d{12}$/u.test(n)).sort();
       const stageOf = new Map();
       for (const row of stages) if (row.revision !== undefined) stageOf.set(row.revision, [...(stageOf.get(row.revision) ?? []), row.stage]);
       // A scenario that only walks the stages keeps the revisions a stage ends on; the quarantine scenario keeps all of them, because its halt proof reads the history.
@@ -246,6 +315,9 @@ function build(version) {
       const once = (kind, pattern, pick = (name, n) => name) => files.filter(n => pattern.test(n)).sort().forEach((name, n) =>
         keep(fx, kind, scenario + '-' + pick(name, n + 1), readFileSync(join(state, name)), {scenario, stage: 'end'}));
       once('evidence', /^evidence-.+\.json$/u, (name, n) => name.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/u, 'TASK' + n));
+      once('report', /^report-.+\.json$/u, (name, n) => 'report-' + n + '.json');
+      once('draft-recheck', /^draft-recheck-.+\.json$/u, (name, n) => 'draft-recheck-' + n + '.json');
+      once('cancel', /^cancel-.+\.json$/u, (name, n) => 'cancel-' + n + '.json');
       once('review', /^review-.+\.json$/u, (name, n) => 'review-' + n + '.json');
       once('hook-receipt', /^hook-receipt\.json$/u); once('hook-origin', /^hook-origin\.json$/u);
       once('tips', /^(integration|release)-tip\.json$/u); once('remotes', /^remotes\.json$/u);

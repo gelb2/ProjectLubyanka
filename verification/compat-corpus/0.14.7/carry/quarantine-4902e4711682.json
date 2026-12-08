@@ -1,11 +1,11 @@
 {
   "version": 1,
-  "task": "32dd96dc-da1b-40a0-ba50-cf50394ec0af",
-  "head": "59f744541f76fbe5266506aaf0d1d52c840c675f",
-  "baseline": "59f744541f76fbe5266506aaf0d1d52c840c675f",
+  "task": "a90ddacb-71ff-440c-b2d8-1a2d251ad32b",
+  "head": "71f9a92951d1f7680725e279ee315b7adf73a49f",
+  "baseline": "71f9a92951d1f7680725e279ee315b7adf73a49f",
   "record": {
-    "task": "32dd96dc-da1b-40a0-ba50-cf50394ec0af",
-    "head": "59f744541f76fbe5266506aaf0d1d52c840c675f",
+    "task": "a90ddacb-71ff-440c-b2d8-1a2d251ad32b",
+    "head": "71f9a92951d1f7680725e279ee315b7adf73a49f",
     "rawHash": "4902e4711682c8d7540c05c5b0153d848b84901f119e1f0dbe577957f19d7d06",
     "inputs": {
       "orders.md": "4902e4711682c8d7540c05c5b0153d848b84901f119e1f0dbe577957f19d7d06",
@@ -108,7 +108,7 @@
       "baseline:lubyanka.json": "8d49cdf62febde4f5ac5cfd755ccee7489340527"
     },
     "ledger": {
-      "campaign": "b5842d9f8d6cca5f9ae406cd6f282647579d94ac4901f8fc73c02ed77e7482ac",
+      "campaign": "1cfbbffb064e6dfa8f4eac7fa7ccab583ffb6a4c5430b460638b95522f0f30f4",
       "revision": 19
     }
   }

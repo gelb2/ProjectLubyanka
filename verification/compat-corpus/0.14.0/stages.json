@@ -16,28 +16,28 @@
    "kind": "task",
    "scenario": "plain",
    "stage": "begin",
-   "sha256": "461549e460a720f35c37e740ff7e4386e7b026a7507eebb983ffd7dc8f43305b"
+   "sha256": "d1affa2a236e622b5c0d5f6e12a3c8d7726ee2c9dc3dc0d374cb1654ee6f4fe2"
   },
   {
    "file": "task/plain-intake-draft.json",
    "kind": "task",
    "scenario": "plain",
    "stage": "intake-draft",
-   "sha256": "12f8cd929a3f60462af2a12abadedcade45eec98c0653fb043ae0ce253f17348"
+   "sha256": "cbee3e51a5120993e692dfa29a7744e09a7f7f0c4efada33de6f64e78be32241"
   },
   {
    "file": "task/plain-intake-approved.json",
    "kind": "task",
    "scenario": "plain",
    "stage": "intake-approved",
-   "sha256": "2dea338b2db85ee90895227f588d895c6f2a13bafd0bfc3c77e5c19fc5ac1829"
+   "sha256": "0b62f6903000d9b6e7908ef8ba2941aec655da5ab95883d5858617fdaf144813"
   },
   {
    "file": "task/plain-plan.json",
    "kind": "task",
    "scenario": "plain",
    "stage": "plan",
-   "sha256": "3d08af2b954df27fb2f3ae6375d20fb2d474a7f06ce5bb38a085e777a8e8e96b"
+   "sha256": "6bf98e8e25f3f44a6b2c2c8b76579380068e950a9628bdc91369226d13ec8052"
   },
   {
    "file": "task/plain-verify-feature.json",
@@ -45,7 +45,15 @@
    "scenario": "plain",
    "stage": "verify-feature",
    "ledgerRevision": 9,
-   "sha256": "ffca7c87ea9d14098dfbaa1559c674856fa5b9c47b4db1e1ff4f828317e3d5ee"
+   "sha256": "3444513bb40b7b9f240d5bed0a6d970d13c060b02dd3dedf7f023e6d44d91936"
+  },
+  {
+   "file": "task/plain-finish-feature.json",
+   "kind": "task",
+   "scenario": "plain",
+   "stage": "finish-feature",
+   "ledgerRevision": 9,
+   "sha256": "983ff220b0f067801f467a17893078d21661a3649d8d7418ca8a705424ea6fa3"
   },
   {
    "file": "task/plain-verify-merge.json",
@@ -53,7 +61,7 @@
    "scenario": "plain",
    "stage": "verify-merge",
    "ledgerRevision": 9,
-   "sha256": "50b392f0a968c23f4b1f65a735b633d911ce2cdc089942221efba2b5e2f60247"
+   "sha256": "f3f981c4ae3ce2349b97cf192fbd77b3eb64d35b25ab6a1128f402f431dbbb90"
   },
   {
    "file": "ledger/plain-000000000001.json",
@@ -66,7 +74,7 @@
    "states": [
     "PENDING"
    ],
-   "sha256": "ed3cbd73710d247c7cb4850a1a90219f4f8574834116c8224f2509ac594ccaf3"
+   "sha256": "10f6760e1da321d09ff2b5ff647abccdc9fbc908c985687d39d39dc0761c1d63"
   },
   {
    "file": "ledger/plain-000000000002.json",
@@ -79,7 +87,7 @@
    "states": [
     "IN_PROGRESS"
    ],
-   "sha256": "50b6dfeba5648dc807071d09598b233133f455d971c2a34a1578234e55f0e9da"
+   "sha256": "f5606504faaf5e3fc911690b51135fdb244ad10cb70a8d8cd5126641e259d085"
   },
   {
    "file": "ledger/plain-000000000009.json",
@@ -89,47 +97,55 @@
    "stages": [
     "settled",
     "verify-feature",
+    "finish-feature",
     "verify-merge"
    ],
    "states": [
     "DONE"
    ],
-   "sha256": "4e4f5418e793265c3bcaa156500f06e1c9fc56de2e5af916e49528f87c59c708"
+   "sha256": "42d1ba0aa2e815937f312af3193b01ea89ef57d3d6f747c2c0c36ba9b6946704"
   },
   {
    "file": "evidence/plain-evidence-TASK1-feature.json",
    "kind": "evidence",
    "scenario": "plain",
    "stage": "end",
-   "sha256": "61b703d8b3c8a651a2591030ee13fcba02bdc66f70e8e8ce2cdacd72db98b444"
+   "sha256": "e806ceadaab1fa2279e60bc8f757f415897a52656f5375ea20bd791b6ff767ba"
   },
   {
    "file": "evidence/plain-evidence-TASK2-merge.json",
    "kind": "evidence",
    "scenario": "plain",
    "stage": "end",
-   "sha256": "b032ed0e766d989f7e7d350ec593bcb7fc05f478e2d9c146b7980d6fd89f059d"
+   "sha256": "9ee5b0de737b2829cb04539debe66e5096bef71f764885c12530f42efae75242"
   },
   {
    "file": "evidence/plain-evidence-TASK3-plan.json",
    "kind": "evidence",
    "scenario": "plain",
    "stage": "end",
-   "sha256": "83b8c7032caa507440586d91c4f3b8ef700271564e165bdcaabd9eb5097bac1f"
+   "sha256": "2ec4631b5ef76261540d3e475128a217544f07ff05ebff1ec72f8b6b04bfb269"
+  },
+  {
+   "file": "report/plain-report-1.json",
+   "kind": "report",
+   "scenario": "plain",
+   "stage": "end",
+   "sha256": "bc0a3684534ca44600a7e24b91ff6d84bcd82530fd99aa2733d1efa1132d2cec"
   },
   {
    "file": "review/plain-review-1.json",
    "kind": "review",
    "scenario": "plain",
    "stage": "end",
-   "sha256": "aa3dde1fc78b6033a2e1449d745596edbf2023ed619fe4d87edb603c91324e64"
+   "sha256": "2c736a12b386ec27881d393ff82d467cb6dd853aceecdd0a31a93f1504acfaf2"
   },
   {
    "file": "hook-receipt/plain-hook-receipt.json",
    "kind": "hook-receipt",
    "scenario": "plain",
    "stage": "end",
-   "sha256": "29a3d18fd46db7f47f8ea30b951c095605d32a9bd3c85f6e58e0b47bb8a311a9"
+   "sha256": "e74e901ae49eaabcc1c093ffb6e5565806438cc9678509c4983fe74da5631872"
   },
   {
    "file": "hook-origin/plain-hook-origin.json",
@@ -143,14 +159,14 @@
    "kind": "tips",
    "scenario": "plain",
    "stage": "end",
-   "sha256": "dcec081fae5e39455f66eb3a90c8f389324d50ad12874ce8c670086d416ef703"
+   "sha256": "9eb198e3be248b12abe09949a3109fe9dbfd8d5c9b383d4cc2ff1b0d00121b5b"
   },
   {
    "file": "tips/plain-release-tip.json",
    "kind": "tips",
    "scenario": "plain",
    "stage": "end",
-   "sha256": "34dd607260220894d730dda866d5029b71a4cf18e33c6fda2497a4428791b1c4"
+   "sha256": "b83d876a4791026d982787c9907bfccd5dbe3d9509ba95db6eff816661dbc5b6"
   },
   {
    "file": "remotes/plain-remotes.json",
@@ -164,28 +180,28 @@
    "kind": "task",
    "scenario": "quarantine",
    "stage": "begin",
-   "sha256": "525235520091c4ff618ba24976daa235ca54c28d557a7ac64fbbbeb4dd65fda2"
+   "sha256": "3ad684314334703ace4b1e4016acfe92d535709d08eee816107be441e84487e6"
   },
   {
    "file": "task/quarantine-intake-draft.json",
    "kind": "task",
    "scenario": "quarantine",
    "stage": "intake-draft",
-   "sha256": "5ea537d303b5a1be49128fbc1cd96e1ca48d2cb6ecd46bcc90fa8abf6df50ac3"
+   "sha256": "267effecb8e2b0f2cc825b1e7bdee5d697f0e0a383c223c72f0fcddd5846c8f1"
   },
   {
    "file": "task/quarantine-intake-approved.json",
    "kind": "task",
    "scenario": "quarantine",
    "stage": "intake-approved",
-   "sha256": "aaf16554729948dc8963c8a4d20d0ab801a468865d55bfd539fa1a892b079bc9"
+   "sha256": "a3d9b0bec6b7c3fe452c85a2de13a95742df32b64db92200f2f3ea9db030debc"
   },
   {
    "file": "task/quarantine-plan.json",
    "kind": "task",
    "scenario": "quarantine",
    "stage": "plan",
-   "sha256": "8e82b47d6a9599564f4e40e27252f3c1e5f11c305119c623d4120fbbc4664643"
+   "sha256": "7617382771b4fe461f7801c501c7f73d1d330ca5d361fb9b5b87c3e30cead0bb"
   },
   {
    "file": "ledger/quarantine-000000000001.json",
@@ -198,7 +214,7 @@
    "states": [
     "PENDING"
    ],
-   "sha256": "3b6064dcd2f867c7c2cbe86e43a444151e47c0bfb8210fdf8317137fcc60bb00"
+   "sha256": "94f4517d68fcce1ca81aff40a05343448785dc62be601e0d18db607a10236220"
   },
   {
    "file": "ledger/quarantine-000000000002.json",
@@ -209,7 +225,7 @@
    "states": [
     "IN_PROGRESS"
    ],
-   "sha256": "8d73acef0df9506976c1514f0241e2c1e5b16eb66bdfbdc59175b4e821b3cc88"
+   "sha256": "2f55869f97cb6acb888db9afa0d4be567ba257a86f635d4e47cde9c15a7238cb"
   },
   {
    "file": "ledger/quarantine-000000000003.json",
@@ -220,7 +236,7 @@
    "states": [
     "IN_PROGRESS"
    ],
-   "sha256": "21fe4884a7df2a39690aee25063fe55e1882cdd4b61f8dc3552f4a3078b52658"
+   "sha256": "cfdeac49669b3931440a82ae53a7b8760be9344624b568989e705ffb5f54af68"
   },
   {
    "file": "ledger/quarantine-000000000004.json",
@@ -231,7 +247,7 @@
    "states": [
     "IN_PROGRESS"
    ],
-   "sha256": "8cee5248c5bee4381bc5e0e4200da80163001ac50170d86d698b1516a18595b1"
+   "sha256": "ef1695f5195226d3aecddf57a2c4b0d0c8b69bee8f654e1a79b26cb19382747d"
   },
   {
    "file": "ledger/quarantine-000000000005.json",
@@ -242,7 +258,7 @@
    "states": [
     "IN_PROGRESS"
    ],
-   "sha256": "b0a317c7ee1106cd3ceb80dc6af7decc48fe3b783aa25bac9dd8b1a767f5ed29"
+   "sha256": "3276522784cc4346025e4738b0a9426bf8685f9c90a7fcf71567cbdb23b4cc09"
   },
   {
    "file": "ledger/quarantine-000000000006.json",
@@ -253,7 +269,7 @@
    "states": [
     "PURGING"
    ],
-   "sha256": "cc2c9ccdf61bef0a48886d81be5ca7e04f1c37e975306c4b2c6ce97713777703"
+   "sha256": "d07893328fc66672eacf87a15ff026c123a917d4df18366cdfeafd1791cef8b3"
   },
   {
    "file": "ledger/quarantine-000000000007.json",
@@ -264,7 +280,7 @@
    "states": [
     "PURGED"
    ],
-   "sha256": "5be69efa2d2eb60216c6bbe5dddce392192ac0bc92fcfd58d31c2a00c4b799da"
+   "sha256": "f7960631479293d75f0c7bc33a523a4f7054eee859e2c2944a33e4d32d5eaa52"
   },
   {
    "file": "ledger/quarantine-000000000008.json",
@@ -275,7 +291,7 @@
    "states": [
     "IN_PROGRESS"
    ],
-   "sha256": "86a252096a2ab19d0e339cab7db93df937f6084c6b4f3d359bfd2c361ec111c0"
+   "sha256": "362c210bca27333494fb582324e318ca8269a88aeafae2f1b23f73aa2920caa4"
   },
   {
    "file": "ledger/quarantine-000000000009.json",
@@ -286,7 +302,7 @@
    "states": [
     "IN_PROGRESS"
    ],
-   "sha256": "f17dcad31d1cd3242199b3b422f790be438de906b7bb02be9f06f69ea12b9755"
+   "sha256": "d5150ab568c120eb64e63e83948f5763f89430007799a71251cff6323935852e"
   },
   {
    "file": "ledger/quarantine-000000000010.json",
@@ -297,7 +313,7 @@
    "states": [
     "IN_PROGRESS"
    ],
-   "sha256": "42c366d061e5366a217bfc095699bfe0b26666e563e0094b7617d48525869f21"
+   "sha256": "711ed488c0d5644057b3e011b5e753486313351a66be26e8a4d9c31ad7583d4e"
   },
   {
    "file": "ledger/quarantine-000000000011.json",
@@ -308,7 +324,7 @@
    "states": [
     "IN_PROGRESS"
    ],
-   "sha256": "d2a84bb84d7bc145f0b8145f8182d4bf9266ae7b913f4b2b6cbeaa19dd3a5e8e"
+   "sha256": "a167ddb007c6cf8b71fb1201f02a356789d4c1ca91e49a1b2c6f8a369af4610d"
   },
   {
    "file": "ledger/quarantine-000000000012.json",
@@ -319,7 +335,7 @@
    "states": [
     "PURGING"
    ],
-   "sha256": "2d3710d26da53d12991ab9908e9e55e4533978f569594fe440281f39949e72f7"
+   "sha256": "5496ba1d69d3556f09f00ab147f9e89b035f199c76096277d76a145ce718f7a4"
   },
   {
    "file": "ledger/quarantine-000000000013.json",
@@ -330,7 +346,7 @@
    "states": [
     "PURGED"
    ],
-   "sha256": "578c677d67d791745429b6364478fae9300e28e292f4ea7ba3666c62f04bb11b"
+   "sha256": "275416fbdaa40393085a872ff8f915980bdf1bdd6e5856753271ed31685ada35"
   },
   {
    "file": "ledger/quarantine-000000000014.json",
@@ -341,7 +357,7 @@
    "states": [
     "IN_PROGRESS"
    ],
-   "sha256": "015e6ba13db927fac34acb43118db69260adc5dc54b42579374c990b90097b95"
+   "sha256": "d25691834648ea6dd33cd1753ff4d0810064a9644d32dd4344ca5dce5776edc7"
   },
   {
    "file": "ledger/quarantine-000000000015.json",
@@ -352,7 +368,7 @@
    "states": [
     "IN_PROGRESS"
    ],
-   "sha256": "ca7363f220dda09b4df82bdf5ba1d79a1a1fb2deb896db290462f9aa2c22c008"
+   "sha256": "eb13d00548dfe59f38e7ecc5fdf7db82dbe9c6a633af212494e41c2f5f8a9539"
   },
   {
    "file": "ledger/quarantine-000000000016.json",
@@ -363,7 +379,7 @@
    "states": [
     "IN_PROGRESS"
    ],
-   "sha256": "f2b038adfeee0e3eff7fca8b48edef2dd725791dbaa2d39966052222fb4e23db"
+   "sha256": "c67a98986dc4694ab13efed6fcdb7fe9fdf9c84c4146e39aaf09ef84aeb735b6"
   },
   {
    "file": "ledger/quarantine-000000000017.json",
@@ -374,7 +390,7 @@
    "states": [
     "IN_PROGRESS"
    ],
-   "sha256": "cc9f4a76e36564dc5b6e6497862c6adb798a2823e227fb1af3a762b4011e396b"
+   "sha256": "bde80dbdc51545e94f70d7cab5eb82910ec390f37890a8a6259537a8e6f7b1ff"
   },
   {
    "file": "ledger/quarantine-000000000018.json",
@@ -385,7 +401,7 @@
    "states": [
     "PURGING"
    ],
-   "sha256": "3ba8a8e254c1a756016d9e238450177abb4a4186cbffd0e386e1c9904c03fc36"
+   "sha256": "37f50f0b469f7ba382bf872bd1b2ed8924973de858a61972e71e46ad8fb7f966"
   },
   {
    "file": "ledger/quarantine-000000000019.json",
@@ -399,7 +415,7 @@
     "QUARANTINED"
    ],
    "haltProof": true,
-   "sha256": "476b1206f959c9cfb46891d2d179df51485b17ff36f05e7f76af1fc623b80259"
+   "sha256": "91a061f63de5f9288c76cbe6f2d8ae8b03e083fb5b83c397a5a9daee966ab954"
   },
   {
    "file": "lock/quarantine-000000000014-TASK-01-retry-budget.json",
@@ -415,7 +431,7 @@
    "scenario": "quarantine",
    "revision": 5,
    "name": "voenpred_report.json",
-   "sha256": "a15a1d066cb7d41b4dc726af61a21136df37c85e9f4f56c7b68fd3184e607d6e"
+   "sha256": "c7c15afcd54c64e6760c125149ada95278435a42a3ddfbbc80eab623e022f3c9"
   },
   {
    "file": "journal/quarantine-000000000006-control-event.json",
@@ -423,7 +439,7 @@
    "scenario": "quarantine",
    "revision": 6,
    "name": "control-event.json",
-   "sha256": "189c56a5fad0eb72604d15317debd76cdcab2a629cd006ba62d8bbad0363adb7"
+   "sha256": "c4938458dc83871a043c8a154a3c9b95f1fe9e3117c6995faa41b0bfcb01730a"
   },
   {
    "file": "journal/quarantine-000000000011-voenpred_report.json",
@@ -431,7 +447,7 @@
    "scenario": "quarantine",
    "revision": 11,
    "name": "voenpred_report.json",
-   "sha256": "9afff40e8c4d090dd0f5202d959344685a2ce1acb3e02bc0ccf498afb235e7b2"
+   "sha256": "dafc9b942cba4de1a96676edb1f7270017beaaffd4029cd59bddc72cfc81ca5b"
   },
   {
    "file": "journal/quarantine-000000000012-control-event.json",
@@ -439,7 +455,7 @@
    "scenario": "quarantine",
    "revision": 12,
    "name": "control-event.json",
-   "sha256": "e64142e4e7e9e4d28dc171061447a87550c8b6ccd3bd5e35917ba2de722b7769"
+   "sha256": "3a65b4393ca8d28fa1a05f78e7968fda20e8e82e200a448fa6c6244c2f1e24ac"
   },
   {
    "file": "journal/quarantine-000000000017-voenpred_report.json",
@@ -447,7 +463,7 @@
    "scenario": "quarantine",
    "revision": 17,
    "name": "voenpred_report.json",
-   "sha256": "bb7cc23023227d5a2da9a1ebdd2dc95c2758f16226b341a2cb19721f009beaeb"
+   "sha256": "4a34114b7b410de3105987cddd4eec4886150616d682d5efa39391f6cb18a0a2"
   },
   {
    "file": "journal/quarantine-000000000018-control-event.json",
@@ -455,35 +471,154 @@
    "scenario": "quarantine",
    "revision": 18,
    "name": "control-event.json",
-   "sha256": "417d9a4c0f2b836c8def0be3bbbd6e6a8217f519d4c395080db5ac5716aaefef"
+   "sha256": "53366370bf174147b84612fa0baba9cd3a0f3fa2a48c21b4c6446a6792d902f7"
   },
   {
    "file": "evidence/quarantine-evidence-TASK1-plan.json",
    "kind": "evidence",
    "scenario": "quarantine",
    "stage": "end",
-   "sha256": "0d865ec501171f5f4fc4de49bb80b0debbf461508f3bcf855eea4539091937a9"
+   "sha256": "0550de87de4a8d4b43dff9cc1d7280676b6662079f3f253e71eccda03d96170a"
+  },
+  {
+   "file": "review/quarantine-review-1.json",
+   "kind": "review",
+   "scenario": "quarantine",
+   "stage": "end",
+   "sha256": "aa3dde1fc78b6033a2e1449d745596edbf2023ed619fe4d87edb603c91324e64"
   },
   {
    "file": "hook-receipt/quarantine-hook-receipt.json",
    "kind": "hook-receipt",
    "scenario": "quarantine",
    "stage": "end",
-   "sha256": "c6810a9e389a5f99893ba06d0f4ad8f6136d79ee1e2b0e39e418f67d059d749e"
+   "sha256": "f9ed5bd5ca4d0ae7c3680e278dd7c9cb2d2f125d93a37c14c6144f21083bd0a8"
   },
   {
    "file": "tips/quarantine-integration-tip.json",
    "kind": "tips",
    "scenario": "quarantine",
    "stage": "end",
-   "sha256": "8f149ac7d27c9cbaaf5c766c9eae28eb1b89b3d98e251113de48acff04555df7"
+   "sha256": "cf3df2095340e514f53669601d9acc39a0986b76ea7945fbf559154eaeb68de6"
   },
   {
    "file": "tips/quarantine-release-tip.json",
    "kind": "tips",
    "scenario": "quarantine",
    "stage": "end",
-   "sha256": "fa6c920f9421c61892b52617f5e7e18540a238393f6c8b2a636faefaa65e9bbb"
+   "sha256": "15f1055dbce2984d86474015b03c5b4c9edaeb568f6fb0af6dd716b183973010"
+  },
+  {
+   "file": "task/draft-begin.json",
+   "kind": "task",
+   "scenario": "draft",
+   "stage": "begin",
+   "sha256": "603eb1abd2ee28f90ad0fe2c22b18e81881a0bc96e69589cd5babce4d67f1edb"
+  },
+  {
+   "file": "task/draft-intake-draft.json",
+   "kind": "task",
+   "scenario": "draft",
+   "stage": "intake-draft",
+   "sha256": "fd06477d3d109ab7df1c4e580f2b7fe76a60666dfce21cdcb88b0158ac6cde45"
+  },
+  {
+   "file": "task/draft-intake-approved.json",
+   "kind": "task",
+   "scenario": "draft",
+   "stage": "intake-approved",
+   "sha256": "983c1246a7ae69a0fd46c8c3143c039546e1214381c2ad52f6f5cfa60d7dc861"
+  },
+  {
+   "file": "task/draft-plan.json",
+   "kind": "task",
+   "scenario": "draft",
+   "stage": "plan",
+   "sha256": "763732ef51c66df650d8e052f9c1abc036db5ec312e44af6b7c95a94e5d4f108"
+  },
+  {
+   "file": "task/draft-draft-refused.json",
+   "kind": "task",
+   "scenario": "draft",
+   "stage": "draft-refused",
+   "sha256": "7d318c0314e16dd623777b3081a3cc7c43b0bd8ca67a263c2cd125b5472a3d5e"
+  },
+  {
+   "file": "evidence/draft-evidence-TASK1-plan.json",
+   "kind": "evidence",
+   "scenario": "draft",
+   "stage": "end",
+   "sha256": "28c1da3157f3ac96ae99ddbf193fc163243f599802450e252842c27b4dc3689b"
+  },
+  {
+   "file": "draft-recheck/draft-draft-recheck-1.json",
+   "kind": "draft-recheck",
+   "scenario": "draft",
+   "stage": "end",
+   "sha256": "847146fc3419fc79d44e4af4a916c73d4ccc56a362f5a2a5da13196b826d9eff"
+  },
+  {
+   "file": "review/draft-review-1.json",
+   "kind": "review",
+   "scenario": "draft",
+   "stage": "end",
+   "sha256": "360465061b85b78f9261cb26c1cf2b8d6c9f1eca82a9a6f6667ae066ae43913f"
+  },
+  {
+   "file": "hook-receipt/draft-hook-receipt.json",
+   "kind": "hook-receipt",
+   "scenario": "draft",
+   "stage": "end",
+   "sha256": "1e01513c23c0eb90357989e588783a52cfc5adf0a41fe4a4f8bce732f6f6fe1a"
+  },
+  {
+   "file": "tips/draft-integration-tip.json",
+   "kind": "tips",
+   "scenario": "draft",
+   "stage": "end",
+   "sha256": "bf6195fbbedadf5c2eff656e731fc43045c159f137a4b1bf9995ea4092ce6b56"
+  },
+  {
+   "file": "tips/draft-release-tip.json",
+   "kind": "tips",
+   "scenario": "draft",
+   "stage": "end",
+   "sha256": "820025fdad305e88fe8701e62d0e34f509db60772d75d4a758a070b7f94f27a1"
+  },
+  {
+   "file": "task/cancel-session-begin.json",
+   "kind": "task",
+   "scenario": "cancel",
+   "stage": "session-begin",
+   "sha256": "d982f65866a2ebc67395441c56324aabd8233d62c70183acd22dcd4714c16424"
+  },
+  {
+   "file": "cancel/cancel-cancel-1.json",
+   "kind": "cancel",
+   "scenario": "cancel",
+   "stage": "end",
+   "sha256": "ca99de9cc7ef6bde58c0444238d86eaa6d5b1fc2484fafb20b9b3383cb8aafdf"
+  },
+  {
+   "file": "hook-receipt/cancel-hook-receipt.json",
+   "kind": "hook-receipt",
+   "scenario": "cancel",
+   "stage": "end",
+   "sha256": "d8c1317102f92befea855351da20338013aee36f28e02b6c55cae765027ee021"
+  },
+  {
+   "file": "tips/cancel-integration-tip.json",
+   "kind": "tips",
+   "scenario": "cancel",
+   "stage": "end",
+   "sha256": "48c2924ccbc8ea33908cd0c199b854002cc35e6571344050063faddc27d7305c"
+  },
+  {
+   "file": "tips/cancel-release-tip.json",
+   "kind": "tips",
+   "scenario": "cancel",
+   "stage": "end",
+   "sha256": "4cc3f3b0ceea4f882c38d06cc67a5a412acb4681bc8cac55943183c256dc18d9"
   }
  ]
 }

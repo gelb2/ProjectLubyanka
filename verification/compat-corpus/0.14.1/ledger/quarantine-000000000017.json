@@ -4,23 +4,23 @@
   "retryVersion": 2,
   "revision": 17,
   "inputRevision": 1,
-  "campaign": "947e4f5a8a322fc4d0a93c4b016cf6cc3cfcb45777b885a2fd8cdea8242985a7",
+  "campaign": "090afad4cd9e3e658690154ad023cbddd185e5720f71dbfeae7bb5a264188b42",
   "ref": "refs/heads/feature/stuck",
-  "head": "6824874e5b9b6d153be0cd448fac29c965b7b72d",
-  "originHead": "6824874e5b9b6d153be0cd448fac29c965b7b72d",
-  "integrationHead": "6824874e5b9b6d153be0cd448fac29c965b7b72d",
+  "head": "6e89e9ed51fc9cdc082c4b7cd0898ba174c7878c",
+  "originHead": "6e89e9ed51fc9cdc082c4b7cd0898ba174c7878c",
+  "integrationHead": "6e89e9ed51fc9cdc082c4b7cd0898ba174c7878c",
   "dependencies": {
     "TASK-01": []
   },
   "settlements": [],
   "plan": {
-    "task": "85154976-0533-4bb0-bd92-8883a5775207",
-    "head": "6824874e5b9b6d153be0cd448fac29c965b7b72d",
+    "task": "0a049ded-3f67-446d-8745-ac19add3bde8",
+    "head": "6e89e9ed51fc9cdc082c4b7cd0898ba174c7878c",
     "instruction": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
-    "receipt": "676ff0e70bdfe69b3836a32e5340ff5541289d137a220f8e1c0ebfaa120b16ee",
-    "intakeSeal": "9c7003f951b6a449d5c69cdf6c0374e86650baa39858bc8df436641878da1061"
+    "receipt": "4497ad114a9930308adc9f6ce75889d768481c47f50f911cf838f46b8c386c93",
+    "intakeSeal": "c1091abded3759ebe54142be2aed6f93b94d02d5cd7d72583efa641a2eda3c57"
   },
-  "intakeSeal": "9c7003f951b6a449d5c69cdf6c0374e86650baa39858bc8df436641878da1061",
+  "intakeSeal": "c1091abded3759ebe54142be2aed6f93b94d02d5cd7d72583efa641a2eda3c57",
   "digests": {
     "orders.md": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
     "gost.json": "ba189cc4e714d4e83e9cc53f36ad2616b4ebfaf0652e4787141434f3673c4907",
@@ -29,7 +29,7 @@
     "checks.json": "741d5cf51d9b80d5e8122b71c679161098b815a64fa4c1c460afbf165c9a99e0",
     "intake.json": "367ba73b510b6efc0fbc9e6c0a057a8d92a2608ecc0a57afd05fec095fb667de",
     "original.txt": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
-    "clarified_axioms.json": "11468fbe406c28c4aff7d858d36917c367052ad0071c5c990aea3f8fb736617e",
+    "clarified_axioms.json": "3866a6cc5933a352543b0f1b33185a260d4e20f6251f7b7e805d0464dc37295f",
     "product-documents.json": "899bd18e8eccbcbe4764696bb345755d51e3f622a447b3ef88acf5c2b28cb806"
   },
   "tasks": [
@@ -46,7 +46,7 @@
       "documentPaths": [
         "docs/behavior/94dc4cf04e35025e250f.md"
       ],
-      "head": "6824874e5b9b6d153be0cd448fac29c965b7b72d",
+      "head": "6e89e9ed51fc9cdc082c4b7cd0898ba174c7878c",
       "lockHashes": {
         "raw_order.txt": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
         "scope.json": "8fe8cf901165f19cd33df0bb6e4fa08331eb52f65cb1de21c425adf0acbf5d14",
@@ -56,74 +56,74 @@
         "interface-handoff.json": "ec1ef03746021f67e2153a73497dd5bed4ac11979652ee9371ed0e5e3deed998",
         "worker-limits.json": "1ece18f343041c07caa435500cfe09662a8df58f469e0d88d2034f2ecefef81c",
         "orders.md": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
-        "clarified_axioms.json": "11468fbe406c28c4aff7d858d36917c367052ad0071c5c990aea3f8fb736617e",
+        "clarified_axioms.json": "3866a6cc5933a352543b0f1b33185a260d4e20f6251f7b7e805d0464dc37295f",
         "anti_priors.json": "31998c29a8e70fa70d765422eaa33bd6c82ebe255e869ea2c416742faba72113",
         "checks.json": "5cf08a8682e40dc50076b24f6d5af497df3381cbddd4bb4927a2551e196cdc32",
         "product-documents.json": "77343665f6013b7dc0f4e65eb1a83c7cf7c548db07259970e1cb09235b2ec49a",
         "retry-budget.json": "dc89400c711cda649ac7517e0e5a9d8a7ddcf6f1d57dd8238654f0383c624473"
       },
-      "token": "db233854-ffe4-4ebe-95c8-53d9abfc44a7",
+      "token": "18f0ade7-89b2-4fdc-a96b-f31d6f5d2163",
       "lockRevision": 14,
-      "lockHash": "d164cb9cd7cd849f33e00454418aa06b1302688d9d80f379ef96e24fa153f4ed",
+      "lockHash": "f4f598d76e20fa46dc35d972d568016d94cd8013bccd764d7e6f69229de2577a",
       "razborHistory": [
         {
           "revision": 2,
           "filename": "razbor-TASK-01.json",
-          "digest": "d3dc58d1ba610aecf4b05f27a191d330310159faa5e5e965562ce07a83ea0e2f"
+          "digest": "c344c42131a14c59babbe49c5ba89a561650346a5d6f532c9c0d5e22d17140b1"
         },
         {
           "revision": 4,
           "filename": "razbor-TASK-01.json",
-          "digest": "c9056e96a1754b35af81066849d417f2e5935847fe83afc7d7d1c912d6ad1a49",
-          "session": "18ff56ea-ae60-4504-bb8a-2fcc9b164a44"
+          "digest": "ca26164334b589a79a84c71b28fa8f0e1768b468873f67e031c2634cf347e6ae",
+          "session": "2785c443-8c3b-4327-8a06-8784b0fe0103"
         },
         {
           "revision": 5,
           "filename": "razbor-TASK-01.json",
-          "digest": "42066d9e35557db6ce55a194aac26067326e92615679a4fd688a0af3b3e9fe9f"
+          "digest": "60a1c806b46213936ae4d80a34470b7ce3d553d3ded6b7a7d94efc37273fe6cf"
         },
         {
           "revision": 8,
           "filename": "razbor-TASK-01.json",
-          "digest": "afc9e2e936e84c43c1cb5b72a3390ffd0755d16e2e0c62238c3f125e290a9579"
+          "digest": "291d7c2d6f5e87f4f8d4200f54a2a405f7e43c7275cc8c44498e8e78c945d58a"
         },
         {
           "revision": 10,
           "filename": "razbor-TASK-01.json",
-          "digest": "6054d4a322e566773cb4f029f4ff402405fe4298ebcd66d2b09939799c757f89",
-          "session": "2e44a3bd-9303-4030-aec1-cad8923a61a6"
+          "digest": "11b0054a0768d1bf399e4fb4112184b07046efb2ddf1f1b5d968a9e025db5dac",
+          "session": "987065a6-a9e1-48f5-94b3-e1ef0ae61dc2"
         },
         {
           "revision": 11,
           "filename": "razbor-TASK-01.json",
-          "digest": "4f15196af6b18d9c87fe9187fdfe22d51cdc98f32887ff730d7fcddc44b31232"
+          "digest": "c31356d23904eb37d93184ba7f971c5e27c056be4dbdcb8222fe0e9565298692"
         },
         {
           "revision": 14,
           "filename": "razbor-TASK-01.json",
-          "digest": "bd919479e9ca5d57588a0863edbe14dc0429960fb1b13828011f081ac9c7c32d"
+          "digest": "466cfdc3bbd51b59b70772b644d58233ab5f225814c18ce50ea5b9765f516aa3"
         },
         {
           "revision": 16,
           "filename": "razbor-TASK-01.json",
-          "digest": "354c76aabca6bacd9b7c9ee48e04c360b9c64c657c2bae60a982d6d5d94ca642",
-          "session": "ebe8c54d-61f1-43f5-91f5-661f6632e91b"
+          "digest": "f1fc993d9c46f2495e1f63cedfd3699b24089160e299d513c82312f0a9177157",
+          "session": "3d97d456-9978-48da-a181-775eaba7224a"
         },
         {
           "revision": 17,
           "filename": "razbor-TASK-01.json",
-          "digest": "8fa423ba1befc0e2132212ef00d7c2eaf2eb599a77f52b27518c2e185abf5214"
+          "digest": "96633b19930c06ae8b3ff359c245b54f4f7d2a11be9bf1988913029678422cb8"
         }
       ],
       "decisions": [
         {
           "revision": 6,
-          "digest": "28983f08bb79f0264e3968341a25c70686fd2d0a750e808cb6e7d6987d8f0911",
+          "digest": "f674c0cca704260b69b1d517a9a8166590c0bd6495e657d6b91f41bd98c2d53e",
           "action": "PURGE"
         },
         {
           "revision": 12,
-          "digest": "b4c499369336d8636bd2b7fab64be2e11f1b5f25d63c78b7f507947b88af5863",
+          "digest": "863d94971a93faa066e16afacb6a41fefa8b4d66ba05ffefc20d985db709f885",
           "action": "PURGE"
         }
       ],
@@ -133,19 +133,19 @@
         "digest": "31998c29a8e70fa70d765422eaa33bd6c82ebe255e869ea2c416742faba72113"
       },
       "obsolete": [
-        "e91d38a0-3ac7-4c72-9464-0a1f25c911b1",
-        "e10fa649-a8e5-4bef-baf1-36683adb1612"
+        "4a0c6d8c-1b07-444e-bbc1-9d2bdb9410cb",
+        "9e642fb9-baec-46a4-a02e-55929454736e"
       ],
       "worker": {
-        "session": "ebe8c54d-61f1-43f5-91f5-661f6632e91b",
+        "session": "3d97d456-9978-48da-a181-775eaba7224a",
         "status": "PROPOSED",
-        "pid": 68965,
+        "pid": 38855,
         "candidates": [
           {
-            "id": "d7b6733e-8d94-492f-b2c7-b79a2780cd53",
-            "tree": "aa9873c512abf2604bb74e78ea26cd0bae8405db",
-            "head": "6824874e5b9b6d153be0cd448fac29c965b7b72d",
-            "lockHash": "d164cb9cd7cd849f33e00454418aa06b1302688d9d80f379ef96e24fa153f4ed",
+            "id": "f3905fbc-1f35-4de0-9132-7154644c0563",
+            "tree": "125ece5052e9c39c91800dc080101dc0c2cd660c",
+            "head": "6e89e9ed51fc9cdc082c4b7cd0898ba174c7878c",
+            "lockHash": "f4f598d76e20fa46dc35d972d568016d94cd8013bccd764d7e6f69229de2577a",
             "attempt": 3,
             "preferred": "claude",
             "provider": "claude",
@@ -156,7 +156,7 @@
             "calls": [
               {
                 "provider": "claude",
-                "ms": 89
+                "ms": 94
               }
             ],
             "turns": 1,
@@ -168,7 +168,7 @@
           "max_turns": 8,
           "wall_clock_timeout": 300000
         },
-        "reservedAt": 1796759498934,
+        "reservedAt": 1796760464208,
         "processes": {
           "version": 1,
           "slots": 1
@@ -178,7 +178,7 @@
       },
       "voenpred": {
         "revision": 17,
-        "digest": "6d278e681708f459a3c33be695382a767ed983e472bbe5b28df3c22a54c6bd86"
+        "digest": "6cc6a01e708d74751d1802ccc54d945ce65ffba0641fe8295c9b74edda2823b6"
       }
     }
   ],
