@@ -2101,6 +2101,100 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
 }
 
 async function testIntake() {
+  { // The host's case: the omitted document is an auto-assigned new file under the behavior folder.
+    for (const mode of ['second-request','never']) {
+      const text='1. Return one from a.cjs.\n';
+      const p=project({order:text,config(c,root) {
+        c.intakeScout.push('no-questions');
+        // The stand-in returns the document on the second request (mode second-request), or when the order names the folder.
+        const keep=mode==='never' ? "p.instruction.includes('docs/behavior/')" : "p.documentsRetry||p.instruction.includes('docs/behavior/')";
+        c.intakeScout[2]=c.intakeScout[2].replace('targets.map(t=>',"targets.filter(t=>"+keep+").map(t=>")
+          .replace("new_text:p.orders[i].trim()+'\\n'","new_text:p.orders[i].trim()+(p.expectedDocuments?' expected '+p.expectedDocuments[id].join(','):' first request')+'\\n'");
+        writeFileSync(join(root,'a.cjs'),'exports.value=()=>0;\n');
+      }});
+      const control=join(p.root,'..','control'); mkdirSync(control);
+      const put=(n,v)=>writeFileSync(join(control,n),typeof v==='string'?v:JSON.stringify(v));
+      const run=(action,...a)=>{ const r=spawnSync(process.execPath,[bin,action,p.root,...a],{cwd:p.root,env,encoding:'utf8'}); return {code:r.status,out:((r.stdout||'')+(r.stderr||'')).trim(),stdout:r.stdout||''}; };
+      put('orders.md',text); put('gost.json',{version:1,method_locks:[],forbidden_shortcuts:[],protected_paths:['contract.md'],visual_tokens:{}}); put('basis.json',{contract:'contract.md'});
+      put('intake.json',{kind:'change'}); put('scope.json',{'TASK-01':{read:[],write:['a.cjs'],snapshots:[],intentional_constraints:[]}});
+      p.git('switch','-qc','feature/omitted-new-document'); ok(run('install-hooks'),'install-hooks');
+      ok(run('begin',join(control,'orders.md')),'begin');
+      const scan=run('intake','scan',control);
+      const succeeded=scanned=>{
+        assert.equal(scanned.code,2,scanned.out.slice(-600));
+        const draft=JSON.parse(scanned.stdout), rows=draft.record.documents['TASK-01'];
+        assert.equal(rows.length,1);
+        assert.ok(rows[0].path.startsWith('docs/behavior/'),rows[0].path);
+        assert.equal(Object.hasOwn(draft.record,'unchangedDocuments'),false);
+        return rows[0];
+      };
+      if (mode==='second-request') {
+        const row=succeeded(scan);
+        assert.ok(row.new_text.includes(' expected '+row.path),'the second request names the path: '+JSON.stringify(row));
+        continue;
+      }
+      assert.equal(scan.code,1,scan.out.slice(-600));
+      const path=/기대 경로: (docs\/behavior\/[^\s,]+\.md)/u.exec(scan.out)?.[1];
+      assert.ok(path,scan.out);
+      const escaped=path.replace(/[./]/gu,'\\$&');
+      assert.match(scan.out,new RegExp('빠진 경로: '+escaped,'u'));
+      assert.match(scan.out,new RegExp('채울 수 없습니다 · '+escaped+' \\(새 문서','u'));
+      assert.match(scan.out,/다음: intake scan을 다시 실행하면 정찰에 다시 묻습니다\. 계속 빠지면 지시 원문에 그 문서의 경로와 쓸 내용을 적으세요/u);
+      // The second step, followed literally: the order names the document and what it says. A scout that then returns it succeeds.
+      put('orders.md',text+'Document the behavior in '+path+': the value is one.\n');
+      ok(run('begin',join(control,'orders.md')),'begin with the document named');
+      assert.ok(succeeded(run('intake','scan',control)).path===path);
+    }
+  }
+  { // A scout that omits one auto-assigned behavior document is asked once more with the expected paths; if it omits it again, the document is filled as unchanged and the user sees it.
+    for (const mode of ['second-request','never']) {
+      const text='1. Return one from a.cjs and one from b.cjs.\n';
+      // The stand-in cannot write outside its sandbox: what it was told is carried in the text of the documents it returns.
+      const p=project({order:text,config(c,root) {
+        c.intakeScout.push('no-questions');
+        const keep=mode==='never' ? 'k<targets.length-1' : 'p.documentsRetry||k<targets.length-1';
+        c.intakeScout[2]=c.intakeScout[2].replace('targets.map(t=>',"targets.filter((t,k)=>"+keep+").map(t=>")
+          .replace("new_text:p.orders[i].trim()+'\\n'","new_text:p.orders[i].trim()+(p.expectedDocuments?' expected '+p.expectedDocuments[id].join(','):' first request')+'\\n'")
+          .replace('console.log(JSON.stringify({axes,',"if("+JSON.stringify(mode)+"==='never'&&p.documentTargets)Object.values(documents)[0].push({path:'stray.md',old_text:'x',new_text:'y'});console.log(JSON.stringify({axes,");
+        writeFileSync(join(root,'a.cjs'),'exports.value=()=>0;\n'); writeFileSync(join(root,'b.cjs'),'exports.value=()=>0;\n');
+        // Registered documents that exist: a new file has no current text to leave unchanged.
+        c.productDocuments=[{path:'a.md',governs:['a.cjs']},{path:'b.md',governs:['b.cjs']}];
+        writeFileSync(join(root,'a.md'),'Value of a.\n'); writeFileSync(join(root,'b.md'),'Value of b.\n');
+      }});
+      const control=join(p.root,'..','control'); mkdirSync(control);
+      const put=(n,v)=>writeFileSync(join(control,n),typeof v==='string'?v:JSON.stringify(v));
+      const run=(action,...a)=>{ const r=spawnSync(process.execPath,[bin,action,p.root,...a],{cwd:p.root,env,encoding:'utf8'}); return {code:r.status,out:((r.stdout||'')+(r.stderr||'')).trim(),stdout:r.stdout||''}; };
+      put('orders.md',text); put('gost.json',{version:1,method_locks:[],forbidden_shortcuts:[],protected_paths:['contract.md'],visual_tokens:{}}); put('basis.json',{contract:'contract.md'});
+      put('intake.json',{kind:'change'}); put('scope.json',{'TASK-01':{read:[],write:['a.cjs','b.cjs'],snapshots:[],intentional_constraints:[]}});
+      p.git('switch','-qc','feature/omitted-document'); ok(run('install-hooks'),'install-hooks');
+      ok(run('begin',join(control,'orders.md')),'begin');
+      const scan=run('intake','scan',control);
+      assert.equal(scan.code,2,'waiting for the user, not refused · '+scan.out.slice(-400));
+      const draft=JSON.parse(scan.stdout);
+      const rows=draft.record.documents['TASK-01'];
+      assert.equal(rows.length,2);
+      // The second request named both expected paths.
+      const expected=rows.map(row=>row.path).join(',');
+      const waiting=(draft.warnings ?? []).join('\n');
+      if (mode==='second-request') {
+        assert.ok(rows.every(row=>row.new_text.includes(' expected '+expected)),'the scout is asked once more with the expected paths: '+JSON.stringify(rows));
+        assert.equal(Object.hasOwn(draft.record,'unchangedDocuments'),false);
+        assert.ok(rows.every(row=>row.old_text!==row.new_text));
+        assert.doesNotMatch(waiting,/바뀌지 않음/u);
+        continue;
+      }
+      assert.ok(rows[0].new_text.includes(' expected '+expected),'the second request is the one that was used');
+      assert.deepEqual(draft.record.unchangedDocuments,{'TASK-01':[rows[1].path]});
+      assert.equal(rows[1].old_text,rows[1].new_text); assert.notEqual(rows[0].old_text,rows[0].new_text);
+      assert.match(waiting,/이 지시로 바뀌지 않음.*TASK-01: /su);
+      assert.match(waiting,/버렸습니다 · stray\.md/u);
+      put('reply.json',{digest:draft.digest,decision:{approveUnassumed:true}});
+      const approved=JSON.parse(ok(run('intake','approve',join(control,'reply.json')),'approved').stdout);
+      assert.deepEqual(approved.unchangedDocuments,draft.record.unchangedDocuments);
+      assert.equal(approved.seal,createHash('sha256').update(JSON.stringify([approved.digest,approved.decisions,approved.documents,
+        {unchangedDocuments:approved.unchangedDocuments}])).digest('hex'));
+    }
+  }
   const hash=text=>createHash('sha256').update(text).digest('hex');
   // The worker instruction without the 0.14.1 sentence about answering with no change (the sentence made empty answers).
   const oldWorker='d56382924c07cf50b9effe0f763a9c06e73351a7f4982b9e051c6e920b0a9d25';
