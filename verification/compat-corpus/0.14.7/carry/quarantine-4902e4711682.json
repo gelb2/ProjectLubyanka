@@ -1,0 +1,115 @@
+{
+  "version": 1,
+  "task": "32dd96dc-da1b-40a0-ba50-cf50394ec0af",
+  "head": "59f744541f76fbe5266506aaf0d1d52c840c675f",
+  "baseline": "59f744541f76fbe5266506aaf0d1d52c840c675f",
+  "record": {
+    "task": "32dd96dc-da1b-40a0-ba50-cf50394ec0af",
+    "head": "59f744541f76fbe5266506aaf0d1d52c840c675f",
+    "rawHash": "4902e4711682c8d7540c05c5b0153d848b84901f119e1f0dbe577957f19d7d06",
+    "inputs": {
+      "orders.md": "4902e4711682c8d7540c05c5b0153d848b84901f119e1f0dbe577957f19d7d06",
+      "gost.json": "ba189cc4e714d4e83e9cc53f36ad2616b4ebfaf0652e4787141434f3673c4907",
+      "scope.json": "73576c50b72a08c17ebb4018ce5f4d1fe3071bd2bcb370c9352f8b0ae93baad8",
+      "basis.json": "4d8b8709917c0f25ee8eef2e9a71bf3b31848fb54592cbf8437d3a81bad7dbc6",
+      "checks.json": "c84686001be9863937f872a13e6a9f35413cb05dc93148cc0ace1f3cb05a59d0",
+      "intake.json": "367ba73b510b6efc0fbc9e6c0a057a8d92a2608ecc0a57afd05fec095fb667de"
+    },
+    "mapped": {
+      "orders": "1. Set y.cjs to value 1.\n",
+      "parts": [
+        "1. Set y.cjs to value 1.\n"
+      ]
+    },
+    "draft": {
+      "axes": {
+        "boundary": [],
+        "compatibility": [],
+        "ownership": [],
+        "method": [],
+        "acceptance": [
+          {
+            "id": "CONTRACT",
+            "quote": "1. Set y.cjs to value 1.\n",
+            "uncertainty": "Which independent observation counts?",
+            "question": "Q1"
+          }
+        ]
+      },
+      "questions": [
+        {
+          "id": "Q1",
+          "prompt": "Acceptance evidence?",
+          "A": "Use the pinned host measurement",
+          "B": "Request a new specification"
+        }
+      ],
+      "unassumed": false
+    },
+    "documents": {
+      "TASK-01": [
+        {
+          "path": "docs/behavior/eab7308da23805a0e8ce.md",
+          "old_text": "",
+          "new_text": "1. Set y.cjs to value 1.\n",
+          "governs": [
+            "y.cjs"
+          ]
+        }
+      ]
+    },
+    "extraction": 1,
+    "scopeValidation": 2
+  },
+  "status": "approved",
+  "approval": {
+    "decisions": [
+      {
+        "id": "Q1",
+        "value": "Use the pinned host measurement",
+        "selection": "A"
+      }
+    ],
+    "documents": {
+      "TASK-01": [
+        {
+          "path": "docs/behavior/eab7308da23805a0e8ce.md",
+          "old_text": "",
+          "new_text": "1. Set y.cjs to value 1.\n",
+          "governs": [
+            "y.cjs"
+          ]
+        }
+      ]
+    }
+  },
+  "via": "cli",
+  "basis": {
+    "names": "5af8a85d60562cfefee19b64665832a42f707492e5c3291d8206d0870205fcad",
+    "files": {
+      "-e": null,
+      "LUBYANKA-CONTRACT.md": "13efd424769ae115dbb59d32e4f15fa47d4401b8",
+      "LUBYANKA-SELF-CRITIQUE.md": "d54b3db8d73963eb0042dfb1cf103079b1b77630",
+      "accepted-orders.json": "642384fa80f2474d958a2fa01e2258d516c5e529",
+      "console.log(JSON.stringify({value:require(\"./y.cjs\").value()}))": null,
+      "contract.md": "eaaa2f850255dbabab16074c24aaa935b9804f3d",
+      "docs/behavior/eab7308da23805a0e8ce.md": null,
+      "gost.json": null,
+      "lubyanka-oracle.json": "55fc252000b5b0ba4fa7bd8669131249df2abde2",
+      "lubyanka.json": "8d49cdf62febde4f5ac5cfd755ccee7489340527",
+      "lubyanka.manifest.json": null,
+      "node": null,
+      "plan": null,
+      "report": null,
+      "workflow-check.cjs": "73bc9cf87c323dcdad24d4044c23f3e06d9b40ac",
+      "y.cjs": "df1f94aad9b417570df2dc175c074a0bb671f0f0"
+    },
+    "extras": {
+      "baseline:lubyanka.json": "8d49cdf62febde4f5ac5cfd755ccee7489340527"
+    },
+    "ledger": {
+      "campaign": "b5842d9f8d6cca5f9ae406cd6f282647579d94ac4901f8fc73c02ed77e7482ac",
+      "revision": 19
+    }
+  }
+}

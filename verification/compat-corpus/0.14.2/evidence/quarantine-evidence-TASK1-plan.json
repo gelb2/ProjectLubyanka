@@ -1,0 +1,33 @@
+{
+  "task": "cc267cb4-cd77-42bf-9689-41e0bdb91daf",
+  "phase": "plan",
+  "tree": "19dbc651723b30a4fa4cd5c3ae8163be9477eb58",
+  "parent": "7b41d193db6439c0e83f6bdfc193701b8f021f47",
+  "checks": [
+    {
+      "exitCode": 0,
+      "stdout": "{\"CONTRACT\":true}\n",
+      "stderr": ""
+    }
+  ],
+  "image": "sha256:4f2c5f5e4cdf7df6c697ae92f4a2538eadfd7def54a9cf1c8b86fcae17365e6b",
+  "intakeSeal": "c656b56970edb49cb5870fbb7a9c59a75c2e676ad5f595a0d01ae99c2c8bb74d",
+  "planReview": {
+    "exitCode": 0,
+    "stdout": "{\"accepted\":true,\"reasons\":[\"Pinned order and contract file\"],\"coverage\":[{\"quote\":\"1. Set x.cjs to value 1.\\n\",\"ids\":[\"CONTRACT\"]}]}\n",
+    "stderr": "",
+    "tree": "19dbc651723b30a4fa4cd5c3ae8163be9477eb58",
+    "unlinked": []
+  },
+  "verdict": {
+    "phase": "plan",
+    "status": "pass",
+    "results": [
+      {
+        "id": "CONTRACT",
+        "status": "pass",
+        "observed": true
+      }
+    ]
+  }
+}

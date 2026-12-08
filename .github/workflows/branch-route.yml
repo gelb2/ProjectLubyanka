@@ -47,4 +47,5 @@ jobs:
       - run: bash verification/branch-route-test.sh
       - run: node --test verification/manuscript-inventory.test.mjs verification/vasari-events.test.mjs verification/razbor-ratification.test.mjs
       - run: node --test verification/architecture-boundary.test.mjs
+      - run: node --test verification/compat-corpus.test.mjs
       - run: npm --prefix packages/lubyanka test --offline

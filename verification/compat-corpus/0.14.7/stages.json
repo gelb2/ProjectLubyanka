@@ -1,0 +1,540 @@
+{
+ "version": "0.14.7",
+ "tag": "v0.14.7",
+ "writtenBy": "the released CLI of this version, run by verification/compat-corpus.mjs",
+ "normalised": {
+  "root": "/fixture/repo",
+  "package": "/fixture/package",
+  "node": "/fixture/node",
+  "temp": "/fixture/tmp",
+  "home": "/fixture/home"
+ },
+ "notProduced": [],
+ "samples": [
+  {
+   "file": "task/plain-begin.json",
+   "kind": "task",
+   "scenario": "plain",
+   "stage": "begin",
+   "sha256": "dbfae1bf36e293d360f8d30b155c82b47708045b695f6d7f7923676f008ebd80"
+  },
+  {
+   "file": "task/plain-intake-draft.json",
+   "kind": "task",
+   "scenario": "plain",
+   "stage": "intake-draft",
+   "sha256": "63e97de54115e5a75e1ec014cd973daf70d620a3bdf9b2bdc02d2153b7d04259"
+  },
+  {
+   "file": "task/plain-intake-approved.json",
+   "kind": "task",
+   "scenario": "plain",
+   "stage": "intake-approved",
+   "sha256": "de2a84a9bba33dbfee7391fe69d6c4d84c125cee343c25598a6a93b1d4e89d8d"
+  },
+  {
+   "file": "task/plain-plan.json",
+   "kind": "task",
+   "scenario": "plain",
+   "stage": "plan",
+   "sha256": "a5fa1a99cec81008f12827292930076292104f3ee5262ebc23db1993ba465a31"
+  },
+  {
+   "file": "task/plain-verify-feature.json",
+   "kind": "task",
+   "scenario": "plain",
+   "stage": "verify-feature",
+   "ledgerRevision": 9,
+   "sha256": "657d910edc9b958462c678c653c5673d6ba6b031f3b6bed206ff4d84f44b674d"
+  },
+  {
+   "file": "task/plain-verify-merge.json",
+   "kind": "task",
+   "scenario": "plain",
+   "stage": "verify-merge",
+   "ledgerRevision": 9,
+   "sha256": "de42db1819b2db14837630f56f2455127e590acd9ce8500d911a54afa67bd9a9"
+  },
+  {
+   "file": "ledger/plain-000000000001.json",
+   "kind": "ledger",
+   "scenario": "plain",
+   "revision": 1,
+   "stages": [
+    "issued"
+   ],
+   "states": [
+    "PENDING"
+   ],
+   "sha256": "409b05acf8cc497092a0f9e9ef239e74df6ac2fe14391a9681c8d3720e81c300"
+  },
+  {
+   "file": "ledger/plain-000000000002.json",
+   "kind": "ledger",
+   "scenario": "plain",
+   "revision": 2,
+   "stages": [
+    "dispatched"
+   ],
+   "states": [
+    "IN_PROGRESS"
+   ],
+   "sha256": "ed76313e31f312586a7ae3a07f2e58a7e4f813bba241e663040d4e82386d12a9"
+  },
+  {
+   "file": "ledger/plain-000000000009.json",
+   "kind": "ledger",
+   "scenario": "plain",
+   "revision": 9,
+   "stages": [
+    "settled",
+    "verify-feature",
+    "verify-merge"
+   ],
+   "states": [
+    "DONE"
+   ],
+   "sha256": "1324a289eb65a12a85a80ce8aac7e8d496827eaf0d4d39042262019150e8d386"
+  },
+  {
+   "file": "evidence/plain-evidence-TASK1-feature.json",
+   "kind": "evidence",
+   "scenario": "plain",
+   "stage": "end",
+   "sha256": "fe953ab80997edaa706291bcf24607f3de0013ad20f65a7f0c07c1802bd3e1db"
+  },
+  {
+   "file": "evidence/plain-evidence-TASK2-merge.json",
+   "kind": "evidence",
+   "scenario": "plain",
+   "stage": "end",
+   "sha256": "7552f6bd1c3e4eff2e8e930a8486c800848f3d249cfea595049c6957fcbc387c"
+  },
+  {
+   "file": "evidence/plain-evidence-TASK3-plan.json",
+   "kind": "evidence",
+   "scenario": "plain",
+   "stage": "end",
+   "sha256": "31c008d96143a584b92e9c7ba97e3b3eba14d7a18d2778d882b4f0a6c2d30c1a"
+  },
+  {
+   "file": "review/plain-review-1.json",
+   "kind": "review",
+   "scenario": "plain",
+   "stage": "end",
+   "sha256": "aa3dde1fc78b6033a2e1449d745596edbf2023ed619fe4d87edb603c91324e64"
+  },
+  {
+   "file": "hook-receipt/plain-hook-receipt.json",
+   "kind": "hook-receipt",
+   "scenario": "plain",
+   "stage": "end",
+   "sha256": "b7a040347269a8c38d7fd0ba51c3258096a42c44b5a443acd7a8ae702da59f0b"
+  },
+  {
+   "file": "hook-origin/plain-hook-origin.json",
+   "kind": "hook-origin",
+   "scenario": "plain",
+   "stage": "end",
+   "sha256": "3318c616d70dbd3386ec7cc50c95c3c95e7d09696d8e7f30e58e79eb0a07950b"
+  },
+  {
+   "file": "tips/plain-integration-tip.json",
+   "kind": "tips",
+   "scenario": "plain",
+   "stage": "end",
+   "sha256": "59325607e34aa175b916827b75567915a9f747130b28c35fdf96454f91d182ea"
+  },
+  {
+   "file": "tips/plain-release-tip.json",
+   "kind": "tips",
+   "scenario": "plain",
+   "stage": "end",
+   "sha256": "d37070d3c75ab0c463dec7953bc6adfb1691ada398721116c1780b7f359ecbb9"
+  },
+  {
+   "file": "remotes/plain-remotes.json",
+   "kind": "remotes",
+   "scenario": "plain",
+   "stage": "end",
+   "sha256": "ec2463ab54d07a036323f958126ecc8bdd2db5b40ac66e91170a50bdb0f60157"
+  },
+  {
+   "file": "carry/plain-a81e054eaf46.json",
+   "kind": "carry",
+   "scenario": "plain",
+   "stage": "end",
+   "sha256": "bea2f6697f24352780d548006199f265642bb545712bbed66e7655285b39d341"
+  },
+  {
+   "file": "task/quarantine-begin.json",
+   "kind": "task",
+   "scenario": "quarantine",
+   "stage": "begin",
+   "sha256": "0a9319351a328796bed25a399cb53fb1acad34d6e56165f51e7f799273c4309b"
+  },
+  {
+   "file": "task/quarantine-intake-draft.json",
+   "kind": "task",
+   "scenario": "quarantine",
+   "stage": "intake-draft",
+   "sha256": "b9bc3635804d773e0b0ae9e2af4a6e73d80f0a883cac506ee2cacd0d6ed6cda2"
+  },
+  {
+   "file": "task/quarantine-intake-approved.json",
+   "kind": "task",
+   "scenario": "quarantine",
+   "stage": "intake-approved",
+   "sha256": "369452ae0812e18e780cd777edc207d95a69450e13a5f1b3d67ce45368f0280f"
+  },
+  {
+   "file": "task/quarantine-plan.json",
+   "kind": "task",
+   "scenario": "quarantine",
+   "stage": "plan",
+   "sha256": "54cb9ce63016bb5f0badb978bec69716a4a02ff07d92240657a4422bfad0726c"
+  },
+  {
+   "file": "task/quarantine-second-order.json",
+   "kind": "task",
+   "scenario": "quarantine",
+   "stage": "second-order",
+   "ledgerRevision": 19,
+   "sha256": "7b8ea7cdf142dc83151495edf7d81a910789de540c75adab85caea5df0efe3b2"
+  },
+  {
+   "file": "ledger/quarantine-000000000001.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 1,
+   "stages": [
+    "issued"
+   ],
+   "states": [
+    "PENDING"
+   ],
+   "sha256": "a5b4eac93e30a65e7eb148d7149ed6aafbe47ca5443be592dc536e56115c5baa"
+  },
+  {
+   "file": "ledger/quarantine-000000000002.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 2,
+   "stages": [],
+   "states": [
+    "IN_PROGRESS"
+   ],
+   "sha256": "3de61392f25cab883458a998a4a096bc82d645d075ba4d4828aa5547a945575e"
+  },
+  {
+   "file": "ledger/quarantine-000000000003.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 3,
+   "stages": [],
+   "states": [
+    "IN_PROGRESS"
+   ],
+   "sha256": "d2ec0b7a8b34ffa53f9fb8b409d370e0a61c8d2c659ac7aac4d014610dd2a7b6"
+  },
+  {
+   "file": "ledger/quarantine-000000000004.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 4,
+   "stages": [],
+   "states": [
+    "IN_PROGRESS"
+   ],
+   "sha256": "f30f62632f8ef3a031293e130e47a74c410301baf62cf67efa29f0baf65359e5"
+  },
+  {
+   "file": "ledger/quarantine-000000000005.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 5,
+   "stages": [],
+   "states": [
+    "IN_PROGRESS"
+   ],
+   "sha256": "bfded686f5bf5b73fb17ecb69a428c0e064ff0c642c59368ef4d93edd3f76166"
+  },
+  {
+   "file": "ledger/quarantine-000000000006.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 6,
+   "stages": [],
+   "states": [
+    "PURGING"
+   ],
+   "sha256": "df68dd772378087e64f26302897dbcae21a602c8d770fef09e79c203bcb4ee90"
+  },
+  {
+   "file": "ledger/quarantine-000000000007.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 7,
+   "stages": [],
+   "states": [
+    "PURGED"
+   ],
+   "sha256": "591b4fc27894fcd0adc71a27010aed057ce8bb82ab44a57d2420d43a03be73f6"
+  },
+  {
+   "file": "ledger/quarantine-000000000008.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 8,
+   "stages": [],
+   "states": [
+    "IN_PROGRESS"
+   ],
+   "sha256": "ad5a837d142079e7ad1160d6713d2d0d9cbb2de19379cd2f896473c8f08364b2"
+  },
+  {
+   "file": "ledger/quarantine-000000000009.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 9,
+   "stages": [],
+   "states": [
+    "IN_PROGRESS"
+   ],
+   "sha256": "53cf52d2b85bbb7a2c1eba1f670905b44ab322bef30179eac6354d49f9183da4"
+  },
+  {
+   "file": "ledger/quarantine-000000000010.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 10,
+   "stages": [],
+   "states": [
+    "IN_PROGRESS"
+   ],
+   "sha256": "96b712d2937b9a7b302589dff89bce5c1fdbb68280b3a32e19de39eeb686a731"
+  },
+  {
+   "file": "ledger/quarantine-000000000011.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 11,
+   "stages": [],
+   "states": [
+    "IN_PROGRESS"
+   ],
+   "sha256": "68f507673f441df106d45f33ad4a6b508ebad4ccf31f3c2f9d8666b18bd3065b"
+  },
+  {
+   "file": "ledger/quarantine-000000000012.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 12,
+   "stages": [],
+   "states": [
+    "PURGING"
+   ],
+   "sha256": "9558fdc987d0713437a9400a8ebcda11ddd8527f8d28f9d6ba3cb9ca92c9dd39"
+  },
+  {
+   "file": "ledger/quarantine-000000000013.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 13,
+   "stages": [],
+   "states": [
+    "PURGED"
+   ],
+   "sha256": "4414d2e6d62dfba121c0dc500d37f4440d8d3fc0cc5f81778d77cc6035ed9704"
+  },
+  {
+   "file": "ledger/quarantine-000000000014.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 14,
+   "stages": [],
+   "states": [
+    "IN_PROGRESS"
+   ],
+   "sha256": "8a301be393d8e66b1af724a5df39d1c336c6da97d4d330af34e1c9421ddaa114"
+  },
+  {
+   "file": "ledger/quarantine-000000000015.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 15,
+   "stages": [],
+   "states": [
+    "IN_PROGRESS"
+   ],
+   "sha256": "12052f89a918d083cf65e8dc64f9203857968efe767d8ae6f4b775ab0eb8e7f3"
+  },
+  {
+   "file": "ledger/quarantine-000000000016.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 16,
+   "stages": [],
+   "states": [
+    "IN_PROGRESS"
+   ],
+   "sha256": "c46483f61c9d05bb9cd27ef2d8e868c8e8c8cae0bb4400daab474dceae758d7a"
+  },
+  {
+   "file": "ledger/quarantine-000000000017.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 17,
+   "stages": [],
+   "states": [
+    "IN_PROGRESS"
+   ],
+   "sha256": "e54a134854b7c59103145a7129d6e742dd7e5f9a8f97dc78f4a43e00eb040311"
+  },
+  {
+   "file": "ledger/quarantine-000000000018.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 18,
+   "stages": [],
+   "states": [
+    "PURGING"
+   ],
+   "sha256": "278ac214b981ae6303763c01921bf26b7f45ab6cd65d33c05f82fe7c8b1988ed"
+  },
+  {
+   "file": "ledger/quarantine-000000000019.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 19,
+   "stages": [
+    "quarantined",
+    "second-order"
+   ],
+   "states": [
+    "QUARANTINED"
+   ],
+   "haltProof": true,
+   "sha256": "e524b8d1caabe66c3f0387f851b35d622df422019a5330a8bd11de4cf376325b"
+  },
+  {
+   "file": "ledger/quarantine-000000000020.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 20,
+   "stages": [
+    "owed"
+   ],
+   "states": [
+    "PENDING"
+   ],
+   "owed": true,
+   "sha256": "fd858526f9dcf2c5c50b9a1ada8537683c865eac70f779ec884a41512816f82e"
+  },
+  {
+   "file": "lock/quarantine-000000000014-TASK-01-retry-budget.json",
+   "kind": "lock",
+   "scenario": "quarantine",
+   "lockRevision": 14,
+   "task": "TASK-01",
+   "sha256": "dc89400c711cda649ac7517e0e5a9d8a7ddcf6f1d57dd8238654f0383c624473"
+  },
+  {
+   "file": "journal/quarantine-000000000005-voenpred_report.json",
+   "kind": "journal",
+   "scenario": "quarantine",
+   "revision": 5,
+   "name": "voenpred_report.json",
+   "sha256": "34f163365f026fc7b49b23bb3dfdef658a6bf3a34589024bbc83f1c8f991ccd8"
+  },
+  {
+   "file": "journal/quarantine-000000000006-control-event.json",
+   "kind": "journal",
+   "scenario": "quarantine",
+   "revision": 6,
+   "name": "control-event.json",
+   "sha256": "46caf4742f6ca023492349963b83bad0fd9519040c40f3806409f0bfbc1aac4d"
+  },
+  {
+   "file": "journal/quarantine-000000000011-voenpred_report.json",
+   "kind": "journal",
+   "scenario": "quarantine",
+   "revision": 11,
+   "name": "voenpred_report.json",
+   "sha256": "84a5a5d43dd195962162351a94ff381d87a4617617e02511a1b0179bf7c2affe"
+  },
+  {
+   "file": "journal/quarantine-000000000012-control-event.json",
+   "kind": "journal",
+   "scenario": "quarantine",
+   "revision": 12,
+   "name": "control-event.json",
+   "sha256": "c80568d58339de02e3f8e47581469d0b39ce44ea792a60496f2cfa5c331e5351"
+  },
+  {
+   "file": "journal/quarantine-000000000017-voenpred_report.json",
+   "kind": "journal",
+   "scenario": "quarantine",
+   "revision": 17,
+   "name": "voenpred_report.json",
+   "sha256": "7652c58ab20b5e432b6e11da1e2b2acf7a538d605f74e07375112abaeb9d64d8"
+  },
+  {
+   "file": "journal/quarantine-000000000018-control-event.json",
+   "kind": "journal",
+   "scenario": "quarantine",
+   "revision": 18,
+   "name": "control-event.json",
+   "sha256": "d69ee9f09b51e3502e88b903fdc925d0fb24f101d5f64837667493b39c98ac21"
+  },
+  {
+   "file": "evidence/quarantine-evidence-TASK1-plan.json",
+   "kind": "evidence",
+   "scenario": "quarantine",
+   "stage": "end",
+   "sha256": "9787381a3a0db3cba12fde572a0de7ab68545c6dd2ff74bb68a10914d909fd6c"
+  },
+  {
+   "file": "evidence/quarantine-evidence-TASK2-plan.json",
+   "kind": "evidence",
+   "scenario": "quarantine",
+   "stage": "end",
+   "sha256": "6cfec9c1bb4f287b2cc1c023e69370d8e33b10c26acc066529512c9d17b07808"
+  },
+  {
+   "file": "hook-receipt/quarantine-hook-receipt.json",
+   "kind": "hook-receipt",
+   "scenario": "quarantine",
+   "stage": "end",
+   "sha256": "707ead222c28ad8672ab077e11a3a450344e781889afae192782a9de031d4eb4"
+  },
+  {
+   "file": "tips/quarantine-integration-tip.json",
+   "kind": "tips",
+   "scenario": "quarantine",
+   "stage": "end",
+   "sha256": "c7ac2105aa0c48fd34da7d6d41cebe9862671d2bb3cc5f91e8a2de394dccafaf"
+  },
+  {
+   "file": "tips/quarantine-release-tip.json",
+   "kind": "tips",
+   "scenario": "quarantine",
+   "stage": "end",
+   "sha256": "939da793effcc4ba32c3186b9621b7b7bb4e576951b877b4ca9618a70f8ce179"
+  },
+  {
+   "file": "carry/quarantine-4902e4711682.json",
+   "kind": "carry",
+   "scenario": "quarantine",
+   "stage": "end",
+   "sha256": "b7ad33abe9f6073c65d9b9ba154d5d7e36bf025e2102d895aec5afe173701306"
+  },
+  {
+   "file": "carry/quarantine-a81e054eaf46.json",
+   "kind": "carry",
+   "scenario": "quarantine",
+   "stage": "end",
+   "sha256": "d083d3fd6a99ddb7c0ced35a0f38af60efe66e0ae7e8e4c4c045392706eafb04"
+  }
+ ]
+}

@@ -1,0 +1,26 @@
+{
+  "task": "20c7e663-a6f2-49ca-9058-2074c73bb654",
+  "phase": "feature",
+  "tree": "894959730febcedff0ea52657d4a70688b78b846",
+  "parent": "84be55157316b84dc3d81ab38243b84f15501419",
+  "completedHead": "fd8b9aa3e6d2af95b315cfab4e53419cdda35e20",
+  "checks": [
+    {
+      "exitCode": 0,
+      "stdout": "{\"CONTRACT\":true}\n",
+      "stderr": ""
+    }
+  ],
+  "image": "sha256:4f2c5f5e4cdf7df6c697ae92f4a2538eadfd7def54a9cf1c8b86fcae17365e6b",
+  "verdict": {
+    "phase": "feature",
+    "status": "pass",
+    "results": [
+      {
+        "id": "CONTRACT",
+        "status": "pass",
+        "observed": true
+      }
+    ]
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "root": "/fixture/repo",
+  "before": {
+    "oracle": {
+      "name": "lubyanka-oracle.json",
+      "sha256": "f754baa0f201b8a4c49facd68489f1c67213c4830f1f72e90d78307fe051ee8a",
+      "created": false
+    },
+    "selfCritique": {
+      "name": "LUBYANKA-SELF-CRITIQUE.md",
+      "sha256": "8480825c0af535f2663727e787dba7f18e5a1d331b85c36e4a99f3d3fbd2bc28",
+      "created": false
+    }
+  },
+  "review": {
+    "instruction": "",
+    "codeReview": {
+      "result": "",
+      "source": "",
+      "argument": "",
+      "verification": "",
+      "reread": ""
+    },
+    "remaining": [],
+    "oracle": {
+      "status": "",
+      "summary": "",
+      "evidence": ""
+    },
+    "selfCritique": {
+      "status": "",
+      "summary": "",
+      "evidence": ""
+    }
+  }
+}
