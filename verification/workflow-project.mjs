@@ -24,7 +24,9 @@ export function approveIntakeFixture(root, bin, env, control, open) {
   const draft=JSON.parse(result.stdout);
   const path=join(control,'intake-reply.json');
   const decision = open ? {answers:{Q1:'A'}} : {approveDefaults:true};
-  writeFileSync(path,JSON.stringify({digest:draft.digest,decision,open}));
+  // An instruction folder whose policy differs from the pinned one is approved with its token.
+  const policy=draft.record?.policy?.pinned==='changed' ? draft.record.policy.digest.slice(0,12) : undefined;
+  writeFileSync(path,JSON.stringify({digest:draft.digest,decision,open,policy}));
   const receipt=JSON.parse(execFileSync(process.execPath,[bin,'intake',root,'approve',path],{env,encoding:'utf8'}));
   assert.equal(receipt.status,'approved');
   return receipt;

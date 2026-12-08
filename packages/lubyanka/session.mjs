@@ -18,7 +18,8 @@ import {current,receiptFor} from './plan-authority.mjs';
 import {isDeepStrictEqual} from 'node:util';
 import {selectTask} from './dispatch.mjs';
 import { signedRows } from './politruk.mjs';
-import { installHooks, requireHooks } from './hooks.mjs';
+import { waitedWords } from './src/core/shared/provider.mjs';
+import { sessionHooks } from './hooks.mjs';
 import { hasWorktreeChanges, hash, readProject, stateDir } from './src/core/shared/project.mjs';
 
 const entry = fileURLToPath(import.meta.url);
@@ -222,7 +223,18 @@ export function selectedApproval(response,record,questions) {
 }
 
 // Only package-owned state may cross a reporting boundary. Model prose is never a receipt.
+// The warnings of the controller's stages (an older task continued, a measurement that can be forged) are kept with the
+// submission that ran them and returned with its outcome.
 export async function sessionOutcome(root,session) {
+  const outcome=await outcomeOf(root,session);
+  if (!outcome || typeof outcome!=='object') return outcome;
+  const dir=sessionDir(root,session);
+  const saved=await optionalRecord(join(dir,'warnings.json'));
+  const prompt=await optionalRecord(join(dir,'prompt.json'));
+  return saved?.warnings?.length && saved.submission===prompt?.submission ? {...outcome,warnings:saved.warnings} : outcome;
+}
+
+async function outcomeOf(root,session) {
   const dir=sessionDir(root,session);
   const prompt=await optionalRecord(join(dir,'prompt.json'));
   if (!prompt) return null;
@@ -268,6 +280,18 @@ export async function sessionOutcome(root,session) {
       t.token===owner.offer.token && t.worker?.candidates.some(c=>c.id===t.winner && c.tree===owner.offer.tree)))
     return {status:'approval_required',task:state.task,tree:owner.offer.tree,token:owner.offer.token};
   const active=selectTask(ledger);
+  // The turn that found the task waiting for a provider, or stopped by one that is not coming back, ends on it
+  // (decision 40): the reason is the outcome, and nothing runs the worker again for this submission.
+  // A hold from a step after the worker (an audit, an abort review) belongs to a task that still has its run.
+  const stoppedBy=active?.waiting ?? active?.providerRefusal;
+  const stopped=stoppedBy && (!active.worker || stoppedBy.stage);
+  if (stopped) {
+    const noted=await optionalRecord(join(dir,'wait.json'));
+    if (noted?.submission===prompt.submission && noted.task===state.task) return active.waiting
+      ? {status:'waiting',task:state.task,id:active.id,reason:active.waiting.reason,since:active.waiting.since,waited:waitedWords(active.waiting.since),
+        next:'사용자의 다음 지시나 workflow execute(명령줄은 execute)로만 이어 갑니다.'}
+      : {status:'input_required',cause:'provider',task:state.task,id:active.id,reason:active.providerRefusal.reason,since:active.providerRefusal.since};
+  }
   const held=ledger.tasks.filter(t=>t.state==='QUARANTINED');
   if ((!active || active.state==='QUARANTINED') && held.length && held.every(t=>t.halt_proof))
     return {status:'quarantined',task:state.task,proofs:held.map(t=>t.halt_proof),
@@ -299,11 +323,19 @@ async function refuseStop(root,dir,submission,task,reason) {
   return released ? {} : {decision:'block',reason};
 }
 
+// The turn may end. A wait or a provider that is not coming back is also said to the user, in the reason it found.
+function allowStop(outcome) {
+  if (outcome?.status==='waiting') return {systemMessage:'루비얀카 · 이번 턴을 대기로 끝냅니다 · '+outcome.reason+' · '+outcome.waited+' · '+outcome.next};
+  if (outcome?.cause==='provider') return {systemMessage:'루비얀카 · 이번 턴을 멈춥니다 · '+outcome.reason};
+  return {};
+}
+
 async function stopDecision(root,session) {
   const dir=sessionDir(root,session);
   const prompt=await optionalRecord(join(dir,'prompt.json'));
   if (!prompt) return {};
-  if (await sessionOutcome(root,session)) return {};
+  const found=await sessionOutcome(root,session);
+  if (found) return allowStop(found);
   const owner=await optionalRecord(join(dir,'owner.json'));
   const state=await optionalRecord(join(stateDir(root),'task.json'));
   // A session that holds no open task has nothing to settle. Its reply is prose, never a receipt.
@@ -328,11 +360,20 @@ async function stopDecision(root,session) {
       next = 'Task ' + state.task + ' is integrated. Use ' + action + ' for session ' + session + '. ' + hint;
     } else {
       const result=managed(root,'execute',join(dir,owner.task));
+      if (result.warnings?.length) {
+        const kept=await optionalRecord(join(dir,'warnings.json'));
+        const warnings=[...new Set([...(kept?.submission===prompt.submission ? kept.warnings ?? [] : []),...result.warnings])];
+        await atomic(join(dir,'warnings.json'),JSON.stringify({submission:prompt.submission,task:owner.task,warnings}));
+        next+=' Warnings of this run: '+result.warnings.join(' | ');
+      }
       if (result.status==='pending' && result.tree && result.token) {
         owner.offer={task:result.task,tree:result.tree,token:result.token,submission:prompt.submission};
         await atomic(join(dir,'owner.json'),JSON.stringify(owner));
       }
-      if (await sessionOutcome(root,session)) return {};
+      // A wait is the end of this turn, not a halt to refuse: the submission is noted so the next stop does not run the worker.
+      if (result.waiting || result.refused) await atomic(join(dir,'wait.json'),JSON.stringify({submission:prompt.submission,task:owner.task}));
+      const after=await sessionOutcome(root,session);
+      if (after) return allowStop(after);
     }
   }
   return refuseStop(root,dir,prompt.submission,owner?.task,'ILLEGAL_HALT '+prompt.submission+' · '+next);
@@ -632,12 +673,7 @@ async function workflow(root, args) {
       ((prior.task === active?.task && !active.finished) || prior.submission === prompt.submission)
     )
       return prior.begin;
-    const directory = stateDir(root);
-    const installed = await readFile(join(directory, 'hook-receipt.json')).catch((error) => {
-      if (error.code !== 'ENOENT') throw error;
-    });
-    if (installed) await requireHooks(root, directory);
-    else await installHooks(root);
+    await sessionHooks(root);
     const host = JSON.parse(gitText(root, ['show', 'HEAD:lubyanka.json']));
     const branch = gitText(root, ['symbolic-ref', '--short', 'HEAD']);
     if (branch === (host.releaseBranch ?? 'main') || branch === host.integrationBranch) {
@@ -781,6 +817,8 @@ async function workflow(root, args) {
         return {status:'stop_probe_required',task:state.task,instruction:'End this turn now. The native Stop hook will dispatch the approved task.'};
     }
     const result = managed(root, 'execute', control);
+    // The agent has been told of the wait or the refusal: the first stop of this turn ends on it without asking a provider again.
+    if (result.waiting || result.refused) await atomic(join(dir,'wait.json'),JSON.stringify({submission:prompt.submission,task:state.task}));
     if (result.status === 'pending' && result.token && result.tree) {
       const { task, token, tree } = result;
       if (current.offer?.token !== token || current.offer.tree !== tree) {

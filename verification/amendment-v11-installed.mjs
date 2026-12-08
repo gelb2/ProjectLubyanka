@@ -161,7 +161,8 @@ try {
     const archive=join(oldDir,'lubyanka','gosplan',String(closed.revision).padStart(12,'0'),'ledger.json');
     const originalLedger=readFileSync(archive);
     const runNext=(...args)=>execFileSync(process.execPath,[binary,args[0],successor,...args.slice(1)],{env,encoding:'utf8',stdio:'pipe'});
-    runNext('install-hooks');
+    // The configuration commit moved the integration branch to a tip the hooks never saw: a person names it.
+    runNext('install-hooks','--accept-tip',git('rev-parse','audit/revised'),'--reason','the fixture integrates the approved amendment');
     put('orders.md',unrelated);
     approveWorkflow(successor,binary,env,request,plan);
     assert.throws(()=>runNext('gosplan','prepare',control),/미완료 원장/u);
