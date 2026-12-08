@@ -931,7 +931,7 @@ test('a comment changed in a hashed package file after the fingerprint was seale
     try { identifyA=(await import(a)).identify; identifyA('native'); }
     catch (error) { t.skip('이 호스트에는 샌드박스 실행기가 없습니다 · '+error.message); return; }
     const sealed=identifyA('native');
-    for (const path of [...identifyOrder,pathOf['macos/verify'],pathOf['native/harness'],'src/core/shared/formats.mjs','src/core/shared/formats-0.14.mjs','src/core/shared/version.mjs'])
+    for (const path of [...identifyOrder,pathOf['macos/verify'],pathOf['native/harness'],'src/core/shared/formats.mjs','src/core/shared/formats-0.14.mjs','src/core/shared/version.mjs','src/core/shared/refusal.mjs'])
       { mkdirSync(join(copy,path,'..'),{recursive:true}); cpSync(join(here,path),join(copy,path)); }
     const changed=join(copy,'src/core/shared/provider.mjs');
     writeFileSync(changed,readFileSync(changed,'utf8')+'\n// a comment, nothing else\n');
