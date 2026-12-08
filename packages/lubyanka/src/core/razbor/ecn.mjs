@@ -174,7 +174,7 @@ export function validateECN(reply,packet,targets,counts,due=[]) {
         a.candidates?.some(c=>c.tree===e.attempt_or_commit) || packet.merged===e.attempt_or_commit);
       const report=matching.flatMap(a=>a.reports).find(r=>r.ref===e.gate_log_ref);
       const observed=matching.flatMap(a=>a.candidates ?? []).filter(c=>!report || c.id===report.candidate)
-        .flatMap(c=>observedAdditions(c.diff ?? ''));
+        .flatMap(c=>Array.isArray(c.additions) ? c.additions.map(row=>row.text) : observedAdditions(c.diff ?? ''));
       requireThat(observed.some(chunk=>matchesRule(item.concrete_patch.rule,chunk)),'실제 추가 코드에서 재현되지 않는 검측 규칙');
     }
     const fingerprint=hash(JSON.stringify([target.owner,target.path,target.blob,content]));

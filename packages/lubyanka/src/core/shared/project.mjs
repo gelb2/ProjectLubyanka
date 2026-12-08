@@ -1,11 +1,12 @@
 import {withProjectLock} from '../control/halt.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { lstat, mkdir, open, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { command, git, gitText } from './lab.mjs';
 import { readRegularFile, resolveDocument } from './lifecycle.mjs';
+import { firstOfRecord, isStamped, kindOfFile, preUpgradeName, read as readFormat, stamp } from './formats.mjs';
 
 export const configName = 'lubyanka.json';
 export const managedMarker = '<!-- lubyanka-managed -->';
@@ -232,19 +233,48 @@ export async function withLock(dir, action) {
   }
 }
 
+// A task state read from its bytes: an older shape is lifted, a newer writer's is refused by name.
+export const readState = (bytes, path = 'task.json') => readFormat('task', json(bytes, '작업 상태'), path).value;
+
 export async function loadState(dir) {
   try {
-    return json(await readFile(join(dir, 'task.json')), '작업 상태');
+    return readState(await readFile(join(dir, 'task.json')), join(dir, 'task.json'));
   } catch (error) {
     if (error.code === 'ENOENT') throw new Error('begin으로 자아비판문 전문부터 읽으세요.');
     throw error;
   }
 }
 
+// A record written before stamping is kept once, byte for byte, in pre-upgrade/ beside the file that replaces
+// it. The package never reads that copy: it is for a person who wants to compare what was read with what was.
+async function keepLegacy(dest) {
+  let old;
+  try { old = await readFile(dest); } catch (error) { if (error.code === 'ENOENT') return; throw error; }
+  const text = old.toString('utf8');
+  if (isStamped(text)) return;
+  const name = preUpgradeName(dest, text);
+  if (!name) return;
+  const folder = join(dirname(dest), 'pre-upgrade');
+  await mkdir(folder, { recursive: true, mode: 0o700 });
+  try { await writeFile(join(folder, basename(name)), old, { flag: 'wx', mode: 0o600 }); }
+  catch (error) { if (error.code !== 'EEXIST') throw error; }
+}
+
+// Who first wrote the record now at `path`: kept when it is rewritten, so the first writer never changes. It is
+// information only; nothing decides on it.
+export async function firstOfFile(path, same) {
+  try { return firstOfRecord((await readFile(path)).toString('utf8'), same); } catch (error) { if (error.code === 'ENOENT') return undefined; throw error; }
+}
+
 export async function save(dir, name, value) {
   const dest = join(dir, name);
-  const temp = `${dest}.new`;
-  const content = JSON.stringify(value, null, 2) + '\n';
+  // Each writer has its own temporary file: two that write the same record at once do not meet on one name.
+  const temp = `${dest}.${randomUUID()}.new`;
+  const kind = kindOfFile(name);
+  // A task state at this path that belongs to another task passes nothing on: `first` follows the task, not the file name.
+  const first = kind ? await firstOfFile(dest, kind === 'task' ? record => record.task === value?.task : undefined) : undefined;
+  if (kind) await keepLegacy(dest);
+  const content = JSON.stringify(kind ? stamp(kind, value, first) : value, null, 2) + '\n';
   await writeFile(temp, content, { mode: 0o600 });
   await rename(temp, dest);
   return hash(content);
@@ -256,37 +286,96 @@ export async function save(dir, name, value) {
 // its own record, so a writer for one never rewrites the other.
 const tipRecord = (root, name) => join(gitText(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']), 'lubyanka', name);
 async function recordedTips(root, name, label) {
-  try { return json(await readFile(tipRecord(root, name)), label); }
+  try { return readFormat('tips', json(await readFile(tipRecord(root, name)), label), tipRecord(root, name)).value; }
   catch (error) { if (error.code === 'ENOENT') return null; throw error; }
 }
 async function recordTips(root, name, record) {
   const path = tipRecord(root, name);
   await mkdir(join(path, '..'), { recursive: true, mode: 0o700 });
   const temp = path + '.' + randomUUID();
-  await writeFile(temp, JSON.stringify(record), { mode: 0o600 });
+  const first = await firstOfFile(path);
+  await keepLegacy(path);
+  await writeFile(temp, JSON.stringify(stamp('tips', record, first)), { mode: 0o600 });
   await rename(temp, path);
 }
 export const recordIntegrationTips = (root, tips) => recordTips(root, 'integration-tip.json', { tips });
+// The accepted-tip record moves only by an `install-hooks --accept-tip` receipt, never by an automatic reconnect.
+export const integrationRecord = root => recordedTips(root, 'integration-tip.json', '통합 브랜치 기록');
+export const acceptIntegrationTip = (root, tip, acceptance) => recordTips(root, 'integration-tip.json', { tips: [tip], acceptance });
 export const recordReleaseTips = (root, branch, tips) => recordTips(root, 'release-tip.json', { branch, tips });
 function seen(kind, tips, tip) {
   if (tip && Array.isArray(tips) && !tips.includes(tip)) {
+    if (kind === '통합') throw new Error('통합 브랜치가 검증 훅을 거치지 않고 갱신됐습니다 · 기록 ' + (tips.at(-1) ?? '없음').slice(0, 12) + ' · 현재 ' + tip.slice(0, 12) +
+      '. 기준은 사람이 커밋을 지정해야 다시 등록됩니다. 변경 내용을 확인한 뒤 터미널에서 lubyanka install-hooks <Git 루트> --accept-tip ' + tip +
+      ' --reason "<확인한 내용>"을 실행하세요. 세션과 자동 연결은 이 기준을 옮기지 않습니다.');
     throw new Error(kind + ' 브랜치가 검증 훅을 거치지 않고 갱신됐습니다 · 기록 ' + (tips.at(-1) ?? '없음') + ' · 현재 ' + tip +
-      '. 변경 내용을 확인한 뒤 install-hooks로 기준을 다시 등록하세요.');
+      '. 변경 내용을 확인한 뒤 터미널에서 lubyanka install-hooks <Git 루트> --accept-release-tip ' + tip +
+      ' --reason "<확인한 내용>"을 실행하세요. 그냥 install-hooks는 이 기준을 옮기지 않습니다.');
   }
 }
+// Hooks were linked here before when any of these remain. An integration-tip record that is then missing or unreadable
+// is a lost record, not a first install: the current tip is not accepted for it.
+export async function hookEvidence(root) {
+  const dir = commonDir(root);
+  for (const name of ['hook-receipt.json', 'hook-origin.json']) {
+    try { await readFile(join(dir, name)); return true; } catch (error) { if (error.code !== 'ENOENT') return true; }
+  }
+  try { return (await readdir(join(dir, 'tip-acceptances'))).length > 0; } catch (error) { return error.code !== 'ENOENT' && error.code !== 'ENOTDIR'; }
+}
+const trace = '훅을 연결한 흔적(훅 영수증, 훅 원본 기록, 승인 영수증 중 남은 것)';
+export const lostTipRecord = (tip, why) => '통합 브랜치의 기준 기록(integration-tip.json)을 ' + why + ' · ' + trace + '이 남아 있어 첫 설치로 보지 않습니다 · 현재 끝 ' + tip.slice(0, 12) +
+  '. 다음: 변경 내용을 확인한 뒤 터미널에서 lubyanka install-hooks <Git 루트> --accept-tip ' + tip + ' --reason "<확인한 내용>"을 실행하세요. 세션과 자동 연결은 이 기준을 옮기지 않습니다.';
 // True only when a record exists and holds this tip: the caller needs proof, not the absence of an objection.
 export async function integrationTipRecorded(root, tip) {
   const tips = (await recordedTips(root, 'integration-tip.json', '통합 브랜치 기록'))?.tips;
   return Boolean(tip) && Array.isArray(tips) && tips.includes(tip);
 }
 export async function checkIntegrationTip(root, tip) {
-  seen('통합', (await recordedTips(root, 'integration-tip.json', '통합 브랜치 기록'))?.tips, tip);
+  let record;
+  try { record = await recordedTips(root, 'integration-tip.json', '통합 브랜치 기록'); }
+  catch (error) {
+    if (error.code === 'FORMAT_NEWER' || !tip) throw error;
+    throw new Error(lostTipRecord(tip, '읽을 수 없습니다(' + error.message.split('\n')[0] + ')'));
+  }
+  if (record === null && tip && await hookEvidence(root)) throw new Error(lostTipRecord(tip, '찾을 수 없습니다'));
+  seen('통합', record?.tips, tip);
 }
+export const releaseRecord = root => recordedTips(root, 'release-tip.json', '배포 브랜치 기록');
+export const lostReleaseRecord = (branch, tip, why) => '배포 브랜치의 기준 기록(release-tip.json)을 ' + why + ' · ' + trace + '이 남아 있어 첫 설치로 보지 않습니다 · 배포 브랜치 ' + branch +
+  '의 현재 끝 ' + tip.slice(0, 12) + '. 다음: 변경 내용을 확인한 뒤 터미널에서 lubyanka install-hooks <Git 루트> --accept-release-tip ' + tip + ' --reason "<확인한 내용>"을 실행하세요. 그냥 install-hooks는 이 기록을 다시 쓰지 않습니다.';
+export const lostRemotesRecord = why => '원격 주소의 기록(remotes.json)을 ' + why + ' · ' + trace + '이 남아 있어 첫 설치로 보지 않습니다 · 원격이 가리키는 곳이 통합 브랜치의 신뢰 근거라서 지워진 기록을 말없이 다시 쓰지 않습니다. ' +
+  '다음: 원격 주소를 확인한 뒤 터미널에서 lubyanka install-hooks <Git 루트> --accept-remotes --reason "<확인한 내용>"을 실행하세요.';
+export const lostHookReceipt = tip => '훅 영수증(hook-receipt.json)이 없는데 기준 기록이 남아 있습니다 · 훅을 다시 연결해도 어느 기록이 믿을 만한지 알 수 없어 그냥 다시 연결하지 않습니다' + (tip ? ' · 통합 브랜치의 현재 끝 ' + tip.slice(0, 12) : '') +
+  '. 다음: 변경 내용을 확인한 뒤 터미널에서 lubyanka install-hooks <Git 루트> --accept-tip ' + (tip ?? '<전체 커밋>') + ' --reason "<확인한 내용>"을 실행하세요. 훅 영수증이 다시 쓰입니다.';
 // The record names the branch it was taken for. After the release branch is renamed in the configuration,
 // the old record says nothing about the new branch.
 export async function checkReleaseTip(root, branch, tip) {
-  const record = await recordedTips(root, 'release-tip.json', '배포 브랜치 기록');
+  let record;
+  try { record = await recordedTips(root, 'release-tip.json', '배포 브랜치 기록'); }
+  catch (error) {
+    if (error.code === 'FORMAT_NEWER' || !tip) throw error;
+    throw new Error(lostReleaseRecord(branch, tip, '읽을 수 없습니다(' + error.message.split('\n')[0] + ')'));
+  }
+  if (record === null && tip && await hookEvidence(root)) throw new Error(lostReleaseRecord(branch, tip, '찾을 수 없습니다'));
   if (record?.branch === branch) seen('배포', record.tips, tip);
+}
+// With hooks linked before, a remote record that is missing or unreadable is lost, never a first record.
+export async function checkRemotesRecord(root) {
+  try {
+    if (await recordedRemotes(root) === null && await hookEvidence(root)) throw Object.assign(new Error(lostRemotesRecord('찾을 수 없습니다')), { lost: true });
+  } catch (error) {
+    if (error.code === 'FORMAT_NEWER' || error.lost) throw error;
+    throw new Error(lostRemotesRecord('읽을 수 없습니다(' + error.message.split('\n')[0] + ')'));
+  }
+}
+// The three records install-hooks keeps, those that are on disk whether readable or not.
+export async function recordsPresent(root) {
+  const dir = commonDir(root);
+  const found = [];
+  for (const name of ['integration-tip.json', 'release-tip.json', 'remotes.json']) {
+    try { await readFile(join(dir, name)); found.push(name); } catch (error) { if (error.code !== 'ENOENT') found.push(name); }
+  }
+  return found;
 }
 
 // The release branch is named by the configuration committed on the integration branch. A working copy
@@ -327,18 +416,24 @@ export async function archive(root, task, name, content) {
 }
 
 // install-hooks records where each remote pointed. A remote repointed later is not accepted as the same authority.
-export async function recordRemotes(root) {
+export function currentRemotes(root) {
   const remotes = {};
   // The address is kept byte for byte: a trailing space names another place.
   for (const name of gitText(root, ['remote']).split('\n').filter(Boolean)) remotes[name] = git(root, ['remote', 'get-url', name]).toString().replace(/\n$/u, '');
+  return remotes;
+}
+export async function recordRemotes(root) {
+  const remotes = currentRemotes(root);
   const dir = commonDir(root);
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const temp = join(dir, 'remotes.json.' + randomUUID());
-  await writeFile(temp, JSON.stringify(remotes), { mode: 0o600 });
+  const first = await firstOfFile(join(dir, 'remotes.json'));
+  await keepLegacy(join(dir, 'remotes.json'));
+  await writeFile(temp, JSON.stringify(stamp('remotes', remotes, first)), { mode: 0o600 });
   await rename(temp, join(dir, 'remotes.json'));
   return remotes;
 }
 export async function recordedRemotes(root) {
-  try { return json(await readFile(join(commonDir(root), 'remotes.json')), '원격 기록'); }
+  try { return readFormat('remotes', json(await readFile(join(commonDir(root), 'remotes.json')), '원격 기록'), join(commonDir(root), 'remotes.json')).value; }
   catch (error) { if (error.code === 'ENOENT') return null; throw error; }
 }

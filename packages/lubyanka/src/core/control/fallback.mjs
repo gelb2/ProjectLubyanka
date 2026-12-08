@@ -1,19 +1,23 @@
-import {admission,cancelled,retryBudget,recoverableWorker,canRemeasure,recordDecision,makeHaltProof} from './halt.mjs';
+import {admission,cancelled,retryBudget,recoverableWorker,canRemeasure,recordDecision,makeHaltProof,leaseProcess,ownLease} from './halt.mjs';
 import {workerSlots,drainSlot} from '../sharashka/worker-processes.mjs';
-import {portProtocol} from '../shared/ports.mjs';
+import {acceptsProtocol} from '../shared/ports.mjs';
+import {read as readFormat} from '../shared/formats.mjs';
 import {requiresApproval} from '../shared/ports.mjs';
 import { dependencyGraph, selectTask } from '../gosplan/dispatch.mjs';
 import { assessAbort } from '../sharashka/abort-review.mjs';
 import { join } from 'node:path';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 
-import { latest, owedOutput, publish, recordDir } from '../gosplan/gosplan.mjs';
+import { latest, owedOutput, publish, recordDir, controllerDir, resumeRun, settingsGuard, timeoutRefusals as timeoutWaits } from '../gosplan/gosplan.mjs';
 import { amendmentPromotionPlan, approvedPlan, rehashAmendments } from '../../../plan-authority.mjs';
 import { git,gitText } from '../shared/lab.mjs';
 import { hasWorktreeChanges, hash,stateDir } from '../shared/project.mjs';
-import { lockedPacket } from '../sharashka/worker.mjs';
+import { lockedPacket, outsideScope } from '../sharashka/worker.mjs';
+import { workerBudget } from '../sharashka/leash.mjs';
 import { signedRows } from '../politruk/politruk.mjs';
-import { otherProvider } from '../shared/provider.mjs';
+import { otherProvider, refusedByProvider, timedOutWords, waitedWords, waitingForProvider } from '../shared/provider.mjs';
+
+const providerStops = [waitingForProvider, refusedByProvider];
 import { inspect } from '../voenpred/voenpred.mjs';
 
 const bans = {
@@ -44,6 +48,41 @@ async function quarantine(root,ledger,task,reason,files) {
   task.hold = reason;
   await publish(root,ledger,files);
   return {status:'pending',state:task.state,id:task.id,reason,halt_proof:task.halt_proof,razbor:task.razborTerminal?.id};
+}
+
+// The task stays where it is, no attempt is spent and nothing is recorded against the worker: a wait (a quota, an overload
+// or a timeout that comes back) or a refusal (a login or a command the user has to fix). `stage` marks a hold that comes
+// from a step after the worker (an audit, an abort review), where the task still has its run.
+async function holdForProvider(root,ledger,task,code,reason,stage,files={},extra={}) {
+  const waiting=code===waitingForProvider, key=waiting ? 'waiting' : 'providerRefusal';
+  const since=task[key]?.since ?? (waiting ? task.waitedBefore?.since : undefined) ?? new Date().toISOString();
+  delete task[waiting ? 'providerRefusal' : 'waiting'];
+  delete task.waitedBefore;
+  task[key]={reason,since,...(stage ? {stage} : {}),...extra};
+  await publish(root,ledger,files);
+  return waiting ? {status:'pending',state:task.state,id:task.id,reason:reason+' · '+waitedWords(since),waiting:{reason,since}}
+    : {status:'pending',state:task.state,id:task.id,reason,refused:{reason,since}};
+}
+
+// Waits that end in a call that did not come back in its time, in a row on the same input and in the same stage (the worker's calls, the
+// audit, the abort review), are not a provider that is away: the limit is too small for this input (decisions 54 and 61).
+function timeoutsAfter(task,reason,stage) {
+  if (!String(reason).includes(timedOutWords)) return 0;
+  const prior=task.waiting ?? task.providerRefusal ?? task.waitedBefore;
+  return (prior && (prior.stage ?? 'worker')===(stage ?? 'worker') ? prior.timeouts ?? 0 : 0)+1;
+}
+const refusalNext='다음: 통합 브랜치의 lubyanka.json에서 ';
+const reissueWords=' 올린 뒤, 통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin부터 다시 시작하고 execute를 실행하세요. 그 execute가 이 원장을 대신합니다. 이 원장은 발령 때 봉인한 한도를 쓰므로 바뀐 값을 읽지 않습니다.';
+function timeoutRefusal(task,stage,timeouts,name) {
+  const limits=task.worker?.limits, difficulty=limits?.difficulty ?? 'standard';
+  if (stage==='worker') return name+'의 모델 호출이 '+timeouts+'번 연속 한도 시간 안에 돌아오지 않았습니다 · 원인: 같은 입력이 한도보다 오래 걸리는 것으로 보입니다(모델 호출 한도 model_timeout '+(limits?.model_timeout ?? 180000)+'ms, 워커 시간 한도 wall_clock_timeout '+(limits?.wall_clock_timeout ?? '?')+'ms). 시도 횟수를 쓰지 않았고 워커 탓으로 기록하지 않았습니다. 사용자에게 이 사실을 알려야 합니다. '+refusalNext+'workerLimits.'+difficulty+'.model_timeout(호출이 워커 시간 한도에 걸렸다면 wall_clock_timeout도, model_timeout은 그 이하)을'+reissueWords;
+  return (stage==='audit' ? '감찰' : '실행 불가 심사')+' 호출이 '+timeouts+'번 연속 한도 시간 안에 돌아오지 않았습니다 · 원인: 같은 입력의 '+(stage==='audit' ? '감찰' : '실행 불가 심사')+'가 한도(audit_timeout '+(limits?.audit_timeout ?? 180000)+'ms)보다 오래 걸리는 것으로 보입니다. 시도 횟수를 쓰지 않았고 워커 탓으로 기록하지 않았습니다. 사용자에게 이 사실을 알려야 합니다. '+refusalNext+'workerLimits.'+difficulty+'.audit_timeout(기본 180000ms)을'+reissueWords;
+}
+// A hold of a step after the worker (the audit, the abort review): the third timeout in a row ends in a refusal that names the setting of that step.
+function holdStage(root,ledger,task,code,reason,stage,files={}) {
+  const timeouts=code===waitingForProvider ? timeoutsAfter(task,reason,stage) : 0;
+  if (timeouts>=timeoutWaits) return holdForProvider(root,ledger,task,refusedByProvider,timeoutRefusal(task,stage,timeouts),stage,files,{timeouts});
+  return holdForProvider(root,ledger,task,code,reason,stage,files,timeouts ? {timeouts} : {});
 }
 
 function clearRun(task) {
@@ -77,7 +116,7 @@ export async function retry(root) {
   const cancellation=await cancelled(root,ledger?.plan?.task);
   if (cancellation) return cancellation;
   const task = selectTask(ledger);
-  if (!task || !['IN_PROGRESS','VOENPRED_PASS'].includes(task.state)) throw new Error('반려 처리할 시도가 없습니다.');
+  if (!task || !['IN_PROGRESS','VOENPRED_PASS'].includes(task.state)) throw new Error('반려 처리할 시도가 없습니다 · 원인: 진행 중인 과업이 없거나 상태가 반려할 수 있는 단계가 아닙니다. 다음: gosplan status로 상태를 확인하세요.');
   if (task.worker?.status==='FAILED' && task.worker.processes)
     await Promise.all(workerSlots(stateDir(root),task.worker).map(drainSlot));
   if (task.worker?.status==='ABORT_REVIEW') {
@@ -85,7 +124,8 @@ export async function retry(root) {
     if (gitText(root,['rev-parse',ledger.ref])!==task.head) throw Error('항명 심사 기준 HEAD가 이동했습니다.');
     const locked=await lockedPacket(root,task);
     task.worker.status='CHECKING_ABORT';
-    task.worker.pid=process.pid;
+    Object.assign(task.worker,ownLease());
+    resumeRun(task);
     const reserved=await publish(root,ledger);
     const results=[];
     try {
@@ -94,9 +134,17 @@ export async function retry(root) {
         results.push({id:entry.id,...assessAbort(root,ledger,task,locked,entry.claim,entry.provider)});
       }
     } catch (error) {
+      // No provider could judge the abort: the claim stays for the next execute to judge again. It is no fault of the worker.
+      if (providerStops.includes(error.code)) {
+        task.worker.status='ABORT_REVIEW';
+        delete task.worker.pid;
+        delete task.worker.started;
+        return holdStage(root,reserved,task,error.code,error.message,'abort');
+      }
       return purge(root,reserved,task,locked,{attempt:task.attempt,rejected_prior:'INVALID_ABORT_REVIEW',
         refutation_evidence:'ABORT_REVIEW',hard_ban:'독립 감찰로 검증 가능한 항명 근거를 제공한다.'},task.preferred ?? 'codex');
     }
+    delete task.waiting; delete task.providerRefusal; delete task.waitedBefore;
     const body=JSON.stringify({task:task.id,head:task.head,attempt:task.attempt,lockHash:task.lockHash,results});
     (task.abortReviews ??= []).push({revision:reserved.revision+1,digest:hash(body)});
     const audit={'abort-review.json':body};
@@ -141,6 +189,39 @@ export async function retry(root) {
       refutation_evidence:'ABORT_SCHEMA',hard_ban:'검증할 수 있는 구조화한 항명 근거가 필요하다.'},task.preferred ?? 'codex');
   }
   if (task.worker?.status === 'FAILED') {
+    // No second opinion could be had: the attempt is not spent and nothing is recorded against the worker. The run
+    // is cleared and the next execute asks again, so the other provider is asked when it is back.
+    // The wait is recorded in the task (the reason and when it began): the session ends its turn on it and nothing runs
+    // the worker again until the user's next instruction or an explicit execute (decision 40).
+    if (task.worker.faultCode===waitingForProvider) {
+      const reason=task.worker.error;
+      // The first assignment and the second opinion are both calls of the worker run: their waits are counted together.
+      const timeouts=timeoutsAfter(task,reason,undefined);
+      const name=String(reason).startsWith('둘째 의견') ? '둘째 의견' : '첫 배정';
+      const limits=task.worker.limits;
+      clearRun(task);
+      if (timeouts>=timeoutWaits) {
+        return holdForProvider(root,ledger,task,refusedByProvider,timeoutRefusal({worker:{limits}},'worker',timeouts,name),undefined,{},{timeouts});
+      }
+      return holdForProvider(root,ledger,task,waitingForProvider,reason,undefined,{},timeouts ? {timeouts} : {});
+    }
+    // A provider that is not installed or not logged in is not a wait: the cause goes to the user, no attempt is spent (decision 41).
+    if (task.worker.faultCode===refusedByProvider) {
+      const reason=task.worker.error;
+      clearRun(task);
+      return holdForProvider(root,ledger,task,refusedByProvider,reason);
+    }
+    // The worker used up its own time across turns that completed (decision 53): one rejection of the worker, as any run that ends with no candidate.
+    if (task.worker.faultCode===workerBudget) {
+      return purge(root,ledger,task,await lockedPacket(root,task),{attempt:task.attempt,rejected_prior:'WORKER_TIME_BUDGET',
+        refutation_evidence:'WALL_CLOCK_TIMEOUT',hard_ban:'한도 시간 안에 후보를 제출한다. 도구 호출을 줄이고 필요한 파일을 한 번에 읽고 쓴다.'},task.preferred ?? 'codex');
+    }
+    // The final answer wrote outside the scope (decision 56): the candidate is discarded, the next worker is told which path.
+    if (task.worker.faultCode===outsideScope) {
+      const path=/^OUT_OF_SCOPE · ([^\s:]{1,150}) · /u.exec(task.worker.error ?? '')?.[1];
+      return purge(root,ledger,task,await lockedPacket(root,task),{attempt:task.attempt,rejected_prior:path ? 'OVERREACH · '+path : 'OVERREACH',
+        refutation_evidence:path ?? 'OVERREACH',hard_ban:bans.OVERREACH+(path ? ' 다음 후보에서 '+path+'에 쓰지 않는다.' : '')},task.preferred ?? 'codex');
+    }
     if (task.worker.faultCode) {
       return workerFault(root,ledger,task,{code:task.worker.faultCode});
     }
@@ -160,6 +241,11 @@ async function rejectCandidates(root,ledger,task,rows,files={}) {
   if (!candidate || row.target.head!==task.head || row.target.lockHash!==task.lockHash || row.target.attempt!==task.attempt ||
       row.target.token!==task.token || row.target.tree!==candidate.tree) throw Error('반려 후보·시도 결합 오류');
   const details={tree:candidate.tree,reportHash:hash(JSON.stringify(row))};
+  // No audit could be had: the audit is asked again by the next execute. No attempt is spent and no fault is recorded.
+  if (row.type==='FAULT' && providerStops.includes(row.faultCode)) {
+    delete task.politruk;
+    return holdStage(root,ledger,task,row.faultCode,row.evidence,'audit',files);
+  }
   if (row.type==='FAULT' && row.faultCode) {
     const used=(task.decisions ?? []).filter(ref=>ref.action==='REMEASURE').length;
     if (used < (retryBudget(ledger.retryVersion).remeasurements ?? 0) && await canRemeasure(root,task,row.faultCode)) {
@@ -213,11 +299,18 @@ async function purge(root,ledger,task,previous,prior,preferred,files={},details=
   return finishPurge(root,updated,task,priors);
 }
 
+// A worker that ran out of time is the one cause a host setting can change: the output of the quarantine names it.
+export async function exhaustionNote(root,task) {
+  if (task.hold!=='PURGES_EXHAUSTED' || !task.priorRecord) return {};
+  const priors=await signedRows(root,task.priorRecord,'anti_priors.json');
+  return priors.some(row=>row.rejected_prior==='WORKER_TIME_BUDGET') ? {note:'워커가 한도 시간(workerLimits.<난이도>.wall_clock_timeout)이나 등록한 빌드 도구의 실행 시간 안에 끝내지 못한 시도가 있습니다. 다음: 한도가 모자라면 통합 브랜치의 lubyanka.json에서 그 설정을 올린 뒤, 통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin하고 execute로 다시 발령하세요. 지시를 줄이거나 바꾸려면 새 계획 승인을 받아 gosplan replace하세요.'} : {};
+}
+
 async function finishPurge(root,ledger,task,priors) {
   for (const id of task.obsolete) git(root,['update-ref','-d','refs/lubyanka/candidates/' + id]);
   if (priors.length>=retryBudget(ledger.retryVersion).purges) {
     const result=await quarantine(root,ledger,task,'PURGES_EXHAUSTED',{});
-    return {...result,priors};
+    return {...result,...await exhaustionNote(root,task),priors};
   }
   task.state='PURGED';
   await publish(root,ledger);
@@ -228,7 +321,15 @@ function currentRef(root) {
   return gitText(root,['symbolic-ref','HEAD']);
 }
 
-export async function settle(root,action,approvalFile) {
+// `warnings` is the caller's list: execute collects the warnings of its stages in it. Without one, the warnings of this
+// step go into the result of the step.
+export async function settle(root,action,approvalFile,warnings) {
+  const own=warnings ?? [];
+  const result=await settleStep(root,action,approvalFile,own);
+  return !warnings && own.length && result && typeof result==='object' ? {...result,warnings:[...new Set([...(result.warnings ?? []),...own])]} : result;
+}
+
+async function settleStep(root,action,approvalFile,warnings) {
   const ledger = await latest(root);
   if (!ledger) throw new Error('원장이 없습니다.');
   const cancellation=await cancelled(root,ledger?.plan?.task);
@@ -295,6 +396,9 @@ export async function settle(root,action,approvalFile) {
   }
   if (head !== task.head) throw new Error('기준 브랜치가 이동했습니다.');
   if (!task.offer) {
+    const guard = plan && await settingsGuard(root,ledger,plan.integrationRef);
+    if (guard?.stop || guard?.refuse) return {status:'pending',id:task.id,state:task.state,reason:guard.stop ?? guard.refuse};
+    if (guard?.warn && !warnings.includes(guard.warn)) warnings.push(guard.warn);
     if (task.mergeCheck) {
       const previous=await signedRows(root,task.mergeCheck,'merge_check.json');
       if (previous.verdict==='REJECT') return rejectCandidates(root,ledger,task,[previous]);
@@ -314,7 +418,7 @@ export async function settle(root,action,approvalFile) {
     await publish(root,ledger,{'merge_check.json':body});
     git(root,['update-ref','refs/lubyanka/offers/' + task.token,merge]);
     if (action === 'offer') return {status:'ready',...task.offer};
-    return settle(root,'integrate');
+    return settleStep(root,'integrate',undefined,warnings);
   }
   if (action === 'offer') return {status:'ready',...task.offer};
   if (await hasWorktreeChanges(root, candidate.tree) || gitText(root,['rev-parse','--verify','HEAD']) !== task.head) throw new Error('기존 작업을 보존하기 위해 깨끗한 작업 트리가 필요합니다.');
@@ -329,7 +433,7 @@ export async function settle(root,action,approvalFile) {
     }
     throw error;
   }
-  return settle(root,'integrate');
+  return settleStep(root,'integrate',undefined,warnings);
 }
 
 function offerParents(root,task,commit,integrated) {
@@ -356,7 +460,7 @@ async function checkedCandidate(root,task,final = false) {
 
 export async function sealedPromotion(root,ref,old,next) {
   const ledger = await latest(root);
-  if (ledger?.portProtocol!==portProtocol) return false;
+  if (!acceptsProtocol(ledger?.portProtocol)) return false;
   const task = selectTask(ledger);
   if (!ledger?.plan || ledger.ref !== ref ||
       task?.state !== 'POLITRUK_PASS' || task.head !== old || task.offer?.merge !== next) return false;
@@ -368,6 +472,50 @@ export async function sealedPromotion(root,ref,old,next) {
   const candidate=await checkedCandidate(root,task,true);
   return offerParents(root,task,next,ref === plan.integrationRef) &&
     gitText(root,['rev-parse',next + '^{tree}']) === candidate.tree;
+}
+
+// Commits that lie between the integration tip and a work branch's base must be integration history or a
+// commit that a ledger of this repository settled: a task that audited them, whose checked candidate is
+// the commit's tree. Anything else reached the branch without intake, measurement or audit.
+export async function unauditedBase(root,head,integrationTip) {
+  const listed=gitText(root,['rev-list',head,'--not',integrationTip]);
+  const commits=listed ? listed.split('\n') : [];
+  if (commits.length>1000) return {count:commits.length,commits:commits.slice(0,1),tooMany:true};
+  const open=new Set(commits);
+  if (!open.size) return {count:0,commits:[]};
+  let names=[];
+  try { names=(await readdir(controllerDir(root))).filter(n=>/^\d{12}$/u.test(n)).sort().reverse(); }
+  catch (error) { if (error.code!=='ENOENT') throw error; }
+  for (const name of names) {
+    if (!open.size) break;
+    let ledger;
+    try { ledger=JSON.parse(await readFile(join(controllerDir(root),name,'ledger.json'))); } catch { continue; }
+    if (ledger.revision!==Number(name) || !Array.isArray(ledger.tasks)) continue;
+    for (const task of ledger.tasks) {
+      if (task.state!=='DONE') continue;
+      const hit=[task.merged,task.offer?.proposal].filter(c=>open.has(c));
+      if (!hit.length) continue;
+      let candidate;
+      try { candidate=await checkedCandidate(root,task,true); } catch { continue; }
+      for (const c of hit) if (gitText(root,['rev-parse',c+'^{tree}'])===candidate.tree) open.delete(c);
+    }
+  }
+  const left=commits.filter(c=>open.has(c));
+  return {count:left.length,commits:left};
+}
+
+// True when a ledger of this repository recorded this commit as the end of this branch: the standing order's own
+// branch, which a moved integration tip does not make a stale base.
+export async function endsOrderBranch(root,head,ref) {
+  let names=[];
+  try { names=(await readdir(controllerDir(root))).filter(n=>/^\d{12}$/u.test(n)); }
+  catch (error) { if (error.code!=='ENOENT') throw error; return false; }
+  for (const name of names) {
+    let ledger;
+    try { ledger=JSON.parse(await readFile(join(controllerDir(root),name,'ledger.json'))); } catch { continue; }
+    if (ledger.revision===Number(name) && ledger.head===head && ledger.ref===ref) return true;
+  }
+  return false;
 }
 
 export async function completedCampaign(root,state,tree,source) {
@@ -391,7 +539,7 @@ export async function verifySettlements(root,ledger,integrationRef,base) {
     if (!Number.isSafeInteger(revision) || revision<1 || revision>=ledger.inputRevision) throw Error('재발령 원장 판본 오류');
     const bytes=await readFile(join(recordDir(root,revision),'ledger.json'));
     if (hash(bytes)!==digest) throw Error('재발령 원장 지문 오류');
-    const prior=JSON.parse(bytes);
+    const prior=readFormat('ledger',JSON.parse(bytes),join(recordDir(root,revision),'ledger.json')).value;
     if (prior.ref!==ledger.ref || prior.head!==base || prior.revision!==revision) throw Error('재발령 기준 커밋 오류');
     await verifySettlements(root,prior,integrationRef,prior.originHead ?? prior.plan.head);
     for (const id of carried) {
@@ -416,23 +564,25 @@ export async function verifySettlements(root,ledger,integrationRef,base) {
   return head;
 }
 
-export async function recover(root) {
+export async function recover(root,start) {
   const ledger = await latest(root,{repairInvalidStop:true});
   const cancellation=await cancelled(root,ledger?.plan?.task);
   if (cancellation) return cancellation;
   const task = selectTask(ledger);
-  if (!task) throw Error('회수할 실행 예약이 없습니다.');
+  if (!task) throw Error('회수할 실행 예약이 없습니다 · 원인: 원장에 남은 과업이 없습니다. 다음: gosplan status로 원장의 상태를 확인하세요.');
   if (task.state==='PURGING') {
     const priors=await signedRows(root,task.priorRecord,'anti_priors.json');
     return finishPurge(root,ledger,task,priors);
   }
   const reservation=task.politruk?.status==='RUNNING' ? task.politruk : task.worker;
   if (!['RUNNING','CHECKING_ABORT'].includes(reservation?.status) || !Number.isSafeInteger(reservation.pid) || reservation.pid<1)
-    throw Error('회수할 실행 예약이 없습니다.');
-  try { process.kill(reservation.pid,0); }
-  catch (error) {
-    if (error.code!=='ESRCH') throw error;
-    return workerFault(root,ledger,task,{code:'ESRCH',pid:reservation.pid});
+    throw Error('회수할 실행 예약이 없습니다 · 원인: 과업 ' + task.id + '은(는) ' + (task.waiting ? '다른 제공자의 응답을 기다리는 중이고(' + waitedWords(task.waiting.since) + ')' : task.providerRefusal ? '제공자를 쓸 수 없어 멈춰 있고(' + String(task.providerRefusal.reason ?? '').replace(/\s+/gu,' ').slice(0,300) + ')' : '상태 ' + task.state + '이며') +
+      ' 실행 중인 워커나 감찰이 없습니다. 다음: ' + (task.waiting || task.providerRefusal ? (task.waiting ? 'execute를 다시 실행해 이어 가세요(제공자가 돌아온 뒤).' : 'execute를 다시 실행해 이어 가세요(사용자가 원인을 고친 뒤).') : 'gosplan status로 상태를 확인하고, 이어 갈 일이면 execute를 실행하세요.'));
+  const found=leaseProcess(reservation.pid,reservation.started,start);
+  if (found!=='alive') {
+    const fault=await workerFault(root,ledger,task,{code:'ESRCH',pid:reservation.pid});
+    // Where the process cannot be looked at (another user's, or ps is not allowed) it does not count as running (decision 74).
+    return found==='unknown' && fault && typeof fault==='object' ? {...fault,warnings:['과업 '+task.id+'의 실행 예약(pid '+reservation.pid+')이 지금도 도는지 확인할 수 없어(다른 사용자의 프로세스이거나 ps를 쓸 수 없음) 실행 중으로 보지 않았습니다.']} : fault;
   }
-  return {status:'pending',id:task.id,state:task.state,reason:'실행 프로세스가 활성 상태입니다.'};
+  return {status:'pending',id:task.id,state:task.state,reason:'실행 프로세스가 활성 상태입니다 · 원인: 과업 '+task.id+'의 워커나 감찰(pid '+reservation.pid+')이 지금 돌고 있습니다. 다음: 그 실행이 끝나기를 기다린 뒤 execute를 다시 실행하세요. 멈춘 프로세스이면 그 프로세스를 직접 끝낸 뒤 다시 실행하세요.'};
 }
