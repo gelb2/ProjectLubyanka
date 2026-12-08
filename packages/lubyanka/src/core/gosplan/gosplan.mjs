@@ -25,10 +25,11 @@ import { providerModelsOf, useProviderModels } from '../shared/provider.mjs';
 import { checkIntegrationTip, configName, hasWorktreeChanges, hash, hasText, integrationTipRecorded, json, loadState, stateDir } from '../shared/project.mjs';
 import { pathsOverlap, repoPath, validateGost, validateScope } from '../shared/pipeline-contract.mjs';
 import { orderPaths, overlappingOwedPath, validateDefer } from './owed.mjs';
+import { refusal, SAME } from '../shared/refusal.mjs';
 
 export function splitOrders(bytes) {
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-  if (/\r(?!\n)|\0/u.test(text)) throw new Error('번호 원문의 줄 경계 또는 NUL을 확인하세요.');
+  if (/\r(?!\n)|\0/u.test(text)) throw refusal('GOSPLAN-ORDERS-LINE', 'INPUT', '번호 원문의 줄 경계 또는 NUL을 확인하세요.', {cause: 'orders.md에 줄바꿈 없는 CR 단독 줄바꿈이나 NUL 문자가 있습니다.', next: '지시 폴더의 orders.md에서 CR 단독 줄바꿈과 NUL 문자를 없앤 뒤 같은 명령을 다시 실행하세요.'});
   const tasks = [];
   let offset = 0;
   let fence;
@@ -42,16 +43,16 @@ export function splitOrders(bytes) {
       fence = marker[1];
     } else if (/^[0-9]+[.)]/u.test(line)) {
       const match = /^([1-9]\d*)\.[ \t]+(\S.*)$/u.exec(line);
-      if (!match || match[1] !== String(tasks.length + 1)) throw new Error('최상위 번호의 누락·중복 또는 빈 지시입니다. 지시에 넣을 문구가 번호로 시작하는 줄을 담으면 그 문구를 코드 블록으로 감싸세요.');
+      if (!match || match[1] !== String(tasks.length + 1)) throw refusal('GOSPLAN-ORDERS-NUMBERING', 'INPUT', '최상위 번호의 누락·중복 또는 빈 지시입니다. 지시에 넣을 문구가 번호로 시작하는 줄을 담으면 그 문구를 코드 블록으로 감싸세요.', {cause: 'orders.md의 최상위 번호가 1부터 차례로 이어지지 않거나 번호 뒤 내용이 비었습니다.', next: 'orders.md의 번호를 1부터 차례로 고치고 빈 지시를 채운 뒤 같은 명령을 다시 실행하세요.'});
       const id = 'TASK-' + match[1].padStart(2, '0');
       if (tasks.length) tasks.at(-1).end = offset;
       tasks.push({ id, start: tasks.length ? offset : 0 });
     } else if (!tasks.length && line.trim()) {
-      throw new Error('첫 최상위 번호 앞에 소속을 정할 수 없는 본문이 있습니다.');
+      throw refusal('GOSPLAN-ORDERS-PREAMBLE', 'INPUT', '첫 최상위 번호 앞에 소속을 정할 수 없는 본문이 있습니다.', {cause: 'orders.md의 첫 번호 줄(1.) 앞에 본문이 있습니다.', next: 'orders.md에서 첫 번호 줄 앞의 본문을 지우거나 번호 항목 안으로 옮긴 뒤 같은 명령을 다시 실행하세요.'});
     }
     offset += Buffer.byteLength(raw);
   }
-  if (fence || !tasks.length) throw new Error('원문에서 완결된 번호 항목을 읽을 수 없습니다.');
+  if (fence || !tasks.length) throw refusal('GOSPLAN-ORDERS-EMPTY', 'INPUT', '원문에서 완결된 번호 항목을 읽을 수 없습니다.', {cause: 'orders.md에 번호 항목이 없거나 코드 블록이 닫히지 않았습니다.', next: 'orders.md에 `1.`로 시작하는 항목을 쓰고 열어 둔 코드 블록을 닫은 뒤 같은 명령을 다시 실행하세요.'});
   tasks.at(-1).end = bytes.length;
   return tasks;
 }
@@ -59,7 +60,7 @@ export function splitOrders(bytes) {
 async function readLedger(directory, number) {
   const ledger = await readLedgerFile(directory);
   if (ledger.version !== 1 || ledger.revision !== number || !Array.isArray(ledger.tasks) || !ledger.tasks.length) {
-    throw new Error('고스플란 원장 판본이 손상되었습니다.');
+    throw refusal('GOSPLAN-LEDGER-VERSION', 'INTEGRITY', '고스플란 원장 판본이 손상되었습니다.', {cause: '원장 파일의 version·revision·tasks가 그 판본 번호와 맞지 않습니다.'});
   }
   return ledger;
 }
@@ -82,7 +83,7 @@ export async function latest(root,{repairInvalidStop=false, onInvalidHalt}={}) {
   if (!ledger) return undefined;
   if (acceptsProtocol(ledger.portProtocol)) {
     const origin=ledger.inputRevision===ledger.revision ? ledger : await readLedgerFile(recordDir(root,ledger.inputRevision));
-    if (origin.campaign!==ledger.campaign || origin.retryVersion!==ledger.retryVersion) throw Error('발령 당시 재시도 예산 판본이 다릅니다.');
+    if (origin.campaign!==ledger.campaign || origin.retryVersion!==ledger.retryVersion) throw refusal('GOSPLAN-RETRY-VERSION', 'INTEGRITY', '발령 당시 재시도 예산 판본이 다릅니다.', {cause: '원장이 발령 때 적은 재시도 예산 판본이 그 원장의 첫 기록과 다릅니다.'});
     try { await validateHalts(root,ledger); }
     catch (error) {
       if (onInvalidHalt) throw await onInvalidHalt(error, ledger);
@@ -129,7 +130,7 @@ export async function publish(root, ledger, files = {}) {
       if (ledger.plan?.task) await admission(root,ledger.plan.task,commit);
       else await commit();
     } catch (error) {
-      if (['EEXIST', 'ENOTEMPTY'].includes(error.code)) throw new Error('같은 원장 판본을 다른 요청이 먼저 갱신했습니다 · 원인: 같은 저장소의 다른 작업 트리나 명령이 이 원장을 먼저 바꿨습니다. 다음: gosplan status로 원장의 현재 상태를 확인하고, 이어 갈 일이면 execute를 다시 실행하세요.');
+      if (['EEXIST', 'ENOTEMPTY'].includes(error.code)) throw refusal('GOSPLAN-LEDGER-RACE', 'STATE', '같은 원장 판본을 다른 요청이 먼저 갱신했습니다', {cause: '같은 저장소의 다른 작업 트리나 명령이 이 원장을 먼저 바꿨습니다.', next: 'gosplan status로 원장의 현재 상태를 확인하고, 이어 갈 일이면 execute를 다시 실행하세요.'});
       throw error;
     }
   } finally {
@@ -146,7 +147,7 @@ function linesAt(root, commit, path) {
       const [mode, type, oid] = row.slice(0, tab).split(' ');
       const name = row.slice(tab + 1);
       if (!repoPath(name) || !['100644', '100755'].includes(mode) || type !== 'blob') {
-        throw new Error('허용 범위에 일반 파일 외 항목이 있습니다 · ' + name);
+        throw refusal('GOSPLAN-SCOPE-NOT-FILE', 'TREE', `허용 범위에 일반 파일 외 항목이 있습니다 · ${name}`, {cause: '쓰기 범위의 경로가 기준 커밋에서 일반 파일(100644·100755)이 아니거나 저장소 경로가 아닙니다.', next: '지시 폴더의 scope.json에서 그 경로를 일반 파일로 바꾸거나 범위에서 뺀 뒤 intake scan부터 다시 하세요.'});
       }
       return { path: name, oid, mode };
     });
@@ -154,7 +155,7 @@ function linesAt(root, commit, path) {
 
 export function baseFile(root, commit, path) {
   const rows = linesAt(root, commit, path);
-  if (rows.length !== 1 || rows[0].path !== path) throw new Error('기준 커밋에 일반 파일이 필요합니다 · ' + path);
+  if (rows.length !== 1 || rows[0].path !== path) throw refusal('GOSPLAN-BASE-FILE', 'TREE', `기준 커밋에 일반 파일이 필요합니다 · ${path}`, {cause: '기준 커밋에서 그 경로가 일반 파일 하나로 읽히지 않습니다.', next: '그 경로가 기준 커밋에 있는지 확인하세요. 지시 폴더의 범위가 틀렸으면 고쳐 intake scan부터, 파일이 없으면 통합 브랜치에 반영한 뒤 그 끝에서 다시 착수하세요.'});
   return git(root, ['cat-file', 'blob', rows[0].oid]);
 }
 
@@ -237,8 +238,7 @@ async function refuseSecondClaim(root, grace, active) {
   const chain = new Set();
   for (let at = active?.campaign; at && !chain.has(at); at = found.get(at)?.supersedes) chain.add(at);
   const taken = [...found.values()].find(value => value.legacyGrace?.task === grace.task && !chain.has(value.campaign));
-  if (taken) throw new Error('이 옛 과업은 이미 다른 원장이 이어받았습니다 · 원인: 옛 과업 목록의 항목 ' + grace.task.slice(0, 8) + '을 원장 ' + taken.campaign.slice(0, 12) +
-    '이 이어받았고(과업 ' + String(taken.plan?.task ?? '').slice(0, 8) + '), 같은 항목을 두 번째 원장이 이어받을 수 없습니다. 다음: 그 원장을 같은 브랜치에서 이어 가려면 gosplan replace를 쓰고, 새로 하려면 통합 브랜치의 끝에서 새 브랜치를 만들어 지시 원문으로 새 과업을 begin하세요(--resume 없이).');
+  if (taken) throw refusal('GOSPLAN-GRACE-TAKEN', 'STATE', '이 옛 과업은 이미 다른 원장이 이어받았습니다', {cause: `옛 과업 목록의 항목 ${grace.task.slice(0, 8)}을 원장 ${taken.campaign.slice(0, 12)}이 이어받았고(과업 ${String(taken.plan?.task ?? '').slice(0, 8)}), 같은 항목을 두 번째 원장이 이어받을 수 없습니다.`, next: '그 원장을 같은 브랜치에서 이어 가려면 gosplan replace를 쓰고, 새로 하려면 통합 브랜치의 끝에서 새 브랜치를 만들어 지시 원문으로 새 과업을 begin하세요(--resume 없이).'});
 }
 
 // A task 0.14.7 began cannot be merged from a branch whose recorded documents differ from the integration tip's: the merge
@@ -290,8 +290,8 @@ export async function settingsGuard(root, ledger, integrationRef) {
     // A ledger this code opened for a task the inventory lists carries the proof of it (legacyGrace): what would
     // refuse or stop a new order is a warning here, from dispatch through settlement.
     const grace = await holdsGrace(root, ledger);
-    const refusal = settingsRefusal(root, base, sealed.commit, integrationRef);
-    if (refusal) return grace ? {warn: refusal.replace(/ 다음: .*$/u, '') + ' · 이 지시는 설정을 봉인하는 판 이전에 시작했고 원장이 그 사실(legacyGrace)을 담고 있어 이어 갑니다. 워커 공간과 한도는 원장이 봉인한 통합 기준의 설정을 씁니다. 다음: 가능하면 통합 브랜치의 끝에서 새로 시작하세요.'} : {refuse: refusal};
+    const settingsText = settingsRefusal(root, base, sealed.commit, integrationRef);
+    if (settingsText) return grace ? {warn: settingsText.replace(/ 다음: .*$/u, '') + ' · 이 지시는 설정을 봉인하는 판 이전에 시작했고 원장이 그 사실(legacyGrace)을 담고 있어 이어 갑니다. 워커 공간과 한도는 원장이 봉인한 통합 기준의 설정을 씁니다. 다음: 가능하면 통합 브랜치의 끝에서 새로 시작하세요.'} : {refuse: settingsText};
     if (tip) for (const name of Object.keys(sealed.files)) {
       const now = blobAt(root, tip, name);
       if (now !== sealed.files[name]) {
@@ -320,7 +320,7 @@ function verifyTarget(root, head, name) {
     if (!row) return;
     const mode = row.split(' ')[0];
     if ((i < parts.length && mode !== '040000') || (i === parts.length && !['100644', '100755'].includes(mode))) {
-      throw new Error('쓰기 대상 또는 상위 경로가 일반 파일 계약을 벗어납니다 · ' + path);
+      throw refusal('GOSPLAN-WRITE-CONTRACT', 'INPUT', `쓰기 대상 또는 상위 경로가 일반 파일 계약을 벗어납니다 · ${path}`, {cause: '쓰기 대상이나 그 상위 경로가 일반 파일 계약을 벗어납니다(심볼릭 링크·특수 파일 등).', next: '지시 폴더의 scope.json에서 그 경로를 일반 파일의 경로로 고친 뒤 같은 명령을 다시 실행하세요.'});
     }
   }
 }
@@ -333,9 +333,9 @@ async function owedRecord(root, ledger, open, reason) {
   const input = recordDir(root, ledger.inputRevision);
   const original = await controlFile(input, 'original.txt');
   const originalHash = hash(original);
-  if (originalHash !== ledger.digests['original.txt']) throw Error('격리된 원문의 지문이 다릅니다.');
+  if (originalHash !== ledger.digests['original.txt']) throw refusal('GOSPLAN-QUARANTINE-ORIGINAL', 'INTEGRITY', '격리된 원문의 지문이 다릅니다.', {cause: '격리된 과업이 가리키는 원문의 지문이 원장에 적힌 것과 다릅니다.'});
   const bytes = await controlFile(input, 'scope.json');
-  if (hash(bytes) !== ledger.digests['scope.json']) throw Error('격리된 작업 범위의 지문이 다릅니다.');
+  if (hash(bytes) !== ledger.digests['scope.json']) throw refusal('GOSPLAN-QUARANTINE-SCOPE', 'INTEGRITY', '격리된 작업 범위의 지문이 다릅니다.', {cause: '격리된 과업이 가리키는 작업 범위의 지문이 원장에 적힌 것과 다릅니다.'});
   const scopes = json(bytes, '격리된 범위');
   const {campaign, revision, inputRevision, ref, head} = ledger;
   const tasks = open.map(task => ({id:task.id, write:scopes[task.id].write,
@@ -348,7 +348,7 @@ export async function owedOrder(root, owed, onInvalidOrder) {
     const prior = await readLedger(recordDir(root, owed.revision), owed.revision);
     const open = prior.tasks.filter(task => task.state !== 'DONE');
     if (!isDeepStrictEqual(await owedRecord(root, prior, open, owed.reason), owed)) {
-      throw Error('빚진 지시와 원장 판본이 다릅니다.');
+      throw refusal('GOSPLAN-OWED-VERSION', 'INTEGRITY', '빚진 지시와 원장 판본이 다릅니다.', {cause: '미뤄 둔 지시의 기록이 앞 원장에서 다시 만든 기록과 다릅니다.'});
     }
     await validateHalts(root, prior);
     return prior;
@@ -378,7 +378,7 @@ function validateBasis(basis) {
   if (keys === 'contract' && repoPath(basis.contract)) return;
   if (keys === 'command,image' && hasText(basis.image) && Array.isArray(basis.command) &&
       basis.command.length && basis.command.every(hasText)) return;
-  throw new Error('basis.json에 정본 경로 또는 격리 관측기(image, command)를 지정하세요.');
+  throw refusal('GOSPLAN-BASIS-SHAPE', 'INPUT', 'basis.json에 정본 경로 또는 격리 관측기(image, command)를 지정하세요.', {cause: 'basis.json에 contract 경로도, 격리 관측기(image, command)도 없습니다.', next: 'basis.json에 contract 경로나 image와 command를 적은 뒤 같은 명령을 다시 실행하세요.'});
 }
 
 async function followsQuarantinedOrder(root, previous, owner, ref, integrationRef, scopes) {
@@ -388,14 +388,14 @@ async function followsQuarantinedOrder(root, previous, owner, ref, integrationRe
       branchHead(root,previous.ref) !== previous.head || await hasWorktreeChanges(root)) return false;
   const oldInput=recordDir(root,previous.inputRevision);
   const original=await controlFile(oldInput,'original.txt');
-  if (hash(original)!==previous.digests['original.txt']) throw Error('격리된 원문의 지문이 다릅니다.');
+  if (hash(original)!==previous.digests['original.txt']) throw refusal('GOSPLAN-QUARANTINE-ORIGINAL', 'INTEGRITY', '격리된 원문의 지문이 다릅니다.', {cause: '격리된 과업이 가리키는 원문의 지문이 원장에 적힌 것과 다릅니다.'});
   const text=original.toString('utf8');
   const addition=owner.instruction.slice(text.length);
   if (!owner.instruction.startsWith(text) || !addition.trim() ||
       !(/[\r\n]$/u.test(text) || /^[\r\n]/u.test(addition))) return false;
   if (gitText(root,['merge-base',previous.head,owner.head]) !== previous.head) return false;
   const priorBytes=await controlFile(oldInput,'scope.json');
-  if (hash(priorBytes)!==previous.digests['scope.json']) throw Error('격리된 작업 범위의 지문이 다릅니다.');
+  if (hash(priorBytes)!==previous.digests['scope.json']) throw refusal('GOSPLAN-QUARANTINE-SCOPE', 'INTEGRITY', '격리된 작업 범위의 지문이 다릅니다.', {cause: '격리된 과업이 가리키는 작업 범위의 지문이 원장에 적힌 것과 다릅니다.'});
   const priorScopes=json(priorBytes,'격리된 범위');
   // An opening always belongs to the write scope of its order.
   const productPaths=new Set([...Object.values(priorScopes),...Object.values(scopes)].flatMap(scope=>scope.write));
@@ -529,7 +529,7 @@ export function sectionFollows(was, now) {
 
 async function sealedOriginal(root, previous) {
   const original = await controlFile(recordDir(root, previous.inputRevision), 'original.txt');
-  if (hash(original) !== previous.digests['original.txt']) throw Error('격리된 원문의 지문이 다릅니다.');
+  if (hash(original) !== previous.digests['original.txt']) throw refusal('GOSPLAN-QUARANTINE-ORIGINAL', 'INTEGRITY', '격리된 원문의 지문이 다릅니다.', {cause: '격리된 과업이 가리키는 원문의 지문이 원장에 적힌 것과 다릅니다.'});
   return original;
 }
 
@@ -588,7 +588,7 @@ async function settledElsewhere(root, previous, owner, tip, rest) {
   if (!reached.includes(opened)) return false;
   try { await validateHalts(root, previous); } catch { return false; }
   const bytes = await controlFile(recordDir(root, previous.inputRevision), 'scope.json');
-  if (hash(bytes) !== previous.digests['scope.json']) throw Error('격리된 작업 범위의 지문이 다릅니다.');
+  if (hash(bytes) !== previous.digests['scope.json']) throw refusal('GOSPLAN-QUARANTINE-SCOPE', 'INTEGRITY', '격리된 작업 범위의 지문이 다릅니다.', {cause: '격리된 과업이 가리키는 작업 범위의 지문이 원장에 적힌 것과 다릅니다.'});
   const scopes = json(bytes, '격리된 범위');
   const changed = (mark, paths) => {
     const listed = command('git', ['--literal-pathspecs', 'diff-tree', '-r', '--no-commit-id', '--name-only', mark, tip, '--', ...paths], root);
@@ -601,7 +601,7 @@ async function settledElsewhere(root, previous, owner, tip, rest) {
   // order's own work, newest first and twenty at most.
   const commitsSince = path => {
     const log = command('git', ['--literal-pathspecs', 'log', '--full-history', '--simplify-merges', '--format=%H', '--max-count=20', tip, '--not', ...reached, '--', path], root);
-    if (log.status !== 0) throw Error('다른 경로로 반영된 변경의 이력을 읽을 수 없습니다 · ' + path);
+    if (log.status !== 0) throw refusal('GOSPLAN-SETTLED-HISTORY', 'ENVIRONMENT', `다른 경로로 반영된 변경의 이력을 읽을 수 없습니다 · ${path}`, {cause: 'git log가 그 경로의 이력을 읽지 못했습니다.'});
     return log.stdout.toString().split('\n').filter(Boolean);
   };
   const tasks = {};
@@ -630,21 +630,31 @@ function stuckWays(previous, rest, begunAgain) {
   }
   // A waiting or refused ledger whose integration settings also changed has the same way out as a stop on the setting (as holdingBack reads it).
   if (rest.kind === 'settings-changed' || rest.settingsChanged?.length) {
-    const settingFix = rest.kind === 'settings-changed' ? '' : '통합 브랜치의 lubyanka.json에서 바뀐 설정을 고친 뒤 ';
-    return fix + settingFix + reissue + (others ? '. 이 브랜치(' + branch + ')의 execute와 replace는 봉인한 설정을 다시 써서 같은 거부로 돌아옵니다' : '. 남은 과업이 모두 격리되어 있어 격리된 구간의 끝에 줄을 더한 지시만 받습니다(다시 쓴 지시는 다른 지시로 봅니다)');
+    // The settings that changed are sealed again by the new branch: reverting them is no step of the way (F-4). A cause on the provider's
+    // side is named first; it need not be fixed to reach the end, because the ledger issued again says it once more.
+    const lead = rest.kind === 'settings-changed' ? '' : '제공자 쪽 원인(응답 대기·로그인·명령)이 남아 있으면 먼저 고치고(고치지 않아도 막히지는 않으며 다시 발령한 원장이 그 원인을 또 알립니다) ';
+    const sealed = rest.kind === 'settings-changed' ? '' : '. 바뀐 설정(' + rest.settingsChanged.join(', ') + ')은 새 브랜치가 봉인하므로 되돌리지 않아도 됩니다';
+    return lead + fix + reissue + sealed + (others ? '. 이 브랜치(' + branch + ')의 execute와 replace는 봉인한 설정을 다시 써서 같은 거부로 돌아옵니다' : '. 남은 과업이 모두 격리되어 있어 격리된 구간의 끝에 줄을 더한 지시만 받습니다(다시 쓴 지시는 다른 지시로 봅니다)');
   }
   if (begunAgain) {
     return fix + '그 브랜치(' + branch + ')에서 gosplan replace <지시 폴더>로 대신하세요(이 브랜치에서 같은 지시를 다시 begin했으므로 execute는 현재 과업이 달라 쓸 수 없습니다)';
   }
-  return '(1) 멈춘 과업은 원인을 고친 뒤 그 브랜치(' + branch + ')를 체크아웃한 작업 사본에서 execute로 이어 가거나, (2) ' + fix + '그 브랜치에서 gosplan replace <지시 폴더>로 대신하세요';
+  // The way (1) holds only in the work copy that begun the branch and has begun nothing else since (F-1): where one copy did both, it is shut.
+  return '(1) 멈춘 과업은 원인을 고친 뒤, 그 브랜치(' + branch + ')를 begin한 작업 사본이 그 뒤 다른 begin을 하지 않았다면 그 작업 사본에서 execute로 이어 가거나(작업 사본이 하나이고 이 새 브랜치로 begin했다면 이 길은 같은 거부로 돌아오니 (2)를 쓰세요), (2) ' + fix + '그 브랜치에서 gosplan replace <지시 폴더>로 대신하세요';
 }
 
 // What the refusal to open a new order says about the ledger that holds it back: which one, in what state, why it stands, and the
-// commands that are open in that state (decision 59). The head of the refusal does not change.
-function holdingBack(previous, rest) {
+// commands that are open in that state (decision 59). The head of the refusal does not change. Returns {cause, next}.
+// `again`: this branch is the ledger's branch and the order was begun again on it, so the current task is no longer the ledger's (F-3).
+function holdingBack(previous, rest, again = false) {
   const branch = String(previous.ref ?? '').replace(/^refs\/heads\//u, '');
   const where = '원장 ' + previous.campaign.slice(0, 12) + '(브랜치 ' + branch + ', ' + previous.tasks.filter(task => task.state !== 'DONE').map(task => task.id + ' ' + task.state).join(', ') + ')';
-  if (!rest) return ' 원인: ' + where + '는 실행할 수 있는 과업이 남아 있어 끝나지 않았습니다. 다음: (1) 그 브랜치(' + branch + ')에서 execute로 이어 가세요; (2) 그 브랜치에서 같은 지시를 다시 begin했다면 gosplan replace <지시 폴더>로 이 원장을 대신하세요. 이 상태의 원장은 미룰 수 없습니다.';
+  if (!rest) return {cause: where + '는 실행할 수 있는 과업이 남아 있어 끝나지 않았습니다.', next: '(1) 그 브랜치(' + branch + ')에서 execute로 이어 가세요; (2) 그 브랜치에서 같은 지시를 다시 begin했다면 gosplan replace <지시 폴더>로 이 원장을 대신하세요. 이 상태의 원장은 미룰 수 없습니다.'};
+  // Where the same order was begun again on the ledger's branch, `execute` there runs the new task and meets this refusal again: the ways
+  // that continue the stopped task by execute are left out and the text says why (F-3).
+  const executeWays = ['waiting', 'provider-refusal', 'unrun-legacy'];
+  const begunNote = kind => again && executeWays.includes(kind) ? ' 이 브랜치에서 지시를 다시 begin해 현재 과업이 이 원장의 과업과 달라서 execute는 같은 거부로 돌아옵니다.' : '';
+  const withoutExecute = (kind, list) => again && executeWays.includes(kind) ? list.slice(1) : list;
   const ways = {
     waiting: ['원인을 고친 뒤, 그 브랜치에서 다른 지시를 begin하지 않았다면 그 브랜치에서 execute로 이어 가기(다른 지시를 begin한 뒤에는 이 길이 같은 거부로 돌아오니 (2)를 쓰세요)', '그 브랜치에서 gosplan replace <지시 폴더>로 같은 지시(또는 원문에 줄을 더한 지시)로 대신하기', '통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin한 뒤 execute로 다시 발령하기'],
     'settings-changed': ['통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin한 뒤 execute로 다시 발령하기(이 브랜치에서는 대신할 수 없습니다)'],
@@ -663,19 +673,27 @@ function holdingBack(previous, rest) {
   if (resumingKinds.includes(rest.kind) && stuckTasks.length) {
     const kind = rest.settingsChanged?.length ? 'settings-changed' : rest.kind;
     const reissue = '통합 브랜치의 끝에서 새 브랜치를 만들어 그 지시로 begin하고 execute로 다시 발령하기';
-    ways.waiting = ['원인을 고친 뒤, 이 작업 사본에서 다른 지시를 begin하지 않았다면 그 브랜치를 체크아웃한 작업 사본에서 execute로 이어 가기', fix + '그 브랜치에서 gosplan replace <지시 폴더>로 대신하기(같은 지시는 격리 과업이 풀리므로 거부됩니다)', fix + reissue];
+    ways.waiting = ['원인을 고친 뒤, 그 브랜치를 begin한 작업 사본이 그 뒤 다른 지시를 begin하지 않았다면 그 작업 사본에서 execute로 이어 가기(다른 지시를 begin한 이 작업 사본에서는 같은 거부로 돌아오니 (2)를 쓰세요)', fix + '그 브랜치에서 gosplan replace <지시 폴더>로 대신하기(같은 지시는 격리 과업이 풀리므로 거부됩니다)', fix + reissue];
     ways['provider-refusal'] = ways.waiting;
     ways['timeout-refusal'] = [fix + '통합 브랜치의 lubyanka.json에서 거부가 말한 설정(model_timeout 또는 audit_timeout)을 올린 뒤 ' + reissue + '(이 브랜치의 execute와 replace는 봉인한 한도를 다시 써서 같은 거부로 돌아옵니다)'];
     ways['settings-changed'] = [fix + reissue + '(같은 지시는 격리 과업이 풀리므로 거부되고, 이 브랜치에서는 대신할 수 없습니다)'];
-    return ' 원인: ' + where + '가 멈춰 있습니다 · ' + (restLabels[rest.kind] ?? rest.kind) + ' · ' + rest.detail + '. 다음: ' + ways[kind].map((way, index) => '(' + (index + 1) + ') ' + way).join('; ') + '. 다른 지시를 먼저 열려면 지시 폴더에 defer.json으로 그 campaign과 이유를 적어 미루세요.';
+    return {cause: where + '가 멈춰 있습니다 · ' + (restLabels[rest.kind] ?? rest.kind) + ' · ' + rest.detail + '.' + begunNote(kind),
+      next: withoutExecute(kind, ways[kind]).map((way, index) => '(' + (index + 1) + ') ' + way).join('; ') + '. 다른 지시를 먼저 열려면 지시 폴더에 defer.json으로 그 campaign과 이유를 적어 미루세요.'};
   }
   const open = ways[rest.settingsChanged?.length ? 'settings-changed' : rest.kind] ?? ['통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin한 뒤 execute로 다시 발령하기'];
-  return ' 원인: ' + where + '가 멈춰 있습니다 · ' + (restLabels[rest.kind] ?? rest.kind) + ' · ' + rest.detail + '. 다음: ' + open.map((way, index) => '(' + (index + 1) + ') ' + way).join('; ') + '. 다른 지시를 먼저 열려면 지시 폴더에 defer.json으로 그 campaign과 이유를 적어 미루세요.';
+  const openKind = rest.settingsChanged?.length ? 'settings-changed' : rest.kind;
+  return {cause: where + '가 멈춰 있습니다 · ' + (restLabels[rest.kind] ?? rest.kind) + ' · ' + rest.detail + '.' + begunNote(openKind),
+    next: withoutExecute(openKind, open).map((way, index) => '(' + (index + 1) + ') ' + way).join('; ') + '. 다른 지시를 먼저 열려면 지시 폴더에 defer.json으로 그 campaign과 이유를 적어 미루세요.'};
 }
 
+const heldCause = error => error.next ? (error.causeText === error.head ? error.head : error.head + ' · ' + error.causeText) : error.message;
+
 export async function prepare(root, control, replace = false, warnings = []) {
-  const unfinished = '미완료 원장이 있어 새 지시 묶음을 열 수 없습니다.';
-  const blockedBy = error => replace ? error : Error(unfinished + ' ' + error.message, {cause:error});
+  // What holds the order back, said as the cause; a refusal that already names its way keeps that way.
+  const blockedBy = error => replace ? error : Object.assign(refusal('GOSPLAN-UNFINISHED-LEDGER', 'STATE', '미완료 원장이 있어 새 지시 묶음을 열 수 없습니다.', {
+    cause: heldCause(error),
+    next: error.next ?? 'gosplan status로 막고 있는 원장의 상태를 확인하고, 그 원장을 이어 가거나 지시 폴더에 defer.json으로 그 campaign과 이유를 적어 미루세요.',
+  }), {cause: error});
   const readDefer = () => !replace && controlFile(control, 'defer.json').catch(error => {
     if (error.code !== 'ENOENT') return error;
   });
@@ -686,7 +704,7 @@ export async function prepare(root, control, replace = false, warnings = []) {
   if (!owner.intakeVersion && !replace && active && !active.intakeSeal &&
       active.plan?.task===owner.task && isDeepStrictEqual(active.digests,digestsFor(files))) return active;
   const intake = approvedIntake(owner);
-  if (!isDeepStrictEqual(digestsFor(files),intake.record.inputs)) throw Error('지시 폴더와 승인된 예심 입력이 다릅니다.');
+  if (!isDeepStrictEqual(digestsFor(files),intake.record.inputs)) throw refusal('GOSPLAN-INTAKE-INPUTS', 'STATE', '지시 폴더와 승인된 예심 입력이 다릅니다.', {cause: '승인한 뒤 지시 폴더의 파일이 바뀌었습니다.', next: 'intake scan <지시 폴더>로 예심을 다시 열고 승인한 뒤 같은 명령을 다시 실행하세요.'});
   files['orders.md']=Buffer.from(intake.record.mapped.orders);
   files['original.txt']=Buffer.from(owner.instruction);
   const actions=clarifiedActions(intake.record,intake.actions);
@@ -696,7 +714,7 @@ export async function prepare(root, control, replace = false, warnings = []) {
   const openings=intake.record.openings;
   const readOpenings=intake.record.readOpenings;
   const amendments=intake.record.amendments;
-  if (!documents || intake.record.scopeValidation!==2) throw Error('제품 문서가 포함된 새 예심과 계획이 필요합니다.');
+  if (!documents || intake.record.scopeValidation!==2) throw refusal('GOSPLAN-INTAKE-DOCUMENTS', 'STATE', '제품 문서가 포함된 새 예심과 계획이 필요합니다.', {cause: '승인된 예심 기록에 제품 문서나 범위 검증 판본(2)이 없습니다. 옛 예심입니다.', next: 'intake scan <지시 폴더>로 새 예심을 열고 승인한 뒤 plan을 다시 실행하세요.'});
   files['product-documents.json']=Buffer.from(JSON.stringify(documents));
   if (openings) files['openings.json']=Buffer.from(JSON.stringify(openings));
   if (readOpenings) files['read-openings.json']=Buffer.from(JSON.stringify(readOpenings));
@@ -707,7 +725,7 @@ export async function prepare(root, control, replace = false, warnings = []) {
   const scopes = json(files['scope.json'], 'scope.json');
   const basis = json(files['basis.json'], 'basis.json');
   validateBasis(basis);
-  if (!scopes || Array.isArray(scopes) || Object.keys(scopes).length !== tasks.length) throw new Error('원문 항목과 작업 범위 수가 다릅니다.');
+  if (!scopes || Array.isArray(scopes) || Object.keys(scopes).length !== tasks.length) throw refusal('GOSPLAN-SCOPE-COUNT', 'INPUT', '원문 항목과 작업 범위 수가 다릅니다.', {cause: 'scope.json의 과업 수가 orders.md의 번호 항목 수와 다릅니다.', next: '지시 폴더의 scope.json을 번호 항목마다 하나씩 되도록 고친 뒤 같은 명령을 다시 실행하세요.'});
   const digests = digestsFor(files);
   const campaign = hash(JSON.stringify(digests));
   const ref = gitText(root, ['symbolic-ref', 'HEAD']);
@@ -746,13 +764,13 @@ export async function prepare(root, control, replace = false, warnings = []) {
       // The order this one replaces, or the same task prepared again, is no second claim; any other earlier order is.
       await refuseSecondClaim(root, grace, replace || active?.plan?.task === owner.task ? active : undefined);
     }
-    const refusal = settingsRefusal(root, owner.head, owner.baseline, undefined, grace !== undefined);
+    const settingsText = settingsRefusal(root, owner.head, owner.baseline, undefined, grace !== undefined);
     if (grace) warnings.push(legacyWarning('gosplan prepare'));
-    if (refusal && grace === undefined) throw new Error(refusal);
-    if (refusal) warnings.push(refusal);
+    if (settingsText && grace === undefined) throw new Error(settingsText);
+    if (settingsText) warnings.push(settingsText);
   }
   const approved = await approvedPlan(root,{head,originHead,ref,digests,tasks,intakeSeal:intake.seal});
-  if (head!==originHead) throw Error('예심 기준 커밋이 이동했습니다.');
+  if (head!==originHead) throw refusal('GOSPLAN-INTAKE-BASE-MOVED', 'STATE', '예심 기준 커밋이 이동했습니다.', {cause: 'begin 뒤 이 브랜치의 끝이 예심이 읽은 기준 커밋에서 움직였습니다.', next: '예심이 읽은 기준 커밋으로 브랜치를 되돌리거나, 지금 브랜치 끝에서 같은 지시로 begin부터 다시 시작하세요.'});
   // A record of the earlier order that cannot be read is the reason given to an order that defers or carries a debt.
   const judged = async check => {
     try { return await check(); }
@@ -763,12 +781,11 @@ export async function prepare(root, control, replace = false, warnings = []) {
   if (replace) {
     if (!held || previous.ref !== ref || previous.head !== head ||
         (!previous.plan && !previous.tasks.some(t=>t.attempt > 0) && previous.campaign === campaign)) {
-      throw new Error('기존 작업과 같은 브랜치와 기준에서 재발령하세요.' +
-        (unfinishedCarrier && owed.ref === ref ? ' ' + unfinishedCarrier : ''));
+      throw refusal('GOSPLAN-REPLACE-SAME-BRANCH', 'STATE', '기존 작업과 같은 브랜치와 기준에서 재발령하세요.', {cause: `gosplan replace는 대신할 원장과 같은 브랜치·같은 기준 커밋에서만 받습니다.${unfinishedCarrier && owed.ref === ref ? ' ' + unfinishedCarrier : ''}`, next: '대신할 원장의 브랜치(gosplan status가 보여 줍니다)에서 그 원장의 기준 커밋 그대로 gosplan replace <지시 폴더>를 실행하세요.'});
     }
     // A run that is going on is not replaced under its own feet: its result would be thrown away (decision 65).
     if (previous.tasks.some(task => runningTask(task, text => warnings.push(text)))) {
-      throw new Error('실행 중인 원장은 대신할 수 없습니다 · 원인: 과업 ' + held.id + '의 워커나 감찰이 지금 돌고 있습니다(원장 ' + previous.campaign.slice(0, 12) + '). 대신하면 그 결과가 버려집니다. 다음: 그 실행이 끝나기를 기다린 뒤 gosplan status로 상태를 확인하세요. 멈춘 것이면 execute를 다시 실행해 이어 가세요.');
+      throw refusal('GOSPLAN-REPLACE-RUNNING', 'STATE', '실행 중인 원장은 대신할 수 없습니다', {cause: `과업 ${held.id}의 워커나 감찰이 지금 돌고 있습니다(원장 ${previous.campaign.slice(0, 12)}). 대신하면 그 결과가 버려집니다.`, next: '그 실행이 끝나기를 기다린 뒤 gosplan status로 상태를 확인하세요. 멈춘 것이면 execute를 다시 실행해 이어 가세요.'});
     }
     // Only the same order, or the order with lines added, replaces a ledger (decision 67): another order leaves the earlier one owed.
     // A quarantine is the one stop that asks for a changed order: the user takes the order over and rewrites it (the refusal of a replace that
@@ -776,7 +793,7 @@ export async function prepare(root, control, replace = false, warnings = []) {
     if (previous.intakeSeal && previous.digests['original.txt'] && rest?.kind !== 'quarantined' &&
         !(resumingKinds.includes(rest?.kind) ? await resumedSections(root, previous, owner, intake.record.mapped.parts) :
           await orderFollows(root, previous, owner) || await sectionsFollow(root, previous, intake.record.mapped.parts))) {
-      throw new Error('gosplan replace는 같은 지시이거나 원문에 줄을 더한 지시에만 쓸 수 있습니다 · 원인: 이 브랜치의 지시가 앞 지시(원장 ' + previous.campaign.slice(0, 12) + ')와 다릅니다. 앞 지시는 끝나지 않아 빚으로 남아야 하는데 replace는 빚을 남기지 않습니다. 다음: 새 지시의 지시 폴더에 defer.json으로 앞 지시의 campaign(' + previous.campaign + ')과 이유를 적고, 통합 브랜치의 끝에서 만든 새 브랜치에서 새 지시를 발령하세요(execute). 앞 지시를 이어 가려면 그 지시 그대로 replace하세요.');
+      throw refusal('GOSPLAN-REPLACE-OTHER-ORDER', 'STATE', 'gosplan replace는 같은 지시이거나 원문에 줄을 더한 지시에만 쓸 수 있습니다', {cause: `이 브랜치의 지시가 앞 지시(원장 ${previous.campaign.slice(0, 12)})와 다릅니다. 앞 지시는 끝나지 않아 빚으로 남아야 하는데 replace는 빚을 남기지 않습니다.`, next: `새 지시의 지시 폴더에 defer.json으로 앞 지시의 campaign(${previous.campaign})과 이유를 적고, 통합 브랜치의 끝에서 만든 새 브랜치에서 새 지시를 발령하세요(execute). 앞 지시를 이어 가려면 그 지시 그대로 replace하세요.`});
     }
     const {binding} = approved;
     const {'defer.json': priorDefer, ...priorDigests} = previous.digests;
@@ -784,13 +801,13 @@ export async function prepare(root, control, replace = false, warnings = []) {
     // A ledger that waits or was refused is replaced by the same order or by it with lines added; it is no quarantine that needs
     // a changed order (decision 58). One whose settings changed since it was sealed would stop at the same place again.
     if (rest?.settingsChanged?.length) {
-      throw new Error('통합 브랜치의 설정이 이 지시를 발령한 뒤 바뀌어 같은 브랜치에서 대신할 수 없습니다 · 원인: 통합 브랜치의 설정이 발령한 뒤 바뀌었습니다 · ' + rest.settingsChanged.join(', ') + '. 대신하는 원장도 이 브랜치를 시작할 때 봉인한 설정을 이어 받아 같은 곳에서 다시 멈춥니다. 다음: 통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin부터 시작하세요. 그 브랜치의 execute가 이 원장을 대신합니다.');
+      throw refusal('GOSPLAN-REPLACE-SETTINGS', 'STATE', '통합 브랜치의 설정이 이 지시를 발령한 뒤 바뀌어 같은 브랜치에서 대신할 수 없습니다', {cause: `통합 브랜치의 설정이 발령한 뒤 바뀌었습니다 · ${rest.settingsChanged.join(', ')}. 대신하는 원장도 이 브랜치를 시작할 때 봉인한 설정을 이어 받아 같은 곳에서 다시 멈춥니다.`, next: '통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin부터 시작하세요. 그 브랜치의 execute가 이 원장을 대신합니다.'});
     }
     const replaceable = ['waiting', 'provider-refusal', 'timeout-refusal'].includes(rest?.kind);
     if (binding.task === previous.plan?.task && !replaceable && (held.state !== 'QUARANTINED' || unchanged)) {
-      throw new Error('격리 작업에는 변경한 지시와 새 계획 승인이 필요합니다.');
+      throw refusal('GOSPLAN-REPLACE-QUARANTINE-UNCHANGED', 'STATE', '격리 작업에는 변경한 지시와 새 계획 승인이 필요합니다.', {cause: '이 원장의 과업은 격리되어 있고, 지시 구간이 바뀌지 않은 지시로 대신하면 같은 격리로 돌아갑니다.', next: '격리된 과업의 지시 구간을 고치고 새 계획 승인을 받은 뒤 같은 브랜치에서 gosplan replace <지시 폴더>를 다시 실행하세요.'});
     }
-    if (await hasWorktreeChanges(root)) throw new Error('기존 변경을 보존하고 깨끗한 작업 트리에서 재발령하세요.');
+    if (await hasWorktreeChanges(root)) throw refusal('GOSPLAN-REPLACE-DIRTY', 'STATE', '기존 변경을 보존하고 깨끗한 작업 트리에서 재발령하세요.', {cause: 'replace는 작업 트리에 커밋하지 않은 변경이 있으면 받지 않습니다.', next: 'git status로 변경을 확인해 커밋하거나 보존한 뒤 깨끗한 작업 트리에서 gosplan replace <지시 폴더>를 다시 실행하세요.'});
   }
   const amended = !replace && held && await judged(() => followsQuarantinedOrder(root,previous,owner,ref,approved.integrationRef,scopes));
   // The integration tip is read once: the settlement is judged against it and the ledger records it.
@@ -803,23 +820,29 @@ export async function prepare(root, control, replace = false, warnings = []) {
   if (owedReady && (replace || amended || settled || reissued)) {
     owed = undefined;
   } else if (!owedReady && blocked) {
-    if (!deferInput) throw unfinishedCarrier ? blockedBy(Error(unfinishedCarrier)) : Error(unfinished + holdingBack(previous, rest));
-    if (owed) throw Error(unfinished + ' 이미 미뤄 둔 지시가 있습니다 · ' + owed.campaign.slice(0,12));
-    if (await haltedWithProof(root, previous)) throw blockedBy(Error('실행 불가 판정으로 끝난 원장은 미룰 수 없습니다.'));
+    if (!deferInput) {
+      if (unfinishedCarrier) throw blockedBy(refusal('GOSPLAN-CARRIER-UNFINISHED', 'STATE', `미뤄 둔 지시를 진 원장이 끝나지 않았습니다 · ${active.campaign.slice(0,12)}`, {
+        cause: '미뤄 둔 지시를 진 원장의 과업이 아직 끝나지 않았습니다.',
+        next: 'gosplan status로 그 원장의 상태를 확인하고, 그 브랜치에서 execute로 이어 가 끝낸 뒤 다시 하세요.',
+      }));
+      const why = holdingBack(previous, rest, previous.ref === ref && owner.task !== previous.plan?.task);
+      throw refusal('GOSPLAN-UNFINISHED-LEDGER', 'STATE', '미완료 원장이 있어 새 지시 묶음을 열 수 없습니다.', {cause: why.cause, next: why.next});
+    }
+    if (owed) throw refusal('GOSPLAN-UNFINISHED-DEFERRED', 'STATE', `미완료 원장이 있어 새 지시 묶음을 열 수 없습니다. 이미 미뤄 둔 지시가 있습니다 · ${owed.campaign.slice(0,12)}`, {cause: '이 원장은 이미 앞 지시를 미뤄 둔 채 있습니다. 미룬 지시를 또 미룰 수 없습니다.', next: 'gosplan status로 미뤄 둔 지시의 원장을 확인하고, 그 지시를 이어 가거나 끝낸 뒤 다시 하세요.'});
+    if (await haltedWithProof(root, previous)) throw blockedBy(refusal('GOSPLAN-DEFER-ABORTED', 'STATE', '실행 불가 판정으로 끝난 원장은 미룰 수 없습니다.', {cause: '실행 불가 판정으로 끝난 원장은 이어 갈 곳이 없어 빚으로 남길 수 없습니다.', next: '지시 폴더의 defer.json을 빼고 통합 브랜치의 끝에서 새 브랜치를 만들어 새 지시를 발령하세요.'}));
     // The integration and release branches move on under such an order, and no place is left to continue it.
     if ([approved.integrationRef, approved.releaseRef].includes(previous.ref)) {
-      throw blockedBy(Error('통합 브랜치나 배포 브랜치에서 발령한 원장은 미룰 수 없습니다.'));
+      throw blockedBy(refusal('GOSPLAN-DEFER-INTEGRATION', 'STATE', '통합 브랜치나 배포 브랜치에서 발령한 원장은 미룰 수 없습니다.', {cause: '통합·배포 브랜치는 그 지시 밑에서 움직여 이어 갈 자리가 남지 않습니다.', next: '지시 폴더의 defer.json을 빼고, 그 원장은 그 브랜치에서 끝낸 뒤 새 지시를 발령하세요.'}));
     }
-    if (!previous.intakeSeal) throw blockedBy(Error('예심 없이 발령한 원장은 미룰 수 없습니다.'));
+    if (!previous.intakeSeal) throw blockedBy(refusal('GOSPLAN-DEFER-NO-INTAKE', 'STATE', '예심 없이 발령한 원장은 미룰 수 없습니다.', {cause: '예심 없이 발령한 원장은 미뤄 둘 과업 구간 기록이 없습니다.', next: '지시 폴더의 defer.json을 빼고, 그 원장을 이어 가거나 끝낸 뒤 새 지시를 발령하세요.'}));
     deferTasks = rest?.open;
-    if (!deferTasks) throw blockedBy(Error('실행할 수 있는 과업이 남은 원장은 미룰 수 없습니다 · 원인: 원장 ' + previous.campaign.slice(0, 12) + '의 워커나 감찰이 돌고 있거나 이어 갈 수 있는 상태입니다. 다음: 그 브랜치에서 execute로 이어 가거나 실행이 끝나기를 기다린 뒤 다시 하세요.'));
+    if (!deferTasks) throw blockedBy(refusal('GOSPLAN-DEFER-RUNNABLE', 'STATE', '실행할 수 있는 과업이 남은 원장은 미룰 수 없습니다', {cause: `원장 ${previous.campaign.slice(0, 12)}의 워커나 감찰이 돌고 있거나 이어 갈 수 있는 상태입니다.`, next: '그 브랜치에서 execute로 이어 가거나 실행이 끝나기를 기다린 뒤 다시 하세요.'}));
     try { await validateHalts(root, previous); }
     catch (error) { throw blockedBy(error); }
   }
   const deferring = deferTasks || owed && !replace && !amended && !reissued;
   if (deferring) {
-    if (!deferInput) throw blockedBy(Error('빚진 지시가 있습니다 · '+owed.campaign.slice(0,12)+
-      ' · 그 지시를 이어 가려면 그 지시의 브랜치(' + String(owed.ref ?? '').replace(/^refs\/heads\//u, '') + ')에서 gosplan replace <지시 폴더>를 실행하고, 미루려면 지시 폴더에 defer.json 으로 그 campaign 과 이유를 적으세요'));
+    if (!deferInput) throw blockedBy(refusal('GOSPLAN-OWED-PRESENT', 'STATE', `빚진 지시가 있습니다 · ${owed.campaign.slice(0,12)}`, {cause: '앞 지시를 미뤄 둔 원장이 있고 이 지시 폴더에는 defer.json이 없습니다.', next: `그 지시를 이어 가려면 그 지시의 브랜치(${String(owed.ref ?? '').replace(/^refs\/heads\//u, '')})에서 gosplan replace <지시 폴더>를 실행하고, 미루려면 지시 폴더에 defer.json 으로 그 campaign 과 이유를 적으세요.`}));
     const debt = owed ?? previous;
     try {
       if (!defer) throw deferInput;
@@ -843,39 +866,39 @@ export async function prepare(root, control, replace = false, warnings = []) {
     const isAmendment=path=>amendments?.[task.id]?.some(row=>row.path===path);
     const scope = validateScope(scopes[task.id], policy, raw.toString('utf8'), isAmendment);
     if (basis.contract && scope.write.some(path=>pathsOverlap(path,basis.contract) && !(path===basis.contract && isAmendment(path))))
-      throw new Error('태스크가 기준 정본을 변경할 수 없습니다.');
+      throw refusal('GOSPLAN-SCOPE-CONTRACT', 'INPUT', '태스크가 기준 정본을 변경할 수 없습니다.', {cause: 'scope.json의 쓰기 범위가 기준 정본(contract) 경로를 포함합니다.', next: '지시 폴더의 scope.json 쓰기 범위에서 기준 정본 경로를 뺀 뒤 같은 명령을 다시 실행하세요.'});
     if (taskChecks[task.id]?.visual && policy.verify_commands?.some(rule=>rule.goal?.capture))
-      throw Error('기준 화면의 출처가 두 곳입니다.');
+      throw refusal('GOSPLAN-VISUAL-SOURCES', 'INPUT', '기준 화면의 출처가 두 곳입니다.', {cause: '기준 화면을 basis.json과 시각 기준 설정 두 곳에서 정했습니다.', next: '기준 화면의 출처를 한 곳으로 줄인 뒤 같은 명령을 다시 실행하세요.'});
     task.requiresApproval=requiresApproval(taskChecks[task.id],policy,scope);
     Object.assign(task, { state: 'PENDING', attempt: 0, rawHash: hash(raw) });
   }
   if (owed) {
-    if (owed.ref === ref) throw blockedBy(Error('미루는 지시의 브랜치에서는 다른 지시를 열 수 없습니다.'));
-    if (approved.releaseRef === ref) throw blockedBy(Error('배포 브랜치에서는 열 수 없습니다.'));
+    if (owed.ref === ref) throw blockedBy(refusal('GOSPLAN-DEFER-BRANCH', 'STATE', '미루는 지시의 브랜치에서는 다른 지시를 열 수 없습니다.', {cause: '이 브랜치는 미뤄 둔 지시가 이어 갈 자리입니다.', next: '통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin부터 다시 시작하세요.'}));
+    if (approved.releaseRef === ref) throw blockedBy(refusal('GOSPLAN-OPEN-RELEASE-BRANCH', 'STATE', '배포 브랜치에서는 열 수 없습니다.', {cause: '배포 브랜치는 새 지시 묶음을 여는 자리가 아닙니다.', next: '통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin부터 다시 시작하세요.'}));
     if (deferring && !await cleanIntegrationBase(root, owner, ref, approved.integrationRef, integrationHead)) {
-      throw Error(unfinished + ' 통합 브랜치의 끝에서 만든 깨끗한 브랜치에서 여세요.');
+      throw refusal('GOSPLAN-UNFINISHED-BRANCH', 'STATE', '미완료 원장이 있어 새 지시 묶음을 열 수 없습니다. 통합 브랜치의 끝에서 만든 깨끗한 브랜치에서 여세요.', {cause: '미뤄 둔 지시를 가진 채 여는 지시는 통합 브랜치 끝에서 만든 브랜치에서만 받습니다.', next: '통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin부터 다시 시작하세요.'});
     }
     const conflict = overlappingOwedPath(owed, orderPaths(scopes, documents, amendments));
-    if (conflict) throw blockedBy(Error('빚진 과업의 쓰기 경로와 겹칩니다 · ' + conflict));
+    if (conflict) throw blockedBy(refusal('GOSPLAN-OWED-OVERLAP', 'INPUT', `빚진 과업의 쓰기 경로와 겹칩니다 · ${conflict}`, {cause: '이 지시의 쓰기 경로가 미뤄 둔 과업의 쓰기 경로와 겹칩니다.', next: '지시 폴더의 scope.json에서 겹치는 경로를 빼거나, 미뤄 둔 지시를 먼저 끝낸 뒤 다시 하세요.'}));
   }
   const dependencies=dependencyGraph(root,head,originHead,tasks,scopes,intake.record.mapped.parts,documents,amendments,basis.contract);
   let carry;
   if (replace) {
-    if (tasks.length !== previous.tasks.length) throw new Error('격리 작업 재발령의 전체 태스크 수를 확인하세요.');
+    if (tasks.length !== previous.tasks.length) throw refusal('GOSPLAN-REPLACE-TASK-COUNT', 'INPUT', '격리 작업 재발령의 전체 태스크 수를 확인하세요.', {cause: '새 지시의 과업 수가 대신할 원장의 과업 수와 다릅니다.', next: 'orders.md의 번호 항목 수를 대신할 원장과 같게 맞춘 뒤 gosplan replace를 다시 실행하세요.'});
     const changed=new Set();
     const priorInput=recordDir(root,previous.inputRevision);
     const oldScopes=json(await controlFile(priorInput,'scope.json'),'이전 범위');
     const oldOpeningDigest=previous.digests['openings.json'];
     const oldOpeningBytes=oldOpeningDigest && await controlFile(priorInput,'openings.json');
-    if (oldOpeningBytes && hash(oldOpeningBytes)!==oldOpeningDigest) throw Error('봉인한 입력이 변경되었습니다 · openings.json');
+    if (oldOpeningBytes && hash(oldOpeningBytes)!==oldOpeningDigest) throw refusal('GOSPLAN-SEALED-OPENINGS', 'INTEGRITY', '봉인한 입력이 변경되었습니다 · openings.json', {cause: '발령 때 봉인한 입력이 지금 저장된 것과 다릅니다.'});
     const oldOpenings=oldOpeningBytes ? json(oldOpeningBytes,'이전 열린 경로') : {};
     const oldReadDigest=previous.digests['read-openings.json'];
     const oldReadBytes=oldReadDigest && await controlFile(priorInput,'read-openings.json');
-    if (oldReadBytes && hash(oldReadBytes)!==oldReadDigest) throw Error('봉인한 입력이 변경되었습니다 · read-openings.json');
+    if (oldReadBytes && hash(oldReadBytes)!==oldReadDigest) throw refusal('GOSPLAN-SEALED-READ-OPENINGS', 'INTEGRITY', '봉인한 입력이 변경되었습니다 · read-openings.json', {cause: '발령 때 봉인한 입력이 지금 저장된 것과 다릅니다.'});
     const oldReadOpenings=oldReadBytes ? json(oldReadBytes,'이전 읽기 열림 경로') : {};
     const oldAmendmentDigest=previous.digests['amendments.json'];
     const oldAmendmentBytes=oldAmendmentDigest && await controlFile(priorInput,'amendments.json');
-    if (oldAmendmentBytes && hash(oldAmendmentBytes)!==oldAmendmentDigest) throw Error('봉인한 입력이 변경되었습니다 · amendments.json');
+    if (oldAmendmentBytes && hash(oldAmendmentBytes)!==oldAmendmentDigest) throw refusal('GOSPLAN-SEALED-AMENDMENTS', 'INTEGRITY', '봉인한 입력이 변경되었습니다 · amendments.json', {cause: '발령 때 봉인한 입력이 지금 저장된 것과 다릅니다.'});
     const oldAmendments=oldAmendmentBytes ? json(oldAmendmentBytes,'이전 지침·계약 변경') : {};
     const amendmentIntent=rows=>rows?.map(({path,sha256})=>({path,sha256}))
       .sort((a,b)=>a.path<b.path ? -1 : Number(a.path>b.path));
@@ -895,8 +918,8 @@ export async function prepare(root, control, replace = false, warnings = []) {
     const newAxioms=json(files['clarified_axioms.json'],'확정 공리');
     for (const [i,task] of tasks.entries()) {
       const prior=previous.tasks[i];
-      if (prior.id!==task.id) throw Error('재발령 원장 ID가 다릅니다.');
-      if (prior.rawHash!==task.rawHash && prior.state!=='QUARANTINED' && prior.id!==held.id) throw Error('재발령 대상 밖 원문이 변경되었습니다.');
+      if (prior.id!==task.id) throw refusal('GOSPLAN-REPLACE-TASK-ID', 'INPUT', '재발령 원장 ID가 다릅니다.', {cause: '새 지시의 과업 번호가 대신할 원장의 과업 번호와 맞지 않습니다.', next: 'orders.md의 번호를 대신할 원장의 과업 순서와 같게 맞춘 뒤 gosplan replace를 다시 실행하세요.'});
+      if (prior.rawHash!==task.rawHash && prior.state!=='QUARANTINED' && prior.id!==held.id) throw refusal('GOSPLAN-REPLACE-OUTSIDE-SECTION', 'STATE', '재발령 대상 밖 원문이 변경되었습니다.', {cause: `과업 ${prior.id}의 원문 구간이 앞 원장의 것과 다릅니다. 같은 브랜치의 replace는 격리된 과업과 지금 멈춘 과업(${held.id})의 구간만 바꿀 수 있고, 다른 과업의 구간은 앞 지시 그대로여야 합니다.`, next: `과업 ${prior.id}의 구간을 앞 지시의 원문으로 되돌린 뒤 gosplan replace <지시 폴더>를 다시 실행하세요. 그 구간까지 바꾸려면 통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin하고 execute로 다시 발령하세요(쉬는 원장만 이 길로 받습니다).`});
       if (prior.state!=='DONE' || !oldAxioms ||
           !isDeepStrictEqual(semantics(oldAxioms,prior,oldRaw),semantics(newAxioms,task,files['original.txt'])) ||
           !isDeepStrictEqual(oldScopes[task.id],scopes[task.id]) ||
@@ -933,14 +956,14 @@ export async function prepare(root, control, replace = false, warnings = []) {
     const stuck = tasks.filter(task => previous.tasks.some(row => row.id === task.id && row.state === 'QUARANTINED' && row.rawHash === task.rawHash));
     if (stuck.length) {
       const ids = stuck.map(task => task.id).join(', ');
-      throw new Error('격리된 과업을 그대로 두고는 대신할 수 없습니다 · 원인: 과업 ' + ids + '은 재시도 소진으로 격리되었고 이 지시에서 그 구간이 바뀌지 않았습니다. 대신하면 격리가 풀려 같은 지시로 시도 횟수를 새로 받습니다(원장 ' + previous.campaign.slice(0, 12) + '). 다음: ' + stuckWays(previous, rest, replace && owner.task !== previous.plan?.task) + '.');
+      throw refusal('GOSPLAN-REPLACE-QUARANTINE-KEPT', 'STATE', '격리된 과업을 그대로 두고는 대신할 수 없습니다', {cause: `과업 ${ids}은 재시도 소진으로 격리되었고 이 지시에서 그 구간이 바뀌지 않았습니다. 대신하면 격리가 풀려 같은 지시로 시도 횟수를 새로 받습니다(원장 ${previous.campaign.slice(0, 12)}).`, next: `${stuckWays(previous, rest, replace && owner.task !== previous.plan?.task)}.`});
     }
     for (const task of tasks) {
       const prior = previous.tasks.find(row => row.id === task.id);
       if (!prior || prior.state === 'DONE' || prior.state === 'QUARANTINED' || task.state !== 'PENDING') continue;
       if (prior.priorRecord) {
         const bytes = await controlFile(recordDir(root, prior.priorRecord.revision), 'anti_priors.json');
-        if (hash(bytes) !== prior.priorRecord.digest) throw new Error('재시도 금지 조건 지문이 다릅니다.');
+        if (hash(bytes) !== prior.priorRecord.digest) throw refusal('GOSPLAN-ANTI-PRIORS-DIGEST', 'INTEGRITY', '재시도 금지 조건 지문이 다릅니다.', {cause: '앞 원장이 남긴 재시도 금지 조건 파일의 지문이 기록과 다릅니다.'});
         task.priorRecord = prior.priorRecord;
         // The rejections of the ledger that is replaced stay counted: the halt proof of an exhaustion adds them to the ones made here.
         task.carriedPurges = json(bytes, '재시도 금지 조건').length;
@@ -963,17 +986,17 @@ export async function prepare(root, control, replace = false, warnings = []) {
 export function observe(root, head, basis, scope, limits = {}) {
   if (basis.contract) {
     const bytes = baseFile(root, head, basis.contract);
-    if (!bytes.toString('utf8').trim()) throw new Error('기준 정본이 비었습니다.');
+    if (!bytes.toString('utf8').trim()) throw refusal('GOSPLAN-BASIS-EMPTY', 'INPUT', '기준 정본이 비었습니다.', {cause: 'basis.json이 가리킨 기준 정본이 비어 있습니다.', next: 'basis.json이 가리키는 기준 정본 파일에 내용을 채운 뒤 같은 명령을 다시 실행하세요.'});
     return { contract: basis.contract, sha256: hash(bytes) };
   }
   const result = runLab(root, head, imageId(root, basis.image), basis.command, undefined,
     { reportInput: { head, scope }, ...limits });
-  if (result.exitCode !== 0) throw new Error('특성화 관측기가 기준 커밋에서 실패했습니다.');
+  if (result.exitCode !== 0) throw refusal('GOSPLAN-BASIS-OBSERVER', 'ENVIRONMENT', '특성화 관측기가 기준 커밋에서 실패했습니다.', {cause: '기준 커밋에서 basis.json의 관측 명령이 실패했습니다.', next: 'basis.json의 image와 command를 확인해 기준 커밋에서 통과하게 고친 뒤 같은 명령을 다시 실행하세요.'});
   const snapshot = json(result.stdout, '특성화 관측');
   if (!Array.isArray(snapshot?.cases) || !snapshot.cases.length ||
       !snapshot.cases.every(c => c && Object.hasOwn(c, 'input') && Object.hasOwn(c, 'output')) ||
       !Array.isArray(snapshot.signatures) || !snapshot.signatures.every(hasText)) {
-    throw new Error('특성화 관측에 실제 입출력 사례와 공개 시그니처 목록이 필요합니다.');
+    throw refusal('GOSPLAN-BASIS-CASES', 'INPUT', '특성화 관측에 실제 입출력 사례와 공개 시그니처 목록이 필요합니다.', {cause: '특성화 관측의 출력에 입출력 사례(cases)나 공개 시그니처 목록이 없습니다.', next: 'basis.json의 관측기가 cases와 공개 시그니처 목록을 내도록 고친 뒤 같은 명령을 다시 실행하세요.'});
   }
   return snapshot;
 }
@@ -985,20 +1008,20 @@ export const descriptorPlatform = 'darwin';
 export function measurementChannelFor(config, platform = process.platform) {
   const setting = config?.measurementChannel;
   if (setting !== undefined && setting !== 'descriptor')
-    throw new Error('measurementChannel 설정 오류 · 원인: 값 ' + JSON.stringify(setting) + '은 지원하지 않습니다. "descriptor"만 지정할 수 있습니다 · 다음: 통합 브랜치의 ' + configName + '에서 측정 통로 설정을 지우거나 "descriptor"로 고치세요.');
+    throw refusal('GOSPLAN-MEASUREMENT-CHANNEL', 'POLICY', 'measurementChannel 설정 오류', {cause: `값 ${JSON.stringify(setting)}은 지원하지 않습니다. "descriptor"만 지정할 수 있습니다`, next: `통합 브랜치의 ${configName}에서 측정 통로 설정을 지우거나 "descriptor"로 고치세요.`});
   if (platform === descriptorPlatform || setting === 'descriptor') return { channel: 'descriptor' };
   return { channel: 'file', warning: '이 과업의 측정은 파일 통로로 봉인됩니다. 후보가 측정값을 위조할 수 있어 관측 기록에 forgeable 표시가 붙습니다 · 원인: 서술자 통로는 ' + descriptorPlatform + '에서만 시험했고 이 플랫폼은 ' + platform + '입니다 · 다음: 이 플랫폼에서 서술자 통로를 확인했다면 통합 브랜치의 ' + configName + '에 "measurementChannel": "descriptor"를 적어 켜세요.' };
 }
 
 export async function dispatch(root) {
   const ledger = await latest(root);
-  if (!ledger) throw new Error('먼저 고스플란 원장을 준비하세요.');
+  if (!ledger) throw refusal('GOSPLAN-LEDGER-MISSING-PREPARE', 'STATE', '먼저 고스플란 원장을 준비하세요.', {cause: '아직 이 저장소에 고스플란 원장이 없습니다.', next: 'gosplan prepare <지시 폴더>로 원장을 준비한 뒤 dispatch를 다시 실행하세요.'});
   const task = selectTask(ledger);
-  if (!task || !['PENDING','PURGED'].includes(task.state)) throw new Error('새 배차를 허용할 선두 태스크가 없습니다.');
-  if (gitText(root, ['rev-parse', ledger.ref]) !== ledger.head) throw new Error('승인한 기준 커밋이 이동했습니다.');
-  if (gitText(root,['symbolic-ref','HEAD']) !== ledger.ref) throw new Error('배차할 작업 브랜치가 다릅니다.');
+  if (!task || !['PENDING','PURGED'].includes(task.state)) throw refusal('GOSPLAN-DISPATCH-NO-LEAD', 'STATE', '새 배차를 허용할 선두 태스크가 없습니다.', {cause: '원장에 새로 배차할 수 있는 선두 과업(대기 또는 폐기된 과업)이 없습니다.', next: 'gosplan status로 과업 상태를 확인하세요. 진행 중인 과업은 execute로 이어 가세요.'});
+  if (gitText(root, ['rev-parse', ledger.ref]) !== ledger.head) throw refusal('GOSPLAN-DISPATCH-BASE-MOVED', 'STATE', '승인한 기준 커밋이 이동했습니다.', {cause: '승인한 뒤 이 브랜치의 끝이 승인한 기준 커밋에서 움직였습니다.', next: '승인한 기준 커밋으로 브랜치를 되돌리거나, 지금 브랜치 끝에서 같은 지시로 begin부터 다시 시작하세요.'});
+  if (gitText(root,['symbolic-ref','HEAD']) !== ledger.ref) throw refusal('GOSPLAN-DISPATCH-BRANCH', 'STATE', '배차할 작업 브랜치가 다릅니다.', {cause: '현재 브랜치가 원장이 발령된 브랜치와 다릅니다.', next: '원장의 브랜치(gosplan status가 보여 줍니다)로 돌아가 dispatch를 다시 실행하세요.'});
   const approved = await approvedPlan(root, ledger);
-  if (ledger.ref === approved.releaseRef) throw new Error('배포 브랜치에서는 생산을 배차할 수 없습니다. 기능 브랜치에서 시작하세요.');
+  if (ledger.ref === approved.releaseRef) throw refusal('GOSPLAN-DISPATCH-RELEASE-BRANCH', 'STATE', '배포 브랜치에서는 생산을 배차할 수 없습니다. 기능 브랜치에서 시작하세요.', {cause: SAME, next: '배포 브랜치가 아닌 기능 브랜치에서 begin부터 다시 시작하세요.'});
   const guard = await settingsGuard(root, ledger, approved.integrationRef);
   if (guard.refuse || guard.stop) throw new Error(guard.refuse ?? guard.stop);
   const settingsAt = settingsCommit(root, ledger);
@@ -1008,10 +1031,10 @@ export async function dispatch(root) {
   const inputs = {};
   for (const [name, digest] of Object.entries(ledger.digests)) {
     inputs[name] = await controlFile(source, name);
-    if (hash(inputs[name]) !== digest) throw new Error('봉인한 입력이 변경되었습니다 · ' + name);
+    if (hash(inputs[name]) !== digest) throw refusal('GOSPLAN-SEALED-INPUT', 'INTEGRITY', `봉인한 입력이 변경되었습니다 · ${name}`, {cause: '발령 때 봉인한 입력이 지금 저장된 것과 다릅니다.'});
   }
   const raw = ledger.intakeSeal ? inputs['original.txt'].subarray(task.rawStart,task.rawEnd) : inputs['orders.md'].subarray(task.start, task.end);
-  if (hash(raw) !== task.rawHash) throw new Error('원문 구간이 원장과 다릅니다.');
+  if (hash(raw) !== task.rawHash) throw refusal('GOSPLAN-SECTION-DIGEST', 'INTEGRITY', '원문 구간이 원장과 다릅니다.', {cause: '과업의 원문 구간 지문이 원장에 적힌 것과 다릅니다.'});
   const policy = validateGost(json(inputs['gost.json'], 'gost.json'));
   verifyGoalReferences(policy,path=>baseFile(root,ledger.head,path));
   policy.method_locks = [...new Set([...policy.method_locks,...(ledger.invariants ?? []).map(row=>row.quote)])];
@@ -1019,9 +1042,9 @@ export async function dispatch(root) {
   if (task.expandedScope) {
     const expansion=task.expandedScope;
     const data=await controlFile(recordDir(root,expansion.revision),'scope-expansion.json');
-    if (hash(data)!==expansion.digest) throw Error('확장 범위 영수증 지문 오류');
+    if (hash(data)!==expansion.digest) throw refusal('GOSPLAN-EXPANSION-DIGEST', 'INTEGRITY', '확장 범위 영수증 지문 오류', {cause: '범위 확장 영수증의 지문이 원장의 기록과 다릅니다.'});
     const receipt=json(data,'범위 확장');
-    if (receipt.task!==task.id || receipt.path!==expansion.path || receipt.originHead!==ledger.originHead) throw Error('확장 범위의 원장 결합 오류');
+    if (receipt.task!==task.id || receipt.path!==expansion.path || receipt.originHead!==ledger.originHead) throw refusal('GOSPLAN-EXPANSION-BOUND', 'INTEGRITY', '확장 범위의 원장 결합 오류', {cause: '범위 확장 영수증이 이 원장의 과업·경로·기준 커밋과 맞지 않습니다.'});
     originalScope.read=originalScope.read.filter(p=>p!==expansion.path);
     originalScope.write.push(expansion.path);
   }
@@ -1033,7 +1056,7 @@ export async function dispatch(root) {
   const tracked=git(root,['ls-tree','-r','-z','--name-only',ledger.head]).toString().split('\0').filter(Boolean);
   for (const pattern of policy.protected_paths) {
     const selected=tracked.filter(path=>protectedPath(pattern,path));
-    if (!selected.length && !amendments?.some(({path})=>protectedPath(pattern,path))) throw Error('잠글 보호 파일이 없습니다 · '+pattern);
+    if (!selected.length && !amendments?.some(({path})=>protectedPath(pattern,path))) throw refusal('GOSPLAN-PROTECTED-MISSING', 'INPUT', `잠글 보호 파일이 없습니다 · ${pattern}`, {cause: 'gost.json의 보호 경로 패턴에 해당하는 추적 파일이 기준 커밋에 없습니다.', next: '지시 폴더의 gost.json protected_paths에서 그 패턴을 고치거나 해당 파일을 기준 커밋에 추가한 뒤 같은 명령을 다시 실행하세요.'});
     for (const path of selected) if (!isAmendment(path)) protectedHashes[path]=hash(baseFile(root,ledger.head,path));
   }
   for (const name of policyFiles.filter(path=>tracked.includes(path))) {
@@ -1057,7 +1080,7 @@ export async function dispatch(root) {
   }
   if (task.priorRecord) {
     const bytes = await controlFile(recordDir(root,task.priorRecord.revision),'anti_priors.json');
-    if (hash(bytes) !== task.priorRecord.digest) throw new Error('재시도 금지 조건 지문이 다릅니다.');
+    if (hash(bytes) !== task.priorRecord.digest) throw refusal('GOSPLAN-ANTI-PRIORS-DIGEST', 'INTEGRITY', '재시도 금지 조건 지문이 다릅니다.', {cause: '앞 원장이 남긴 재시도 금지 조건 파일의 지문이 기록과 다릅니다.'});
     files['anti_priors.json'] = bytes;
   }
   const warnings = guard.warn ? [guard.warn] : [];
@@ -1068,13 +1091,13 @@ export async function dispatch(root) {
   };
   if (inputs['checks.json']) {
     const checks = json(inputs['checks.json'], 'checks.json')[task.id];
-    if (!checks || (!checks.image && !policy.verify_commands?.length)) throw new Error('태스크의 독립 검사 설정이 없습니다.');
+    if (!checks || (!checks.image && !policy.verify_commands?.length)) throw refusal('GOSPLAN-CHECKS-MISSING', 'INPUT', '태스크의 독립 검사 설정이 없습니다.', {cause: 'checks.json에 이 과업의 독립 검사가 없습니다.', next: '지시 폴더의 checks.json에 이 과업의 검사를 등록한 뒤 같은 명령을 다시 실행하세요.'});
     if (checks.promote !== undefined && (!Array.isArray(checks.promote) || !checks.promote.every(item=>
       scope.intentional_constraints.includes(item?.quote) && typeof item?.metric === 'string' && Object.hasOwn(checks.oracle?.expected ?? {}, item.metric)))) {
-      throw new Error('승격 규칙은 원문 제약과 등록된 독립 관측을 지정해야 합니다.');
+      throw refusal('GOSPLAN-PROMOTION-RULE', 'INPUT', '승격 규칙은 원문 제약과 등록된 독립 관측을 지정해야 합니다.', {cause: 'checks.json의 승격 규칙이 원문 제약과 등록된 독립 관측을 함께 가리키지 않습니다.', next: '지시 폴더의 checks.json에서 승격 규칙이 원문 제약과 등록된 독립 관측을 지정하게 고친 뒤 같은 명령을 다시 실행하세요.'});
     }
     if (checks.gate_rules) {
-      if (!policy.protected_paths.some(pattern=>protectedPath(pattern,checks.gate_rules))) throw Error('검측 규칙 파일을 보호하세요.');
+      if (!policy.protected_paths.some(pattern=>protectedPath(pattern,checks.gate_rules))) throw refusal('GOSPLAN-PROTECT-GATE-RULES', 'INPUT', '검측 규칙 파일을 보호하세요.', {cause: '검측 규칙 파일이 gost.json의 보호 경로에 들어 있지 않습니다.', next: '지시 폴더의 gost.json protected_paths에 검측 규칙 파일을 넣은 뒤 같은 명령을 다시 실행하세요.'});
       files['gate-rules.json'] = JSON.stringify(ruleSet(JSON.parse(baseFile(root,ledger.head,checks.gate_rules))));
     }
     const owner=json(baseFile(root,settingsAt,'lubyanka.json'),'기준 설정');
@@ -1099,8 +1122,7 @@ export async function dispatch(root) {
     const registered=registeredChecks(policy,JSON.parse(files['checks.json'] ?? '{}'));
     for (const action of axioms.actions) {
       if (action.choice==='check' && !Object.hasOwn(registered,action.check))
-        throw Error('행위에 묶인 검사가 봉인한 정책·검사에 없습니다 · '+action.id+' · '+action.check+
-          ' · 정책에 검사를 등록하고 새 예심에서 선택하세요.');
+        throw refusal('GOSPLAN-ACTION-CHECK-UNREGISTERED', 'POLICY', `행위에 묶인 검사가 봉인한 정책·검사에 없습니다 · ${action.id} · ${action.check} · 정책에 검사를 등록하고 새 예심에서 선택하세요.`, {cause: SAME, next: '정책(gost.json)에 그 검사를 등록하고 새 예심에서 선택하세요.'});
     }
   }
   if (policy.ssot_docs) {
@@ -1131,7 +1153,7 @@ export async function dispatch(root) {
     const sealed=amendments.map(({path,text,sha256})=>{
       const kind=amendmentKind(path,contract);
       if (!kind || !scope.write.includes(path) || typeof text!=='string' || hash(text)!==sha256)
-        throw Error('승인한 지침·계약 경로 또는 본문 지문이 다릅니다 · '+path);
+        throw refusal('GOSPLAN-AMENDMENT-DIGEST', 'INTEGRITY', `승인한 지침·계약 경로 또는 본문 지문이 다릅니다 · ${path}`, {cause: '승인한 지침·계약 변경의 경로나 본문 지문이 지금의 것과 다릅니다.'});
       const current=readProductDocument(root,ledger.head,path,kind);
       // Intake verified the prior seal. A match reached only after this ledger started is still a no-op.
       const alreadyApplied=text===current && (ledger.head===ledger.originHead ||
@@ -1151,7 +1173,7 @@ export async function dispatch(root) {
   Object.assign(task, { state: 'IN_PROGRESS', attempt: task.attempt + 1, head: ledger.head, lockHashes,
     token: randomUUID(), lockRevision: ledger.revision + 1, lockHash: hash(JSON.stringify(lockHashes)) });
   const locks = Object.fromEntries(Object.entries(files).map(([name, bytes]) => ['lock/' + task.id + '/' + name, bytes]));
-  if (gitText(root, ['rev-parse', ledger.ref]) !== ledger.head) throw new Error('관측 도중 기준 커밋이 변경되었습니다.');
+  if (gitText(root, ['rev-parse', ledger.ref]) !== ledger.head) throw refusal('GOSPLAN-OBSERVE-BASE-MOVED', 'STATE', '관측 도중 기준 커밋이 변경되었습니다.', {cause: '관측하는 동안 기준 커밋이 움직였습니다.', next: '같은 명령을 다시 실행하세요. 과업 상태는 바뀌지 않았습니다.'});
   await publish(root, ledger, locks);
   return { id: task.id, state: task.state, attempt: task.attempt, lockHash: task.lockHash, lock: taskLock(root, task), ...(guard.warn ? {warning: guard.warn} : {}), ...(warnings.length ? {warnings} : {}) };
 }
@@ -1165,8 +1187,8 @@ export async function gosplan(root, action, control) {
   if (action === 'dispatch' && !control) return dispatch(root);
   if (action === 'status' && !control) {
     const ledger = await latest(root);
-    if (!ledger) throw new Error('아직 고스플란 원장이 없습니다.');
+    if (!ledger) throw refusal('GOSPLAN-LEDGER-MISSING', 'STATE', '아직 고스플란 원장이 없습니다.', {cause: '이 저장소에 고스플란 원장이 아직 없습니다.', next: 'gosplan prepare <지시 폴더>로 원장을 만든 뒤 다시 실행하세요.'});
     return ledger.owed ? {...ledger, ...await owedOutput(root, ledger)} : ledger;
   }
-  throw new Error('gosplan <Git 루트> prepare <지시 폴더> | dispatch | status');
+  throw refusal('GOSPLAN-USAGE', 'INPUT', 'gosplan <Git 루트> prepare <지시 폴더> | dispatch | status', {cause: SAME, next: '위 사용법대로 인수를 고쳐 같은 명령을 다시 실행하세요.'});
 }

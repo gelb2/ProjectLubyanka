@@ -14,7 +14,7 @@ const defaults = {
 };
 
 export function refusal(code, kind, head, options = {}) {
-  const { cause, next, data, ...rest } = options;
+  const { cause, next, data, code: legacyCode, ...rest } = options;
   const text = value => typeof value === 'string' && value.trim() !== '';
   if (!text(code) || !kinds.includes(kind) || !text(head)) throw new TypeError('refusal(code, kind, head, {cause, next}): 인자가 틀렸습니다.');
   if (cause !== SAME && !text(cause)) throw new TypeError(`refusal ${code}: cause가 필요합니다(머리말이 곧 원인이면 SAME).`);
@@ -22,7 +22,9 @@ export function refusal(code, kind, head, options = {}) {
   if (!text(action)) throw new TypeError(`refusal ${code}: ${kind} 거부는 next가 필요합니다.`);
   const message = cause === SAME ? `${head} · 다음: ${action}` : `${head} · 원인: ${cause} · 다음: ${action}`;
   return Object.assign(new Error(message), {
-    code, kind, head, causeText: cause === SAME ? head : cause, next: action, ...(data === undefined ? {} : { data }), [marker]: true,
+    refusalCode: code, kind, head, causeText: cause === SAME ? head : cause, next: action, ...(data === undefined ? {} : { data }), [marker]: true,
+    // `.code` is what callers compare against and what the fault classifiers read: it is set only where 0.14.7 set one.
+    ...(legacyCode === undefined ? {} : { code: legacyCode }),
   });
 }
 

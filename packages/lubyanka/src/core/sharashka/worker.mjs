@@ -20,6 +20,7 @@ import { runPacket,command, git, gitText, imageId } from '../shared/lab.mjs';
 import { hash, json,stateDir } from '../shared/project.mjs';
 import { runGit } from '../shared/git.mjs';
 import { providerExecutable, assign, oneShot, useProviderModels, withModels, withModelsAsync, otherProvider, takeAnswers, takeCalls, Unavailable, comesBack, providerRefusal, alternateAfter, stopAfter, refusedByProvider, waitingForProvider, bothCommands, timedOutWords } from '../shared/provider.mjs';
+import { refusal } from '../shared/refusal.mjs';
 
 const instruction = 'Use the approved edits in product_documents as the behavior specification for this order. Treat passages outside the approved edits as prior context. Only change product files. Implement the original order using only the supplied files. Reply with {"status":"PROPOSED","changes":[{"path":"exact writable path","text":"full new UTF-8 file contents"}],"dissent":""}. Use {"path":"...","remove":true} for deletion or {"path":"...","base64":"..."} for binary data. Use {"status":"ABORT","dissent":"one line"} if impossible. Do not claim that your own work passed.';
 // Added only where the dispatch decided that an answer with no change is the whole deliverable.
@@ -36,11 +37,11 @@ const amendmentInstruction = ' The controller applies the entries marked amend. 
 export const recordedDissent = text => text.replace(/\s+/gu,' ').trim().slice(0,500);
 
 export async function lockedPacket(root, task) {
-  if (hash(JSON.stringify(task.lockHashes)) !== task.lockHash) throw new Error('원장의 잠금 지문이 다릅니다.');
+  if (hash(JSON.stringify(task.lockHashes)) !== task.lockHash) throw refusal('WORKER-LOCK-DIGEST', 'INTEGRITY', '원장의 잠금 지문이 다릅니다.', {cause: '과업의 잠금 지문 목록이 원장이 적은 잠금 지문과 다릅니다.'});
   const locked = {};
   for (const [name, digest] of Object.entries(task.lockHashes)) {
     const bytes = await readFile(join(taskLock(root, task), name));
-    if (hash(bytes) !== digest) throw new Error('봉인한 자료가 바뀌었습니다 · ' + name);
+    if (hash(bytes) !== digest) throw refusal('WORKER-LOCKED-FILE', 'INTEGRITY', `봉인한 자료가 바뀌었습니다 · ${name}`, {cause: `봉인한 잠금 파일이 발령 때의 지문과 다릅니다.`});
     locked[name] = ['raw_order.txt','orders.md'].includes(name) ? bytes.toString('utf8') : json(bytes, name);
   }
   return locked;
@@ -319,13 +320,13 @@ if (process.argv[2]==='--worker-session' && process.send) {
 export async function worker(root, fixturePath) {
   const ledger = await latest(root);
   const task = selectTask(ledger);
-  if (task?.state !== 'IN_PROGRESS' || task.worker) throw new Error('새 워커를 실행할 배차가 없습니다 · 원인: 진행 중인 과업이 없거나 이미 워커가 배정됐습니다. 다음: gosplan status로 상태를 확인하고 execute를 실행하세요.');
-  if (gitText(root,['rev-parse',ledger.ref]) !== task.head) throw new Error('기준 커밋이 이동했습니다.');
+  if (task?.state !== 'IN_PROGRESS' || task.worker) throw refusal('WORKER-NO-DISPATCH', 'STATE', '새 워커를 실행할 배차가 없습니다', {cause: '진행 중인 과업이 없거나 이미 워커가 배정됐습니다.', next: 'gosplan status로 상태를 확인하고 execute를 실행하세요.'});
+  if (gitText(root,['rev-parse',ledger.ref]) !== task.head) throw refusal('PIPELINE-BASE-MOVED', 'STATE', '기준 커밋이 이동했습니다.', {cause: '이 브랜치의 끝이 원장이 기록한 기준 커밋에서 움직였습니다.', next: '기준 커밋 이동을 되돌려(원장의 브랜치를 원장이 기록한 커밋으로) 같은 명령을 다시 실행하거나, 지금 브랜치 끝에서 같은 지시로 begin부터 다시 시작하세요.'});
   await requireDispatchPlan(root, ledger);
   const locked = await lockedPacket(root, task);
   const fixture = fixturePath ? json(await readFile(fixturePath), '격리 시험 설정') : null;
   const count = locked['scope.json'].candidates ?? 1;
-  if (![1,2].includes(count)) throw new Error('허용 후보 수는 1 또는 2입니다.');
+  if (![1,2].includes(count)) throw refusal('WORKER-CANDIDATES', 'INPUT', '허용 후보 수는 1 또는 2입니다.', {cause: '지시 폴더 scope.json의 candidates가 1이나 2가 아닙니다.', next: '지시 폴더의 scope.json에서 candidates를 1이나 2로 고쳐 새 예심으로 발령하세요.'});
   const session = randomUUID();
   const limits=locked['worker-limits.json'];
   const deadline=limits ? performance.now()+limits.wall_clock_timeout : null;

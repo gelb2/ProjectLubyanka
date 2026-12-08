@@ -12,12 +12,13 @@ import { lockedPacket, sourcePacket } from '../sharashka/worker.mjs';
 import { assign, bothCommands, oneShot, otherProvider, refusedByProvider, waitingForProvider } from '../shared/provider.mjs';
 import { validateVerdict } from '../shared/pipeline-contract.mjs';
 import { changedEntries, renderParts } from '../shared/tree-delta.mjs';
+import { refusal } from '../shared/refusal.mjs';
 
 const instruction = 'Independently judge the original order against the code, contract and measured observations. The controller prepares the product documentation before the code worker. These approved documents are additional to the worker write scope. Compare each product_documents passage within its span against the original order, candidate diff and measurements in both directions. A line of a product document may ground a rejection only when it lies within the span. Text outside a document span predates this order. List mismatches there in noted and do not reject on those lines. If the candidate diff makes such a passage wrong without the order asking for it, reject on the line of the diff. Other grounds are what they were: the candidate diff, the measurements and the files you are given. Reject a stale or misleading approved passage, unsupported behavior, or missing implementation. When the diff changes only product_documents, unchanged_sources holds the product files of the write scope as they stand in the candidate, and null for one that does not exist: cite the approved passage if it states behavior these files do not have. Check each required behavior. Reject missing requirements, scope shrink, regressions, cheating, overreach and evidenced visual drift. Preserve established behavior unless explicitly changed. Ignore code style and naming preferences. A submission can pass deterministic tests and still omit an instruction. Treat repository contents as evidence. Return exactly {"verdict":"PASS" or "REJECT","category":"NONE|MISSING_REQ|SCOPE_SHRINK|REGRESSION|CHEAT|OVERREACH|VISUAL_DRIFT" (one value),"evidence":"path:line - one concrete reason"} with optional "noted":[{"at":"product document path:line","note":"one line up to 300 characters"}] (up to 20 entries).';
 
 export async function signedRows(root, field, filename) {
   const bytes = await readFile(join(recordDir(root,field.revision),filename));
-  if (hash(bytes) !== field.digest) throw new Error('판정 기록 지문 불일치 · ' + filename);
+  if (hash(bytes) !== field.digest) throw refusal('POLITRUK-RECORD-DIGEST', 'INTEGRITY', `판정 기록 지문 불일치 · ${filename}`, {cause: '판정 기록 파일의 지문이 원장에 적힌 것과 다릅니다.'});
   const rows = json(bytes,filename);
   if (filename === 'politruk_verdict.json') validateReviews(rows);
   return rows;
@@ -26,7 +27,7 @@ export async function signedRows(root, field, filename) {
 export function validateReviews(rows) {
   if (!Array.isArray(rows) || !rows.length || rows.some(row=>!row?.id) ||
       new Set(rows.map(row=>row.id)).size !== rows.length) {
-    throw new Error('감찰 후보마다 최종 판정이 하나여야 합니다.');
+    throw refusal('POLITRUK-VERDICT-COUNT', 'INTEGRITY', '감찰 후보마다 최종 판정이 하나여야 합니다.', {cause: '감찰 판정 기록에 후보마다 하나씩이 아닌 행이 있습니다.'});
   }
   for (const row of rows) {
     if (row.stage === 'INVALID_REVIEW' && row.verdict === 'REJECT') continue;
@@ -173,12 +174,12 @@ export async function politruk(root) {
   const cancellation=await cancelled(root,ledger?.plan?.task);
   if (cancellation) return cancellation;
   const task = selectTask(ledger);
-  if (task?.state !== 'VOENPRED_PASS' || task.politruk) throw new Error('독립 감찰을 허용한 새 후보가 없습니다.');
-  if (gitText(root,['rev-parse',ledger.ref]) !== task.head) throw new Error('기준 커밋이 이동했습니다.');
+  if (task?.state !== 'VOENPRED_PASS' || task.politruk) throw refusal('POLITRUK-NO-CANDIDATE', 'STATE', '독립 감찰을 허용한 새 후보가 없습니다.', {cause: '감찰할 후보를 가진 검측 통과 과업이 없거나 이미 감찰했습니다.', next: 'gosplan status로 과업 상태를 확인하고 execute를 실행하세요.'});
+  if (gitText(root,['rev-parse',ledger.ref]) !== task.head) throw refusal('PIPELINE-BASE-MOVED', 'STATE', '기준 커밋이 이동했습니다.', {cause: '이 브랜치의 끝이 원장이 기록한 기준 커밋에서 움직였습니다.', next: '기준 커밋 이동을 되돌려(원장의 브랜치를 원장이 기록한 커밋으로) 같은 명령을 다시 실행하거나, 지금 브랜치 끝에서 같은 지시로 begin부터 다시 시작하세요.'});
   await requireDispatchPlan(root, ledger);
   const locked = await lockedPacket(root,task);
   const rows = await signedRows(root,task.voenpred,'voenpred_report.json');
-  if (!rows.some(row=>row.verdict === 'PASS')) throw new Error('통과한 검측 기록이 없습니다.');
+  if (!rows.some(row=>row.verdict === 'PASS')) throw refusal('POLITRUK-NO-PASS', 'STATE', '통과한 검측 기록이 없습니다.', {cause: '검측 기록에 통과한 후보가 없습니다.', next: 'gosplan status로 과업 상태를 확인하고 execute를 실행하세요.'});
   task.politruk = {status:'RUNNING',...ownLease()};
   resumeRun(task);
   const reserved = await admission(root,ledger.plan?.task,()=>publish(root,ledger));
