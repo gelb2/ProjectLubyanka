@@ -9,8 +9,9 @@ import { baseFile, controllerDir, recordDir, useModelsAt } from '../gosplan/gosp
 import { command, git, gitText, imageId } from '../shared/lab.mjs';
 import { hash } from '../shared/project.mjs';
 import { readLedgerFile } from '../shared/ledger-paths.mjs';
-import { explicitClasses, impactOf, layers, validateECN } from './ecn.mjs';
-import { repoPath } from '../shared/pipeline-contract.mjs';
+import { explicitClasses, impactOf, layers, ruleSet, validateECN } from './ecn.mjs';
+import { runGit } from '../shared/git.mjs';
+import { repoPath, validateGost } from '../shared/pipeline-contract.mjs';
 import { impactRecord } from '../shared/policy-impact.mjs';
 import { sealAuditProviders } from '../../../razbor-sandbox.mjs';
 import { oneShot, assign } from '../shared/provider.mjs';
@@ -157,31 +158,56 @@ function historyFor(rows,packet) {
   return {counts,symptoms,due};
 }
 
+// One rule: what is delivered is exactly the `content` of the record, and nothing else the journal keeps is read.
 // The impact is computed again from what the signature binds (the path, the Git object of the target and the resulting
 // text), not read from the journal: a proposal that 0.14.7 stored has none, and the record is not what the signature rests on.
-// The fingerprint that the signature names must be the one these three give; a record that differs weakens by name.
-export const fingerprintOf=p=>hash(JSON.stringify([p.owner,p.item?.target_path,p.blob,p.content]));
-// The fingerprint is a checksum, not a seal: whoever writes the journal can compute it again. So the Git object is also read
-// from the base commit that the signature binds, and the record must name that same object.
-// Every field of a proposal that status, decide and deliver read is bound by one of three things:
+// The fingerprint is a checksum, not a seal: whoever writes the journal can compute it again. So every field that status,
+// decide and deliver read is bound by one of three things:
 //   signature (the message names it):  id, fingerprint, owner, ref, base, blob, the action and reason
-//   registered config.targets:         owner, ref, item.target_path, item.target_layer, the section of a text patch
+//   registered config.targets:         owner, ref, item.target_path, item.target_layer; the section (the blob to content diff stays in it)
 //   Git history:                       base (an ancestor of the registered ref, or its tip), blob (the object of base:target_path)
-// content is bound by the fingerprint (owner, path, blob, content) that the signature names. The fields that only describe
-// (event, item.defect_code, item.action, item.evidence, item.concrete_patch, impact) never choose what is delivered, and the
-// impact is computed again from the bound ones.
-const sameTarget=(p,t)=>t.owner===p.owner && t.ref===p.ref && t.path===p.item?.target_path && t.layer===p.item?.target_layer &&
-  (t.section===undefined || t.section===p.item?.concrete_patch?.section);
+// content is bound by the fingerprint (owner, path, blob, content) and must be a string. item.concrete_patch, impact and the other
+// fields only describe: they never choose what is shown as the change, what is delivered, the impact or the target.
+export const fingerprintOf=p=>hash(JSON.stringify([p.owner,p.item?.target_path,p.blob,p.content]));
+const sameTarget=(p,t)=>t.owner===p.owner && t.ref===p.ref && t.path===p.item?.target_path && t.layer===p.item?.target_layer;
+// The owner's Git runs through runGit (sealed environment, replaced objects ignored). A repository that is gone or a Git that
+// cannot run is not a record that differs: it cannot be checked, which the caller tells apart.
+const UNCHECKED=Symbol('not-checkable');
+function ownerGit(owner,args) {
+  let run;
+  try { run=runGit(owner,args); } catch { throw UNCHECKED; }
+  return run;
+}
+const ownerText=(owner,args)=>{ const run=ownerGit(owner,args); return run.status===0 ? run.stdout.toString().trim() : undefined; };
+// The lines of the section in the text before; the text after may differ only between the lines before it and the lines after it.
+function outsideSection(before,after,title) {
+  let bounds;
+  try { bounds=section(before,title); } catch { return false; }
+  const old=before.split('\n'),next=after.split('\n');
+  const head=old.slice(0,bounds.start),tail=old.slice(bounds.end);
+  return next.length>=head.length+tail.length && head.every((line,i)=>next[i]===line) &&
+    tail.every((line,i)=>next[next.length-tail.length+i]===line);
+}
+// The reason a record is not what the owner signed for or what is registered, or undefined. 'not-checkable' is a record whose
+// owner repository is gone or whose Git cannot run.
 export function recordDiffers(p,config) {
   if (p.fingerprint!==fingerprintOf(p)) return 'record-differs-from-fingerprint';
-  if (!config?.targets?.some(t=>sameTarget(p,t))) return 'target-not-registered';
+  if (typeof p.content!=='string') return 'content-not-text';
+  const target=config?.targets?.find(t=>sameTarget(p,t));
+  if (!target) return 'target-not-registered';
   const hex=/^[0-9a-f]{40,64}$/u;
   if (!hex.test(p.base) || !hex.test(p.blob)) return 'blob-differs-from-base';
-  const tip=(()=>{ try { return gitText(p.owner,['rev-parse',p.ref]); } catch { return undefined; } })();
-  if (tip!==p.base && command('git',['merge-base','--is-ancestor',p.base,p.ref],p.owner).status!==0) return 'base-not-in-ref-history';
-  let object;
-  try { object=gitText(p.owner,['rev-parse',p.base+':'+p.item.target_path]); } catch { object=undefined; }
-  return object===p.blob ? undefined : 'blob-differs-from-base';
+  try {
+    if (ownerText(p.owner,['rev-parse','--git-dir'])===undefined) return 'not-checkable';
+    const tip=ownerText(p.owner,['rev-parse',p.ref]);
+    if (tip!==p.base && ownerGit(p.owner,['merge-base','--is-ancestor',p.base,p.ref]).status!==0) return 'base-not-in-ref-history';
+    if (ownerText(p.owner,['rev-parse',p.base+':'+p.item.target_path])!==p.blob) return 'blob-differs-from-base';
+    if (target.section!==undefined) {
+      const before=ownerGit(p.owner,['cat-file','blob',p.blob]);
+      if (before.status!==0 || !outsideSection(before.stdout.toString(),p.content,target.section)) return 'outside-section';
+    }
+  } catch (error) { if (error===UNCHECKED) return 'not-checkable'; throw error; }
+  return undefined;
 }
 export function impactFor(p,config) {
   const differs=recordDiffers(p,config);
@@ -190,16 +216,37 @@ export function impactFor(p,config) {
   try { before=git(p.owner,['cat-file','blob',p.blob]).toString(); } catch { before=undefined; }
   return impactOf(p.item.target_path,before,p.content);
 }
+// The policy layers take a content of the shape the layer accepts (the check the audit made on its own patch).
+function policyProblem(p) {
+  const layer=p.item?.target_layer;
+  if (!['GOST','VOENPRED'].includes(layer)) return undefined;
+  try {
+    const value=JSON.parse(p.content);
+    if (layer==='GOST') validateGost(value); else ruleSet(value);
+  } catch (error) { return String(error.message).split('\n')[0].slice(0,300); }
+  return undefined;
+}
 const impactSummary=impact=>({class:impact.class,digest:impact.digest,weakens:impact.weakens.map(w=>({at:w.at,kind:w.kind}))});
 function summary(row) {
   return {id:row.id,kind:row.kind,status:row.status,tags:row.tags,reason:row.reason,
-    proposals:row.proposals?.map(p=>({id:p.id,code:p.item.defect_code,action:p.item.action,path:p.item.target_path,...(p.impact && {impact:impactSummary(p.impact)})}))};
+    proposals:row.proposals?.map(p=>({id:p.id,code:p.item?.defect_code,action:p.item?.action,path:p.item?.target_path,...(p.impact && {impact:impactSummary(p.impact)})}))};
 }
-// A pending proposal as the owner sees it: its impact with the before and after of every weakening, and for a
-// document or a source patch the old and new text (the first 2000 characters of each).
+// A pending proposal as the owner sees it: its impact with the before and after of every weakening, and for a document or a
+// source file the part of the text that the content changes (up to 2000 characters of each side). The before is the Git object
+// the signature binds and the after is the content that would be delivered, so what is shown is what is delivered.
+function changeOf(p,impact) {
+  if (typeof p.content!=='string' || /\.json$/iu.test(p.item?.target_path ?? '') || impact.weakens.some(w=>w.kind==='not-checkable')) return undefined;
+  let before;
+  try { before=git(p.owner,['cat-file','blob',p.blob]).toString(); } catch { return undefined; }
+  let head=0;
+  while (head<before.length && head<p.content.length && before[head]===p.content[head]) head++;
+  let tail=0;
+  while (tail<before.length-head && tail<p.content.length-head && before[before.length-1-tail]===p.content[p.content.length-1-tail]) tail++;
+  return {old_text:before.slice(head,before.length-tail).slice(0,2000),new_text:p.content.slice(head,p.content.length-tail).slice(0,2000)};
+}
 function pendingView(p,config) {
-  const impact=impactFor(p,config),patch=p.item.concrete_patch;
-  return {...p,impact,...(['text','source'].includes(patch?.kind) && {change:{old_text:patch.old_text.slice(0,2000),new_text:patch.new_text.slice(0,2000)}})};
+  const impact=impactFor(p,config),change=changeOf(p,impact);
+  return {...p,impact,...(change && {change})};
 }
 
 export function inspectAudit(config,payload) {
@@ -319,9 +366,9 @@ export function decisionMessageV2(p,action,reason,impact=p.impact ?? impactFor(p
   return JSON.stringify(['razbor/2',p.id,p.fingerprint,p.owner,p.ref,p.base,p.blob,action,reason,impact.class,impact.digest]);
 }
 // The message to sign for this decision.
-// The proposal is the one status shows: its impact was computed there against the registered targets.
-export const signingMessage=(p,action,reason)=>{
-  const impact=p.impact ?? impactFor(p);
+// The proposal is the one status shows (its impact was computed there against the registered targets), or the registered config is given.
+export const signingMessage=(p,action,reason,config)=>{
+  const impact=p.impact ?? impactFor(p,config);
   return action==='ratify' && explicitClasses.includes(impact.class) ? decisionMessageV2(p,action,reason,impact) : decisionMessage(p,action,reason);
 };
 const impactHeads={weakens:'정책을 약하게 합니다','removes-text':'문서의 문장을 지웁니다',source:'소스를 바꿉니다'};
@@ -333,13 +380,25 @@ function explicitRefusal(p,impact) {
   });
 }
 
-const differsRefusal=()=>refusal('RAZBOR-RECORD-DIFFERS', 'INTEGRITY', '변경안 기록이 서명 대상과 다릅니다', {
-    cause: '지문이 기록된 경로·Git 객체·본문에서 다시 계산한 값과 다르거나, 기록의 대상·브랜치가 등록된 감사 대상과 다르거나, 기준 커밋이 그 브랜치의 이력에 없거나 읽을 수 없거나, 기록의 Git 객체가 기준 커밋의 그 파일이 아닙니다.',
+const differsCauses={
+  'not-checkable':'등록한 소유 저장소가 없거나 Git을 실행할 수 없어 기록을 대조할 수 없습니다(소유 저장소 없음). 소유 저장소를 되돌리면 다시 대조합니다.',
+  'content-not-text':'기록의 본문(content)이 문자열이 아닙니다.',
+  'outside-section':'기록의 본문이 등록된 절 밖을 바꿉니다.',
+};
+const differsCause=reason=>differsCauses[reason] ?? '지문이 기록된 경로·Git 객체·본문에서 다시 계산한 값과 다르거나, 기록의 대상·브랜치가 등록된 감사 대상과 다르거나, 기준 커밋이 그 브랜치의 이력에 없거나 읽을 수 없거나, 기록의 Git 객체가 기준 커밋의 그 파일이 아닙니다.';
+const differsRefusal=(reason)=>refusal('RAZBOR-RECORD-DIFFERS', 'INTEGRITY', '변경안 기록이 서명 대상과 다릅니다', {
+    cause: differsCause(reason),
     next: '이 변경안을 razbor reject로 거절하세요(판 1 서명). .git/lubyanka/razbor의 일지를 고친 주체를 확인하세요.',
   });
+const policyRefusal=(why)=>refusal('RAZBOR-POLICY-INVALID', 'INTEGRITY', '변경안의 정책 본문이 그 층의 형식에 맞지 않습니다', {
+  cause: why,
+  next: '이 변경안을 razbor reject로 거절하세요(판 1 서명). 고친 정책은 다시 감사로 만드세요.',
+});
 
-async function deliver(p,config) {
-  if (recordDiffers(p,config)) throw differsRefusal();
+// Called by decide after the signature; exported so that the check it repeats is tried by itself.
+export async function deliver(p,config) {
+  const differs=recordDiffers(p,config);
+  if (differs) throw differsRefusal(differs);
   const branch='razbor/'+p.id;
   const ref='refs/heads/'+branch;
   const dir=join(auditDir(p.owner),'worktrees',p.id);
@@ -373,7 +432,8 @@ export async function decide(root,decision,path) {
     const reason=permit.reason;
     const signed=message=>{ try { return verify(null,Buffer.from(message),config.publicKey,Buffer.from(permit.signature,'base64')); } catch { return false; } };
     if (!p || typeof reason!=='string' || (decision==='reject' && !reason.trim())) throw signatureRefusal();
-    if (decision==='ratify' && recordDiffers(p,config)) throw differsRefusal();
+    const differs=decision==='ratify' ? recordDiffers(p,config) : undefined;
+    if (differs) throw differsRefusal(differs);
     const impact=decision==='ratify' ? impactFor(p,config) : undefined;
     if (impact && explicitClasses.includes(impact.class)) {
       // An explicit class takes the version 2 signature and a reason. The version 1 signature of the same proposal
@@ -387,6 +447,10 @@ export async function decide(root,decision,path) {
     if (prior) {
       if (prior.decision!==decision || prior.reason!==reason) throw Error('이미 다른 결정이 기록되었습니다.');
       return prior;
+    }
+    if (decision==='ratify') {
+      const invalid=policyProblem(p);
+      if (invalid) throw policyRefusal(invalid);
     }
     const delivery=decision==='ratify' ? await deliver(p,config) : {};
     const row={id:p.id,event:p.event,decision,reason,status:delivery.stale?'STALE':decision==='ratify'?'RATIFIED':'REJECTED',...delivery};

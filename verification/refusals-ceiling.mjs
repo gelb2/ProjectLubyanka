@@ -1,7 +1,7 @@
 // The pending list of the refusal-phrase check (packages/lubyanka/refusals.pending.json) must not grow past the one on
 // origin/develop: not in any file, not in total. A hand-raised list passes the unit test, so the pull request check compares.
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const listPath='packages/lubyanka/refusals.pending.json';
@@ -24,7 +24,9 @@ function developList(root) {
   return JSON.parse(run(['show','refs/remotes/origin/develop:'+listPath]));
 }
 
-if (process.argv[1]===fileURLToPath(import.meta.url)) {
+// Both sides are resolved to real paths: a call through a link must run the check, not end without one.
+const real=path=>{ try { return realpathSync(path); } catch { return path; } };
+if (process.argv[1] && real(process.argv[1])===real(fileURLToPath(import.meta.url))) {
   const root=process.argv[2] ?? '.';
   let ceiling;
   try { ceiling=developList(root); }

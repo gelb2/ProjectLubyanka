@@ -12,6 +12,11 @@
       "head": "이 변경안은 <…> · <…>"
     },
     {
+      "code": "RAZBOR-POLICY-INVALID",
+      "kind": "INTEGRITY",
+      "head": "변경안의 정책 본문이 그 층의 형식에 맞지 않습니다"
+    },
+    {
       "code": "RAZBOR-PRIVATE-KEY",
       "kind": "INPUT",
       "head": "라즈보르 공개키 자리에 개인키가 들어 있습니다."

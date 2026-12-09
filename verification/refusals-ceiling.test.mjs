@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { ceilingProblems } from './refusals-ceiling.mjs';
 
 const list=files=>({v:1,files});
@@ -24,4 +25,20 @@ test('a new file with entries and a grown total fail',()=>{
 
 test('a develop without the list sets no ceiling',()=>{
   assert.deepEqual(ceilingProblems(list({'a.mjs':9}),undefined),[]);
+});
+
+test('the script runs the check when it is called through a link',async()=>{
+  const { mkdtempSync, symlinkSync, rmSync, realpathSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join, dirname } = await import('node:path');
+  const { spawnSync } = await import('node:child_process');
+  const dir=mkdtempSync(join(tmpdir(),'ceiling-link-'));
+  try {
+    const link=join(dir,'link.mjs');
+    symlinkSync(fileURLToPath(new URL('./refusals-ceiling.mjs',import.meta.url)),link);
+    // A folder that is not a repository: a script that runs reports it that it cannot read origin/develop (exit 2); one that does not run exits 0.
+    const run=spawnSync(process.execPath,[link,dir],{encoding:'utf8'});
+    assert.equal(run.status,2,run.stderr);
+    assert.match(run.stderr,/origin\/develop/u);
+  } finally { rmSync(dir,{recursive:true,force:true}); }
 });

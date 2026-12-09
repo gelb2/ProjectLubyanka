@@ -61,6 +61,10 @@ const literalText = (node, source) => node?.type === 'Literal' && typeof node.va
 const property = (object, name) => object?.type === 'ObjectExpression'
   ? object.properties.find(entry => entry.type === 'Property' && (entry.key.name ?? entry.key.value) === name) : undefined;
 
+// The two error subclasses that 0.14.7 already had (their instances are not counted: the list was made without them and may not grow;
+// the oracle names them as an unresolved form). A subclass declared under any other name is an error class here.
+const oldSubclasses = new Set(['FormatError', 'Unavailable']);
+
 // Reads {file: source} and returns the bare Error sites, the refusal() calls and the rule violations.
 export function scan(sources) {
   const bare = {};
@@ -72,9 +76,12 @@ export function scan(sources) {
     const aliases = new Set();
     const memberName = member => member.computed ? (member.property.type === 'Literal' ? member.property.value : undefined) : member.property.name;
     const isErrorClass = node => node?.type === 'Identifier' ? bareErrors.has(node.name) || aliases.has(node.name)
+      : node?.type === 'ClassExpression' ? isErrorClass(node.superClass)
       : node?.type === 'MemberExpression' && globals.has(node.object.name) && bareErrors.has(memberName(node));
     walk(tree, node => {
       if (node.type === 'VariableDeclarator' && node.id.type === 'Identifier' && isErrorClass(node.init)) aliases.add(node.id.name);
+      // class X extends Error {}  (the name is an error class from here on)
+      if (node.type === 'ClassDeclaration' && node.id && isErrorClass(node.superClass) && !oldSubclasses.has(node.id.name)) aliases.add(node.id.name);
       if (node.type === 'AssignmentExpression' && node.left.type === 'Identifier' && isErrorClass(node.right)) aliases.add(node.left.name);
       // const { Error: E } = globalThis
       if (node.type === 'VariableDeclarator' && node.id.type === 'ObjectPattern' && globals.has(node.init?.name))
@@ -187,7 +194,8 @@ test('the lint catches a scratch copy with a new bare Error( and a pending list 
     "throw Reflect.construct(Error, ['x'])", "throw new SyntaxError('x')", "throw global.TypeError('x')",
     "throw new (class extends Error {})('x')", "let E; E = Error; throw new E('x')", "const { Error: E } = globalThis; throw new E('x')",
     "throw new globalThis['Error']('x')", "throw ['x']", "throw 'a' + 'b'", "throw Error.call(null, 'x')", "assert.fail('x')",
-    "throw Object.create(Error.prototype)"]) {
+    "throw Object.create(Error.prototype)", "class E2 extends Error {} throw new E2('x')", "const E3 = class extends Error {}; throw new E3('x')",
+    "class E4 extends globalThis.Error {} throw E4('x')", "const E5 = class extends TypeError {}; class E6 extends E5 {} throw new E6('x')"]) {
     const scratch = scan({ ...sources, [target]: sources[target] + '\nexport function broken() { ' + form + '; }\n' });
     assert.equal(bareProblems(scratch.bare, pendingFiles()).length, 1, form);
   }
