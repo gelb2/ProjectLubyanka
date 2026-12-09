@@ -163,14 +163,28 @@ function historyFor(rows,packet) {
 export const fingerprintOf=p=>hash(JSON.stringify([p.owner,p.item?.target_path,p.blob,p.content]));
 // The fingerprint is a checksum, not a seal: whoever writes the journal can compute it again. So the Git object is also read
 // from the base commit that the signature binds, and the record must name that same object.
-export function recordDiffers(p) {
+// Every field of a proposal that status, decide and deliver read is bound by one of three things:
+//   signature (the message names it):  id, fingerprint, owner, ref, base, blob, the action and reason
+//   registered config.targets:         owner, ref, item.target_path, item.target_layer, the section of a text patch
+//   Git history:                       base (an ancestor of the registered ref, or its tip), blob (the object of base:target_path)
+// content is bound by the fingerprint (owner, path, blob, content) that the signature names. The fields that only describe
+// (event, item.defect_code, item.action, item.evidence, item.concrete_patch, impact) never choose what is delivered, and the
+// impact is computed again from the bound ones.
+const sameTarget=(p,t)=>t.owner===p.owner && t.ref===p.ref && t.path===p.item?.target_path && t.layer===p.item?.target_layer &&
+  (t.section===undefined || t.section===p.item?.concrete_patch?.section);
+export function recordDiffers(p,config) {
   if (p.fingerprint!==fingerprintOf(p)) return 'record-differs-from-fingerprint';
+  if (!config?.targets?.some(t=>sameTarget(p,t))) return 'target-not-registered';
+  const hex=/^[0-9a-f]{40,64}$/u;
+  if (!hex.test(p.base) || !hex.test(p.blob)) return 'blob-differs-from-base';
+  const tip=(()=>{ try { return gitText(p.owner,['rev-parse',p.ref]); } catch { return undefined; } })();
+  if (tip!==p.base && command('git',['merge-base','--is-ancestor',p.base,p.ref],p.owner).status!==0) return 'base-not-in-ref-history';
   let object;
   try { object=gitText(p.owner,['rev-parse',p.base+':'+p.item.target_path]); } catch { object=undefined; }
   return object===p.blob ? undefined : 'blob-differs-from-base';
 }
-export function impactFor(p) {
-  const differs=recordDiffers(p);
+export function impactFor(p,config) {
+  const differs=recordDiffers(p,config);
   if (differs) return impactRecord('weakens',[{at:'',kind:differs}]);
   let before;
   try { before=git(p.owner,['cat-file','blob',p.blob]).toString(); } catch { before=undefined; }
@@ -183,8 +197,8 @@ function summary(row) {
 }
 // A pending proposal as the owner sees it: its impact with the before and after of every weakening, and for a
 // document or a source patch the old and new text (the first 2000 characters of each).
-function pendingView(p) {
-  const impact=impactFor(p),patch=p.item.concrete_patch;
+function pendingView(p,config) {
+  const impact=impactFor(p,config),patch=p.item.concrete_patch;
   return {...p,impact,...(['text','source'].includes(patch?.kind) && {change:{old_text:patch.old_text.slice(0,2000),new_text:patch.new_text.slice(0,2000)}})};
 }
 
@@ -283,7 +297,7 @@ export async function status(root) {
   } catch (error) { if (error.code!=='ENOENT') throw error; }
   return {configured:!!config,...(config && isPrivateKey(config.publicKey) && {control:'private-key-stored'}),
     events:tasks.map(t=>({id:t.razborTerminal.id,task:t.id,state:t.state,reason:t.hold,
-    audits:rows.filter(r=>r.event===t.razborTerminal.id).map(summary)})),pending:pending(rows).map(pendingView)};
+    audits:rows.filter(r=>r.event===t.razborTerminal.id).map(summary)})),pending:pending(rows).map(p=>pendingView(p,config))};
 }
 
 // The post-run audits that could not be made (a provider that is not installed or signed in, a quota): the command that
@@ -301,12 +315,13 @@ export function decisionMessage(p,action,reason) {
 }
 // Version 2 names the impact: a proposal that weakens a policy, removes text or changes source is ratified only by a
 // signature over this message.
-export function decisionMessageV2(p,action,reason,impact=impactFor(p)) {
+export function decisionMessageV2(p,action,reason,impact=p.impact ?? impactFor(p)) {
   return JSON.stringify(['razbor/2',p.id,p.fingerprint,p.owner,p.ref,p.base,p.blob,action,reason,impact.class,impact.digest]);
 }
 // The message to sign for this decision.
+// The proposal is the one status shows: its impact was computed there against the registered targets.
 export const signingMessage=(p,action,reason)=>{
-  const impact=impactFor(p);
+  const impact=p.impact ?? impactFor(p);
   return action==='ratify' && explicitClasses.includes(impact.class) ? decisionMessageV2(p,action,reason,impact) : decisionMessage(p,action,reason);
 };
 const impactHeads={weakens:'정책을 약하게 합니다','removes-text':'문서의 문장을 지웁니다',source:'소스를 바꿉니다'};
@@ -318,7 +333,13 @@ function explicitRefusal(p,impact) {
   });
 }
 
-async function deliver(p) {
+const differsRefusal=()=>refusal('RAZBOR-RECORD-DIFFERS', 'INTEGRITY', '변경안 기록이 서명 대상과 다릅니다', {
+    cause: '지문이 기록된 경로·Git 객체·본문에서 다시 계산한 값과 다르거나, 기록의 대상·브랜치가 등록된 감사 대상과 다르거나, 기준 커밋이 그 브랜치의 이력에 없거나 읽을 수 없거나, 기록의 Git 객체가 기준 커밋의 그 파일이 아닙니다.',
+    next: '이 변경안을 razbor reject로 거절하세요(판 1 서명). .git/lubyanka/razbor의 일지를 고친 주체를 확인하세요.',
+  });
+
+async function deliver(p,config) {
+  if (recordDiffers(p,config)) throw differsRefusal();
   const branch='razbor/'+p.id;
   const ref='refs/heads/'+branch;
   const dir=join(auditDir(p.owner),'worktrees',p.id);
@@ -352,11 +373,8 @@ export async function decide(root,decision,path) {
     const reason=permit.reason;
     const signed=message=>{ try { return verify(null,Buffer.from(message),config.publicKey,Buffer.from(permit.signature,'base64')); } catch { return false; } };
     if (!p || typeof reason!=='string' || (decision==='reject' && !reason.trim())) throw signatureRefusal();
-    if (decision==='ratify' && recordDiffers(p)) throw refusal('RAZBOR-RECORD-DIFFERS', 'INTEGRITY', '변경안 기록이 서명 대상과 다릅니다', {
-      cause: '지문이 기록된 경로·Git 객체·본문에서 다시 계산한 값과 다르거나, 기록의 Git 객체가 기준 커밋의 그 파일이 아닙니다.',
-      next: '이 변경안을 razbor reject로 거절하세요(판 1 서명). .git/lubyanka/razbor의 일지를 고친 주체를 확인하세요.',
-    });
-    const impact=decision==='ratify' ? impactFor(p) : undefined;
+    if (decision==='ratify' && recordDiffers(p,config)) throw differsRefusal();
+    const impact=decision==='ratify' ? impactFor(p,config) : undefined;
     if (impact && explicitClasses.includes(impact.class)) {
       // An explicit class takes the version 2 signature and a reason. The version 1 signature of the same proposal
       // is told apart from a wrong one so that the owner is told what to sign.
@@ -370,7 +388,7 @@ export async function decide(root,decision,path) {
       if (prior.decision!==decision || prior.reason!==reason) throw Error('이미 다른 결정이 기록되었습니다.');
       return prior;
     }
-    const delivery=decision==='ratify' ? await deliver(p) : {};
+    const delivery=decision==='ratify' ? await deliver(p,config) : {};
     const row={id:p.id,event:p.event,decision,reason,status:delivery.stale?'STALE':decision==='ratify'?'RATIFIED':'REJECTED',...delivery};
     await log.append(row);
     return row;

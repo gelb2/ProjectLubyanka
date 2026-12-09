@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { mkdtemp, readFile, readdir, realpath, rm, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -32,7 +33,7 @@ test('journal repairs a partial projection, serializes writers and requires an e
   const config={publicKey:publicKey.export({type:'spki',format:'pem'})};
   const dir=auditDir(root);
   await mkdir(dir,{recursive:true});
-  await writeFile(join(dir,'control.json'),JSON.stringify(config));
+  await writeFile(join(dir,'control.json'),JSON.stringify({...config,targets:[{...target,owner:root,ref:'refs/heads/develop'}]}));
   const log=await journal(root);
   const base=git('rev-parse','HEAD'),blob=git('rev-parse','HEAD:guide.md');
   const proposal={...validateECN(reply(item),packet,[{...target,owner:root,blob}],{})[0],id:hash('1'),base,ref:'refs/heads/develop',event:'event'};
@@ -78,17 +79,19 @@ const policyTarget={path:'gost.json',layer:'GOST',text:JSON.stringify(guarded,nu
 const edit=(action,patch)=>({target_layer:'GOST',defect_code:'GATE_GAP',evidence:item.evidence,root_cause:'The guard is wider than the host wants.',
   action,target_path:'gost.json',concrete_patch:{kind:'json',...patch},recurrence_count:1});
 
-async function auditedRepository(t,patches,{legacy=false}={}) {
+async function auditedRepository(t,patches,{legacy=false,files={}}={}) {
   const root=await realpath(await mkdtemp(join(tmpdir(),'ecn-impact-')));
   t.after(()=>rm(root,{force:true,recursive:true}));
   const git=(...args)=>execFileSync('git',['-C',root,...args],{encoding:'utf8'}).trim();
   git('init','-q','-b','develop');
   await writeFile(join(root,'gost.json'),policyTarget.text);
+  for (const [name,text] of Object.entries(files)) await writeFile(join(root,name),text);
   git('add','.');git('-c','user.email=t@example.invalid','-c','user.name=Test','commit','-qm','base');
   const {privateKey,publicKey}=generateKeyPairSync('ed25519');
   const dir=auditDir(root);
   await mkdir(dir,{recursive:true});
-  await writeFile(join(dir,'control.json'),JSON.stringify({publicKey:publicKey.export({type:'spki',format:'pem'})}));
+  await writeFile(join(dir,'control.json'),JSON.stringify({publicKey:publicKey.export({type:'spki',format:'pem'}),
+    targets:[{path:'gost.json',layer:'GOST',owner:root,ref:'refs/heads/develop'}]}));
   const log=await journal(root);
   const base=git('rev-parse','HEAD'),blob=git('rev-parse','HEAD:gost.json');
   const proposals=validateECN(reply(...patches),packet,[{...policyTarget,owner:root,blob}],{}).map((p,i)=>({...p,id:hash('p'+i),base,ref:'refs/heads/develop',event:'event'}));
@@ -263,4 +266,67 @@ test('the registered key signs the change of the key; a change without it is ref
   assert.equal((await configure(root,settings)).status,'configured');
   assert.equal(JSON.parse(await readFile(join(dir,'control.json'),'utf8')).publicKey,moved.publicKey);
   assert.equal((await readdir(join(dir,'registrations'))).length,1);
+});
+
+// What the registered targets and the Git history bind: the owner, ref, path and layer of a proposal are one registered target,
+// the base is in the history of that ref and the blob is the object of base:path. A forger recomputes the fingerprint, so only
+// these hold. Each forgery is tried with the version 1 signature and, where the class asks for it, version 2.
+async function forgedRatification(t,change,{files}={}) {
+  const {root,dir,proposals:[proposal],submit,git}=await auditedRepository(t,[edit('ADD',{pointer:'/protected_paths/-',value:'tools/**'})],{files});
+  await forge(dir,proposal.id,p=>change(p,{git,root,dir}));
+  const [stored]=(await status(root)).pending;
+  const refuse=async()=>{
+    await assert.rejects(submit(stored,'ratify','',decisionMessage(stored,'ratify','')),/변경안 기록이 서명 대상과 다릅니다/u);
+    await assert.rejects(submit(stored,'ratify','r',decisionMessageV2(stored,'ratify','r')),/변경안 기록이 서명 대상과 다릅니다/u);
+  };
+  return {root,stored,submit,refuse,git};
+}
+
+test('a journal edit that names an unregistered target path is refused, with the way out',async(t)=>{
+  const host=JSON.stringify({integrationBranch:'develop'},null,2)+'\n';
+  const {stored,refuse,submit,root}=await forgedRatification(t,(p,{git})=>{
+    const content=JSON.stringify({integrationBranch:'develop',sessionTools:['Bash']},null,2)+'\n';
+    return {...p,item:{...p.item,target_path:'lubyanka.json'},blob:git('rev-parse','HEAD:lubyanka.json'),content};
+  },{files:{'lubyanka.json':host}});
+  assert.equal(stored.impact.class,'weakens');
+  assert.deepEqual(stored.impact.weakens.map(row=>row.kind),['target-not-registered']);
+  await refuse();
+  assert.equal(await readFile(join(root,'lubyanka.json'),'utf8'),host);
+  assert.equal((await submit(stored,'reject','r',decisionMessage(stored,'reject','r'))).status,'REJECTED');
+  assert.deepEqual((await status(root)).pending,[]);
+});
+
+test('a journal edit of the layer, the owner or the ref away from the registered target is refused',async(t)=>{
+  for (const change of [p=>({...p,item:{...p.item,target_layer:'VOENPRED'}}),p=>({...p,owner:p.owner+'-other'}),p=>({...p,ref:'refs/heads/main'})]) {
+    const {stored,refuse}=await forgedRatification(t,change);
+    assert.deepEqual(stored.impact.weakens.map(row=>row.kind),['target-not-registered']);
+    await refuse();
+  }
+});
+
+test('a journal edit that names a base and a ref made with commit-tree is refused',async(t)=>{
+  const weaker=JSON.stringify({...guarded,protected_paths:['verification/**']},null,2)+'\n';
+  for (const [name,withRef] of [['base only',false],['base and ref',true]]) {
+    const {root,stored,refuse,submit}=await forgedRatification(t,(p,{git,root,dir})=>{
+      writeFileSync(join(dir,'forged-policy.json'),weaker);
+      const blob=git('hash-object','-w',join(dir,'forged-policy.json'));
+      const tree=execFileSync('git',['-C',root,'mktree'],{input:'100644 blob '+blob+'\tgost.json\n',encoding:'utf8'}).trim();
+      const commit=git('-c','user.email=t@example.invalid','-c','user.name=Test','commit-tree',tree,'-m','forged');
+      return {...p,base:commit,blob,content:weaker,...(withRef && {ref:commit})};
+    });
+    assert.equal(stored.impact.class,'weakens',name);
+    assert.deepEqual(stored.impact.weakens.map(row=>row.kind),[withRef ? 'target-not-registered' : 'base-not-in-ref-history'],name);
+    await refuse();
+    assert.equal(JSON.stringify(JSON.parse(await readFile(join(root,'gost.json'),'utf8')).protected_paths),JSON.stringify(guarded.protected_paths));
+    assert.equal(execFileSync('git',['-C',root,'branch','--list','razbor/*'],{encoding:'utf8'}).trim(),'',name);
+    assert.equal((await submit(stored,'reject','r',decisionMessage(stored,'reject','r'))).status,'REJECTED');
+  }
+});
+
+test('a moved tip of the registered ref is stale, not a record that differs',async(t)=>{
+  const {root,proposals:[proposal],submit,git}=await auditedRepository(t,[edit('ADD',{pointer:'/protected_paths/-',value:'tools/**'})]);
+  git('-c','user.email=t@example.invalid','-c','user.name=Test','commit','--allow-empty','-qm','moved');
+  const [view]=(await status(root)).pending;
+  assert.equal(view.impact.class,'adds');
+  assert.equal((await submit(proposal,'ratify','',decisionMessage(proposal,'ratify',''))).status,'STALE');
 });

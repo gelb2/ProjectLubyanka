@@ -41,10 +41,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Refusal pending list stays within develop
+        if: github.base_ref == 'develop'
+        run: node verification/refusals-ceiling.mjs
       - run: python3 verification/document-links.py
       - run: bash verification/wait-npm-run-test.sh
       - run: node --test verification/npm-candidate.test.mjs
       - run: bash verification/branch-route-test.sh
-      - run: node --test verification/manuscript-inventory.test.mjs verification/vasari-events.test.mjs verification/razbor-ratification.test.mjs verification/release-suites.test.mjs
+      - run: node --test verification/manuscript-inventory.test.mjs verification/vasari-events.test.mjs verification/razbor-ratification.test.mjs verification/release-suites.test.mjs verification/refusals-ceiling.test.mjs
       - run: node --test verification/architecture-boundary.test.mjs
       - run: npm --prefix packages/lubyanka test --offline
