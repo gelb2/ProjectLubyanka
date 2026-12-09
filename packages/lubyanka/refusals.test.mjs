@@ -243,6 +243,10 @@ test('the lint rejects a STATE refusal without next, a bad code and an unregiste
 test('refusal() builds "머리말 · 원인 · 다음" and refuses a STATE refusal without next', () => {
   const error = refusal('TEST-CASE', 'INPUT', '머리말', { cause: '이유', next: '고치세요.', data: { n: 1 } });
   assert.equal(error.message, '머리말 · 원인: 이유 · 다음: 고치세요.');
+  // A cause that ends a sentence does not put its full stop in front of the separator; the head keeps its own text as 0.14.7 wrote it.
+  const stopped = refusal('TEST-CASE', 'INPUT', '머리말.', { cause: '이유입니다.', next: '고치세요.' });
+  assert.equal(stopped.message, '머리말. · 원인: 이유입니다 · 다음: 고치세요.');
+  assert.equal(stopped.causeText, '이유입니다.');
   assert.deepEqual([error.refusalCode, error.kind, error.head, error.causeText, error.next, error.data], ['TEST-CASE', 'INPUT', '머리말', '이유', '고치세요.', { n: 1 }]);
   assert.ok(isRefusal(error) && error instanceof Error);
   assert.equal(refusal('TEST-CASE', 'ENVIRONMENT', '머리말', { cause: SAME }).message.startsWith('머리말 · 다음: 원인을 해결한 뒤'), true);

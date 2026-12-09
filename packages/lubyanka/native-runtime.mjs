@@ -46,6 +46,10 @@ export function identify(configuration,{seals=runtimeSeals,onReleased}={}) {
       '통합 브랜치의 lubyanka.json에서 image를 native로 바꿔 반영한 뒤 새 지시를 lubyanka gosplan <Git 루트> prepare <지시 폴더>로 발령해 실행기를 다시 봉인하세요.');
   const {name,executable,entry}=platformRunner();
   const runnerSupport=fileURLToPath(new URL('./adapters/',import.meta.url));
+  // The fingerprint binds the files of the isolated runner that were fixed from 0.13.9 on (the release table lists exactly these). It is a list of
+  // files, not of what they import: refusal.mjs (which the runner entries import to word their refusals), formats.mjs, git.mjs and pipeline-contract.mjs
+  // are not in it. Wording an error cannot change what the sandbox runs or measures, and binding it would make every wording change a new sealed value
+  // that a task dispatched earlier would have to be accepted under through a new row of the table.
   const support=['./src/core/shared/snapshot.mjs','./src/core/shared/lab.mjs','./razbor-sandbox.mjs','./src/core/shared/provider.mjs',
     './verify-adapter.mjs','./src/core/sharashka/worker-processes.mjs'];
   const inputs=[entry,fileURLToPath(import.meta.url),...support.map(path=>fileURLToPath(new URL(path,import.meta.url))),

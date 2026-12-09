@@ -805,7 +805,7 @@ export async function prepare(root, control, replace = false, warnings = []) {
     }
     const replaceable = ['waiting', 'provider-refusal', 'timeout-refusal'].includes(rest?.kind);
     if (binding.task === previous.plan?.task && !replaceable && (held.state !== 'QUARANTINED' || unchanged)) {
-      throw refusal('GOSPLAN-REPLACE-QUARANTINE-UNCHANGED', 'STATE', '격리 작업에는 변경한 지시와 새 계획 승인이 필요합니다.', {cause: '이 원장의 과업은 격리되어 있고, 지시 구간이 바뀌지 않은 지시로 대신하면 같은 격리로 돌아갑니다.', next: '격리된 과업의 지시 구간을 고치고 새 계획 승인을 받은 뒤 같은 브랜치에서 gosplan replace <지시 폴더>를 다시 실행하세요.'});
+      throw refusal('GOSPLAN-REPLACE-QUARANTINE-UNCHANGED', 'STATE', '격리 작업에는 변경한 지시와 새 계획 승인이 필요합니다.', {cause: '이 원장의 과업은 격리되어 있고, 지시 구간이 바뀌지 않은 지시로 대신하면 같은 격리로 돌아갑니다.', next: '격리된 과업의 지시 구간을 고친 지시 파일로 begin하고 새 계획 승인(예심 승인과 plan)을 받은 뒤 같은 브랜치에서 gosplan replace <지시 폴더>를 다시 실행하세요.'});
     }
     if (await hasWorktreeChanges(root)) throw refusal('GOSPLAN-REPLACE-DIRTY', 'STATE', '기존 변경을 보존하고 깨끗한 작업 트리에서 재발령하세요.', {cause: 'replace는 작업 트리에 커밋하지 않은 변경이 있으면 받지 않습니다.', next: 'git status로 변경을 확인해 커밋하거나 보존한 뒤 깨끗한 작업 트리에서 gosplan replace <지시 폴더>를 다시 실행하세요.'});
   }
@@ -919,7 +919,7 @@ export async function prepare(root, control, replace = false, warnings = []) {
     for (const [i,task] of tasks.entries()) {
       const prior=previous.tasks[i];
       if (prior.id!==task.id) throw refusal('GOSPLAN-REPLACE-TASK-ID', 'INPUT', '재발령 원장 ID가 다릅니다.', {cause: '새 지시의 과업 번호가 대신할 원장의 과업 번호와 맞지 않습니다.', next: 'orders.md의 번호를 대신할 원장의 과업 순서와 같게 맞춘 뒤 gosplan replace를 다시 실행하세요.'});
-      if (prior.rawHash!==task.rawHash && prior.state!=='QUARANTINED' && prior.id!==held.id) throw refusal('GOSPLAN-REPLACE-OUTSIDE-SECTION', 'STATE', '재발령 대상 밖 원문이 변경되었습니다.', {cause: `과업 ${prior.id}의 원문 구간이 앞 원장의 것과 다릅니다. 같은 브랜치의 replace는 격리된 과업과 지금 멈춘 과업(${held.id})의 구간만 바꿀 수 있고, 다른 과업의 구간은 앞 지시 그대로여야 합니다.`, next: `과업 ${prior.id}의 구간을 앞 지시의 원문으로 되돌린 뒤 gosplan replace <지시 폴더>를 다시 실행하세요. 그 구간까지 바꾸려면 통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin하고 execute로 다시 발령하세요(쉬는 원장만 이 길로 받습니다).`});
+      if (prior.rawHash!==task.rawHash && prior.state!=='QUARANTINED' && prior.id!==held.id) throw refusal('GOSPLAN-REPLACE-OUTSIDE-SECTION', 'STATE', '재발령 대상 밖 원문이 변경되었습니다.', {cause: `과업 ${prior.id}의 원문 구간이 앞 원장의 것과 다릅니다. 같은 브랜치의 replace는 격리된 과업과 지금 멈춘 과업(${held.id})의 구간만 바꿀 수 있고, 다른 과업의 구간은 앞 지시 그대로여야 합니다.`, next: `과업 ${prior.id}의 구간을 앞 지시의 원문으로 되돌린 지시 파일로 begin하고 새 계획 승인(예심 승인과 plan)을 받은 뒤 gosplan replace <지시 폴더>를 다시 실행하세요. 그 구간까지 바꾸려면 통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin하고 execute로 다시 발령하세요(쉬는 원장만 이 길로 받습니다).`});
       if (prior.state!=='DONE' || !oldAxioms ||
           !isDeepStrictEqual(semantics(oldAxioms,prior,oldRaw),semantics(newAxioms,task,files['original.txt'])) ||
           !isDeepStrictEqual(oldScopes[task.id],scopes[task.id]) ||

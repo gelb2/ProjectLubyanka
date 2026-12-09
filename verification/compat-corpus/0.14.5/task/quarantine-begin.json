@@ -1,13 +1,13 @@
 {
   "root": "/fixture/repo",
-  "task": "8cb305d2-84f3-4772-8107-7e45e01edc24",
+  "task": "6511f593-94e7-42bf-9834-12a65119a8ba",
   "kind": "development",
   "intakeVersion": 1,
   "resumed": false,
   "instruction": "1. Set x.cjs to value 1.\n",
   "branch": "feature/stuck",
-  "head": "82dad829154340bda11e28ae574b4aa12892178e",
-  "baseline": "82dad829154340bda11e28ae574b4aa12892178e",
+  "head": "834ebff0c8b7bb4af83aac71b252a7e7ad0b09de",
+  "baseline": "834ebff0c8b7bb4af83aac71b252a7e7ad0b09de",
   "hashes": {
     "lubyanka.json": "8eed0aeee35085603bb922f7d76f17c753f9f4d53c9ce4e4ee66c4d3e257f513",
     "AGENTS.md": "bfcb2a3fd558e3b9d8f199b43c7eddf027f546ba94ef74d2d0149e2dea3469c8",
@@ -16,7 +16,7 @@
     "LUBYANKA-SELF-CRITIQUE.md": "8480825c0af535f2663727e787dba7f18e5a1d331b85c36e4a99f3d3fbd2bc28"
   },
   "reconsiderPhrases": [],
-  "reviewPath": "/fixture/repo/.git/lubyanka/review-8cb305d2-84f3-4772-8107-7e45e01edc24.json",
+  "reviewPath": "/fixture/repo/.git/lubyanka/review-6511f593-94e7-42bf-9834-12a65119a8ba.json",
   "receipts": {},
   "recoveryRequired": false
 }

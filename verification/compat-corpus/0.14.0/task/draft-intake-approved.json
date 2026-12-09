@@ -1,13 +1,13 @@
 {
   "root": "/fixture/repo",
-  "task": "edc3f7da-2983-423a-ac59-3971ebe361f8",
+  "task": "cb8f3d3f-c025-4f1f-8b8f-c2dd9ec15d7b",
   "kind": "development",
   "intakeVersion": 1,
   "resumed": false,
   "instruction": "1. Set x.cjs to value 1.\n",
   "branch": "feature/draft",
-  "head": "bab0a67b926fc13cb19f469bc21ba441ec82bbb3",
-  "baseline": "bab0a67b926fc13cb19f469bc21ba441ec82bbb3",
+  "head": "8a4500b11f60bd64e9501e436453c161cc46896b",
+  "baseline": "8a4500b11f60bd64e9501e436453c161cc46896b",
   "hashes": {
     "lubyanka.json": "a5379d1f332ebd6941572b76304ab9fa26db1c35e63d271fa0dfb86c44124d62",
     "AGENTS.md": "bfcb2a3fd558e3b9d8f199b43c7eddf027f546ba94ef74d2d0149e2dea3469c8",
@@ -18,14 +18,14 @@
   "reconsiderPhrases": [
     "근거는 없습니다"
   ],
-  "reviewPath": "/fixture/repo/.git/lubyanka/review-edc3f7da-2983-423a-ac59-3971ebe361f8.json",
+  "reviewPath": "/fixture/repo/.git/lubyanka/review-cb8f3d3f-c025-4f1f-8b8f-c2dd9ec15d7b.json",
   "receipts": {},
   "recoveryRequired": false,
   "intake": {
     "status": "approved",
     "record": {
-      "task": "edc3f7da-2983-423a-ac59-3971ebe361f8",
-      "head": "bab0a67b926fc13cb19f469bc21ba441ec82bbb3",
+      "task": "cb8f3d3f-c025-4f1f-8b8f-c2dd9ec15d7b",
+      "head": "8a4500b11f60bd64e9501e436453c161cc46896b",
       "rawHash": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
       "inputs": {
         "orders.md": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
@@ -81,7 +81,7 @@
       "extraction": 1,
       "scopeValidation": 2
     },
-    "digest": "322cbe06c7e98cbf732cc81008c5ed2f0e33304024549b5c1489b26906704242",
+    "digest": "8784a7059f8f5f601b8ed4d45567df6cb91c2fa9c60ddcbde0e6159d9156352f",
     "decisions": [
       {
         "id": "Q1",
@@ -101,6 +101,6 @@
         }
       ]
     },
-    "seal": "f9618f437b109eb8ac0bbb7aeb3439b6fc5e643999fdb100ef4c6be92b06b1c7"
+    "seal": "9013b139c2362fe76857629173144c5fdd1b3925b8d5c93187c4aad30539d065"
   }
 }

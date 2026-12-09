@@ -12,7 +12,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const lib = join(here, '..', 'packages', 'lubyanka');
-const {FormatError, floorProblem, kinds, originOf, read, stamp} = await import(pathToFileURL(join(lib, 'src/core/shared/formats.mjs')));
+const {FormatError, acceptedRuntimeSeal, floorProblem, kinds, originOf, read, releasedRuntimeId, runtimeSeals, stamp} = await import(pathToFileURL(join(lib, 'src/core/shared/formats.mjs')));
 const {readLedgerFile} = await import(pathToFileURL(join(lib, 'src/core/shared/ledger-paths.mjs')));
 const {loadState} = await import(pathToFileURL(join(lib, 'src/core/shared/project.mjs')));
 const {validateHalts} = await import(pathToFileURL(join(lib, 'src/core/control/halt.mjs')));
@@ -54,9 +54,10 @@ test('every released version has a corpus whose samples are the recorded bytes',
     assert.equal(manifest.version, version);
     assert.deepEqual(manifest.notProduced, [], version + ': a scenario failed when the corpus was made');
     assert.deepEqual(Object.keys(manifest.normalised), ['root', 'package', 'node', 'temp', 'home']);
+    assert.ok(existsSync(join(corpus, version, 'runtime.json')), 'no runtime.json for ' + version);
     // Every file in the folder is listed, and every listed file has the recorded hash.
     const listed = new Set(manifest.samples.map(row => row.file));
-    const present = readdirSync(join(corpus, version), {recursive: true}).filter(name => name.endsWith('.json') && name !== 'stages.json').map(name => name.split('\\').join('/'));
+    const present = readdirSync(join(corpus, version), {recursive: true}).filter(name => name.endsWith('.json') && !['stages.json', 'runtime.json'].includes(name)).map(name => name.split('\\').join('/'));
     assert.deepEqual([...listed].sort(), present.sort(), version);
     for (const row of manifest.samples) assert.equal(sha256(readFileSync(join(corpus, version, row.file))), row.sha256, row.file);
     // What a released version can produce, by kind.
@@ -210,3 +211,116 @@ test('the current CLI reads a restored 0.14.x ledger history without changing it
     } finally { rmSync(root, {recursive: true, force: true}); }
   }
 });
+
+// --- design 9, rule 27 (3), (4), (5) ---------------------------------------------------------------------------------------------
+// The host side of the runner fingerprint the corpus was written under, per version, and the pre-floor versions' own folders.
+const runtimes = Object.fromEntries(versions.map(version => [version, JSON.parse(readFileSync(join(corpus, version, 'runtime.json'), 'utf8'))]));
+const preFloorVersions = existsSync(join(corpus, 'pre-floor')) ? readdirSync(join(corpus, 'pre-floor')).sort() : [];
+const preManifests = Object.fromEntries(preFloorVersions.map(version => [version, JSON.parse(readFileSync(join(corpus, 'pre-floor', version, 'stages.json'), 'utf8'))]));
+const preSamples = preFloorVersions.flatMap(version => preManifests[version].samples.map(row => {
+  const bytes = readFileSync(join(corpus, 'pre-floor', version, row.file));
+  return {...row, version, bytes, value: JSON.parse(bytes)};
+}));
+const hostOf = runtime => ({platform: runtime.platform, arch: runtime.arch, release: runtime.release, host: runtime.host.map(hex => Buffer.from(hex, 'hex'))});
+const imagesOf = (version, root = join(corpus, version), manifest = manifests[version]) =>
+  manifest.samples.filter(row => row.kind === 'evidence').map(row => JSON.parse(readFileSync(join(root, row.file), 'utf8')).image).filter(image => /^sha256:/u.test(image));
+
+test('runtime.json holds the host side of the fingerprint, and the release table gives back the fingerprint each released version sealed', () => {
+  for (const version of versions) {
+    const runtime = runtimes[version], images = imagesOf(version);
+    assert.deepEqual(Object.keys(runtime), ['platform', 'arch', 'release', 'host'], version);
+    assert.equal(runtime.host.length, 3, version);
+    for (const digest of runtime.host) assert.match(digest, /^[0-9a-f]{64}$/u, version);
+    assert.ok(images.length >= 5, version + ': the evidence carries the fingerprint');
+    const [row] = runtimeSeals;
+    for (const image of images) {
+      assert.equal(releasedRuntimeId(row, hostOf(runtime)), image, version + ': the release table, recomputed with the host values, gives the sealed fingerprint');
+      assert.deepEqual(acceptedRuntimeSeal(image, 'sha256:' + '0'.repeat(64), hostOf(runtime)), {sealed: image, sealedBy: row.since + '–' + row.through, ran: 'sha256:' + '0'.repeat(64)}, version);
+      // A host digest that is not the one of the sealing host (another Node, sandbox runner or shell) is not accepted: RUNTIME_CHANGED, as before.
+      for (const at of [0, 1, 2]) {
+        const other = {...hostOf(runtime), host: hostOf(runtime).host.map((digest, i) => i === at ? Buffer.alloc(32, 1) : digest)};
+        assert.equal(acceptedRuntimeSeal(image, 'x', other), undefined, version + ': host digest ' + at);
+      }
+      assert.equal(acceptedRuntimeSeal(image, 'x', {...hostOf(runtime), release: '99.0.0'}), undefined, version + ': another operating system release');
+    }
+  }
+  // A table without the row does not give the fingerprint back: the check depends on the table.
+  assert.equal(acceptedRuntimeSeal(imagesOf('0.14.7')[0], 'x', hostOf(runtimes['0.14.7']), []), undefined);
+});
+
+// The stage of design 9, rule 19, derived again from the bytes of a record (the generator names it from the step that left the record).
+const stageOfTask = value => value.finished || value.receipts?.feature ? '검증됨' : value.plan ? '계획됨' : value.intake?.status === 'approved' ? '승인됨' : value.intake ? '승인 대기' : '착수됨';
+const stageOfLedger = value => value.owed ? '미뤄 둠' : value.tasks.some(task => task.state === 'QUARANTINED') ? '격리됨'
+  : value.tasks.every(task => task.state === 'DONE') ? '실행됨' : value.tasks.some(task => task.state !== 'PENDING') ? '실행 중' : '원장 발령됨';
+const ruleNineteen = ['착수됨', '승인 대기', '승인됨', '계획됨', '원장 발령됨', '실행 중', '격리됨', '미뤄 둠', '실행됨', '검증됨'];
+
+test('the stage each task and ledger sample was written in is the stage of design 9 rule 19, and the bytes say the same stage', () => {
+  const seen = new Set();
+  for (const version of versions) {
+    const named = samples.filter(row => row.version === version && ['task', 'ledger'].includes(row.kind) && row.phase !== undefined);
+    assert.ok(named.length >= 15, version);
+    const here = new Set();
+    for (const sample of named) {
+      const where = version + '/' + sample.file;
+      assert.ok(ruleNineteen.includes(sample.phase), where + ': ' + sample.phase);
+      const derived = sample.kind === 'task' ? stageOfTask(sample.value) : stageOfLedger(sample.value);
+      // The task of the verify-merge step still holds the feature receipt and the finish: it is verified.
+      assert.equal(derived, sample.phase, where);
+      seen.add(sample.phase); here.add(sample.phase);
+    }
+    for (const stage of ruleNineteen.filter(stage => stage !== '미뤄 둠' || version >= '0.14.6')) assert.ok(here.has(stage), version + ' has no sample of the stage ' + stage);
+    assert.equal(here.has('미뤄 둠'), version >= '0.14.6', version + ': an owed ledger is a 0.14.6 record');
+  }
+  assert.deepEqual([...seen].sort(), [...ruleNineteen].sort());
+  // Every task and ledger sample of a pre-floor version names its stage too.
+  for (const sample of preSamples.filter(row => ['task', 'ledger'].includes(row.kind) && row.phase !== undefined))
+    assert.equal(sample.kind === 'task' ? stageOfTask(sample.value) : stageOfLedger(sample.value), sample.phase, sample.version + '/' + sample.file);
+});
+
+test('pre-floor samples are what the published tarballs of versions below the floor wrote, and the current code reads them as history without throwing', () => {
+  assert.ok(preFloorVersions.length >= 3, 'versions below the floor: ' + preFloorVersions);
+  for (const version of preFloorVersions) {
+    const manifest = preManifests[version];
+    assert.ok(version < '0.14.0' || version.split('.')[1] < 14, version);
+    assert.equal(manifest.preFloor, true);
+    assert.match(manifest.tarballSha512, /^sha512-[A-Za-z0-9+/=]+$/u, version + ': the tarball it was run from');
+    assert.deepEqual(manifest.notProduced, [], version);
+    assert.ok(existsSync(join(corpus, 'pre-floor', version, 'runtime.json')), version);
+    // The same seal rule as for the released versions: the table gives a fingerprint back where it covers the version, and not where it does not.
+    const runtime = JSON.parse(readFileSync(join(corpus, 'pre-floor', version, 'runtime.json'), 'utf8'));
+    for (const image of imagesOf(version, join(corpus, 'pre-floor', version), manifest)) {
+      const accepted = acceptedRuntimeSeal(image, 'x', hostOf(runtime));
+      assert.equal(accepted?.sealedBy ?? null, manifest.sealedBy, version);
+    }
+    for (const row of manifest.samples) assert.equal(sha256(readFileSync(join(corpus, 'pre-floor', version, row.file))), row.sha256, version + '/' + row.file);
+  }
+  // 0.13.9 and 0.13.10 are inside the row of the table; 0.13.1 and 0.13.8 are not: their seals are refused as before.
+  assert.equal(preManifests['0.13.10'].sealedBy, '0.13.9–0.14.7');
+  assert.equal(preManifests['0.13.8'].sealedBy, null);
+  for (const sample of preSamples) {
+    assert.equal(sample.bytes.toString('utf8').match(/(?<![A-Za-z])\/(?:Users|home|private|var\/folders|tmp)\//u), null, sample.version + '/' + sample.file);
+    if (!readKinds.includes(sample.kind)) continue;
+    const where = 'pre-floor ' + sample.version + '/' + sample.file;
+    const {value, origin} = read(sample.kind, sample.value, where);
+    assert.deepEqual(value, sample.value, where);
+    assert.match(origin.shape, new RegExp('^' + sample.kind + '/L\\d$', 'u'), where);
+    // A ledger is classified, not refused: floorProblem names a shape below the floor and says nothing of a shape the code continues.
+    if (sample.kind === 'ledger') assert.doesNotThrow(() => floorProblem(sample.value), where);
+  }
+});
+
+test('the corpus is reproducible: a task is numbered by its place in the scenario, so the evidence of a task keeps its name', () => {
+  for (const version of versions) {
+    for (const scenario of ['plain', 'quarantine', 'draft']) {
+      const tasks = samples.filter(row => row.version === version && row.scenario === scenario && row.kind === 'task').map(row => row.value.task);
+      const order = [...new Set(tasks)];
+      const evidence = samples.filter(row => row.version === version && row.scenario === scenario && row.kind === 'evidence');
+      for (const row of evidence) {
+        const number = Number(/TASK(\d+)/u.exec(row.file)?.[1]);
+        assert.ok(number >= 1 && number <= order.length, version + '/' + row.file);
+        assert.equal(row.value.task, order[number - 1], version + '/' + row.file + ': TASK' + number + ' is the ' + number + '. task the scenario began');
+      }
+    }
+  }
+});
+

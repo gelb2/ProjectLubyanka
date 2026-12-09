@@ -115,7 +115,7 @@ test('a proposal that weakens the policy is ratified only by a signature that na
   assert.deepEqual(view.impact.weakens.map(row=>[row.kind,row.at,row.before]),[['removed-entry','/protected_paths','docs/guide.md']]);
   // The signature of version 1 is told apart from a wrong one, and what to sign is told.
   await assert.rejects(submit(weakening,'ratify','narrowing the guard',decisionMessage(weakening,'ratify','narrowing the guard')),
-    error=>/^이 변경안은 정책을 약하게 합니다 · removed-entry \/protected_paths(?: · 원인: 약화를 명시한 서명이 필요합니다\.)? · 다음: /u.test(error.message) && error.message.includes('"razbor/2"') && error.message.includes(weakening.impact.digest));
+    error=>/^이 변경안은 정책을 약하게 합니다 · removed-entry \/protected_paths(?: · 원인: 약화를 명시한 서명이 필요합니다\.?)? · 다음: /u.test(error.message) && error.message.includes('"razbor/2"') && error.message.includes(weakening.impact.digest));
   // Version 2 without a reason, with a signature of another class or digest, or of another key is refused.
   await assert.rejects(submit(weakening,'ratify','',decisionMessageV2(weakening,'ratify','')),/서명/u);
   await assert.rejects(submit(weakening,'ratify','r',JSON.stringify(['razbor/2',weakening.id,weakening.fingerprint,weakening.owner,weakening.ref,weakening.base,weakening.blob,'ratify','r','adds',weakening.impact.digest])),/서명/u);

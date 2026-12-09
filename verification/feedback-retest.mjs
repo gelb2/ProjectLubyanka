@@ -9,6 +9,15 @@ import {tmpdir} from 'node:os';
 import {dirname,join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
+// The one place a refusal is asserted: the command failed, the output matches the head (and the cause or next step that is asked for),
+// and it ends in a next step. A refusal that names no next step is a dead end, so the next step is asserted every time.
+function refuses(result,head,reason) {
+  assert.notEqual(result.code,0,result.out);
+  assert.match(result.out,head);
+  if (reason) assert.match(result.out,reason);
+  assert.match(result.out,/(?: · |\n)다음: \S/u,'a refusal names the next step: '+result.out);
+}
+
 const part=process.argv[3];
 assert.ok([undefined,'feedback','owed','owed-ended','amendments','intake','carry','bypass','causes','audit'].includes(part),'Unknown feedback part: '+part);
 const bin=resolve(process.argv[2]);
@@ -746,12 +755,7 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
     return approveWorkflow(p.root,bin,e,join(control,'orders.md'),join(control,'plan.json'),open);
   };
   const branch = name => ok(p.git('switch','-qc',name,'develop'),name);
-  const refused = (pattern,reason,action='prepare') => {
-    const result = run('gosplan',action,control);
-    assert.notEqual(result.code,0,result.out);
-    assert.match(result.out,pattern);
-    if (reason) assert.match(result.out,reason);
-  };
+  const refused = (pattern,reason,action='prepare') => refuses(run('gosplan',action,control),pattern,reason);
   const record = (rev,...parts) => join(p.root,'.git','lubyanka','gosplan',String(rev).padStart(12,'0'),...parts);
   const orderA = mode==='integration-debt' ? 'develop' : 'feature/first';
   const remote = ['settled','continue','moved-replace'].includes(mode) ? trackIntegration(p) : undefined;
@@ -770,7 +774,7 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
   const defer = {campaign:stuck.campaign,reason:'The second order is time-sensitive.'};
   const legacy = /^미완료 원장이 있어 새 지시 묶음을 열 수 없습니다\./u;
   // The head is kept; what follows names the ledger that holds the order back (decision 59): its campaign, branch and state, why it rests, and what to do.
-  const legacyOnly = new RegExp(legacy.source+' · 원인: 원장 [0-9a-f]{12}\\(브랜치 feature/first, TASK-01 QUARANTINED\\)가 멈춰 있습니다 · 격리 · 과업 TASK-01 · PURGES_EXHAUSTED\\. · 다음: \\(1\\) .*gosplan replace.*\\(2\\) .*defer\\.json','u');
+  const legacyOnly = new RegExp(legacy.source+' · 원인: 원장 [0-9a-f]{12}\\(브랜치 feature/first, TASK-01 QUARANTINED\\)가 멈춰 있습니다 · 격리 · 과업 TASK-01 · PURGES_EXHAUSTED · 다음: \\(1\\) .*gosplan replace.*\\(2\\) .*defer\\.json','u');
   const debtBranch = /미루는 지시의 브랜치에서는 다른 지시를 열 수 없습니다\./u;
   const releaseBranch = /배포 브랜치에서는 열 수 없습니다\./u;
   const cleanBranch = /통합 브랜치의 끝에서 만든 깨끗한 브랜치에서 여세요\./u;
@@ -853,7 +857,7 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
       refused(/^ILLEGAL_HALT/u,undefined,'replace');
     });
     withChangedFile(ledgerPath,JSON.stringify({...pendingA,revision:stuck.revision}),()=>
-      refused(new RegExp(legacy.source+' · 원인: 실행할 수 있는 과업이 남은 원장은 미룰 수 없습니다 · 원장 [0-9a-f]{12}의 워커나 감찰이 돌고 있거나 이어 갈 수 있는 상태입니다\\. · 다음: 그 브랜치에서 execute로 이어 가거나 실행이 끝나기를 기다린 뒤 다시 하세요\\.$','su')));
+      refused(new RegExp(legacy.source+' · 원인: 실행할 수 있는 과업이 남은 원장은 미룰 수 없습니다 · 원장 [0-9a-f]{12}의 워커나 감찰이 돌고 있거나 이어 갈 수 있는 상태입니다 · 다음: 그 브랜치에서 execute로 이어 가거나 실행이 끝나기를 기다린 뒤 다시 하세요\\.$','su')));
     withChangedFile(ledgerPath,JSON.stringify({...stuck,intakeSeal:undefined}),()=>
       refused(new RegExp(legacy.source+' · 원인: 예심 없이 발령한 원장은 미룰 수 없습니다\\.(?: · .*)?$','su')));
     for (const path of [a,'SRC/A.cjs','SRC']) {

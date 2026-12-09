@@ -1,13 +1,13 @@
 {
   "root": "/fixture/repo",
-  "task": "0a049ded-3f67-446d-8745-ac19add3bde8",
+  "task": "4d7adce3-5e56-4942-9f20-d3713af32942",
   "kind": "development",
   "intakeVersion": 1,
   "resumed": false,
   "instruction": "1. Set x.cjs to value 1.\n",
   "branch": "feature/stuck",
-  "head": "6e89e9ed51fc9cdc082c4b7cd0898ba174c7878c",
-  "baseline": "6e89e9ed51fc9cdc082c4b7cd0898ba174c7878c",
+  "head": "7b90f5ae59f354e9648b3af905c340026050ad8a",
+  "baseline": "7b90f5ae59f354e9648b3af905c340026050ad8a",
   "hashes": {
     "lubyanka.json": "8eed0aeee35085603bb922f7d76f17c753f9f4d53c9ce4e4ee66c4d3e257f513",
     "AGENTS.md": "bfcb2a3fd558e3b9d8f199b43c7eddf027f546ba94ef74d2d0149e2dea3469c8",
@@ -16,14 +16,14 @@
     "LUBYANKA-SELF-CRITIQUE.md": "8480825c0af535f2663727e787dba7f18e5a1d331b85c36e4a99f3d3fbd2bc28"
   },
   "reconsiderPhrases": [],
-  "reviewPath": "/fixture/repo/.git/lubyanka/review-0a049ded-3f67-446d-8745-ac19add3bde8.json",
+  "reviewPath": "/fixture/repo/.git/lubyanka/review-4d7adce3-5e56-4942-9f20-d3713af32942.json",
   "receipts": {},
   "recoveryRequired": false,
   "intake": {
     "status": "approved",
     "record": {
-      "task": "0a049ded-3f67-446d-8745-ac19add3bde8",
-      "head": "6e89e9ed51fc9cdc082c4b7cd0898ba174c7878c",
+      "task": "4d7adce3-5e56-4942-9f20-d3713af32942",
+      "head": "7b90f5ae59f354e9648b3af905c340026050ad8a",
       "rawHash": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
       "inputs": {
         "orders.md": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
@@ -79,7 +79,7 @@
       "extraction": 1,
       "scopeValidation": 2
     },
-    "digest": "117d67d93b70828f72649378c294a47cf8c799d29478c258632d4da66cc4b8ed",
+    "digest": "a1796629ad50e02f1a9738ca1c6aff40fc904fd9bcc862aae9c8dd78d830e81b",
     "decisions": [
       {
         "id": "Q1",
@@ -99,6 +99,6 @@
         }
       ]
     },
-    "seal": "c1091abded3759ebe54142be2aed6f93b94d02d5cd7d72583efa641a2eda3c57"
+    "seal": "0d5058c77f96f87a3cb2cd1b92c6d020d2cb792927e842589948a4d94964d26c"
   }
 }

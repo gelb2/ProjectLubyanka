@@ -1,13 +1,13 @@
 {
   "root": "/fixture/repo",
-  "task": "16126b2c-82e5-4f7b-90e1-25f7a744d949",
+  "task": "8e8518e0-cb53-41af-86f2-6556db0a498b",
   "kind": "development",
   "intakeVersion": 1,
   "resumed": false,
   "instruction": "1. Set x.cjs to value 1.\n",
   "branch": "feature/draft",
-  "head": "f98ec68e7338dab5574660dfdf64c53b4e117185",
-  "baseline": "f98ec68e7338dab5574660dfdf64c53b4e117185",
+  "head": "fe79fc8f27a321c8737ded9ff68c57741c17ca98",
+  "baseline": "fe79fc8f27a321c8737ded9ff68c57741c17ca98",
   "hashes": {
     "lubyanka.json": "a5379d1f332ebd6941572b76304ab9fa26db1c35e63d271fa0dfb86c44124d62",
     "AGENTS.md": "bfcb2a3fd558e3b9d8f199b43c7eddf027f546ba94ef74d2d0149e2dea3469c8",
@@ -18,14 +18,14 @@
   "reconsiderPhrases": [
     "근거는 없습니다"
   ],
-  "reviewPath": "/fixture/repo/.git/lubyanka/review-16126b2c-82e5-4f7b-90e1-25f7a744d949.json",
+  "reviewPath": "/fixture/repo/.git/lubyanka/review-8e8518e0-cb53-41af-86f2-6556db0a498b.json",
   "receipts": {},
   "recoveryRequired": false,
   "intake": {
     "status": "approved",
     "record": {
-      "task": "16126b2c-82e5-4f7b-90e1-25f7a744d949",
-      "head": "f98ec68e7338dab5574660dfdf64c53b4e117185",
+      "task": "8e8518e0-cb53-41af-86f2-6556db0a498b",
+      "head": "fe79fc8f27a321c8737ded9ff68c57741c17ca98",
       "rawHash": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
       "inputs": {
         "orders.md": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
@@ -81,7 +81,7 @@
       "extraction": 1,
       "scopeValidation": 2
     },
-    "digest": "10414b719f518113e05938d74369ae528c19f8155a825b4e0fd5653e6bbf1264",
+    "digest": "7ca6eee1319a52cf6ed94b9455258e4b2a4f84acd3b3575257117134b5b31d33",
     "decisions": [
       {
         "id": "Q1",
@@ -101,7 +101,7 @@
         }
       ]
     },
-    "seal": "d7c21c2c63e13ecae3f02a68fa8bc57c0ff55c05ba93df1c8490ff253b7c3d4f"
+    "seal": "22d3a73011ba9997e049c3dda0a8cf8f878ad2fbb64f5d1276dc44352b8076dd"
   },
   "plan": {
     "instruction": "1. Set x.cjs to value 1.\n",
@@ -116,7 +116,7 @@
       }
     ],
     "intake": {
-      "seal": "d7c21c2c63e13ecae3f02a68fa8bc57c0ff55c05ba93df1c8490ff253b7c3d4f",
+      "seal": "22d3a73011ba9997e049c3dda0a8cf8f878ad2fbb64f5d1276dc44352b8076dd",
       "documents": {
         "TASK-01": [
           {
@@ -156,7 +156,7 @@
     }
   },
   "draftFailure": {
-    "filename": "draft-recheck-16126b2c-82e5-4f7b-90e1-25f7a744d949.json",
-    "evidenceHash": "aa010e3e675e27ae595ef0d6b636c2a5be6bd9a47a1305e00818cc792735c71f"
+    "filename": "draft-recheck-8e8518e0-cb53-41af-86f2-6556db0a498b.json",
+    "evidenceHash": "1cc4a6bf82504e4279b5d3086d4736842b5e25cb64bdc4923ca4ec1050c7c696"
   }
 }

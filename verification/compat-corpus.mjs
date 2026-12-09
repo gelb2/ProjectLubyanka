@@ -6,24 +6,33 @@
 //
 //   node verification/compat-corpus.mjs                 every version in verification/released.json
 //   node verification/compat-corpus.mjs --version 0.14.3
+//   node verification/compat-corpus.mjs --pre-floor 0.13.10 --archive <folder>
+//       a version below the floor, from the npm-archive release: `gh release download npm-archive -p 'lubyanka-oracle-scaffold-0.13.10.tgz'
+//       -p integrity.txt -D <folder>`. The tarball is checked against integrity.txt before it is run; its samples go to compat-corpus/pre-floor/<version>/.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {cpSync,existsSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
-import {tmpdir} from 'node:os';
+import {arch,release,tmpdir} from 'node:os';
 import {dirname,join,resolve} from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 import {configureWorkflow} from './workflow-project.mjs';
+const formats = await import(pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), '..', 'packages', 'lubyanka', 'src', 'core', 'shared', 'formats.mjs')));
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, '..');
 const corpusDir = join(here, 'compat-corpus');
 const released = JSON.parse(readFileSync(join(here, 'released.json'), 'utf8'));
 const only = process.argv.includes('--version') ? process.argv[process.argv.indexOf('--version') + 1] : undefined;
-const versions = released.versions.map(row => row.version).filter(version => !only || version === only);
+const argument = name => process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : undefined;
+const preFloor = argument('--pre-floor'), archiveDir = argument('--archive');
+const versions = preFloor ? [preFloor] : released.versions.map(row => row.version).filter(version => !only || version === only);
 assert.ok(versions.length, 'no such version in released.json: ' + only);
+if (preFloor) assert.ok(archiveDir, '--pre-floor needs --archive <folder with the tarball and integrity.txt>');
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+// Where the package of the version being run stands in the scratch folder: a tag is read as packages/lubyanka, a tarball as package/.
+const packageDirOf = work => preFloor ? join(work, 'package', 'package') : join(work, 'package', 'packages', 'lubyanka');
 const at = (version, major, minor, patch) => {
   const [a, b, c] = version.split('.').map(Number);
   return a > major || (a === major && (b > minor || (b === minor && c >= patch)));
@@ -31,6 +40,12 @@ const at = (version, major, minor, patch) => {
 
 // The fixture's absolute paths are replaced by these fixed ones in every copied file.
 const fixed = {root: '/fixture/repo', package: '/fixture/package', node: '/fixture/node', temp: '/fixture/tmp', home: '/fixture/home'};
+
+// The stage of design 9, rule 19, each step of a scenario leaves a record in. The test derives the stage from the bytes again and
+// compares: a step with no stage here fails the generator, so a new step cannot go unclassified.
+const stageOfStep = {begin: '착수됨', 'session-begin': '착수됨', 'intake-draft': '승인 대기', 'intake-approved': '승인됨', plan: '계획됨', 'second-order': '계획됨',
+  'draft-refused': '계획됨', 'verify-feature': '검증됨', 'finish-feature': '검증됨', 'verify-merge': '검증됨', issued: '원장 발령됨', dispatched: '실행 중',
+  quarantined: '격리됨', owed: '미뤄 둠', settled: '실행됨'};
 
 const providerShim = '#!' + process.execPath + String.raw`
 const fs=require('node:fs'),path=require('node:path');
@@ -44,7 +59,7 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
 `;
 
 function fixture(version, work, options = {}) {
-  const bin = join(work, 'package', 'packages', 'lubyanka', 'managed.mjs');
+  const bin = join(packageDirOf(work), 'managed.mjs');
   const base = realpathSync(mkdtempSync(join(work, 'run-')));
   const env = {PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: base, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
     GIT_AUTHOR_NAME: 'fixture', GIT_AUTHOR_EMAIL: 'fixture@example.invalid', GIT_COMMITTER_NAME: 'fixture', GIT_COMMITTER_EMAIL: 'fixture@example.invalid'};
@@ -189,7 +204,7 @@ function quarantine(fx, version) {
 function normalise(bytes, fx, work) {
   let text = bytes.toString('utf8');
   const nodeBin = realpathSync(process.execPath);
-  const pairs = [[fx.root, fixed.root], [join(work, 'package', 'packages', 'lubyanka'), fixed.package], [fx.base, fixed.temp], [work, fixed.temp],
+  const pairs = [[fx.root, fixed.root], [packageDirOf(work), fixed.package], [fx.base, fixed.temp], [work, fixed.temp],
     [process.execPath, fixed.node], [nodeBin, fixed.node], [process.env.HOME, fixed.home]].filter(([from]) => from && from.length > 1).sort((a, b) => b[0].length - a[0].length);
   for (const [from, to] of pairs) text = text.split(from).join(to);
   const left = text.match(/(?<![A-Za-z])\/(?:Users|home|private|var\/folders|tmp)\/[^\s"',]*/u);
@@ -254,15 +269,42 @@ function cancel(fx, version) {
 
 const scenarios = {plain, quarantine, draft, cancel};
 
+// What this host contributed to the fingerprint the released CLI sealed: the platform name, architecture and operating system release,
+// and the digests of the Node executable, the sandbox runner (the harness on a host without one) and /bin/sh, in that order.
+function hostRuntime(work) {
+  const darwin = process.platform === 'darwin';
+  const digest = path => createHash('sha256').update(readFileSync(realpathSync(path))).digest('hex');
+  const runner = darwin ? '/usr/bin/sandbox-exec' : join(work, 'providers-shim');
+  if (!darwin) writeFileSync(runner, providerShim);
+  return {platform: darwin ? 'macos' : 'native', arch: arch(), release: release(), host: [digest(process.execPath), digest(runner), digest('/bin/sh')]};
+}
+const newer = (a, b) => { const [x, y] = [a, b].map(v => v.split('.').map(Number)); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return true; };
+// The fingerprint the release table of this package gives for `version` on the host a runtime.json describes.
+const tableRow = version => formats.runtimeSeals.find(entry => newer(version, entry.since) && newer(entry.through, version));
+function tableFingerprint(version, runtime) {
+  const row = tableRow(version);
+  assert.ok(row, 'no row of the release table covers ' + version);
+  return formats.releasedRuntimeId(row, {platform: runtime.platform, arch: runtime.arch, release: runtime.release, host: runtime.host.map(hex => Buffer.from(hex, 'hex'))});
+}
+
 function build(version) {
   const work = realpathSync(mkdtempSync(join(tmpdir(), 'lubyanka-compat-')));
   const samples = [], note = [];
   try {
     mkdirSync(join(work, 'package'));
-    const archive = spawnSync('git', ['archive', 'v' + version, 'packages/lubyanka'], {cwd: repo, maxBuffer: 1 << 28});
-    assert.equal(archive.status, 0, 'no tag v' + version + ' · ' + String(archive.stderr));
-    assert.equal(spawnSync('tar', ['-x', '-C', join(work, 'package')], {input: archive.stdout}).status, 0, 'tar');
-    const out = join(corpusDir, version);
+    if (preFloor) {
+      // A version below the floor has no tag here: its tarball is the one published, and it is run only after its integrity matches.
+      const file = join(archiveDir, 'lubyanka-oracle-scaffold-' + version + '.tgz');
+      const expected = readFileSync(join(archiveDir, 'integrity.txt'), 'utf8').split('\n').map(line => line.split(/\s+/u)).find(([name]) => name === version)?.[1];
+      const actual = 'sha512-' + createHash('sha512').update(readFileSync(file)).digest('base64');
+      assert.equal(actual, expected, 'the tarball of ' + version + ' does not match integrity.txt');
+      assert.equal(spawnSync('tar', ['-x', '-C', join(work, 'package'), '-f', file]).status, 0, 'tar');
+    } else {
+      const archive = spawnSync('git', ['archive', 'v' + version, 'packages/lubyanka'], {cwd: repo, maxBuffer: 1 << 28});
+      assert.equal(archive.status, 0, 'no tag v' + version + ' · ' + String(archive.stderr));
+      assert.equal(spawnSync('tar', ['-x', '-C', join(work, 'package')], {input: archive.stdout}).status, 0, 'tar');
+    }
+    const out = preFloor ? join(corpusDir, 'pre-floor', version) : join(corpusDir, version);
     rmSync(out, {recursive: true, force: true});
     const keep = (fx, kind, name, bytes, row) => {
       const clean = normalise(bytes, fx, work);
@@ -280,7 +322,7 @@ function build(version) {
       // Task state: the mutable record, as it stood after each step that changed it.
       let previous;
       for (const row of stages) {
-        if (row.task && Buffer.compare(row.task, previous ?? Buffer.alloc(0)) !== 0) keep(fx, 'task', scenario + '-' + row.stage + '.json', row.task, {scenario, stage: row.stage, ledgerRevision: row.revision});
+        if (row.task && Buffer.compare(row.task, previous ?? Buffer.alloc(0)) !== 0) { assert.ok(stageOfStep[row.stage], 'a step with no stage: ' + row.stage); keep(fx, 'task', scenario + '-' + row.stage + '.json', row.task, {scenario, stage: row.stage, phase: stageOfStep[row.stage], ledgerRevision: row.revision}); }
         if (row.task) previous = row.task;
       }
       // Ledger: published revisions are append-only, so every revision is a sample; the stage names the newest one after each step.
@@ -292,7 +334,7 @@ function build(version) {
       for (const name of revisions.filter(n => scenario === 'quarantine' || (stageOf.get(Number(n)) ?? []).some(stage => ['issued', 'dispatched', 'settled'].includes(stage)))) {
         const bytes = readFileSync(join(gosplan, name, 'ledger.json'));
         const ledger = JSON.parse(bytes);
-        keep(fx, 'ledger', scenario + '-' + name + '.json', bytes, {scenario, revision: Number(name), stages: stageOf.get(Number(name)) ?? [],
+        keep(fx, 'ledger', scenario + '-' + name + '.json', bytes, {scenario, revision: Number(name), stages: stageOf.get(Number(name)) ?? [], phase: stageOfStep[stageOf.get(Number(name))?.[0]],
           states: ledger.tasks?.map(task => task.state), haltProof: ledger.tasks?.some(task => task.halt_proof) || undefined, owed: ledger.owed ? true : undefined});
       }
       // The retry budget a halt proof is checked against: the lock of each quarantined task, from the revision that sealed it.
@@ -312,9 +354,16 @@ function build(version) {
         if (existsSync(join(gosplan, name, file))) keep(fx, 'journal', scenario + '-' + name + '-' + file, readFileSync(join(gosplan, name, file)), {scenario, revision: Number(name), name: file});
       // The records written once per fixture: taken at the end of the scenario.
       const files = readdirSync(state);
-      const once = (kind, pattern, pick = (name, n) => name) => files.filter(n => pattern.test(n)).sort().forEach((name, n) =>
+      // A task is numbered by where it first appears in the scenario (its task.json after a step), not by its UUID: the same scenario
+      // gives the same names every time it is run.
+      const uuid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/u;
+      const tasks = [];
+      for (const row of stages) { const id = row.task && JSON.parse(row.task).task; if (id && !tasks.includes(id)) tasks.push(id); }
+      const number = name => { const id = uuid.exec(name)?.[0]; return id === undefined ? 0 : tasks.includes(id) ? tasks.indexOf(id) + 1 : tasks.length + 1; };
+      const inOrder = names => [...names].sort((a, b) => number(a) - number(b) || a.replace(uuid, '').localeCompare(b.replace(uuid, '')));
+      const once = (kind, pattern, pick = (name, n) => name) => inOrder(files.filter(n => pattern.test(n))).forEach((name, n) =>
         keep(fx, kind, scenario + '-' + pick(name, n + 1), readFileSync(join(state, name)), {scenario, stage: 'end'}));
-      once('evidence', /^evidence-.+\.json$/u, (name, n) => name.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/u, 'TASK' + n));
+      once('evidence', /^evidence-.+\.json$/u, name => name.replace(uuid, 'TASK' + number(name)));
       once('report', /^report-.+\.json$/u, (name, n) => 'report-' + n + '.json');
       once('draft-recheck', /^draft-recheck-.+\.json$/u, (name, n) => 'draft-recheck-' + n + '.json');
       once('cancel', /^cancel-.+\.json$/u, (name, n) => 'cancel-' + n + '.json');
@@ -332,7 +381,22 @@ function build(version) {
       if (key) seen.set(key, row.file);
       kept.push(row);
     }
+    // The host side of the runner fingerprint at the time the samples were written, and a check that the table of the package still
+    // gives the fingerprint the released CLI sealed: a corpus that does not reproduce its own seals is not written.
+    const runtime = hostRuntime(work);
+    writeFileSync(join(out, 'runtime.json'), JSON.stringify(runtime, null, 1) + '\n');
+    const sealed = kept.filter(row => row.kind === 'evidence').map(row => JSON.parse(readFileSync(join(out, row.file), 'utf8')).image).filter(image => /^sha256:/u.test(image));
+    assert.ok(sealed.length, 'no sealed fingerprint in the evidence of ' + version);
+    // A version the release table covers must reproduce its seals. One it does not cover (the files of the fingerprint differ) must not:
+    // its seals are the ones the current code refuses as RUNTIME_CHANGED.
+    const covered = tableRow(version);
+    for (const image of sealed) {
+      if (covered) assert.equal(tableFingerprint(version, runtime), image, 'the release table does not give the fingerprint ' + version + ' sealed');
+      else assert.equal(formats.runtimeSeals.some(row => formats.releasedRuntimeId(row, {...runtime, host: runtime.host.map(hex => Buffer.from(hex, 'hex'))}) === image), false, version + ': a seal the table does not cover');
+    }
     writeFileSync(join(out, 'stages.json'), JSON.stringify({version, tag: 'v' + version, writtenBy: 'the released CLI of this version, run by verification/compat-corpus.mjs',
+      sealedBy: covered ? covered.since + '–' + covered.through : null,
+      ...(preFloor ? {preFloor: true, tarballSha512: 'sha512-' + createHash('sha512').update(readFileSync(join(archiveDir, 'lubyanka-oracle-scaffold-' + version + '.tgz'))).digest('base64')} : {}),
       normalised: fixed, notProduced: note, samples: kept}, null, 1) + '\n');
     return {version, samples: kept.length, notProduced: note};
   } finally { rmSync(work, {recursive: true, force: true}); }

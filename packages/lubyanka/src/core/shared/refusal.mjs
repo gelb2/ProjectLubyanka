@@ -25,7 +25,8 @@ export function refusal(code, kind, head, options = {}) {
   if (cause !== SAME && !text(cause)) throw new TypeError(`refusal ${code}: cause가 필요합니다(머리말이 곧 원인이면 SAME).`);
   const action = text(next) ? next : kind === 'STATE' ? undefined : defaults[kind]({ ...rest, ...data });
   if (!text(action)) throw new TypeError(`refusal ${code}: ${kind} 거부는 next가 필요합니다.`);
-  const message = cause === SAME ? `${lead} · 다음: ${action}` : `${lead} · 원인: ${cause} · 다음: ${action}`;
+  // A cause that ends a sentence does not put its full stop in front of the separator ("…입니다. · 다음:"); the head keeps its own text.
+  const message = cause === SAME ? `${lead} · 다음: ${action}` : `${lead} · 원인: ${cause.replace(/[.。]\s*$/u, '')} · 다음: ${action}`;
   return Object.assign(new Error(message), {
     refusalCode: code, kind, head: lead, causeText: cause === SAME ? lead : cause, next: action, ...(data === undefined ? {} : { data }), [marker]: true,
     // `.code` is what callers compare against and what the fault classifiers read: it is set only where 0.14.7 set one.

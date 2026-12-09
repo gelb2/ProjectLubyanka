@@ -1,0 +1,5 @@
+{
+  "pre-commit": "e2ee549d4c8aec4c193ce12349fe403ae00aa00179aa8bce1022f6ab04306566",
+  "reference-transaction": "00153a91eb885d9aa9a5cd98bbf6a7558ee0e9ff2a512feb6631021031afd3d7",
+  "pre-push": "a6f6ac5fa7bce0b89208f0a8fc0e171ca9ff8d694388d890e3d3088c2eb9f9c1"
+}

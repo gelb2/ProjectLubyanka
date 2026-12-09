@@ -4,23 +4,23 @@
   "retryVersion": 2,
   "revision": 2,
   "inputRevision": 1,
-  "campaign": "ed0ab1d1066c22ef7b85c10fecb70af4576abbc2b96ccaf0f14ed328025d22c3",
+  "campaign": "6f9e44508a19396180cb23078ddc70c4531f304a850908eed8846f43fb32c188",
   "ref": "refs/heads/feature/stuck",
-  "head": "175950c20585251102ee72f3c04586f7b3e217e4",
-  "originHead": "175950c20585251102ee72f3c04586f7b3e217e4",
-  "integrationHead": "175950c20585251102ee72f3c04586f7b3e217e4",
+  "head": "3693e66b51faf550a6b078b8a4e9104e2b26f474",
+  "originHead": "3693e66b51faf550a6b078b8a4e9104e2b26f474",
+  "integrationHead": "3693e66b51faf550a6b078b8a4e9104e2b26f474",
   "dependencies": {
     "TASK-01": []
   },
   "settlements": [],
   "plan": {
-    "task": "fae42cfd-aabb-4a5d-975e-c97ebf8ff39d",
-    "head": "175950c20585251102ee72f3c04586f7b3e217e4",
+    "task": "4fa165f3-3db5-483f-8db4-4f4ce3eaf50f",
+    "head": "3693e66b51faf550a6b078b8a4e9104e2b26f474",
     "instruction": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
-    "receipt": "a6e6706bafe0f76f348a1df02690033a9232ba7bf7f8f82dae60a4ea6570a10d",
-    "intakeSeal": "ac3032e71d8bf31aba5a8fe09948eeeff1bb0fa3aed21e7297c9a94a10434eb2"
+    "receipt": "1a3d7c1fbec7e45bdbf7de5fd5a734f7a530a6afe81d7071bad379da50faab95",
+    "intakeSeal": "18b9227eea363622bf4c1c74aeea06f3cd1e949ca86072ccdac8ddd813e3f76e"
   },
-  "intakeSeal": "ac3032e71d8bf31aba5a8fe09948eeeff1bb0fa3aed21e7297c9a94a10434eb2",
+  "intakeSeal": "18b9227eea363622bf4c1c74aeea06f3cd1e949ca86072ccdac8ddd813e3f76e",
   "digests": {
     "orders.md": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
     "gost.json": "ba189cc4e714d4e83e9cc53f36ad2616b4ebfaf0652e4787141434f3673c4907",
@@ -29,7 +29,7 @@
     "checks.json": "741d5cf51d9b80d5e8122b71c679161098b815a64fa4c1c460afbf165c9a99e0",
     "intake.json": "367ba73b510b6efc0fbc9e6c0a057a8d92a2608ecc0a57afd05fec095fb667de",
     "original.txt": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
-    "clarified_axioms.json": "df2a9ec90171fb4d58ecb59749b710a24639189998ff5a0631382483584f5d57",
+    "clarified_axioms.json": "2f90b183dbf804e3e3c0269f2aa60c145d1e6da560c2369909f04a1fdacaffa2",
     "product-documents.json": "899bd18e8eccbcbe4764696bb345755d51e3f622a447b3ef88acf5c2b28cb806"
   },
   "tasks": [
@@ -46,7 +46,7 @@
       "documentPaths": [
         "docs/behavior/94dc4cf04e35025e250f.md"
       ],
-      "head": "175950c20585251102ee72f3c04586f7b3e217e4",
+      "head": "3693e66b51faf550a6b078b8a4e9104e2b26f474",
       "lockHashes": {
         "raw_order.txt": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
         "scope.json": "8fe8cf901165f19cd33df0bb6e4fa08331eb52f65cb1de21c425adf0acbf5d14",
@@ -56,19 +56,19 @@
         "interface-handoff.json": "ec1ef03746021f67e2153a73497dd5bed4ac11979652ee9371ed0e5e3deed998",
         "worker-limits.json": "1ece18f343041c07caa435500cfe09662a8df58f469e0d88d2034f2ecefef81c",
         "orders.md": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
-        "clarified_axioms.json": "df2a9ec90171fb4d58ecb59749b710a24639189998ff5a0631382483584f5d57",
+        "clarified_axioms.json": "2f90b183dbf804e3e3c0269f2aa60c145d1e6da560c2369909f04a1fdacaffa2",
         "checks.json": "5cf08a8682e40dc50076b24f6d5af497df3381cbddd4bb4927a2551e196cdc32",
         "product-documents.json": "9ebf5b7c758c0a9f32d4bdff9a93e0de8c99f757cff4272329b63b241397b4e6",
         "retry-budget.json": "dc89400c711cda649ac7517e0e5a9d8a7ddcf6f1d57dd8238654f0383c624473"
       },
-      "token": "5a3fddfb-3ea2-4a4c-8d36-f3f0fc72f477",
+      "token": "ebc4e967-18b5-416e-8ddf-17cdc7d7c11e",
       "lockRevision": 2,
-      "lockHash": "3beca26469af767449de8fa8e686e23098fb411425a4162680f9e246a16db85a",
+      "lockHash": "a7016d0c7f7883fe82d90540ca8495895abda33eb869ee1351b05424decdf11f",
       "razborHistory": [
         {
           "revision": 2,
           "filename": "razbor-TASK-01.json",
-          "digest": "1f885ff640fcc65b058ae4833bc5b5a484a88e13eb01193306e07981d2675836"
+          "digest": "396371419adcbffca84feb97a117cb982227c07c8f2d37d4bc2989e27871291e"
         }
       ]
     }

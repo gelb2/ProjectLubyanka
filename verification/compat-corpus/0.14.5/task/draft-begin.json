@@ -1,13 +1,13 @@
 {
   "root": "/fixture/repo",
-  "task": "5b8f35f8-ea2d-430d-8d09-caca4a0f9283",
+  "task": "86f5ee78-adc6-4c8a-b040-66ae1dd8119a",
   "kind": "development",
   "intakeVersion": 1,
   "resumed": false,
   "instruction": "1. Set x.cjs to value 1.\n",
   "branch": "feature/draft",
-  "head": "27dd4ce21c17501ebf97f18ec7caee1d316e478f",
-  "baseline": "27dd4ce21c17501ebf97f18ec7caee1d316e478f",
+  "head": "20a85e6a0e71bb291de93b367e9ee421e0b969a4",
+  "baseline": "20a85e6a0e71bb291de93b367e9ee421e0b969a4",
   "hashes": {
     "lubyanka.json": "a5379d1f332ebd6941572b76304ab9fa26db1c35e63d271fa0dfb86c44124d62",
     "AGENTS.md": "bfcb2a3fd558e3b9d8f199b43c7eddf027f546ba94ef74d2d0149e2dea3469c8",
@@ -18,7 +18,7 @@
   "reconsiderPhrases": [
     "근거는 없습니다"
   ],
-  "reviewPath": "/fixture/repo/.git/lubyanka/review-5b8f35f8-ea2d-430d-8d09-caca4a0f9283.json",
+  "reviewPath": "/fixture/repo/.git/lubyanka/review-86f5ee78-adc6-4c8a-b040-66ae1dd8119a.json",
   "receipts": {},
   "recoveryRequired": false
 }

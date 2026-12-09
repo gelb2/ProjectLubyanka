@@ -26,12 +26,12 @@
   "remaining": [],
   "verification": {
     "stage": "feature",
-    "tree": "65b26957bdf27bc35dd07c282ace28408991f6e3",
-    "sharashka": "/fixture/repo/.git/lubyanka/evidence-a8bc77f0-23e1-4b35-8879-975f9bd3b3b9-feature.json",
+    "tree": "abecd34151b2bf62b966faf822ec2d5d239ccecd",
+    "sharashka": "/fixture/repo/.git/lubyanka/evidence-d1f1c32e-68d3-4249-99c8-3415b3d2277c-feature.json",
     "workflow": {
-      "campaign": "d0a2c066fd4cec7d4ba5e660b7c732eccec5af7778e06d5c853cfca78e0abb78",
-      "head": "37e4bad2471001f757d9f1ffbb25ffd239ea54a4",
-      "task": "a8bc77f0-23e1-4b35-8879-975f9bd3b3b9",
+      "campaign": "96a94f62a895ba4e7f6f7a8c3c76dc88400a3f5541be0e20909b5f7b4661e5c3",
+      "head": "ab7f00ef7415bb2fd7566da97ff6bc4bcd621751",
+      "task": "d1f1c32e-68d3-4249-99c8-3415b3d2277c",
       "revision": 9
     },
     "report": {
@@ -40,7 +40,7 @@
           "id": "CONTRACT",
           "case": "contract",
           "outcome": "verified",
-          "target": "feature:65b26957bdf27bc35dd07c282ace28408991f6e3",
+          "target": "feature:abecd34151b2bf62b966faf822ec2d5d239ccecd",
           "statement": "Contract file is present",
           "evidence": [
             {
@@ -59,7 +59,7 @@
           "reason": "Checked the contract attachment"
         }
       ],
-      "verifierCommit": "bbac44ebb8b594e01f1e54be04799e9c641a8c8e"
+      "verifierCommit": "be8088683736f00cdfa88728ef96e45382e31109"
     }
   },
   "oracleIssues": []

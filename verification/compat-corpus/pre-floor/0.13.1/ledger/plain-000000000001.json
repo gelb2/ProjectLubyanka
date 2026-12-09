@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "portProtocol": 4,
+  "retryVersion": 2,
+  "revision": 1,
+  "inputRevision": 1,
+  "campaign": "4db3cb15e5bf39b36e40a060db73f90703a072c85fe19e77f29f461387876051",
+  "ref": "refs/heads/feature/plain",
+  "head": "53fe0257ec6f8f08d306aa2d6f43e51447776c80",
+  "originHead": "53fe0257ec6f8f08d306aa2d6f43e51447776c80",
+  "dependencies": {
+    "TASK-01": []
+  },
+  "settlements": [],
+  "plan": {
+    "task": "55640c6b-d8f8-4d0c-b8e6-06112f6b62b1",
+    "head": "53fe0257ec6f8f08d306aa2d6f43e51447776c80",
+    "instruction": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
+    "receipt": "e3818925044f5d0d4659467b79684e13c6be348d4be63e2ec104d2a1634142dd",
+    "intakeSeal": "04cfb7a24c5d55d57890b95e62263d34f228dc2e10604b2b218c594918d15408"
+  },
+  "intakeSeal": "04cfb7a24c5d55d57890b95e62263d34f228dc2e10604b2b218c594918d15408",
+  "digests": {
+    "orders.md": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
+    "gost.json": "ba189cc4e714d4e83e9cc53f36ad2616b4ebfaf0652e4787141434f3673c4907",
+    "scope.json": "89d9dc6d6b77dcf498b48a73be150c69049f2ac0168b840ec1d08be44d67bfe5",
+    "basis.json": "4d8b8709917c0f25ee8eef2e9a71bf3b31848fb54592cbf8437d3a81bad7dbc6",
+    "checks.json": "b3bba66e6da040f6d8873d31a3e538c8a3037eeed9c2b2fbac6b42277300e97f",
+    "intake.json": "367ba73b510b6efc0fbc9e6c0a057a8d92a2608ecc0a57afd05fec095fb667de",
+    "original.txt": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
+    "clarified_axioms.json": "b4bd31f0ac33a73e3e520f2b00f2a209606e7ac1ac330aac9eb64a03342587b3",
+    "product-documents.json": "899bd18e8eccbcbe4764696bb345755d51e3f622a447b3ef88acf5c2b28cb806"
+  },
+  "tasks": [
+    {
+      "id": "TASK-01",
+      "start": 0,
+      "end": 25,
+      "rawStart": 0,
+      "rawEnd": 25,
+      "requiresApproval": false,
+      "state": "PENDING",
+      "attempt": 0,
+      "rawHash": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d"
+    }
+  ],
+  "invariants": []
+}

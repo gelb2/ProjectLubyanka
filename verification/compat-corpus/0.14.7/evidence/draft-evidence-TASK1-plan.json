@@ -1,8 +1,8 @@
 {
-  "task": "020c8bb8-1562-4c99-ace3-6f313999a75f",
+  "task": "1356feff-5866-4443-8f7c-3ec48c28b91e",
   "phase": "plan",
-  "tree": "370a2e0e150a2ca947f02dda0e949d13b1546188",
-  "parent": "f2991d76c52c93bfad511aa7e86c9863c55caa5a",
+  "tree": "937600555c926616cd0180d45868c891d0d33749",
+  "parent": "b506f292898e9041c716827648f3915931f0023c",
   "checks": [
     {
       "exitCode": 0,
@@ -11,12 +11,12 @@
     }
   ],
   "image": "sha256:4f2c5f5e4cdf7df6c697ae92f4a2538eadfd7def54a9cf1c8b86fcae17365e6b",
-  "intakeSeal": "dd7682944e9259bb2574162feb72cc91d0d95a6d9534cc77a390f6fd1e575011",
+  "intakeSeal": "35dc298f69f53a48d221b59876ee391ba68a5b92a68c3072922e8beb46ee49d0",
   "planReview": {
     "exitCode": 0,
     "stdout": "{\"accepted\":true,\"reasons\":[\"Pinned order and contract file\"],\"coverage\":[{\"quote\":\"1. Set x.cjs to value 1.\\n\",\"ids\":[\"CONTRACT\"]}]}\n",
     "stderr": "",
-    "tree": "370a2e0e150a2ca947f02dda0e949d13b1546188",
+    "tree": "937600555c926616cd0180d45868c891d0d33749",
     "unlinked": []
   },
   "verdict": {

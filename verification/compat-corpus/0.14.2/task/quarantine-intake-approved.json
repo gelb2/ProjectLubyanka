@@ -1,13 +1,13 @@
 {
   "root": "/fixture/repo",
-  "task": "9796b7e6-6797-4026-82a5-48ad63610d5e",
+  "task": "2f228a91-541f-476e-80cc-bc7b8b92bada",
   "kind": "development",
   "intakeVersion": 1,
   "resumed": false,
   "instruction": "1. Set x.cjs to value 1.\n",
   "branch": "feature/stuck",
-  "head": "78f6f38940dde0ad95cc6e048c3b2af19601fb5c",
-  "baseline": "78f6f38940dde0ad95cc6e048c3b2af19601fb5c",
+  "head": "22fdeb3b6eee3cde8dd14e9086d8184e9b6edd5a",
+  "baseline": "22fdeb3b6eee3cde8dd14e9086d8184e9b6edd5a",
   "hashes": {
     "lubyanka.json": "8eed0aeee35085603bb922f7d76f17c753f9f4d53c9ce4e4ee66c4d3e257f513",
     "AGENTS.md": "bfcb2a3fd558e3b9d8f199b43c7eddf027f546ba94ef74d2d0149e2dea3469c8",
@@ -16,14 +16,14 @@
     "LUBYANKA-SELF-CRITIQUE.md": "8480825c0af535f2663727e787dba7f18e5a1d331b85c36e4a99f3d3fbd2bc28"
   },
   "reconsiderPhrases": [],
-  "reviewPath": "/fixture/repo/.git/lubyanka/review-9796b7e6-6797-4026-82a5-48ad63610d5e.json",
+  "reviewPath": "/fixture/repo/.git/lubyanka/review-2f228a91-541f-476e-80cc-bc7b8b92bada.json",
   "receipts": {},
   "recoveryRequired": false,
   "intake": {
     "status": "approved",
     "record": {
-      "task": "9796b7e6-6797-4026-82a5-48ad63610d5e",
-      "head": "78f6f38940dde0ad95cc6e048c3b2af19601fb5c",
+      "task": "2f228a91-541f-476e-80cc-bc7b8b92bada",
+      "head": "22fdeb3b6eee3cde8dd14e9086d8184e9b6edd5a",
       "rawHash": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
       "inputs": {
         "orders.md": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
@@ -79,7 +79,7 @@
       "extraction": 1,
       "scopeValidation": 2
     },
-    "digest": "ae1c6dcfaf4c5f341e96ad606ca34335a2aabeb8299567fd0f4b8edef8e65cf3",
+    "digest": "7835ca312c3ef1e3c008e334729f46fc7e5d1d493a9f8af3f509b5ad39689309",
     "decisions": [
       {
         "id": "Q1",
@@ -99,6 +99,6 @@
         }
       ]
     },
-    "seal": "7bb21c91a34db629e3e0fccd1496041faaeabeaa318cf8fc43e5f3fcaf9574c4"
+    "seal": "ee3462103608fcb3abd86c726347a19679cee59c04831336af31ca2b730ba251"
   }
 }

@@ -4,23 +4,23 @@
   "retryVersion": 2,
   "revision": 1,
   "inputRevision": 1,
-  "campaign": "1cfbbffb064e6dfa8f4eac7fa7ccab583ffb6a4c5430b460638b95522f0f30f4",
+  "campaign": "131e8ac2524777bbb5a372acdde1e77410755763b3ce95b55b94f082e2d9fd78",
   "ref": "refs/heads/feature/stuck",
-  "head": "71f9a92951d1f7680725e279ee315b7adf73a49f",
-  "originHead": "71f9a92951d1f7680725e279ee315b7adf73a49f",
-  "integrationHead": "71f9a92951d1f7680725e279ee315b7adf73a49f",
+  "head": "60aa9b9dbbeadf7e8c12c031aa587090fc895230",
+  "originHead": "60aa9b9dbbeadf7e8c12c031aa587090fc895230",
+  "integrationHead": "60aa9b9dbbeadf7e8c12c031aa587090fc895230",
   "dependencies": {
     "TASK-01": []
   },
   "settlements": [],
   "plan": {
-    "task": "fc74c9c6-b28f-470d-905a-9e5bff8d3d2e",
-    "head": "71f9a92951d1f7680725e279ee315b7adf73a49f",
+    "task": "dd47051b-4a5f-4b54-a78e-6722f91bc366",
+    "head": "60aa9b9dbbeadf7e8c12c031aa587090fc895230",
     "instruction": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
-    "receipt": "306f9c1b944c750e0b32ee2036f10070c8533934fe00a28b6f10eee4ae8335f3",
-    "intakeSeal": "41079794721ddf77816231001e54fa5283fad6e95f63275b78797a0932b58be1"
+    "receipt": "cfa4507628bb9260b7128d5965f44721559984b42e4af4da7a90b7d24c61158a",
+    "intakeSeal": "0537db584fd0a959d6ba0eff6cb3832d9d715d4d4251d51d442022fcde7855aa"
   },
-  "intakeSeal": "41079794721ddf77816231001e54fa5283fad6e95f63275b78797a0932b58be1",
+  "intakeSeal": "0537db584fd0a959d6ba0eff6cb3832d9d715d4d4251d51d442022fcde7855aa",
   "digests": {
     "orders.md": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
     "gost.json": "ba189cc4e714d4e83e9cc53f36ad2616b4ebfaf0652e4787141434f3673c4907",
@@ -29,7 +29,7 @@
     "checks.json": "741d5cf51d9b80d5e8122b71c679161098b815a64fa4c1c460afbf165c9a99e0",
     "intake.json": "367ba73b510b6efc0fbc9e6c0a057a8d92a2608ecc0a57afd05fec095fb667de",
     "original.txt": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
-    "clarified_axioms.json": "57a216637809c38bcfd6dd35aeb4d79317d89b0f0823846535d6919ac456a7ff",
+    "clarified_axioms.json": "af0010d295ca4d651e3b4dbddf68916bcf2835a662978ec02046aca71ca93546",
     "product-documents.json": "899bd18e8eccbcbe4764696bb345755d51e3f622a447b3ef88acf5c2b28cb806"
   },
   "tasks": [
