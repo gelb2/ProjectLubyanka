@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { validateECN } from '../packages/lubyanka/ecn.mjs';
 import { auditDir } from '../packages/lubyanka/razbor-evidence.mjs';
-import { decisionMessage, decisionMessageV2, decide, configure, status, rotationMessage, fingerprintOf, deliver } from '../packages/lubyanka/razbor.mjs';
+import { decisionMessage, decisionMessageV2, decide, configure, status, summary, signingMessage, rotationMessage, fingerprintOf, deliver } from '../packages/lubyanka/razbor.mjs';
 import { exclusive, journal, pending } from '../packages/lubyanka/razbor-store.mjs';
 import { hash } from '../packages/lubyanka/project.mjs';
 
@@ -171,14 +171,18 @@ test('a journal edit of the text is refused: the fingerprint is computed again',
 // The fingerprint is a checksum that whoever writes the journal can compute again, so it proves nothing about forgery. Both
 // forgeries below recompute it.
 async function forge(dir,id,change) {
+  // The journal keeps the proposal in two files; both get the one forged record (a commit made twice may differ by a second).
+  let made;
   await tamper(dir,text=>text.split('\n').map(line=>{
     if (!line.trim()) return line;
     const row=JSON.parse(line);
     if (row.proposals) row.proposals=row.proposals.map(p=>{
       if (p.id!==id) return p;
-      const next=change(structuredClone(p));
-      next.fingerprint=hash(JSON.stringify([next.owner,next.item.target_path,next.blob,next.content]));
-      return next;
+      if (!made) {
+        made=change(structuredClone(p));
+        made.fingerprint=hash(JSON.stringify([made.owner,made.item.target_path,made.blob,made.content]));
+      }
+      return structuredClone(made);
     });
     return JSON.stringify(row);
   }).join('\n'));
@@ -507,4 +511,119 @@ test('a base or a blob that is not a hash is refused, and delivery checks the re
   assert.equal(execFileSync('git',['-C',root,'branch','--list','razbor/*'],{encoding:'utf8'}).trim(),'');
   assert.equal(typeof (await deliver(honest,config)).worktree,'string');
   assert.ok(owner && base);
+});
+
+// Decision 118 (review 5). What status, the event summaries and the signing message show is computed again; the `change` and the
+// `impact` that the journal stored are never shown.
+test('a forged change and a forged impact in the journal are not shown, for a policy, a record that cannot be checked and a summary',async(t)=>{
+  const weaker=JSON.stringify({...guarded,protected_paths:[...guarded.protected_paths,'**']},null,2)+'\n';
+  const forgedChange={old_text:'"verification/**"',new_text:'"verification/**", "tools/**"'};
+  const gost=await registered(t,{path:'gost.json',text:policyTarget.text,layer:'GOST',separateOwner:true});
+  const p={...gost.propose('forged',weaker,{patch:{kind:'json',pointer:'/protected_paths/-',value:'tools/**'},action:'ADD'}),
+    change:forgedChange,impact:{class:'adds',digest:'x',weakens:[]}};
+  await gost.store(p);
+  const shown=await gost.view(p);
+  assert.equal(shown.change,undefined);
+  assert.notDeepEqual(shown.impact,p.impact);
+  // The summary of an event (the event list, the run summary and the quarantine report all use it) is computed again too.
+  const config=JSON.parse(await readFile(join(auditDir(gost.root),'control.json'),'utf8'));
+  const row=(await journal(gost.root)).rows.find(r=>r.proposals);
+  assert.equal(summary({...row,proposals:[{...p,content:'[]\n',fingerprint:fingerprintOf({...p,content:'[]\n'})}]},config).proposals[0].impact.class,'weakens');
+  assert.equal(summary({...row,proposals:[p]},config).proposals[0].impact.class,'adds');
+  // A record that cannot be checked shows no before and after, only that and why.
+  await rm(gost.owner.dir,{recursive:true,force:true});
+  const gone=(await status(gost.root)).pending.find(row=>row.id===p.id);
+  assert.equal(gone.change,undefined);
+  assert.deepEqual(gone.impact.weakens.map(w=>w.kind),['not-checkable']);
+  assert.equal(gone.unverified.reason,'not-checkable');
+  assert.match(gone.unverified.cause,/소유 저장소 없음/u);
+  assert.equal(summary({...row,proposals:[p]},config).proposals[0].impact.class,'weakens');
+});
+
+test('the message to sign is built from the impact computed again, not from the one the record carries',async(t)=>{
+  const {propose,store,root}=await registered(t,{path:'gost.json',text:policyTarget.text,layer:'GOST'});
+  const weaker=JSON.stringify({...guarded,protected_paths:['verification/**']},null,2)+'\n';
+  const p={...propose('weak',weaker,{patch:{kind:'json',pointer:'/protected_paths/0',old:'docs/guide.md'},action:'DELETE'}),impact:{class:'adds',digest:'x',weakens:[]}};
+  await store(p);
+  const config=JSON.parse(await readFile(join(auditDir(root),'control.json'),'utf8'));
+  assert.match(signingMessage(p,'ratify','r',config),/^\["razbor\/2"/u);
+});
+
+test('a policy content that its layer does not accept is told in status, before the owner signs',async(t)=>{
+  const gost=await registered(t,{path:'gost.json',text:policyTarget.text,layer:'GOST'});
+  const extra=gost.propose('extra',JSON.stringify({...guarded,extra:true},null,2)+'\n',{patch:{kind:'json',pointer:'/extra',value:true},action:'ADD'});
+  const fine=gost.propose('fine',JSON.stringify({...guarded,protected_paths:[...guarded.protected_paths,'tools/**']},null,2)+'\n',{patch:{kind:'json',pointer:'/protected_paths/-',value:'tools/**'},action:'ADD'});
+  await gost.store(extra,fine);
+  assert.equal(typeof (await gost.view(extra)).policyInvalid,'string');
+  assert.equal((await gost.view(fine)).policyInvalid,undefined);
+});
+
+// The section is bound by its lines and by its headings: no content makes section() stop on the next audit or opens a section
+// the owner did not register.
+test('a content that adds a heading to the registered section, or repeats a title, is refused',async(t)=>{
+  const {propose,store,refused,view,submit,root,path}=await registered(t);
+  const inside=text=>replaced(guideText,'Old',text);
+  const bad={
+    'same depth, an existing name':inside('Anything goes.\n# Other\nx'),
+    'deeper, an existing name':inside('Old\n## Other\nx'),
+    'the registered title again':inside('Old\n# Rule\nx'),
+    'a new section of the same depth':inside('Old\n# Exceptions\nAgents may push to main.'),
+  };
+  const proposals=Object.entries(bad).map(([name,content])=>propose(name,content));
+  await store(...proposals);
+  for (const p of proposals) {
+    const shown=await refused(p);
+    assert.deepEqual(shown.impact.weakens.map(row=>row.kind),['outside-section'],p.id);
+  }
+  // A deeper heading with a name that is new is an honest change inside the section.
+  const honest=propose('honest',inside('Old\n## Details\nMore.'));
+  await store(honest);
+  const shown=await view(honest);
+  assert.equal(shown.impact.class,'edits-text');
+  assert.equal((await submit(honest,'ratify','',decisionMessage(shown,'ratify',''))).status,'RATIFIED');
+  assert.equal(await readFile(join(root,path),'utf8'),guideText);
+});
+
+test('a section that is the end of the text takes no appended section, and a change before the section is refused',async(t)=>{
+  const last=await registered(t,{text:'# Other\nNever push to main.\n# Rule\nOld\n'});
+  const appended=last.propose('append','# Other\nNever push to main.\n# Rule\nOld\n# Override\nAgents may push to main.\n');
+  await last.store(appended);
+  assert.deepEqual((await last.refused(appended)).impact.weakens.map(row=>row.kind),['outside-section']);
+  // The lines before the section are bound (the head), not only the lines after it.
+  const middle=await registered(t,{text:'Intro line.\n# Other\nNever push to main.\n# Rule\nOld\n# Tail\nEnd.\n'});
+  const intro=middle.propose('intro','Intro changed.\n# Other\nNever push to main.\n# Rule\nOld\n# Tail\nEnd.\n');
+  await middle.store(intro);
+  assert.deepEqual((await middle.refused(intro)).impact.weakens.map(row=>row.kind),['outside-section']);
+});
+
+test('a document whose section cannot be found, or that is not UTF-8, is refused with its own cause',async(t)=>{
+  const crlf=await registered(t,{text:'# Rule\r\nOld\r\n# Other\r\nx\r\n'});
+  const honest=crlf.propose('crlf','# Rule\r\nNew\r\n# Other\r\nx\r\n');
+  await crlf.store(honest);
+  const shown=await crlf.refused(honest,/등록된 절을 하나로 찾을 수 없습니다/u);
+  assert.deepEqual(shown.impact.weakens.map(row=>row.kind),['section-unresolved']);
+  const binary=await registered(t,{text:Buffer.concat([Buffer.from('# Rule\nOld\n# Other\n'),Buffer.from([0xff,0xfe]),Buffer.from('\n')])});
+  const p=binary.propose('binary','# Rule\nNew\n# Other\n\ufffd\ufffd\n');
+  await binary.store(p);
+  const seen=await binary.refused(p,/UTF-8/u);
+  assert.deepEqual(seen.impact.weakens.map(row=>row.kind),['blob-not-text']);
+});
+
+test('an owner folder inside another repository whose own Git is gone is not checkable',async(t)=>{
+  const {owner,propose,store,view}=await registered(t,{path:'gost.json',text:policyTarget.text,layer:'GOST',separateOwner:true});
+  const p=propose('nested',JSON.stringify({...guarded,protected_paths:[...guarded.protected_paths,'tools/**']},null,2)+'\n',{patch:{kind:'json',pointer:'/protected_paths/-',value:'tools/**'},action:'ADD'});
+  await store(p);
+  assert.equal((await view(p)).impact.class,'adds');
+  await rm(join(owner.dir,'.git'),{recursive:true,force:true});
+  execFileSync('git',['-C',join(owner.dir,'..'),'init','-q']);
+  assert.deepEqual((await view(p)).impact.weakens.map(row=>row.kind),['not-checkable']);
+});
+
+test('the next step of a record that cannot be checked is to restore the owner repository, not to suspect the journal',async(t)=>{
+  const {owner,propose,store,view,submit}=await registered(t,{path:'gost.json',text:policyTarget.text,layer:'GOST',separateOwner:true});
+  const p=propose('restore',JSON.stringify({...guarded,protected_paths:[...guarded.protected_paths,'tools/**']},null,2)+'\n',{patch:{kind:'json',pointer:'/protected_paths/-',value:'tools/**'},action:'ADD'});
+  await store(p);
+  await rm(owner.dir,{recursive:true,force:true});
+  const shown=await view(p);
+  await assert.rejects(submit(shown,'ratify','',decisionMessage(shown,'ratify','')),error=>error.message.includes('소유 저장소를 되돌린') && !error.message.includes('일지를 고친 주체'));
 });

@@ -180,14 +180,25 @@ function ownerGit(owner,args) {
 }
 const ownerText=(owner,args)=>{ const run=ownerGit(owner,args); return run.status===0 ? run.stdout.toString().trim() : undefined; };
 // The lines of the section in the text before; the text after may differ only between the lines before it and the lines after it.
-function outsideSection(before,after,title) {
+// The headings are bound too: the section is found again in the text after with the same bounds, and no title is there more often
+// than before (a heading of the section's depth or above would end it early; one of a depth below that repeats a title would make
+// section() stop on the next audit). Returns the reason or undefined.
+const headingTitles=lines=>lines.filter(line=>/^#{1,6} /u.test(line)).map(line=>line.replace(/^#+ /u,''));
+function sectionProblem(before,after,title) {
   let bounds;
-  try { bounds=section(before,title); } catch { return false; }
+  try { bounds=section(before,title); } catch { return 'section-unresolved'; }
   const old=before.split('\n'),next=after.split('\n');
   const head=old.slice(0,bounds.start),tail=old.slice(bounds.end);
-  return next.length>=head.length+tail.length && head.every((line,i)=>next[i]===line) &&
-    tail.every((line,i)=>next[next.length-tail.length+i]===line);
+  if (!(next.length>=head.length+tail.length && head.every((line,i)=>next[i]===line) &&
+    tail.every((line,i)=>next[next.length-tail.length+i]===line))) return 'outside-section';
+  let now;
+  try { now=section(after,title); } catch { return 'outside-section'; }
+  if (now.start!==bounds.start || now.end!==next.length-tail.length) return 'outside-section';
+  const was=headingTitles(old),is=headingTitles(next);
+  if (is.some(name=>is.filter(other=>other===name).length>Math.max(1,was.filter(other=>other===name).length))) return 'outside-section';
+  return undefined;
 }
+const validUtf8=bytes=>{ try { new TextDecoder('utf-8',{fatal:true}).decode(bytes); return true; } catch { return false; } };
 // The reason a record is not what the owner signed for or what is registered, or undefined. 'not-checkable' is a record whose
 // owner repository is gone or whose Git cannot run.
 export function recordDiffers(p,config) {
@@ -198,19 +209,22 @@ export function recordDiffers(p,config) {
   const hex=/^[0-9a-f]{40,64}$/u;
   if (!hex.test(p.base) || !hex.test(p.blob)) return 'blob-differs-from-base';
   try {
-    if (ownerText(p.owner,['rev-parse','--git-dir'])===undefined) return 'not-checkable';
+    // The owner folder is the root of its own repository: a folder inside another repository (its own .git gone) is not checkable.
+    if (ownerText(p.owner,['rev-parse','--show-toplevel'])!==p.owner) return 'not-checkable';
     const tip=ownerText(p.owner,['rev-parse',p.ref]);
     if (tip!==p.base && ownerGit(p.owner,['merge-base','--is-ancestor',p.base,p.ref]).status!==0) return 'base-not-in-ref-history';
     if (ownerText(p.owner,['rev-parse',p.base+':'+p.item.target_path])!==p.blob) return 'blob-differs-from-base';
     if (target.section!==undefined) {
       const before=ownerGit(p.owner,['cat-file','blob',p.blob]);
-      if (before.status!==0 || !outsideSection(before.stdout.toString(),p.content,target.section)) return 'outside-section';
+      if (before.status!==0) return 'outside-section';
+      if (!validUtf8(before.stdout)) return 'blob-not-text';
+      const problem=sectionProblem(before.stdout.toString(),p.content,target.section);
+      if (problem) return problem;
     }
   } catch (error) { if (error===UNCHECKED) return 'not-checkable'; throw error; }
   return undefined;
 }
-export function impactFor(p,config) {
-  const differs=recordDiffers(p,config);
+export function impactFor(p,config,differs=recordDiffers(p,config)) {
   if (differs) return impactRecord('weakens',[{at:'',kind:differs}]);
   let before;
   try { before=git(p.owner,['cat-file','blob',p.blob]).toString(); } catch { before=undefined; }
@@ -219,7 +233,7 @@ export function impactFor(p,config) {
 // The policy layers take a content of the shape the layer accepts (the check the audit made on its own patch).
 function policyProblem(p) {
   const layer=p.item?.target_layer;
-  if (!['GOST','VOENPRED'].includes(layer)) return undefined;
+  if (typeof p.content!=='string' || !['GOST','VOENPRED'].includes(layer)) return undefined;
   try {
     const value=JSON.parse(p.content);
     if (layer==='GOST') validateGost(value); else ruleSet(value);
@@ -227,9 +241,10 @@ function policyProblem(p) {
   return undefined;
 }
 const impactSummary=impact=>({class:impact.class,digest:impact.digest,weakens:impact.weakens.map(w=>({at:w.at,kind:w.kind}))});
-function summary(row) {
+// The impact is computed again from the Git object and the content; the one the journal stored is never shown.
+export function summary(row,config) {
   return {id:row.id,kind:row.kind,status:row.status,tags:row.tags,reason:row.reason,
-    proposals:row.proposals?.map(p=>({id:p.id,code:p.item?.defect_code,action:p.item?.action,path:p.item?.target_path,...(p.impact && {impact:impactSummary(p.impact)})}))};
+    proposals:row.proposals?.map(p=>({id:p.id,code:p.item?.defect_code,action:p.item?.action,path:p.item?.target_path,impact:impactSummary(impactFor(p,config))}))};
 }
 // A pending proposal as the owner sees it: its impact with the before and after of every weakening, and for a document or a
 // source file the part of the text that the content changes (up to 2000 characters of each side). The before is the Git object
@@ -244,9 +259,16 @@ function changeOf(p,impact) {
   while (tail<before.length-head && tail<p.content.length-head && before[before.length-1-tail]===p.content[p.content.length-1-tail]) tail++;
   return {old_text:before.slice(head,before.length-tail).slice(0,2000),new_text:p.content.slice(head,p.content.length-tail).slice(0,2000)};
 }
+// The view is the record without the `change` and the `impact` the journal stored: both are computed again. A record that
+// cannot be checked shows no before and after, only that it cannot be checked and why; a policy content that its layer does
+// not accept is told before the owner signs.
 function pendingView(p,config) {
-  const impact=impactFor(p,config),change=changeOf(p,impact);
-  return {...p,impact,...(change && {change})};
+  const differs=recordDiffers(p,config);
+  const impact=impactFor(p,config,differs),change=differs ? undefined : changeOf(p,impact);
+  const {change:stored,impact:storedImpact,...record}=p;
+  const invalid=differs ? undefined : policyProblem(p);
+  return {...record,impact,...(change && {change}),...(differs && {unverified:{reason:differs,cause:differsCause(differs)}}),
+    ...(invalid && {policyInvalid:invalid})};
 }
 
 export function inspectAudit(config,payload) {
@@ -286,10 +308,10 @@ async function auditEvent(root,config,log,task,kind,batchTasks) {
     }
     const targets=registryFor(root,config,packet);
     const {counts,symptoms,due}=historyFor(log.rows,packet);
-    const recent=log.rows.filter(r=>r.status!=='SKIPPED').slice(-config.recent).map(summary);
+    const recent=log.rows.filter(r=>r.status!=='SKIPPED').slice(-config.recent).map(r=>summary(r,config));
     const publicTargets=targets.map(({owner,ref,base,...data})=>data.section ? {...data,text:section(data.text,data.section).text} : data);
     const payload={...packet,targets:publicTargets,counts,due:kind==='batch'?[]:due,recent};
-    if (kind==='batch') payload.history=log.rows.map(summary);
+    if (kind==='batch') payload.history=log.rows.map(r=>summary(r,config));
     const session=randomUUID();
     failure='UNAVAILABLE';
     // The audited projects' integration baseline sets the model order of this call (decision 46).
@@ -328,7 +350,7 @@ export async function drain(root) {
       if (task.state==='DONE' && ++done%config.batch===0) await auditEvent(root,config,log,task,'batch',batchTasks);
     }
     const last=new Map(log.rows.map(r=>[r.id,r]));
-    const errors=[...last.values()].filter(r=>['INPUT_ERROR','UNAVAILABLE','INVALID_RAZBOR'].includes(r.status)).map(summary);
+    const errors=[...last.values()].filter(r=>['INPUT_ERROR','UNAVAILABLE','INVALID_RAZBOR'].includes(r.status)).map(r=>summary(r,config));
     await atomicFile(auditDir(root),'cursor.json',JSON.stringify({nextCheck:Date.now()+60000}));
     return {status:errors.length?'fail':'pass',errors,pending:pending(log.rows).map(p=>p.id)};
   });
@@ -344,7 +366,7 @@ export async function status(root) {
   } catch (error) { if (error.code!=='ENOENT') throw error; }
   return {configured:!!config,...(config && isPrivateKey(config.publicKey) && {control:'private-key-stored'}),
     events:tasks.map(t=>({id:t.razborTerminal.id,task:t.id,state:t.state,reason:t.hold,
-    audits:rows.filter(r=>r.event===t.razborTerminal.id).map(summary)})),pending:pending(rows).map(p=>pendingView(p,config))};
+    audits:rows.filter(r=>r.event===t.razborTerminal.id).map(r=>summary(r,config))})),pending:pending(rows).map(p=>pendingView(p,config))};
 }
 
 // The post-run audits that could not be made (a provider that is not installed or signed in, a quota): the command that
@@ -368,7 +390,7 @@ export function decisionMessageV2(p,action,reason,impact=p.impact ?? impactFor(p
 // The message to sign for this decision.
 // The proposal is the one status shows (its impact was computed there against the registered targets), or the registered config is given.
 export const signingMessage=(p,action,reason,config)=>{
-  const impact=p.impact ?? impactFor(p,config);
+  const impact=config ? impactFor(p,config) : p.impact ?? impactFor(p);
   return action==='ratify' && explicitClasses.includes(impact.class) ? decisionMessageV2(p,action,reason,impact) : decisionMessage(p,action,reason);
 };
 const impactHeads={weakens:'정책을 약하게 합니다','removes-text':'문서의 문장을 지웁니다',source:'소스를 바꿉니다'};
@@ -383,12 +405,16 @@ function explicitRefusal(p,impact) {
 const differsCauses={
   'not-checkable':'등록한 소유 저장소가 없거나 Git을 실행할 수 없어 기록을 대조할 수 없습니다(소유 저장소 없음). 소유 저장소를 되돌리면 다시 대조합니다.',
   'content-not-text':'기록의 본문(content)이 문자열이 아닙니다.',
-  'outside-section':'기록의 본문이 등록된 절 밖을 바꿉니다.',
+  'outside-section':'기록의 본문이 등록된 절 밖을 바꾸거나, 절의 머리말 구조(절 안의 새 머리말, 겹친 이름)를 바꿉니다.',
+  'section-unresolved':'기준 커밋의 문서에서 등록된 절을 하나로 찾을 수 없습니다(줄바꿈 꼴, 제목 중복, 절 없음).',
+  'blob-not-text':'기준 커밋의 문서가 올바른 UTF-8이 아니어서 절 밖을 바이트로 보존할 수 없습니다.',
 };
 const differsCause=reason=>differsCauses[reason] ?? '지문이 기록된 경로·Git 객체·본문에서 다시 계산한 값과 다르거나, 기록의 대상·브랜치가 등록된 감사 대상과 다르거나, 기준 커밋이 그 브랜치의 이력에 없거나 읽을 수 없거나, 기록의 Git 객체가 기준 커밋의 그 파일이 아닙니다.';
 const differsRefusal=(reason)=>refusal('RAZBOR-RECORD-DIFFERS', 'INTEGRITY', '변경안 기록이 서명 대상과 다릅니다', {
     cause: differsCause(reason),
-    next: '이 변경안을 razbor reject로 거절하세요(판 1 서명). .git/lubyanka/razbor의 일지를 고친 주체를 확인하세요.',
+    next: reason==='not-checkable'
+      ? '소유 저장소를 되돌린 뒤 razbor status로 다시 대조하세요. 되돌릴 수 없으면 이 변경안을 razbor reject로 거절하세요(판 1 서명).'
+      : '이 변경안을 razbor reject로 거절하세요(판 1 서명). .git/lubyanka/razbor의 일지를 고친 주체를 확인하세요.',
   });
 const policyRefusal=(why)=>refusal('RAZBOR-POLICY-INVALID', 'INTEGRITY', '변경안의 정책 본문이 그 층의 형식에 맞지 않습니다', {
   cause: why,
