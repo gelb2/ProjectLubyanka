@@ -12,6 +12,7 @@ import { auditDir } from '../packages/lubyanka/razbor-evidence.mjs';
 import { decisionMessage, decisionMessageV2, decide, configure, status, summary, signingMessage, rotationMessage, fingerprintOf, deliver } from '../packages/lubyanka/razbor.mjs';
 import { exclusive, journal, pending } from '../packages/lubyanka/razbor-store.mjs';
 import { hash } from '../packages/lubyanka/project.mjs';
+import { section } from '../packages/lubyanka/ssot.mjs';
 
 const packet={task_id:'TASK-01',kind:'task',state:'QUARANTINED',anti_priors:[],dissent:[],governed:false,simple:true,
   docs:[{path:'guide.md',section:'Rule',start:1,end:2}],
@@ -320,11 +321,29 @@ test('a journal edit that names a base and a ref made with commit-tree is refuse
     });
     assert.equal(stored.impact.class,'weakens',name);
     assert.deepEqual(stored.impact.weakens.map(row=>row.kind),[withRef ? 'target-not-registered' : 'base-not-in-ref-history'],name);
-    await refuse();
+    // A base outside the history of the registered ref ends as stale (a moved ref); a forged target is a record that differs.
+    if (withRef) await refuse();
+    else {
+      const row=await submit(stored,'ratify','r',decisionMessageV2(stored,'ratify','r'));
+      assert.equal(row.status,'STALE',name);
+      assert.equal(row.ref,undefined,name);
+    }
     assert.equal(JSON.stringify(JSON.parse(await readFile(join(root,'gost.json'),'utf8')).protected_paths),JSON.stringify(guarded.protected_paths));
     assert.equal(execFileSync('git',['-C',root,'branch','--list','razbor/*'],{encoding:'utf8'}).trim(),'',name);
-    assert.equal((await submit(stored,'reject','r',decisionMessage(stored,'reject','r'))).status,'REJECTED');
+    if (withRef) assert.equal((await submit(stored,'reject','r',decisionMessage(stored,'reject','r'))).status,'REJECTED');
   }
+});
+
+test('an integration branch that is rewritten after the proposal leaves the base out of its history: stale, nothing delivered',async(t)=>{
+  const {root,proposals:[proposal],submit,git}=await auditedRepository(t,[edit('ADD',{pointer:'/protected_paths/-',value:'tools/**'})]);
+  git('-c','user.email=t@example.invalid','-c','user.name=Test','commit','--amend','--allow-empty','-qm','base rewritten');
+  const [shown]=(await status(root)).pending;
+  assert.deepEqual(shown.impact.weakens.map(row=>row.kind),['base-not-in-ref-history']);
+  const row=await submit(proposal,'ratify','',decisionMessage(proposal,'ratify',''));
+  assert.equal(row.status,'STALE');
+  assert.equal(row.ref,undefined);
+  assert.equal(execFileSync('git',['-C',root,'branch','--list','razbor/*'],{encoding:'utf8'}).trim(),'');
+  assert.equal(JSON.stringify(JSON.parse(await readFile(join(root,'gost.json'),'utf8')).protected_paths),JSON.stringify(guarded.protected_paths));
 });
 
 test('a moved tip of the registered ref is stale, not a record that differs',async(t)=>{
@@ -565,7 +584,6 @@ test('a content that adds a heading to the registered section, or repeats a titl
   const inside=text=>replaced(guideText,'Old',text);
   const bad={
     'same depth, an existing name':inside('Anything goes.\n# Other\nx'),
-    'deeper, an existing name':inside('Old\n## Other\nx'),
     'the registered title again':inside('Old\n# Rule\nx'),
     'a new section of the same depth':inside('Old\n# Exceptions\nAgents may push to main.'),
   };
@@ -575,12 +593,19 @@ test('a content that adds a heading to the registered section, or repeats a titl
     const shown=await refused(p);
     assert.deepEqual(shown.impact.weakens.map(row=>row.kind),['outside-section'],p.id);
   }
-  // A deeper heading with a name that is new is an honest change inside the section.
-  const honest=propose('honest',inside('Old\n## Details\nMore.'));
-  await store(honest);
-  const shown=await view(honest);
-  assert.equal(shown.impact.class,'edits-text');
-  assert.equal((await submit(honest,'ratify','',decisionMessage(shown,'ratify',''))).status,'RATIFIED');
+  // A deeper heading is an honest change inside the section, whether its name is new or already used elsewhere in the document
+  // (only the registered heading is protected).
+  for (const [name,body] of [['new','## Details'],['existing','## Other']]) {
+    const honest=propose('honest-'+name,inside('Old\n'+body+'\nMore.'));
+    await store(honest);
+    const shown=await view(honest);
+    assert.equal(shown.impact.class,'edits-text',name);
+    const row=await submit(honest,'ratify','',decisionMessage(shown,'ratify',''));
+    assert.equal(row.status,'RATIFIED',name);
+    const delivered=await readFile(join(row.worktree,path),'utf8');
+    assert.equal(delivered,inside('Old\n'+body+'\nMore.'),name);
+    assert.equal(section(delivered,'Rule').start,section(guideText,'Rule').start,name);
+  }
   assert.equal(await readFile(join(root,path),'utf8'),guideText);
 });
 

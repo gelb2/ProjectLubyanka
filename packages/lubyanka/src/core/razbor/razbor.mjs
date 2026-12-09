@@ -180,10 +180,9 @@ function ownerGit(owner,args) {
 }
 const ownerText=(owner,args)=>{ const run=ownerGit(owner,args); return run.status===0 ? run.stdout.toString().trim() : undefined; };
 // The lines of the section in the text before; the text after may differ only between the lines before it and the lines after it.
-// The headings are bound too: the section is found again in the text after with the same bounds, and no title is there more often
-// than before (a heading of the section's depth or above would end it early; one of a depth below that repeats a title would make
-// section() stop on the next audit). Returns the reason or undefined.
-const headingTitles=lines=>lines.filter(line=>/^#{1,6} /u.test(line)).map(line=>line.replace(/^#+ /u,''));
+// The registered heading is bound too: the section is found again in the text after with the same bounds, so a heading of the
+// section's depth or above, or a second copy of the registered title, is refused. Other headings are not counted.
+// Returns the reason or undefined.
 function sectionProblem(before,after,title) {
   let bounds;
   try { bounds=section(before,title); } catch { return 'section-unresolved'; }
@@ -194,13 +193,13 @@ function sectionProblem(before,after,title) {
   let now;
   try { now=section(after,title); } catch { return 'outside-section'; }
   if (now.start!==bounds.start || now.end!==next.length-tail.length) return 'outside-section';
-  const was=headingTitles(old),is=headingTitles(next);
-  if (is.some(name=>is.filter(other=>other===name).length>Math.max(1,was.filter(other=>other===name).length))) return 'outside-section';
   return undefined;
 }
 const validUtf8=bytes=>{ try { new TextDecoder('utf-8',{fatal:true}).decode(bytes); return true; } catch { return false; } };
 // The reason a record is not what the owner signed for or what is registered, or undefined. 'not-checkable' is a record whose
 // owner repository is gone or whose Git cannot run.
+// A base outside the registered ref's history is a moved ref (develop's stale case), not a record that differs.
+const STALE_BASE='base-not-in-ref-history';
 export function recordDiffers(p,config) {
   if (p.fingerprint!==fingerprintOf(p)) return 'record-differs-from-fingerprint';
   if (typeof p.content!=='string') return 'content-not-text';
@@ -212,7 +211,7 @@ export function recordDiffers(p,config) {
     // The owner folder is the root of its own repository: a folder inside another repository (its own .git gone) is not checkable.
     if (ownerText(p.owner,['rev-parse','--show-toplevel'])!==p.owner) return 'not-checkable';
     const tip=ownerText(p.owner,['rev-parse',p.ref]);
-    if (tip!==p.base && ownerGit(p.owner,['merge-base','--is-ancestor',p.base,p.ref]).status!==0) return 'base-not-in-ref-history';
+    if (tip!==p.base && ownerGit(p.owner,['merge-base','--is-ancestor',p.base,p.ref]).status!==0) return STALE_BASE;
     if (ownerText(p.owner,['rev-parse',p.base+':'+p.item.target_path])!==p.blob) return 'blob-differs-from-base';
     if (target.section!==undefined) {
       const before=ownerGit(p.owner,['cat-file','blob',p.blob]);
@@ -405,16 +404,18 @@ function explicitRefusal(p,impact) {
 const differsCauses={
   'not-checkable':'등록한 소유 저장소가 없거나 Git을 실행할 수 없어 기록을 대조할 수 없습니다(소유 저장소 없음). 소유 저장소를 되돌리면 다시 대조합니다.',
   'content-not-text':'기록의 본문(content)이 문자열이 아닙니다.',
-  'outside-section':'기록의 본문이 등록된 절 밖을 바꾸거나, 절의 머리말 구조(절 안의 새 머리말, 겹친 이름)를 바꿉니다.',
+  'outside-section':'기록의 본문이 등록된 절 밖을 바꾸거나, 등록된 절의 제목·경계를 바꿉니다.',
   'section-unresolved':'기준 커밋의 문서에서 등록된 절을 하나로 찾을 수 없습니다(줄바꿈 꼴, 제목 중복, 절 없음).',
   'blob-not-text':'기준 커밋의 문서가 올바른 UTF-8이 아니어서 절 밖을 바이트로 보존할 수 없습니다.',
 };
-const differsCause=reason=>differsCauses[reason] ?? '지문이 기록된 경로·Git 객체·본문에서 다시 계산한 값과 다르거나, 기록의 대상·브랜치가 등록된 감사 대상과 다르거나, 기준 커밋이 그 브랜치의 이력에 없거나 읽을 수 없거나, 기록의 Git 객체가 기준 커밋의 그 파일이 아닙니다.';
+const differsCause=reason=>differsCauses[reason] ?? '기록이 등록된 감사 대상·기준 커밋과 다릅니다(지문, 대상·브랜치, 기준 커밋의 Git 객체).';
 const differsRefusal=(reason)=>refusal('RAZBOR-RECORD-DIFFERS', 'INTEGRITY', '변경안 기록이 서명 대상과 다릅니다', {
     cause: differsCause(reason),
     next: reason==='not-checkable'
       ? '소유 저장소를 되돌린 뒤 razbor status로 다시 대조하세요. 되돌릴 수 없으면 이 변경안을 razbor reject로 거절하세요(판 1 서명).'
-      : '이 변경안을 razbor reject로 거절하세요(판 1 서명). .git/lubyanka/razbor의 일지를 고친 주체를 확인하세요.',
+      : ['record-differs-from-fingerprint','content-not-text','section-unresolved'].includes(reason)
+        ? '이 변경안을 razbor reject로 거절하세요(판 1 서명). .git/lubyanka/razbor의 일지를 고친 주체를 확인하세요.'
+        : '이 변경안을 razbor reject로 거절하세요(판 1 서명). 고친 내용은 감사를 다시 돌려 새 변경안으로 만드세요.',
   });
 const policyRefusal=(why)=>refusal('RAZBOR-POLICY-INVALID', 'INTEGRITY', '변경안의 정책 본문이 그 층의 형식에 맞지 않습니다', {
   cause: why,
@@ -424,6 +425,7 @@ const policyRefusal=(why)=>refusal('RAZBOR-POLICY-INVALID', 'INTEGRITY', '변경
 // Called by decide after the signature; exported so that the check it repeats is tried by itself.
 export async function deliver(p,config) {
   const differs=recordDiffers(p,config);
+  if (differs===STALE_BASE) return {stale:true};
   if (differs) throw differsRefusal(differs);
   const branch='razbor/'+p.id;
   const ref='refs/heads/'+branch;
@@ -459,9 +461,13 @@ export async function decide(root,decision,path) {
     const signed=message=>{ try { return verify(null,Buffer.from(message),config.publicKey,Buffer.from(permit.signature,'base64')); } catch { return false; } };
     if (!p || typeof reason!=='string' || (decision==='reject' && !reason.trim())) throw signatureRefusal();
     const differs=decision==='ratify' ? recordDiffers(p,config) : undefined;
-    if (differs) throw differsRefusal(differs);
+    const stale=differs===STALE_BASE;
+    if (differs && !stale) throw differsRefusal(differs);
     const impact=decision==='ratify' ? impactFor(p,config) : undefined;
-    if (impact && explicitClasses.includes(impact.class)) {
+    if (stale) {
+      // The ref moved past the base: nothing is delivered, and the signature is the one the owner saw (version 1 or 2).
+      if (!signed(decisionMessage(p,decision,reason)) && !(reason.trim() && signed(decisionMessageV2(p,decision,reason,impact)))) throw signatureRefusal();
+    } else if (impact && explicitClasses.includes(impact.class)) {
       // An explicit class takes the version 2 signature and a reason. The version 1 signature of the same proposal
       // is told apart from a wrong one so that the owner is told what to sign.
       if (!reason.trim() || !signed(decisionMessageV2(p,decision,reason,impact))) {
