@@ -857,11 +857,12 @@
       "scope": "라즈보르 변경안의 영향 분류와 비준 서명, 공개키 설정과 교체",
       "inputs": "보호 경로를 줄이는 정책 변경안, 문장을 지우는 문서 변경안, 소스 변경안, 서명 밖 일지 필드를 고친 기록, 지문이 다른 기록, 판 1 서명, 판 2 서명, 공개키 자리의 PEM·JWK 개인키, 저장된 개인키, 교체 서명, 잡힌 잠금",
       "comparator": "invariant",
-      "expectedOrRule": "변경안의 영향은 weakens, adds, edits-text, removes-text, source 가운데 하나이고, 서명이 묶는 자료(대상 경로, 소유 저장소의 Git 객체, 패치 본문)에서만 계산한다. ratify와 reject는 지문을 다시 계산해 기록과 대조하고 다르면 RAZBOR-RECORD-DIFFERS로 거부한다. weakens, removes-text, source의 비준은 판 2 메시지([\"razbor/2\",id,fingerprint,owner,ref,base,blob,action,reason,impact.class,impact.digest])에 대한 서명과 사유가 있어야 하고, 판 1 서명이면 영향과 판 2 메시지를 말하며 거부한다. 그 밖의 비준과 기각은 판 1 메시지를 쓴다. status는 영향과 패치의 전후 본문을 보인다. 공개키 자리의 개인키는 거부하고 공개키는 SPKI로만 저장한다. 저장된 개인키가 있으면 비준과 기각을 거부하고 control.json을 지우고 다시 configure하라고 안내한다. 공개키 교체는 등록된 키의 [\"razbor-control/1\", 지금 control.json의 sha256, rotation을 뺀 새 설정의 sha256] 서명으로만 받는다. 잠금이 잡혀 있으면 ratify, reject, configure는 종료 2다. 정책 대상의 전이나 후가 객체가 아니거나 읽을 수 없으면 weakens로 본다. status와 ratify는 기록의 blob이 기준 커밋의 그 경로에 있는 실제 Git 객체인지 확인하고, 다르면 ratify는 RAZBOR-RECORD-DIFFERS로 거부하며 그 다음 할 일은 razbor reject다. reject는 기록이 달라도 받는다.",
+      "expectedOrRule": "변경안의 영향은 weakens, adds, edits-text, removes-text, source 가운데 하나이고, 서명이 묶는 자료(대상 경로, 소유 저장소의 Git 객체, 패치 본문)에서만 계산한다. ratify와 reject는 지문을 다시 계산해 기록과 대조하고 다르면 RAZBOR-RECORD-DIFFERS로 거부한다. weakens, removes-text, source의 비준은 판 2 메시지([\"razbor/2\",id,fingerprint,owner,ref,base,blob,action,reason,impact.class,impact.digest])에 대한 서명과 사유가 있어야 하고, 판 1 서명이면 영향과 판 2 메시지를 말하며 거부한다. 그 밖의 비준과 기각은 판 1 메시지를 쓴다. status는 영향과 패치의 전후 본문을 보인다. 공개키 자리의 개인키는 거부하고 공개키는 SPKI로만 저장한다. 저장된 개인키가 있으면 비준과 기각을 거부하고 control.json을 지우고 다시 configure하라고 안내한다. 공개키 교체는 등록된 키의 [\"razbor-control/1\", 지금 control.json의 sha256, rotation을 뺀 새 설정의 sha256] 서명으로만 받는다. 잠금이 잡혀 있으면 ratify, reject, configure는 종료 2다. 정책 대상의 전이나 후가 객체가 아니거나 읽을 수 없으면 weakens로 본다. status, ratify, 전달은 기록의 소유 저장소·ref·대상 경로·층(절)이 등록한 대상 하나와 같은지, 기준 커밋이 등록한 ref의 끝이거나 그 이력 안에 있는지, blob이 기준 커밋의 그 경로에 있는 실제 Git 객체인지 확인하고, 다르면 ratify는 RAZBOR-RECORD-DIFFERS로 거부하며 그 다음 할 일은 razbor reject다. reject는 기록이 달라도 받는다.",
       "requiredEvidence": [
         "policy-impact.test.mjs와 change.test.mjs: 약화 종류마다, 강화, 중립, 판단 불가",
         "라즈보르 시험: 약화 변경안의 판 1 서명 거부와 판 2 서명 비준, 일지의 kind나 본문을 고친 기록의 거부, 개인키 설정 거부, 교체 서명",
-        "라즈보르 비준 시험: 내용을 []로 바꾸거나 blob을 위조하고 지문을 다시 계산한 기록이 판 1 서명으로 비준되지 않고, reject로 버려짐"
+        "라즈보르 비준 시험: 내용을 []로 바꾸거나 blob을 위조하고 지문을 다시 계산한 기록이 판 1 서명으로 비준되지 않고, reject로 버려짐",
+        "라즈보르 비준 시험: 등록하지 않은 대상 경로, 위조한 층·소유 저장소·ref, commit-tree로 만든 기준 커밋을 지문과 함께 다시 계산한 기록이 판 1·판 2 서명 모두로 비준되지 않음"
       ],
       "unresolved": [
         "정책 밖의 약화(스크립트의 의미 변화 등)는 판단 불가로 표시할 뿐 막지 않는다",
