@@ -3844,7 +3844,7 @@ async function classifyAgainstRelease(t,failures) {
   const old=join(mkdtempSync(join(tmpdir(),'lubyanka-v0147-')),'tree');
   t.after(()=>rmSync(join(old,'..'),{recursive:true,force:true}));
   mkdirSync(old);
-  const archive=spawnSync('git',['archive','v0.14.7','packages/lubyanka'],{cwd:fileURLToPath(new URL('../..',import.meta.url)),maxBuffer:256*1024*1024});
+  const archive=spawnSync('git',['archive','v0.14.7','packages/lubyanka'],{cwd:sourceRepo,maxBuffer:256*1024*1024});
   assert.equal(archive.status,0,'git archive v0.14.7 needs the release tag: '+String(archive.stderr));
   assert.equal(spawnSync('tar',['-x','-C',old],{input:archive.stdout}).status,0);
   const here=fileURLToPath(new URL('.',import.meta.url)),there=join(old,'packages','lubyanka')+'/';
