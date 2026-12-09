@@ -19,7 +19,7 @@ export function checkCancellation() {
   catch (error) { if (error.code==='ENOENT') return; throw error; }
   const receipt=JSON.parse(body);
   if (receipt.status!=='cancelled') throw refusal('LAB-CANCEL-RECEIPT', 'INTEGRITY', '취소 영수증 형식 오류', { cause: '취소 영수증의 상태가 cancelled가 아닙니다.', next: '취소 영수증 파일(cancel-*.json)을 백업에서 되돌린 뒤 같은 명령을 다시 실행하세요.' });
-  throw Object.assign(refusal('LAB-CANCELLED', 'STATE', '사용자가 취소한 과업입니다.', { cause: SAME, next: 'lubyanka gosplan <Git 루트> status로 취소 뒤 이어 갈 수 있는 상태를 확인하세요.' }),{code:'CANCELLED',receipt});
+  throw Object.assign(refusal('LAB-CANCELLED', 'STATE', '사용자가 취소한 과업입니다.', { cause: SAME, next: '취소된 과업은 이어 갈 수 없습니다. lubyanka begin <Git 루트> <사용자 지시 파일>로 새 과업을 시작하세요.' }),{code:'CANCELLED',receipt});
 }
 
 export function command(program, args, cwd, options = {}) {

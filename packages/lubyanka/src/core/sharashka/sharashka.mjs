@@ -11,7 +11,7 @@ export function registeredDocument(root, docs, baseline, field) {
   const path = config[field];
   if (docs.config[field] !== path) throw refusal('SCENARIO-REGISTERED-SCOPE', 'STATE', `통합 기준에 등록한 검증 범위를 후보에서 바꿀 수 없습니다 · ${field}`, {cause: '후보의 시나리오 설정이 통합 기준에 등록한 값과 다릅니다.', next: '지시 폴더가 아니라 통합 브랜치에 등록한 시나리오 원장을 고쳐야 합니다. 통합 브랜치의 시나리오 원장·검증 설정을 확인하세요.'});
   if (path === undefined) return null;
-  if (!hasText(path)) throw refusal('SCENARIO-DOCUMENT-PATH', 'POLICY', `검증 문서 경로가 필요합니다 · ${field}`, {cause: '통합 기준 설정의 해당 검증 문서 경로가 문자열이 아닙니다.', next: '통합 브랜치의 lubyanka.json에서 그 필드에 검증 문서의 저장소 경로를 적어 반영한 뒤 lubyanka preflight <루트>로 확인하세요.'});
+  if (!hasText(path)) throw refusal('SCENARIO-DOCUMENT-PATH', 'POLICY', `검증 문서 경로가 필요합니다 · ${field}`, {cause: '통합 기준 설정의 해당 검증 문서 경로가 문자열이 아닙니다.', next: '통합 브랜치의 lubyanka.json에서 그 필드에 검증 문서의 저장소 경로를 적어 반영한 뒤 같은 명령을 다시 실행하세요.'});
   const bytes = git(root, ['show', `${baseline}:${path}`]);
   return { path, bytes, config, value: json(bytes, path) };
 }

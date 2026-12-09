@@ -89,6 +89,12 @@ export function scan(sources) {
     });
     const bareName = callee => isErrorClass(callee) || callee.type === 'ClassExpression' && isErrorClass(callee.superClass);
     const count = () => { if (file !== refusalHome) bare[file] = (bare[file] ?? 0) + 1; };
+    // No text of the package, a next step above all, points at a command that does not exist yet (decision 115 (4)): `lubyanka status`
+    // and `lubyanka preflight` come with C2 and C17; until then the text says to run the same command again.
+    walk(tree, node => {
+      const written = node.type === 'Literal' && typeof node.value === 'string' ? node.value : node.type === 'TemplateLiteral' ? node.quasis.map(part => part.value.cooked).join('<…>') : undefined;
+      if (written !== undefined && /lubyanka (?:status|preflight)(?![\w-])/u.test(written)) problems.push(`${file}:${source.slice(0, node.start).split('\n').length} 아직 없는 명령(lubyanka status·preflight)을 가리킵니다`);
+    });
     walk(tree, node => {
       if (node.type === 'ThrowStatement' && ['Literal', 'TemplateLiteral', 'ObjectExpression', 'ArrayExpression', 'BinaryExpression'].includes(node.argument.type)) count();
       // Error.call(...), Error.apply(...), Object.create(Error.prototype), assert.fail(...)
@@ -216,7 +222,12 @@ test('refusal() calls follow the rules and match the checked-in snapshot', () =>
 test('the lint rejects a STATE refusal without next, a bad code and an unregistered refusal', () => {
   const sources = sourcesOnDisk();
   const withCall = call => scan({ ...sources, 'scratch.mjs': `import { refusal, SAME } from './src/core/shared/refusal.mjs';\nexport const e = () => ${call};\n` });
-  assert.deepEqual(withCall("refusal('SCRATCH-ONE', 'STATE', '머리말', { cause: SAME, next: 'lubyanka status' })").problems, []);
+  assert.deepEqual(withCall("refusal('SCRATCH-ONE', 'STATE', '머리말', { cause: SAME, next: '같은 명령을 다시 실행하세요.' })").problems, []);
+  // A next step (a literal, a template or a constant it is built from) that names a command that does not exist is a problem.
+  for (const text of ["next: 'lubyanka status로 확인하세요.'", "next: `lubyanka preflight ${root}로 확인하세요.`", "next: nope", "next: 'a ' + 'lubyanka preflight <루트>'"]) {
+    const source = text === 'next: nope' ? "(() => { const nope = 'x lubyanka status y'; return refusal('SCRATCH-ONE', 'STATE', '머리말', { cause: SAME, next: nope }); })()" : `refusal('SCRATCH-ONE', 'STATE', '머리말', { cause: SAME, ${text} })`;
+    assert.equal(withCall(source).problems.length, 1, text);
+  }
   assert.equal(withCall("refusal('SCRATCH-ONE', 'STATE', '머리말', { cause: SAME })").problems.length, 1);
   assert.equal(withCall("refusal('SCRATCH-ONE', 'INPUT', '머리말', { cause: '' , next: 'x' })").problems.length, 1);
   assert.equal(withCall("refusal('scratch', 'INPUT', '머리말', { cause: SAME, next: 'x' })").problems.length, 1);
@@ -238,7 +249,11 @@ test('refusal() builds "머리말 · 원인 · 다음" and refuses a STATE refus
   assert.equal(refusal('TEST-CASE', 'INPUT', '머리말', { cause: SAME, name: 'orders.md' }).next, 'orders.md을 고친 뒤 같은 명령을 다시 실행하세요.');
   assert.throws(() => refusal('TEST-CASE', 'STATE', '머리말', { cause: SAME }), /next가 필요/u);
   assert.throws(() => refusal('TEST-CASE', 'STATE', '머리말', { cause: SAME, next: '  ' }), /next가 필요/u);
-  assert.throws(() => refusal('TEST-CASE', 'INPUT', '머리말', { cause: '', next: 'x' }), /cause/u);
+  assert.throws(() => refusal('TEST-CASE', 'INPUT', '머리말', { next: 'x' }), /cause/u);
+  // A head or a cause built from outside text that comes out empty does not turn the refusal into another error.
+  const blank = refusal('TEST-CASE', 'ENVIRONMENT', ' \n', { cause: '', next: 'x', code: 'TIMEOUT' });
+  assert.deepEqual([blank.head, blank.causeText, blank.code, blank.refusalCode, isRefusal(blank)], ['TEST-CASE', 'TEST-CASE', 'TIMEOUT', 'TEST-CASE', true]);
+  assert.equal(blank.message, 'TEST-CASE · 다음: x');
   assert.throws(() => refusal('TEST-CASE', 'INPUT', '머리말', { cause: SAME }), /next가 필요/u);
   assert.throws(() => refusal('TEST-CASE', 'WRONG', '머리말', { cause: SAME, next: 'x' }), /인자/u);
   assert.equal(isRefusal(new Error('x')), false);
@@ -269,6 +284,12 @@ test('unclassified() keeps the original message and adds a next step', () => {
     const kept = unclassified(new Error(said));
     assert.equal(kept.message, said);
     assert.equal(isRefusal(kept), true);
+    // Wrapping a message that already says its next step must not give a classifier a code the original error did not carry.
+    assert.equal(kept.refusalCode, 'UNCLASSIFIED');
+    assert.equal('code' in kept, false);
+  }
+  assert.equal(unclassified(Object.assign(new Error('이유 · 다음: 고치세요.'), { code: 'ENOENT' })).code, 'ENOENT');
+  {
   }
   // What a child process refused is passed on as it said it.
   assert.equal(relayed('프로젝트의 기존 실행 권한 설정과 충돌합니다.', 'X-Y').message, '프로젝트의 기존 실행 권한 설정과 충돌합니다.');

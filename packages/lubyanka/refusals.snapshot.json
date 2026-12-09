@@ -2668,7 +2668,7 @@
     },
     {
       "code": "SSOT-COMMAND",
-      "kind": "POLICY",
+      "kind": "INPUT",
       "head": "SSOT 검증 명령 누락 · <…>"
     },
     {
@@ -2708,7 +2708,7 @@
     },
     {
       "code": "SSOT-POLICY-VERIFIER",
-      "kind": "POLICY",
+      "kind": "INPUT",
       "head": "호스트 정책의 SSOT 검증 ID 누락 · <…>"
     },
     {
@@ -2738,7 +2738,7 @@
     },
     {
       "code": "SSOT-VERIFIER-MISSING",
-      "kind": "POLICY",
+      "kind": "INPUT",
       "head": "SSOT 검증기 누락 · <…>"
     },
     {

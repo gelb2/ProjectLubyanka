@@ -26,6 +26,9 @@ export function recoverableWorker(task,code) {
 }
 const invalid = () => refusal('HALT-ILLEGAL', 'INTEGRITY', 'ILLEGAL_HALT · 현재 과업과 일치하는 독립 정지 증명이 필요합니다.', { cause: '정지 증명이 이 과업·원장·제출과 맞지 않습니다.', next: 'lubyanka gosplan <Git 루트> status로 원장을 확인하세요. 정지 증명은 이 과업을 멈춘 실행이 낸 것이어야 합니다.' });
 
+// A cancelled task is not continued: begin completes its cancellation and starts a new task (the begin of managed.mjs).
+const cancelledNext = '취소된 과업은 이어 갈 수 없습니다. lubyanka begin <Git 루트> <사용자 지시 파일>로 새 과업을 시작하세요.';
+
 // The task UUID survives ledger revisions. A later order gets a new UUID.
 export function cancellationPath(root,task) {
   return join(stateDir(root),'cancel-'+hash(task)+'.json');
@@ -191,7 +194,7 @@ export async function completeCancellation(root,receipt) {
 export async function taskExecution(root,task,action) {
   return controlLease(root,'active-work',async ()=>{
     const receipt=await cancelled(root,task);
-    if (receipt) throw Object.assign(refusal('HALT-CANCELLED-TASK', 'STATE', '취소된 과업입니다.', { cause: SAME, next: 'lubyanka gosplan <Git 루트> status로 취소 뒤 이어 갈 수 있는 출구를 확인하세요.' }),{code:'CANCELLED',receipt:await completeCancellation(root,receipt)});
+    if (receipt) throw Object.assign(refusal('HALT-CANCELLED-TASK', 'STATE', '취소된 과업입니다.', { cause: SAME, next: cancelledNext }),{code:'CANCELLED',receipt:await completeCancellation(root,receipt)});
     const marker=cancellationPath(root,task);
     try {return await executionContext.run({marker},action);}
     catch(error) {
@@ -207,7 +210,7 @@ export async function admission(root,task,action) {
   if (held?.open && held.root===root && held.task===task) return action();
   return controlLease(root,'admission',async ()=>{
     const receipt=task && await cancelled(root,task);
-    if (receipt) throw Object.assign(refusal('HALT-CANCELLED-BY-USER', 'STATE', '사용자가 취소한 과업입니다.', { cause: SAME, next: 'lubyanka gosplan <Git 루트> status로 취소 뒤 이어 갈 수 있는 출구를 확인하세요.' }),{code:'CANCELLED',receipt});
+    if (receipt) throw Object.assign(refusal('HALT-CANCELLED-BY-USER', 'STATE', '사용자가 취소한 과업입니다.', { cause: SAME, next: cancelledNext }),{code:'CANCELLED',receipt});
     const context={root,task,open:true};
     try {return await admissions.run(context,action);}
     finally {context.open=false;}
@@ -241,7 +244,7 @@ if (parentPort && workerData?.kind==='candidate-check') setImmediate(async ()=>{
   try {
     const {operation,args,root,task}=workerData;
     const receipt=await cancelled(root,task);
-    if (receipt) throw Object.assign(refusal('HALT-CANCELLED-CHECK', 'STATE', '취소된 검사입니다.', { cause: SAME, next: 'lubyanka gosplan <Git 루트> status로 취소 뒤 이어 갈 수 있는 출구를 확인하세요.' }),{code:'CANCELLED',receipt});
+    if (receipt) throw Object.assign(refusal('HALT-CANCELLED-CHECK', 'STATE', '취소된 검사입니다.', { cause: SAME, next: cancelledNext }),{code:'CANCELLED',receipt});
     const marker=cancellationPath(root,task);
     const value=await executionContext.run({marker},async ()=>{
       if (operation==='measure') return (await import('../voenpred/voenpred.mjs')).inspect(...args);

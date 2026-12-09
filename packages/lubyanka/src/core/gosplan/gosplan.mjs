@@ -1,4 +1,4 @@
-import {controllerDir,readLedgerFile,recordDir,revision,taskLock} from '../shared/ledger-paths.mjs';
+import {controllerDir,movedAsideWay,readLedgerFile,recordDir,revision,taskLock} from '../shared/ledger-paths.mjs';
 export {controllerDir,recordDir,taskLock} from '../shared/ledger-paths.mjs';
 import {applyDocumentEdit,editedDocument,readProductDocument,validateAmendment} from './product-documents.mjs';
 import {amendmentKind} from '../sharashka/worker-space.mjs';
@@ -60,7 +60,7 @@ export function splitOrders(bytes) {
 async function readLedger(directory, number) {
   const ledger = await readLedgerFile(directory);
   if (ledger.version !== 1 || ledger.revision !== number || !Array.isArray(ledger.tasks) || !ledger.tasks.length) {
-    throw refusal('GOSPLAN-LEDGER-VERSION', 'INTEGRITY', '고스플란 원장 판본이 손상되었습니다.', {cause: '원장 파일의 version·revision·tasks가 그 판본 번호와 맞지 않습니다.'});
+    throw refusal('GOSPLAN-LEDGER-VERSION', 'INTEGRITY', '고스플란 원장 판본이 손상되었습니다.', {cause: '원장 파일의 version·revision·tasks가 그 판본 번호와 맞지 않습니다.', next: '다른 복제본이나 백업에서 그 판본 폴더를 되돌리세요. ' + movedAsideWay(directory)});
   }
   return ledger;
 }
@@ -83,7 +83,7 @@ export async function latest(root,{repairInvalidStop=false, onInvalidHalt}={}) {
   if (!ledger) return undefined;
   if (acceptsProtocol(ledger.portProtocol)) {
     const origin=ledger.inputRevision===ledger.revision ? ledger : await readLedgerFile(recordDir(root,ledger.inputRevision));
-    if (origin.campaign!==ledger.campaign || origin.retryVersion!==ledger.retryVersion) throw refusal('GOSPLAN-RETRY-VERSION', 'INTEGRITY', '발령 당시 재시도 예산 판본이 다릅니다.', {cause: '원장이 발령 때 적은 재시도 예산 판본이 그 원장의 첫 기록과 다릅니다.'});
+    if (origin.campaign!==ledger.campaign || origin.retryVersion!==ledger.retryVersion) throw refusal('GOSPLAN-RETRY-VERSION', 'INTEGRITY', '발령 당시 재시도 예산 판본이 다릅니다.', {cause: '원장이 발령 때 적은 재시도 예산 판본이 그 원장의 첫 기록과 다릅니다.', next: '다른 복제본이나 백업에서 그 판본 폴더를 되돌리세요. ' + movedAsideWay(recordDir(root, ledger.revision)) + ' 치운 뒤에도 같은 거부가 나오면 그다음으로 큰 번호의 판본을 같은 방법으로 치우세요.'});
     try { await validateHalts(root,ledger); }
     catch (error) {
       if (onInvalidHalt) throw await onInvalidHalt(error, ledger);

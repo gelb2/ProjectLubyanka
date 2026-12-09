@@ -20,14 +20,14 @@ export function readProductDocument(root, tree, path, amend) {
 export function documentTargets(root,tree,config,policy,basis,scopes,opened={},amendments={}) {
   const folder=behaviorFolder(config);
   const configured=config.productDocuments === undefined ? [] : config.productDocuments;
-  if (!Array.isArray(configured)) throw refusal('PRODDOC-ARRAY', 'POLICY', 'productDocuments 배열이 필요합니다.', {cause: 'lubyanka.json의 productDocuments가 배열이 아닙니다.', next: '통합 브랜치의 lubyanka.json에서 productDocuments를 배열로 고쳐 반영한 뒤 lubyanka preflight <루트>로 확인하세요.'});
+  if (!Array.isArray(configured)) throw refusal('PRODDOC-ARRAY', 'POLICY', 'productDocuments 배열이 필요합니다.', {cause: 'lubyanka.json의 productDocuments가 배열이 아닙니다.', next: '통합 브랜치의 lubyanka.json에서 productDocuments를 배열로 고쳐 반영한 뒤 같은 명령을 다시 실행하세요.'});
   const reserved=[basis.contract,config.contract,config.oracle,config.selfCritique,config.methodAudit,config.scenarioInventory,
     ...Object.values(scopes).flatMap(s=>[...s.read,...s.write,...s.snapshots]),...(config.checkSources ?? []),
     ...(config.pathCritiques ?? []),...(policy.ssot_docs ?? []).map(d=>d.path)].filter(Boolean);
   const names=new Set();
   for (const row of configured) {
     if (!row || !repoPath(row.path) || !Array.isArray(row.governs) || !row.governs.length || !row.governs.every(p=>globPattern(p)) ||
-        names.has(row.path.normalize('NFC').toLowerCase())) throw refusal('PRODDOC-REGISTRATION', 'POLICY', '제품 문서 등록 오류 또는 중복', {cause: 'productDocuments의 항목이 형식에 맞지 않거나 같은 경로가 두 번 있습니다.', next: '통합 브랜치의 lubyanka.json에서 productDocuments의 항목을 고쳐 반영한 뒤 lubyanka preflight <루트>로 확인하세요.'});
+        names.has(row.path.normalize('NFC').toLowerCase())) throw refusal('PRODDOC-REGISTRATION', 'POLICY', '제품 문서 등록 오류 또는 중복', {cause: 'productDocuments의 항목이 형식에 맞지 않거나 같은 경로가 두 번 있습니다.', next: '통합 브랜치의 lubyanka.json에서 productDocuments의 항목을 고쳐 반영한 뒤 같은 명령을 다시 실행하세요.'});
     names.add(row.path.normalize('NFC').toLowerCase());
   }
   const result={};

@@ -7,7 +7,11 @@ import { hash } from './project.mjs';
 import { repoPath, pathsOverlap } from './pipeline-contract.mjs';
 import { refusal } from './refusal.mjs';
 const reportDefect = '패키지 결함입니다. 이 문구와 실행한 명령을 함께 보고하세요.';
-const fixPolicy = key => `통합 브랜치의 lubyanka.json에서 ${key}를 고쳐 반영한 뒤 같은 명령을 다시 실행하세요.`;
+// ssot_docs, protected_paths and the others of the GOST policy are keys of the policy file, not of lubyanka.json: the one tracked at the
+// host root (gost.json or lubyanka.manifest.json), or, for a v1 or v2 policy that is not tracked there, the gost.json of the order folder.
+// The verify commands and bindings a document names are in the checks.json of the order folder.
+const fixPolicy = key => `정책 파일(호스트 루트에 추적한 gost.json 또는 lubyanka.manifest.json, 호스트 루트에 없으면 지시 폴더의 gost.json)에서 ${key} 항목을 고친 뒤 같은 명령을 다시 실행하세요. 호스트 루트의 파일은 통합 브랜치에 반영해야 합니다.`;
+const fixChecks = key => `지시 폴더의 checks.json에서 ${key} 항목을 고친 뒤 같은 명령을 다시 실행하세요.`;
 const fixDocument = what => `통합 브랜치의 SSOT 문서에서 ${what}을 고쳐 반영한 뒤 같은 명령을 다시 실행하세요.`;
 
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
@@ -67,7 +71,7 @@ export function runBinding(root, tree, doc, checks, completedCommands) {
       continue;
     }
     const cmd = checks.bindings?.[id];
-    if (!Array.isArray(cmd) || !cmd.length) throw refusal('SSOT-VERIFIER-MISSING', 'POLICY', `SSOT 검증기 누락 · ${id}`, { cause: '문서가 가리키는 검증 ID가 verify_commands에도 bindings에도 없습니다.', next: fixPolicy('verify_commands 또는 bindings') });
+    if (!Array.isArray(cmd) || !cmd.length) throw refusal('SSOT-VERIFIER-MISSING', 'INPUT', `SSOT 검증기 누락 · ${id}`, { cause: '문서가 가리키는 검증 ID가 verify_commands에도 bindings에도 없습니다.', next: fixChecks('verify_commands 또는 bindings') });
     const run = runLab(root,tree,checks.image,cmd,undefined,hostLimitsOf(checks));
     if (run.exitCode !== 0) throw refusal('SSOT-VERIFIER-FAILED', 'TREE', `${doc.path}#${doc.section}:${doc.start} · ${id}`, { cause: `SSOT 검증 명령 ${id}이 종료 코드 ${run.exitCode}로 끝났습니다.`, next: fixDocument('검증 명령이 실패한 문서 구간') });
     const receipt = JSON.parse(run.stdout);
@@ -106,8 +110,8 @@ export function sealDocuments(root, head, policy, scope, checks) {
     for (const id of document.verified_by) {
       const {port,cmd:declared}=bindingCommand(checks,id);
       const cmd=port ? commandArgs(declared) : declared;
-      if (row.verified_by && !port) throw refusal('SSOT-POLICY-VERIFIER', 'POLICY', `호스트 정책의 SSOT 검증 ID 누락 · ${id}`, { cause: 'ssot_docs가 가리키는 검증 ID가 verify_commands에 없습니다.', next: fixPolicy('verify_commands') });
-      if (!Array.isArray(cmd) || !cmd.every(a=>typeof a==='string')) throw refusal('SSOT-COMMAND', 'POLICY', `SSOT 검증 명령 누락 · ${id}`, { cause: '그 검증 ID의 명령이 문자열 배열이 아니거나 없습니다.', next: fixPolicy('verify_commands 또는 bindings') });
+      if (row.verified_by && !port) throw refusal('SSOT-POLICY-VERIFIER', 'INPUT', `호스트 정책의 SSOT 검증 ID 누락 · ${id}`, { cause: 'ssot_docs가 가리키는 검증 ID가 verify_commands에 없습니다.', next: fixChecks('verify_commands') });
+      if (!Array.isArray(cmd) || !cmd.every(a=>typeof a==='string')) throw refusal('SSOT-COMMAND', 'INPUT', `SSOT 검증 명령 누락 · ${id}`, { cause: '그 검증 ID의 명령이 문자열 배열이 아니거나 없습니다.', next: fixChecks('verify_commands 또는 bindings') });
       for (const file of cmd.filter(a=>tracked.includes(a))) {
         if (verifierFile(document,port,cmd,file) && !policy.protected_paths.some(path=>protectedPath(path,file))) throw refusal('SSOT-PROTECT', 'POLICY', `SSOT 검증 파일을 보호하세요 · ${file}`, { cause: '검증기가 쓰는 파일이 protected_paths에 없습니다.', next: fixPolicy('protected_paths') });
       }

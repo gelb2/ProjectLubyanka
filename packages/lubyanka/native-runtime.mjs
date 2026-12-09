@@ -83,7 +83,7 @@ export function executeNative(packet,{raw=false}={}) {
     cause: SAME, next: '위 출력의 실행기 오류를 해결한 뒤 같은 명령을 다시 실행하세요.',
   });
   const result=JSON.parse(child.stdout);
-  if (!raw && result.runtimeCode) throw Object.assign(refusal('NATIVE-RUNTIME-REPORTED', 'ENVIRONMENT', `${result.stderr || result.runtimeCode}`, {
+  if (!raw && result.runtimeCode) throw Object.assign(refusal('NATIVE-RUNTIME-REPORTED', 'ENVIRONMENT', `${String(result.stderr ?? '').trim() ? result.stderr : result.runtimeCode}`, {
     cause: SAME, next: '격리 실행기가 보고한 위 사유를 해결한 뒤 같은 명령을 다시 실행하세요.',
   }),{code:result.runtimeCode});
   if (!Number.isInteger(result.exitCode) || typeof result.stdout!=='string' || typeof result.stderr!=='string')

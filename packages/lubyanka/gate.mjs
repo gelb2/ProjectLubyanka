@@ -350,7 +350,7 @@ async function candidate(root, directory, phase, state, docs, source) {
   const issued=await latestLedger(root);
   if (issued?.plan?.task===state.task && issued.tasks.some(t=>t.state==='QUARANTINED')) {
     throw refusal('GATE-QUARANTINED-TASK', 'STATE', '격리된 태스크가 남아 있습니다.', {
-      cause: SAME, next: 'lubyanka gosplan <Git 루트> status로 격리된 태스크와 그 출구를 확인하고, 출구가 가리키는 명령으로 격리를 푼 뒤 verify를 다시 실행하세요.',
+      cause: SAME, next: '격리된 과업은 이 과업 안에서 되돌리지 못합니다. 그 과업의 지시 구간에 줄을 더한 지시로 새 계획 승인을 받은 뒤 이 브랜치에서 lubyanka gosplan <Git 루트> replace <지시 폴더>로 대신 발령하고, verify를 다시 실행하세요.',
     });
   }
   if (phase === 'feature') {

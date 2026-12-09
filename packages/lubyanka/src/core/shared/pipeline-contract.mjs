@@ -4,6 +4,9 @@ import { hasText } from './project.mjs';
 import { posix } from 'node:path';
 import { refusal } from './refusal.mjs';
 
+// The v1 and v2 GOST policy keys are in the policy file: the gost.json tracked at the host root, or the gost.json of the order folder.
+const fixGost = key => `정책 파일(호스트 루트에 추적한 gost.json, 호스트 루트에 없으면 지시 폴더의 gost.json)에서 ${key} 항목을 고친 뒤 같은 명령을 다시 실행하세요. 호스트 루트의 파일은 통합 브랜치에 반영해야 합니다.`;
+
 function requireFields(object, required, optional = []) {
   if (!object || typeof object !== 'object' || Array.isArray(object)) throw refusal('CONTRACT-OBJECT', 'INPUT', 'JSON 객체가 필요합니다.', { cause: '값이 객체가 아닙니다(배열·null·원시 값).', next: '해당 JSON의 값을 고친 뒤 같은 명령을 다시 실행하세요.' });
   for (const key of required) {
@@ -46,12 +49,12 @@ export function validateGost(policy) {
     : ['version','method_locks','forbidden_shortcuts','protected_paths','visual_tokens'];
   if (policy?.version===2) fields.push('ssot_docs');
   requireFields(policy,fields,['version','approval_paths','forbidden_patterns','verify_commands','channel_reference_paths']);
-  if (!portable && ![1,2].includes(policy.version)) throw refusal('CONTRACT-GOST-VERSION', 'POLICY', '지원하지 않는 GOST 버전', { cause: 'gost.json의 version이 1이나 2가 아닙니다.', next: '통합 브랜치의 gost.json에서 version을 고쳐 반영한 뒤 같은 명령을 다시 실행하세요.' });
+  if (!portable && ![1,2].includes(policy.version)) throw refusal('CONTRACT-GOST-VERSION', 'POLICY', '지원하지 않는 GOST 버전', { cause: 'gost.json의 version이 1이나 2가 아닙니다.', next: fixGost('version') });
   if (Object.hasOwn(policy, 'ssot_docs')) registry(policy.ssot_docs,portable);
   list(policy.method_locks,'method_locks',hasText);
   if (!portable) {
     list(policy.forbidden_shortcuts,'forbidden_shortcuts',hasText);
-    if (!policy.visual_tokens || typeof policy.visual_tokens!=='object' || Array.isArray(policy.visual_tokens)) throw refusal('CONTRACT-VISUAL-TOKENS', 'POLICY', 'visual_tokens 객체가 필요합니다.', { cause: 'gost.json의 visual_tokens가 객체가 아닙니다.', next: '통합 브랜치의 gost.json에서 visual_tokens를 객체로 고쳐 반영한 뒤 같은 명령을 다시 실행하세요.' });
+    if (!policy.visual_tokens || typeof policy.visual_tokens!=='object' || Array.isArray(policy.visual_tokens)) throw refusal('CONTRACT-VISUAL-TOKENS', 'POLICY', 'visual_tokens 객체가 필요합니다.', { cause: 'gost.json의 visual_tokens가 객체가 아닙니다.', next: fixGost('visual_tokens') });
   }
   list(policy.protected_paths,'protected_paths',repoPath);
   if (policy.approval_paths!==undefined) list(policy.approval_paths,'approval_paths',repoPath);

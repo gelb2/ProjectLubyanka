@@ -101,7 +101,7 @@ const actionInstruction = ' Record requirements that cannot be met by editing fi
 export async function inputFiles(root,head,control) {
   const entries = {};
   const tracked = gitText(root, ['ls-tree', '--name-only', head, '--', ...policyFiles]).split('\n').filter(Boolean);
-  if (tracked.length > 1) throw refusal('INTAKE-POLICY-DUPLICATE', 'POLICY', '호스트 루트에 정책 정본을 하나만 두세요.', {cause: '호스트 루트에 추적하는 정책 정본이 둘 이상입니다.', next: '통합 브랜치에서 정책 정본을 하나만 남긴 뒤 lubyanka preflight <루트>로 확인하세요.'});
+  if (tracked.length > 1) throw refusal('INTAKE-POLICY-DUPLICATE', 'POLICY', '호스트 루트에 정책 정본을 하나만 두세요.', {cause: '호스트 루트에 추적하는 정책 정본이 둘 이상입니다.', next: '통합 브랜치에서 정책 정본을 하나만 남긴 뒤 같은 명령을 다시 실행하세요.'});
   const copies = [];
   for (const name of policyFiles) {
     try { copies.push((await readRegularFile(join(control,name),name)).content); }
@@ -109,9 +109,9 @@ export async function inputFiles(root,head,control) {
   }
   if (copies.length > 1) throw refusal('INTAKE-POLICY-COPIES', 'INPUT', '지시 폴더의 정책 사본이 둘입니다.', {cause: '지시 폴더에 정책 사본이 둘 이상 있습니다.', next: '지시 폴더에서 정책 사본을 하나만 남긴 뒤 같은 명령을 다시 실행하세요.'});
   const original = tracked.length ? baseFile(root,head,tracked[0]) : copies[0];
-  if (!original) throw refusal('INTAKE-POLICY-MISSING', 'POLICY', '호스트 정책 파일이 필요합니다.', {cause: '호스트 루트에 추적하는 정책 파일도, 지시 폴더의 사본도 없습니다.', next: '통합 브랜치에 정책 파일을 추적해 반영한 뒤 lubyanka preflight <루트>로 확인하세요.'});
+  if (!original) throw refusal('INTAKE-POLICY-MISSING', 'POLICY', '호스트 정책 파일이 필요합니다.', {cause: '호스트 루트에 추적하는 정책 파일도, 지시 폴더의 사본도 없습니다.', next: '통합 브랜치에 정책 파일을 추적해 반영한 뒤 같은 명령을 다시 실행하세요.'});
   if (!tracked.length && ![1,2].includes(json(original,'gost.json')?.version)) {
-    throw refusal('INTAKE-POLICY-V3-TRACKED', 'POLICY', 'GOST v3 정책은 호스트 루트에 추적해야 합니다.', {cause: 'GOST v3 정책이 호스트 루트에 추적되어 있지 않습니다.', next: '통합 브랜치의 호스트 루트에 정책을 추적해 반영한 뒤 lubyanka preflight <루트>로 확인하세요.'});
+    throw refusal('INTAKE-POLICY-V3-TRACKED', 'POLICY', 'GOST v3 정책은 호스트 루트에 추적해야 합니다.', {cause: 'GOST v3 정책이 호스트 루트에 추적되어 있지 않습니다.', next: '통합 브랜치의 호스트 루트에 정책을 추적해 반영한 뒤 같은 명령을 다시 실행하세요.'});
   }
   if (copies.length && !original.equals(copies[0])) throw refusal('INTAKE-POLICY-DIFFERS', 'POLICY', '호스트 기준 GOST와 지시 폴더의 정본이 다릅니다.', {cause: '지시 폴더의 gost.json이 호스트 기준 정책과 다릅니다.', next: '지시 폴더의 gost.json을 호스트 기준 정책과 같게 고치거나 지운 뒤 같은 명령을 다시 실행하세요.'});
   for (const name of ['orders.md','gost.json','scope.json','basis.json','checks.json','intake.json']) {
@@ -204,7 +204,7 @@ export function clarifiedActions(record,selection) {
 function scout(root,config,prompt,packet) {
   if (config.intakeScout) {
     const argv=config.intakeScout;
-    if (!Array.isArray(argv) || !argv.length || !argv.every(hasText)) throw refusal('INTAKE-SCOUT-COMMAND', 'POLICY', '정찰 실행 명령이 올바르지 않습니다.', {cause: '통합 브랜치 설정의 intakeScout가 비지 않은 문자열 배열이 아닙니다.', next: '통합 브랜치의 lubyanka.json에서 intakeScout를 문자열 배열로 고치거나 지워 반영한 뒤 lubyanka preflight <루트>로 확인하세요.'});
+    if (!Array.isArray(argv) || !argv.length || !argv.every(hasText)) throw refusal('INTAKE-SCOUT-COMMAND', 'POLICY', '정찰 실행 명령이 올바르지 않습니다.', {cause: '통합 브랜치 설정의 intakeScout가 비지 않은 문자열 배열이 아닙니다.', next: '통합 브랜치의 lubyanka.json에서 intakeScout를 문자열 배열로 고치거나 지워 반영한 뒤 같은 명령을 다시 실행하세요.'});
     const result=runPacket(root,config.image,argv,packet);
     if (result.exitCode!==0) throw refusal('INTAKE-SCOUT-RUN', 'ENVIRONMENT', '읽기 전용 정찰기 실행 실패', {cause: '정찰 명령이 0이 아닌 값으로 끝났습니다.', next: '통합 브랜치 설정의 intakeScout 명령을 직접 실행해 실패 원인을 고친 뒤 같은 명령을 다시 실행하세요.'});
     return json(result.stdout,'정찰기 출력');

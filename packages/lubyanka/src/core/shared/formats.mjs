@@ -261,9 +261,9 @@ export const runtimeSeals = Object.freeze([
       native: Object.freeze({path: 'native/harness', sha256: '8c6e0496b811aa4a88995679d1b18e1183622a0d6618f35c46ee7c9672569609'}),
     }),
     files: Object.freeze([
-      ['native-runtime', 'f2a217cc984e8385837dbbcc83c4360b3582c2fe67d127ff0414960c7ca6207c'],
+      ['native-runtime', '6c41c926507ba7b91155a1993868dd163b494113d6846aa27226fd0046c61ec1'],
       ['snapshot', '2811b535420aca44dca1df94d375e7d3ae12a2f00235b71125fc7cb927c79336'],
-      ['lab', '836415735f1fe6922f5883be85f55622d213b74e05daf70985d66302ff132254'],
+      ['lab', '5288eb459d9c09db4de3b5b7519e7955606757bda3ccc10d14cb29ec9b6415b4'],
       ['razbor-sandbox', '2b65f4b8d554f1cbe9356bb736e71f157d7e2899e5bce3cf1a7d17cddeebdbfa'],
       ['provider', '9e54c7f6e3ede2f5100e44d24ab9fe8519f0b9fff8815df7c3627e4b07c80143'],
       ['verify-adapter', '545764c00ec7d1aeb0af07e9ac208ea770fa90e422eba779e1ed4ac1031ca355'],

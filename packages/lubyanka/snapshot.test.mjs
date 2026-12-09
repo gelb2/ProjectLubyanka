@@ -3185,6 +3185,94 @@ const quarantinedFirst=async (t,options={},rejections=4)=>{
 const sameOrderRefused=out=>{
   assert.match(out,/격리된 과업을 그대로 두고는 대신할 수 없습니다 · 원인: 과업 TASK-01(, TASK-02)?은 재시도 소진으로 격리되었고 이 지시에서 그 구간이 바뀌지 않았습니다/u);
 };
+// Decision 115 (3): `gosplan status` does not show exits, so no refusal sends the user there. The way each one names is walked to the letter.
+test('verify feature after a quarantine names gosplan replace on the branch with a line added to the section, and that way ends the refusal and reaches finish merge',async t=>{
+  const r=await quarantinedFirst(t,{},3);
+  assert.equal(r.ledger().tasks[0].state,'QUARANTINED');
+  const refused=r.cli('verify','feature');
+  assert.notEqual(refused.code,0,refused.out);
+  assert.match(refused.out,/^격리된 태스크가 남아 있습니다\. · 다음: /u);
+  assert.match(refused.out,/그 과업의 지시 구간에 줄을 더한 지시로 새 계획 승인을 받은 뒤 이 브랜치에서 lubyanka gosplan <Git 루트> replace <지시 폴더>로 대신 발령하고, verify를 다시 실행하세요/u);
+  assert.doesNotMatch(refused.out,/status|출구/u,'gosplan status shows no exits');
+  // The way it names, to the letter: a line added to the section of the quarantined task, a new plan approved, replace on this branch, verify again.
+  r.set('ok/ok');
+  const control=r.begin('control-added-first',r.addedFirst);
+  const replaced=r.cli('gosplan','replace',control);
+  assert.equal(replaced.code,0,replaced.out);
+  const done=r.cli('execute',control);
+  assert.equal(done.code,0,done.out);
+  r.finishMerge('feature/x');
+});
+
+// A cancelled task is refused with the way that works: a new task by begin, which completes the cancellation. The CLI prints the receipt
+// for a cancellation, so the refusals are read where a session reads them.
+test('a cancelled task is refused by admission, execution and the lab with begin for a new task, and that begin starts the new task',async t=>{
+  const r=await quarantinedFirst(t,{},1);
+  const halt=await import('./src/core/control/halt.mjs');
+  const labModule=await import('./src/core/shared/lab.mjs');
+  const state=JSON.parse(readFileSync(join(r.root,'.git','lubyanka','task.json'),'utf8'));
+  const receipt=await halt.recordCancellation(r.root,{status:'cancelled',task:state.task,session:'a'.repeat(64),submission:'s1',reason:'the user gave up',originalHash:hash(state.instruction)});
+  const refusals=[];
+  await assert.rejects(halt.admission(r.root,state.task,()=>{}),error=>{ refusals.push(error); return error.code==='CANCELLED'; });
+  await assert.rejects(halt.taskExecution(r.root,state.task,()=>{}),error=>{ refusals.push(error); return error.code==='CANCELLED'; });
+  const before=process.env.LUBYANKA_ACTIVE_CANCEL_FILE;
+  process.env.LUBYANKA_ACTIVE_CANCEL_FILE=halt.cancellationPath(r.root,state.task);
+  try { assert.throws(()=>labModule.checkCancellation(),error=>{ refusals.push(error); return error.code==='CANCELLED'; }); }
+  finally { if (before===undefined) delete process.env.LUBYANKA_ACTIVE_CANCEL_FILE; else process.env.LUBYANKA_ACTIVE_CANCEL_FILE=before; }
+  assert.equal(refusals.length,3);
+  for (const error of refusals) {
+    assert.match(error.message,/ · 다음: 취소된 과업은 이어 갈 수 없습니다\. lubyanka begin <Git 루트> <사용자 지시 파일>로 새 과업을 시작하세요\.$/u);
+    assert.doesNotMatch(error.message,/status|출구/u,'gosplan status shows no exits');
+  }
+  // The checks that run beside the admission say the same: no refusal that carries the code CANCELLED sends the user to a status.
+  for (const file of ['src/core/control/halt.mjs','src/core/shared/lab.mjs','gate.mjs','plan-authority.mjs']) {
+    const source=readFileSync(new URL(file,import.meta.url),'utf8');
+    for (const line of source.split('\n').filter(row=>/CANCELLED/u.test(row) && /refusal\(/u.test(row))) assert.doesNotMatch(line,/gosplan <Git 루트> status/u,file);
+  }
+  // The way it names, to the letter: begin with the instruction file starts a new task.
+  const begun=r.begin('control-after-cancel',r.order);
+  const fresh=JSON.parse(readFileSync(join(r.root,'.git','lubyanka','task.json'),'utf8'));
+  assert.notEqual(fresh.task,state.task);
+  assert.equal(r.cli('verify','plan').code,0);
+  assert.equal(receipt.status,'cancelled');
+  assert.ok(begun);
+});
+
+// Decision 115 (5): the keys of the GOST policy are not in lubyanka.json. The refusal names the policy file, and fixing that file ends it.
+for (const [label,damage,mend,head] of [
+  ['ssot_docs that is not an array',policy=>({...policy,version:2,ssot_docs:'nope'}),policy=>({...policy,version:2,ssot_docs:[]}),/^ssot_docs 배열이 필요합니다\./u],
+  ['visual_tokens that is not an object',policy=>({...policy,visual_tokens:'x'}),policy=>({...policy,visual_tokens:{}}),/^visual_tokens 객체가 필요합니다\./u]]) test('a policy refusal ('+label+') names the policy file that holds the key, and mending that file lets the scan go on',async t=>{
+  const r=await twoTaskRepository(t,'ok/ok');
+  const control=r.folder('control-policy',r.order);
+  const file=join(control,'gost.json'),original=JSON.parse(readFileSync(file,'utf8'));
+  writeFileSync(file,JSON.stringify(damage(original)));
+  assert.equal(r.cli('begin',join(control,'orders.md')).code,0);
+  const refused=r.cli('intake','scan',control);
+  assert.notEqual(refused.code,0,refused.out);
+  assert.match(refused.out,head);
+  assert.match(refused.out,/ · 다음: 정책 파일\(호스트 루트에 추적한 gost\.json(?: 또는 lubyanka\.manifest\.json)?, 호스트 루트에 없으면 지시 폴더의 gost\.json\)에서 \S+ 항목을 고친 뒤 같은 명령을 다시 실행하세요\. 호스트 루트의 파일은 통합 브랜치에 반영해야 합니다\./u);
+  assert.doesNotMatch(refused.out,/lubyanka\.json/u,'these keys are not in lubyanka.json');
+  // The way it names, to the letter: the gost.json of the order folder (no policy is tracked at the host root here), then the same command.
+  writeFileSync(file,JSON.stringify(mend(original)));
+  const again=r.cli('intake','scan',control);
+  assert.ok([0,2].includes(again.code),again.out);
+  assert.doesNotMatch(again.out,head);
+});
+test('no policy refusal of the SSOT registry or the contract sends the user to lubyanka.json or to a gost.json of the integration branch for a key that is not there',()=>{
+  const read=file=>readFileSync(new URL(file,import.meta.url),'utf8');
+  for (const file of ['src/core/shared/ssot.mjs','src/core/shared/pipeline-contract.mjs']) {
+    const lines=read(file).split('\n').filter(row=>/refusal\('(?:SSOT-|CONTRACT-GOST-VERSION|CONTRACT-VISUAL-TOKENS)/u.test(row) && /next:/u.test(row));
+    assert.ok(lines.length>0,file);
+    for (const line of lines) {
+      assert.doesNotMatch(line,/통합 브랜치의 lubyanka\.json/u,line);
+      assert.doesNotMatch(line,/통합 브랜치의 gost\.json/u,line);
+    }
+  }
+  // The verify commands and the bindings are keys of the checks.json of the order folder, which is an input, not a policy.
+  const ssot=read('src/core/shared/ssot.mjs');
+  for (const code of ['SSOT-VERIFIER-MISSING','SSOT-POLICY-VERIFIER','SSOT-COMMAND']) assert.match(ssot,new RegExp("refusal\\('"+code+"', 'INPUT'.*fixChecks\\(",'u'),code);
+});
+
 test('a mixed ledger that waits is replaced on its branch by an order that rewrites the quarantined task (decision 83: the section of a quarantined task may change in any way), and reaches finish merge',async t=>{
   const {r,before}=await mixedLedger(t,'quota');
   r.set('ok/ok');
@@ -3590,6 +3678,40 @@ test('a ledger.json that was cut off: the folder moved aside, as the refusal say
   assert.ok(existsSync(join(aside,last,'ledger.json')),'what was moved is kept where the refusal said');
 });
 
+// Decision 115 (2): a ledger revision that does not agree with its own record is refused with the way that works, not with
+// `gosplan status` and a reissue from the integration tip, which read the same revision and come back to this refusal.
+for (const [label,damage,head] of [
+  ['the retry budget version of the newest revision differs from that of the first record',ledger=>{ledger.retryVersion=99;},'발령 당시 재시도 예산 판본이 다릅니다'],
+  ['the newest revision names another revision number',ledger=>{ledger.revision+=7;},'고스플란 원장 판본이 손상되었습니다']]) test('a ledger revision that is damaged ('+label+') names the folder to move aside, and moving it lets the order go on',async t=>{
+  const r=await providerRepository(t);
+  r.setCodex('propose');r.setClaude('ok');
+  assert.equal(r.cli('gosplan','prepare',r.control).code,0);
+  assert.equal(r.cli('gosplan','dispatch').code,0);
+  const folder=join(r.root,'.git','lubyanka','gosplan'),revisions=readdirSync(folder).filter(n=>/^\d{12}$/u.test(n)).sort();
+  assert.ok(revisions.length>=2,'the retry budget version is compared with the first record of the order: '+revisions);
+  const last=revisions.at(-1),file=join(folder,last,'ledger.json');
+  chmodSync(file,0o600);
+  const ledger=JSON.parse(readFileSync(file,'utf8'));damage(ledger);writeFileSync(file,JSON.stringify(ledger));
+  for (const refused of [r.cli('gosplan','status'),r.cli('execute',r.control)]) {
+    assert.notEqual(refused.code,0,refused.out);
+    assert.ok(refused.out.includes(head),refused.out);
+    // What the old words said reads the same revision: neither the status nor the reissue from the tip is a way out.
+    assert.doesNotMatch(refused.out,/gosplan <Git 루트> status로 원장의 상태를 확인/u);
+    assert.doesNotMatch(refused.out,/통합 브랜치의 끝에서 같은 지시로 다시 발령하세요/u);
+    const aside=join(r.root,'.git','lubyanka','gosplan-moved-aside');
+    assert.ok(refused.out.includes(join(folder,last)+')가 gosplan 폴더에서 가장 큰 번호의 판본이면, 그 폴더를 '+aside+' 폴더(없으면 만드세요)로 옮겨 치우세요'),'it names the folder to move and where: '+refused.out);
+  }
+  // The way it names, to the letter.
+  const aside=join(r.root,'.git','lubyanka','gosplan-moved-aside');
+  mkdirSync(aside,{recursive:true});
+  renameSync(join(folder,last),join(aside,last));
+  assert.equal(r.cli('gosplan','status').code,0);
+  const done=executed(r);
+  assert.equal(done.out.code,0,done.out.out);
+  assert.equal(done.said.status,'done');
+  assert.ok(existsSync(join(aside,last,'ledger.json')),'what was moved is kept where the refusal said');
+});
+
 // Decision 55: the next model refused by its command after a quota does not end the audit in a refusal.
 test('audit: a quota of the judge followed by its next model being rejected by the command is a wait, not a refusal',async t=>{
   const r=await providerRepository(t);
@@ -3864,7 +3986,7 @@ async function classifyAgainstRelease(t,failures) {
       adapter:await import(pathToFileURL(base+'verify-adapter.mjs').href),
       lab:await import(pathToFileURL(base+'src/core/shared/lab.mjs').href)};
     let failure;
-    try {make(modules);} catch (error) {failure=error;}
+    try {make(modules,repo,head);} catch (error) {failure=error;}
     assert.ok(failure,'the scenario must fail');
     const verdict=modules.voenpred.inspect(repo,task,candidate,new Proxy({},{get:(_,key)=>{if (key==='protected_hashes.json') throw failure;}}));
     return {type:verdict.type,faultCode:verdict.faultCode,runtimeCode:failure.runtimeCode,ruleId:verdict.rule_id,stage:verdict.stage,verdict:verdict.verdict};
@@ -3890,6 +4012,9 @@ test('refusals are classified as 0.14.7 classified the errors they replaced: hos
     'native runtime fingerprint of an old image':({runtime})=>runtime.identify('old-image:latest'),
     'native runtime refuses its configuration':({runtime})=>runtime.identify('not a configuration!'),
     'verify adapter refuses an unknown adapter':({adapter})=>adapter.runVerification('/nonexistent','tree',{verifyAdapter:'nope'},[],1000),
+    // The isolated runner reports TIMEOUT and the command said nothing but a line break: the runner's code still decides (FAULT).
+    'native runner times out after writing only a line break to stderr':({lab},repo,head)=>
+      lab.runLab(repo,head,'native',['node','-e','process.stderr.write("\\n");setInterval(()=>{},1000)'],undefined,{timeout:1500}),
     'cancellation':({lab})=>{
       const before=process.env.LUBYANKA_ACTIVE_CANCEL_FILE;
       process.env.LUBYANKA_ACTIVE_CANCEL_FILE=cancelFile;
@@ -3897,6 +4022,8 @@ test('refusals are classified as 0.14.7 classified the errors they replaced: hos
     },
   });
   assert.deepEqual(result['failing host check'].type,'DELTA');
+  const timedOut=result['native runner times out after writing only a line break to stderr'];
+  assert.deepEqual([timedOut.type,timedOut.faultCode],['FAULT','TIMEOUT']);
   assert.deepEqual([result.cancellation.type,result.cancellation.faultCode],['FAULT','CANCELLED']);
   assert.deepEqual([result['measurement protocol fault'].type,result['measurement protocol fault'].runtimeCode],['FAULT','INVALID_MEASUREMENT']);
   assert.deepEqual([result['native runtime fingerprint of an old image'].type,result['native runtime fingerprint of an old image'].faultCode],['FAULT','RUNTIME_CHANGED']);

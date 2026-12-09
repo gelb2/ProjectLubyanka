@@ -14,15 +14,20 @@ const defaults = {
 };
 
 export function refusal(code, kind, head, options = {}) {
-  const { cause, next, data, code: legacyCode, ...rest } = options;
+  const { cause: given, next, data, code: legacyCode, ...rest } = options;
   const text = value => typeof value === 'string' && value.trim() !== '';
-  if (!text(code) || !kinds.includes(kind) || !text(head)) throw new TypeError('refusal(code, kind, head, {cause, next}): 인자가 틀렸습니다.');
+  if (!text(code) || !kinds.includes(kind) || typeof head !== 'string') throw new TypeError('refusal(code, kind, head, {cause, next}): 인자가 틀렸습니다.');
+  // A head or a cause that a run builds from outside text (a child's stderr, a list of issues) can come out empty. The refusal is
+  // still raised: building it must never throw another error in its place, because a classifier reads what is thrown (0.14.7 raised an
+  // Error with the same code). An empty head is the code; an empty cause says the head is the cause.
+  const lead = text(head) ? head : code;
+  const cause = given === undefined || given === SAME || text(given) ? given : SAME;
   if (cause !== SAME && !text(cause)) throw new TypeError(`refusal ${code}: cause가 필요합니다(머리말이 곧 원인이면 SAME).`);
   const action = text(next) ? next : kind === 'STATE' ? undefined : defaults[kind]({ ...rest, ...data });
   if (!text(action)) throw new TypeError(`refusal ${code}: ${kind} 거부는 next가 필요합니다.`);
-  const message = cause === SAME ? `${head} · 다음: ${action}` : `${head} · 원인: ${cause} · 다음: ${action}`;
+  const message = cause === SAME ? `${lead} · 다음: ${action}` : `${lead} · 원인: ${cause} · 다음: ${action}`;
   return Object.assign(new Error(message), {
-    refusalCode: code, kind, head, causeText: cause === SAME ? head : cause, next: action, ...(data === undefined ? {} : { data }), [marker]: true,
+    refusalCode: code, kind, head: lead, causeText: cause === SAME ? lead : cause, next: action, ...(data === undefined ? {} : { data }), [marker]: true,
     // `.code` is what callers compare against and what the fault classifiers read: it is set only where 0.14.7 set one.
     ...(legacyCode === undefined ? {} : { code: legacyCode }),
   });
@@ -42,7 +47,7 @@ export function unclassified(error) {
   const original = error instanceof Error ? error : new Error(String(error));
   const text = String(original.message || original.name || original);
   if (/(?: · |\n)다음: /u.test(text)) {
-    const kept = Object.assign(new Error(text), { code: 'UNCLASSIFIED', kind: 'ENVIRONMENT', head: text, causeText: text, data: { originalCode: original.code }, [marker]: true });
+    const kept = Object.assign(new Error(text), { refusalCode: 'UNCLASSIFIED', ...(original.code === undefined ? {} : { code: original.code }), kind: 'ENVIRONMENT', head: text, causeText: text, data: { originalCode: original.code }, [marker]: true });
     kept.cause = original;
     if (original.warnings) kept.warnings = original.warnings;
     return kept;
