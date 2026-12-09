@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { refusal, SAME } from '../shared/refusal.mjs';
+import { refusal, relayed, SAME } from '../shared/refusal.mjs';
 
 // The session port: the event an adapter hands in and the decision the core hands back.
 // The core names no product. Each product is an adapter folder that translates in both directions.
@@ -105,7 +105,7 @@ export function runAdapter(adapter, args, input, { signals = false } = {}) {
       for (const [name, handler] of handlers) process.removeListener(name, handler);
       const stdout = Buffer.concat(out).toString(), stderr = Buffer.concat(err).toString();
       const detail = stderr.trim() || stdout.trim() || String(signal ?? code);
-      if (code !== 0) return reject(refusal('SESSION-ADAPTER-RUN', 'ENVIRONMENT', '세션 어댑터 실행 실패', { cause: detail }));
+      if (code !== 0) return reject(relayed(detail, 'SESSION-ADAPTER-RUN'));
       resolve({ stdout, stderr });
     });
   });

@@ -30,13 +30,26 @@ export function refusal(code, kind, head, options = {}) {
 
 export const isRefusal = error => error instanceof Error && error[marker] === true;
 
+// What a child process refused, passed on as it said it: the head is the child's, and no head of ours is put in front.
+export function relayed(text, code) {
+  return Object.assign(new Error(text), { code, [marker]: !/(?: · |\n)다음: /u.test(text) ? undefined : true });
+}
+
 // Any error that is not a refusal (thrown by Node, Git or a not-yet-converted site) keeps its message and gets a next step.
+// A message that already says what to do next keeps it as the only one.
 export function unclassified(error) {
   if (isRefusal(error)) return error;
   const original = error instanceof Error ? error : new Error(String(error));
-  const wrapped = refusal('UNCLASSIFIED', 'ENVIRONMENT', String(original.message || original.name || original), {
+  const text = String(original.message || original.name || original);
+  if (/(?: · |\n)다음: /u.test(text)) {
+    const kept = Object.assign(new Error(text), { code: 'UNCLASSIFIED', kind: 'ENVIRONMENT', head: text, causeText: text, data: { originalCode: original.code }, [marker]: true });
+    kept.cause = original;
+    if (original.warnings) kept.warnings = original.warnings;
+    return kept;
+  }
+  const wrapped = refusal('UNCLASSIFIED', 'ENVIRONMENT', text, {
     cause: SAME,
-    next: '패키지가 분류하지 못한 실행 오류입니다. 과업 상태는 이 오류로 바뀌지 않았습니다. 원인을 고친 뒤 같은 명령을 다시 실행하세요. 원장이 있으면 lubyanka gosplan <Git 루트> status로 지금 상태를 확인하고, 같은 오류가 계속되면 이 문구와 실행한 명령을 유지관리자에게 보고하세요.',
+    next: '원인을 고친 뒤 같은 명령을 다시 실행하세요. 원장이 있으면 lubyanka gosplan <Git 루트> status로 지금 상태를 확인하고, 같은 오류가 계속되면 이 문구와 실행한 명령을 유지관리자에게 보고하세요.',
     data: { originalCode: original.code },
   });
   wrapped.cause = original;

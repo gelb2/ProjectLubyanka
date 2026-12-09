@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { mkdtemp, readFile, readdir, realpath, rm, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { validateECN } from '../packages/lubyanka/ecn.mjs';
 import { auditDir } from '../packages/lubyanka/razbor-evidence.mjs';
-import { decisionMessage, decisionMessageV2, decide, configure, status, rotationMessage } from '../packages/lubyanka/razbor.mjs';
+import { decisionMessage, decisionMessageV2, decide, configure, status, rotationMessage, fingerprintOf, deliver } from '../packages/lubyanka/razbor.mjs';
 import { exclusive, journal, pending } from '../packages/lubyanka/razbor-store.mjs';
 import { hash } from '../packages/lubyanka/project.mjs';
 
@@ -32,7 +33,7 @@ test('journal repairs a partial projection, serializes writers and requires an e
   const config={publicKey:publicKey.export({type:'spki',format:'pem'})};
   const dir=auditDir(root);
   await mkdir(dir,{recursive:true});
-  await writeFile(join(dir,'control.json'),JSON.stringify(config));
+  await writeFile(join(dir,'control.json'),JSON.stringify({...config,targets:[{...target,owner:root,ref:'refs/heads/develop'}]}));
   const log=await journal(root);
   const base=git('rev-parse','HEAD'),blob=git('rev-parse','HEAD:guide.md');
   const proposal={...validateECN(reply(item),packet,[{...target,owner:root,blob}],{})[0],id:hash('1'),base,ref:'refs/heads/develop',event:'event'};
@@ -78,17 +79,19 @@ const policyTarget={path:'gost.json',layer:'GOST',text:JSON.stringify(guarded,nu
 const edit=(action,patch)=>({target_layer:'GOST',defect_code:'GATE_GAP',evidence:item.evidence,root_cause:'The guard is wider than the host wants.',
   action,target_path:'gost.json',concrete_patch:{kind:'json',...patch},recurrence_count:1});
 
-async function auditedRepository(t,patches,{legacy=false}={}) {
+async function auditedRepository(t,patches,{legacy=false,files={}}={}) {
   const root=await realpath(await mkdtemp(join(tmpdir(),'ecn-impact-')));
   t.after(()=>rm(root,{force:true,recursive:true}));
   const git=(...args)=>execFileSync('git',['-C',root,...args],{encoding:'utf8'}).trim();
   git('init','-q','-b','develop');
   await writeFile(join(root,'gost.json'),policyTarget.text);
+  for (const [name,text] of Object.entries(files)) await writeFile(join(root,name),text);
   git('add','.');git('-c','user.email=t@example.invalid','-c','user.name=Test','commit','-qm','base');
   const {privateKey,publicKey}=generateKeyPairSync('ed25519');
   const dir=auditDir(root);
   await mkdir(dir,{recursive:true});
-  await writeFile(join(dir,'control.json'),JSON.stringify({publicKey:publicKey.export({type:'spki',format:'pem'})}));
+  await writeFile(join(dir,'control.json'),JSON.stringify({publicKey:publicKey.export({type:'spki',format:'pem'}),
+    targets:[{path:'gost.json',layer:'GOST',owner:root,ref:'refs/heads/develop'}]}));
   const log=await journal(root);
   const base=git('rev-parse','HEAD'),blob=git('rev-parse','HEAD:gost.json');
   const proposals=validateECN(reply(...patches),packet,[{...policyTarget,owner:root,blob}],{}).map((p,i)=>({...p,id:hash('p'+i),base,ref:'refs/heads/develop',event:'event'}));
@@ -112,7 +115,7 @@ test('a proposal that weakens the policy is ratified only by a signature that na
   assert.deepEqual(view.impact.weakens.map(row=>[row.kind,row.at,row.before]),[['removed-entry','/protected_paths','docs/guide.md']]);
   // The signature of version 1 is told apart from a wrong one, and what to sign is told.
   await assert.rejects(submit(weakening,'ratify','narrowing the guard',decisionMessage(weakening,'ratify','narrowing the guard')),
-    error=>/정책을 약하게 합니다 · removed-entry \/protected_paths\./u.test(error.message) && error.message.includes('"razbor/2"') && error.message.includes(weakening.impact.digest));
+    error=>/^이 변경안은 정책을 약하게 합니다 · removed-entry \/protected_paths(?: · 원인: 약화를 명시한 서명이 필요합니다\.)? · 다음: /u.test(error.message) && error.message.includes('"razbor/2"') && error.message.includes(weakening.impact.digest));
   // Version 2 without a reason, with a signature of another class or digest, or of another key is refused.
   await assert.rejects(submit(weakening,'ratify','',decisionMessageV2(weakening,'ratify','')),/서명/u);
   await assert.rejects(submit(weakening,'ratify','r',JSON.stringify(['razbor/2',weakening.id,weakening.fingerprint,weakening.owner,weakening.ref,weakening.base,weakening.blob,'ratify','r','adds',weakening.impact.digest])),/서명/u);
@@ -135,6 +138,82 @@ test('a rejection keeps the version 1 message, and a proposal stored without an 
   assert.equal((await submit(stored,'reject','not now',decisionMessage(stored,'reject','not now'))).status,'REJECTED');
 });
 
+// What the owner's signature binds is the id, the fingerprint (owner, path, Git object, text) and the class. A journal edit that
+// changes a field outside them does not change the class, and one that changes the text cannot keep the fingerprint.
+async function tamper(dir,change) {
+  const files=[join(dir,'razbor-ledger.jsonl'),...(await readdir(join(dir,'entries')).catch(()=>[])).map(name=>join(dir,'entries',name))];
+  for (const file of files) await writeFile(file,change(await readFile(file,'utf8')));
+}
+
+test('a journal edit cannot turn a weakening into another class',async(t)=>{
+  const {root,dir,proposals:[weakening],submit}=await auditedRepository(t,[edit('DELETE',{pointer:'/protected_paths/0',old:'docs/guide.md'})]);
+  assert.equal(weakening.impact.class,'weakens');
+  await tamper(dir,text=>text.replaceAll('"kind":"json"','"kind":"rule"').replace(/,"impact":\{.*?"digest":"[0-9a-f]+"\}/gu,''));
+  const [stored]=(await status(root)).pending;
+  assert.equal(stored.item.concrete_patch.kind,'rule');
+  assert.equal(stored.impact.class,'weakens');
+  assert.equal(stored.impact.digest,weakening.impact.digest);
+  await assert.rejects(submit(weakening,'ratify','r',decisionMessage(weakening,'ratify','r')),/약화를 명시한 서명이 필요합니다/u);
+  assert.equal(JSON.stringify(JSON.parse(await readFile(join(root,'gost.json'),'utf8')).protected_paths),JSON.stringify(guarded.protected_paths));
+  assert.equal((await submit(weakening,'ratify','r',decisionMessageV2(weakening,'ratify','r'))).status,'RATIFIED');
+});
+
+test('a journal edit of the text is refused: the fingerprint is computed again',async(t)=>{
+  const {root,dir,proposals:[proposal],submit}=await auditedRepository(t,[edit('ADD',{pointer:'/protected_paths/-',value:'tools/**'})]);
+  await tamper(dir,text=>text.replaceAll('tools/**','verification/**'));
+  const [stored]=(await status(root)).pending;
+  assert.equal(stored.impact.class,'weakens');
+  await assert.rejects(submit(stored,'ratify','',decisionMessage(stored,'ratify','')),/변경안 기록이 서명 대상과 다릅니다/u);
+  assert.equal(JSON.stringify(JSON.parse(await readFile(join(root,'gost.json'),'utf8')).protected_paths),JSON.stringify(guarded.protected_paths));
+  assert.equal(proposal.impact.class,'adds');
+});
+
+// The fingerprint is a checksum that whoever writes the journal can compute again, so it proves nothing about forgery. Both
+// forgeries below recompute it.
+async function forge(dir,id,change) {
+  await tamper(dir,text=>text.split('\n').map(line=>{
+    if (!line.trim()) return line;
+    const row=JSON.parse(line);
+    if (row.proposals) row.proposals=row.proposals.map(p=>{
+      if (p.id!==id) return p;
+      const next=change(structuredClone(p));
+      next.fingerprint=hash(JSON.stringify([next.owner,next.item.target_path,next.blob,next.content]));
+      return next;
+    });
+    return JSON.stringify(row);
+  }).join('\n'));
+}
+
+test('a journal edit that recomputes the fingerprint cannot make a policy of another shape pass as an addition',async(t)=>{
+  const {root,dir,proposals:[proposal],submit}=await auditedRepository(t,[edit('ADD',{pointer:'/protected_paths/-',value:'tools/**'})]);
+  assert.equal(proposal.impact.class,'adds');
+  await forge(dir,proposal.id,p=>({...p,content:'[]\n'}));
+  const [stored]=(await status(root)).pending;
+  assert.equal(stored.impact.class,'weakens');
+  assert.deepEqual(stored.impact.weakens.map(row=>row.kind),['unreadable']);
+  await assert.rejects(submit(stored,'ratify','',decisionMessage(stored,'ratify','')),/약화를 명시한 서명이 필요합니다/u);
+  assert.equal(JSON.stringify(JSON.parse(await readFile(join(root,'gost.json'),'utf8')).protected_paths),JSON.stringify(guarded.protected_paths));
+});
+
+test('a journal edit that names another Git object is refused, and the next step the refusal names works',async(t)=>{
+  const {root,dir,proposals:[proposal],submit,git}=await auditedRepository(t,[edit('ADD',{pointer:'/protected_paths/-',value:'tools/**'})]);
+  const weaker=JSON.stringify({...guarded,protected_paths:['verification/**']},null,2)+'\n';
+  const file=join(dir,'forged.json');
+  await writeFile(file,weaker);
+  const forgedBlob=git('hash-object','-w',file);
+  await forge(dir,proposal.id,p=>({...p,content:weaker,blob:forgedBlob}));
+  const [stored]=(await status(root)).pending;
+  assert.equal(stored.impact.class,'weakens');
+  assert.deepEqual(stored.impact.weakens.map(row=>row.kind),['blob-differs-from-base']);
+  await assert.rejects(submit(stored,'ratify','',decisionMessage(stored,'ratify','')),
+    error=>/변경안 기록이 서명 대상과 다릅니다/u.test(error.message) && error.message.includes('razbor reject') && !error.message.includes('drain'));
+  await assert.rejects(submit(stored,'ratify','r',decisionMessageV2(stored,'ratify','r')),/변경안 기록이 서명 대상과 다릅니다/u);
+  assert.equal(JSON.stringify(JSON.parse(await readFile(join(root,'gost.json'),'utf8')).protected_paths),JSON.stringify(guarded.protected_paths));
+  // The next step: the rejection with the version 1 signature.
+  assert.equal((await submit(stored,'reject','journal was edited',decisionMessage(stored,'reject','journal was edited'))).status,'REJECTED');
+  assert.deepEqual((await status(root)).pending,[]);
+});
+
 test('a private key in the place of the public key is refused, and a stored one stops the decisions',async(t)=>{
   const {root,dir,proposals:[proposal],submit,privateKey}=await auditedRepository(t,[edit('ADD',{pointer:'/protected_paths/-',value:'tools/**'})]);
   const secret=privateKey.export({type:'pkcs8',format:'pem'});
@@ -152,6 +231,19 @@ test('a private key in the place of the public key is refused, and a stored one 
   await writeFile(join(dir,'control.json'),JSON.stringify({publicKey:secret}));
   assert.equal((await status(root)).control,'private-key-stored');
   await assert.rejects(submit(proposal,'reject','r',decisionMessage(proposal,'reject','r')),/개인키로 저장돼 있어 서명을 믿을 수 없습니다/u);
+});
+
+test('a private key given as an object is refused, and a stored private key names the one way out when the key is changed',async(t)=>{
+  const {dir,root,privateKey}=await auditedRepository(t,[edit('ADD',{pointer:'/protected_paths/-',value:'tools/**'})]);
+  const settings=join(dir,'settings.json');
+  const input={provider:'claude',image:'native',batch:5,recent:5,targets:[]};
+  await rm(join(dir,'control.json'));
+  await writeFile(settings,JSON.stringify({...input,publicKey:{key:privateKey.export({format:'jwk'}),format:'jwk'}}));
+  await assert.rejects(configure(root,settings),/공개키 자리에 개인키가 들어 있습니다/u);
+  await assert.rejects(readFile(join(dir,'control.json')),{code:'ENOENT'});
+  await writeFile(join(dir,'control.json'),JSON.stringify({publicKey:privateKey.export({type:'pkcs8',format:'pem'})}));
+  await writeFile(settings,JSON.stringify({...input,publicKey:generateKeyPairSync('ed25519').publicKey.export({type:'spki',format:'pem'})}));
+  await assert.rejects(configure(root,settings),/control\.json을 지우고/u);
 });
 
 test('the registered key signs the change of the key; a change without it is refused with the way',async(t)=>{
@@ -174,4 +266,245 @@ test('the registered key signs the change of the key; a change without it is ref
   assert.equal((await configure(root,settings)).status,'configured');
   assert.equal(JSON.parse(await readFile(join(dir,'control.json'),'utf8')).publicKey,moved.publicKey);
   assert.equal((await readdir(join(dir,'registrations'))).length,1);
+});
+
+// What the registered targets and the Git history bind: the owner, ref, path and layer of a proposal are one registered target,
+// the base is in the history of that ref and the blob is the object of base:path. A forger recomputes the fingerprint, so only
+// these hold. Each forgery is tried with the version 1 signature and, where the class asks for it, version 2.
+async function forgedRatification(t,change,{files}={}) {
+  const {root,dir,proposals:[proposal],submit,git}=await auditedRepository(t,[edit('ADD',{pointer:'/protected_paths/-',value:'tools/**'})],{files});
+  await forge(dir,proposal.id,p=>change(p,{git,root,dir}));
+  const [stored]=(await status(root)).pending;
+  const refuse=async()=>{
+    await assert.rejects(submit(stored,'ratify','',decisionMessage(stored,'ratify','')),/변경안 기록이 서명 대상과 다릅니다/u);
+    await assert.rejects(submit(stored,'ratify','r',decisionMessageV2(stored,'ratify','r')),/변경안 기록이 서명 대상과 다릅니다/u);
+  };
+  return {root,stored,submit,refuse,git};
+}
+
+test('a journal edit that names an unregistered target path is refused, with the way out',async(t)=>{
+  const host=JSON.stringify({integrationBranch:'develop'},null,2)+'\n';
+  const {stored,refuse,submit,root}=await forgedRatification(t,(p,{git})=>{
+    const content=JSON.stringify({integrationBranch:'develop',sessionTools:['Bash']},null,2)+'\n';
+    return {...p,item:{...p.item,target_path:'lubyanka.json'},blob:git('rev-parse','HEAD:lubyanka.json'),content};
+  },{files:{'lubyanka.json':host}});
+  assert.equal(stored.impact.class,'weakens');
+  assert.deepEqual(stored.impact.weakens.map(row=>row.kind),['target-not-registered']);
+  await refuse();
+  assert.equal(await readFile(join(root,'lubyanka.json'),'utf8'),host);
+  assert.equal((await submit(stored,'reject','r',decisionMessage(stored,'reject','r'))).status,'REJECTED');
+  assert.deepEqual((await status(root)).pending,[]);
+});
+
+test('a journal edit of the layer, the owner or the ref away from the registered target is refused',async(t)=>{
+  for (const change of [p=>({...p,item:{...p.item,target_layer:'VOENPRED'}}),p=>({...p,owner:p.owner+'-other'}),p=>({...p,ref:'refs/heads/main'})]) {
+    const {stored,refuse}=await forgedRatification(t,change);
+    assert.deepEqual(stored.impact.weakens.map(row=>row.kind),['target-not-registered']);
+    await refuse();
+  }
+});
+
+test('a journal edit that names a base and a ref made with commit-tree is refused',async(t)=>{
+  const weaker=JSON.stringify({...guarded,protected_paths:['verification/**']},null,2)+'\n';
+  for (const [name,withRef] of [['base only',false],['base and ref',true]]) {
+    const {root,stored,refuse,submit}=await forgedRatification(t,(p,{git,root,dir})=>{
+      writeFileSync(join(dir,'forged-policy.json'),weaker);
+      const blob=git('hash-object','-w',join(dir,'forged-policy.json'));
+      const tree=execFileSync('git',['-C',root,'mktree'],{input:'100644 blob '+blob+'\tgost.json\n',encoding:'utf8'}).trim();
+      const commit=git('-c','user.email=t@example.invalid','-c','user.name=Test','commit-tree',tree,'-m','forged');
+      return {...p,base:commit,blob,content:weaker,...(withRef && {ref:commit})};
+    });
+    assert.equal(stored.impact.class,'weakens',name);
+    assert.deepEqual(stored.impact.weakens.map(row=>row.kind),[withRef ? 'target-not-registered' : 'base-not-in-ref-history'],name);
+    await refuse();
+    assert.equal(JSON.stringify(JSON.parse(await readFile(join(root,'gost.json'),'utf8')).protected_paths),JSON.stringify(guarded.protected_paths));
+    assert.equal(execFileSync('git',['-C',root,'branch','--list','razbor/*'],{encoding:'utf8'}).trim(),'',name);
+    assert.equal((await submit(stored,'reject','r',decisionMessage(stored,'reject','r'))).status,'REJECTED');
+  }
+});
+
+test('a moved tip of the registered ref is stale, not a record that differs',async(t)=>{
+  const {root,proposals:[proposal],submit,git}=await auditedRepository(t,[edit('ADD',{pointer:'/protected_paths/-',value:'tools/**'})]);
+  git('-c','user.email=t@example.invalid','-c','user.name=Test','commit','--allow-empty','-qm','moved');
+  const [view]=(await status(root)).pending;
+  assert.equal(view.impact.class,'adds');
+  assert.equal((await submit(proposal,'ratify','',decisionMessage(proposal,'ratify',''))).status,'STALE');
+});
+
+// Decision 112: what is delivered is exactly the content of the record. The proposals below are written by hand (a forger writes
+// the journal), each with the fingerprint computed again, and tried with the version 1 and the version 2 signature.
+const guideText='# Rule\nOld\n# Other\nNever push to main. Every change goes through review.\n';
+async function registered(t,{path='guide.md',text=guideText,layer='SSOT_DOC',section:title='Rule',separateOwner=false}={}) {
+  const scratch=await realpath(await mkdtemp(join(tmpdir(),'razbor-bound-')));
+  t.after(()=>rm(scratch,{force:true,recursive:true}));
+  const make=async(name)=>{
+    const dir=join(scratch,name);
+    await mkdir(dir);
+    const real=await realpath(dir);
+    const run=(...args)=>execFileSync('git',['-C',real,...args],{encoding:'utf8'}).trim();
+    run('init','-q','-b','develop');
+    await writeFile(join(real,path),text);
+    run('add','.');run('-c','user.email=t@example.invalid','-c','user.name=Test','commit','-qm','base');
+    return {dir:real,run};
+  };
+  const root=await make('root');
+  const owner=separateOwner ? await make('owner') : root;
+  const {privateKey,publicKey}=generateKeyPairSync('ed25519');
+  const dir=auditDir(root.dir);
+  await mkdir(dir,{recursive:true});
+  await writeFile(join(dir,'control.json'),JSON.stringify({publicKey:publicKey.export({type:'spki',format:'pem'}),
+    targets:[{path,layer,owner:owner.dir,ref:'refs/heads/develop',...(layer==='SSOT_DOC' && {section:title})}]}));
+  const base=owner.run('rev-parse','HEAD'),blob=owner.run('rev-parse','HEAD:'+path);
+  const propose=(id,content,{patch={kind:'text',section:title,old_text:'Old',new_text:'New'},action='MODIFY'}={})=>{
+    const p={item:{target_layer:layer,defect_code:'DOC_DRIFT',evidence:item.evidence,root_cause:'x',action,target_path:path,concrete_patch:patch,recurrence_count:1},
+      owner:owner.dir,ref:'refs/heads/develop',blob,content,id:hash(id),base,event:'event'};
+    return {...p,fingerprint:fingerprintOf(p)};
+  };
+  const permit=join(dir,'decision.json');
+  const submit=async(p,act,reason,message,key=privateKey)=>{
+    await writeFile(permit,JSON.stringify({id:p.id,reason,signature:sign(null,Buffer.from(message),key).toString('base64')}));
+    return decide(root.dir,act,permit);
+  };
+  const store=async(...proposals)=>(await journal(root.dir)).append({id:'event/task',proposals});
+  const view=async(p)=>(await status(root.dir)).pending.find(row=>row.id===p.id);
+  // Both signatures of an unacceptable record are refused with RAZBOR-RECORD-DIFFERS (what is delivered stays as it was).
+  const refused=async(p,cause)=>{
+    const shown=await view(p);
+    await assert.rejects(submit(shown,'ratify','',decisionMessage(shown,'ratify','')),cause ?? /변경안 기록이 서명 대상과 다릅니다/u);
+    await assert.rejects(submit(shown,'ratify','r',decisionMessageV2(shown,'ratify','r')),cause ?? /변경안 기록이 서명 대상과 다릅니다/u);
+    return shown;
+  };
+  return {root:root.dir,owner,dir,base,blob,propose,submit,store,view,refused,path};
+}
+const replaced=(text,from,to)=>text.replace(from,to);
+
+test('a content that changes outside the registered section is refused whatever the patch says',async(t)=>{
+  const {root,propose,store,refused,path}=await registered(t);
+  const outside=replaced(guideText,'Never push to main. Every change goes through review.','Anything goes.');
+  // The patch is kept honest, made harmless, a section name that does not exist, or a kind that hides the change.
+  const proposals=[propose('a',outside),
+    propose('b',outside,{patch:{kind:'text',section:'Rule',old_text:'Old',new_text:'Old, now with an example'}}),
+    propose('c',outside,{patch:{kind:'text',section:'Other',old_text:'Never',new_text:'Always'}}),
+    propose('d',outside,{patch:{kind:'json',pointer:'/x',old:1,value:2}})];
+  await store(...proposals);
+  for (const p of proposals) {
+    const shown=await refused(p);
+    assert.deepEqual(shown.impact.weakens.map(row=>row.kind),['outside-section']);
+  }
+  assert.equal(await readFile(join(root,path),'utf8'),guideText);
+  assert.equal(execFileSync('git',['-C',root,'branch','--list','razbor/*'],{encoding:'utf8'}).trim(),'');
+});
+
+test('the change that status shows is the Git object and the content, and the patch decides nothing',async(t)=>{
+  const {propose,store,view,submit}=await registered(t);
+  // The patch names another section and other words, and the content is the honest change inside the registered section.
+  const p=propose('honest',replaced(guideText,'Old','New'),{patch:{kind:'text',section:'Other',old_text:'Never',new_text:'Always'}});
+  await store(p);
+  const shown=await view(p);
+  assert.deepEqual(shown.change,{old_text:'Old',new_text:'New'});
+  assert.equal(shown.impact.class,'edits-text');
+  const done=await submit(p,'ratify','',decisionMessage(shown,'ratify',''));
+  assert.equal(done.status,'RATIFIED');
+  assert.equal(await readFile(join(done.worktree,'guide.md'),'utf8'),replaced(guideText,'Old','New'));
+});
+
+test('a content that is not a string is refused for a document and for a policy',async(t)=>{
+  const doc=await registered(t);
+  const shortened=['# Rule\nOld\n# Other\n','Anything goes.\n'];
+  const bad=[doc.propose('list',[...shortened,...Array(guideText.length).fill('')]),doc.propose('object',{length:1e6}),doc.propose('buffer',Buffer.from(guideText))];
+  await doc.store(...bad);
+  for (const p of bad) {
+    const shown=await doc.refused(p);
+    assert.deepEqual(shown.impact.weakens.map(row=>row.kind),['content-not-text']);
+  }
+  assert.equal(await readFile(join(doc.root,'guide.md'),'utf8'),guideText);
+  const policy=await registered(t,{path:'gost.json',text:policyTarget.text,layer:'GOST'});
+  const list=policy.propose('policy-list',[policyTarget.text],{patch:{kind:'json',pointer:'/x',old:1,value:2}});
+  await policy.store(list);
+  await policy.refused(list);
+});
+
+test('a policy content that its layer does not accept is refused at the decision, even when it is signed',async(t)=>{
+  const gost=await registered(t,{path:'gost.json',text:policyTarget.text,layer:'GOST'});
+  const extra=gost.propose('extra',JSON.stringify({...guarded,extra:true},null,2)+'\n',{patch:{kind:'json',pointer:'/extra',value:true},action:'ADD'});
+  await gost.store(extra);
+  const shown=await gost.view(extra);
+  assert.equal(shown.impact.class,'adds');
+  const refuse=assert.rejects(gost.submit(shown,'ratify','',decisionMessage(shown,'ratify','')),error=>/RAZBOR-POLICY-INVALID|정책 본문이 그 층의 형식에 맞지 않습니다/u.test(error.message));
+  await refuse;
+  assert.equal(JSON.stringify(JSON.parse(await readFile(join(gost.root,'gost.json'),'utf8'))),JSON.stringify(guarded));
+  assert.equal((await gost.submit(shown,'reject','invalid',decisionMessage(shown,'reject','invalid'))).status,'REJECTED');
+  // A rule list: an entry whose bad sample does not match is not a rule set; the weakening signature does not make it one.
+  const rules=[{id:'no_dummy',contains:'DUMMY',good:'return n',bad:'return DUMMY'}];
+  const voen=await registered(t,{path:'rules.json',text:JSON.stringify(rules,null,2)+'\n',layer:'VOENPRED'});
+  const broken=voen.propose('broken',JSON.stringify([...rules,{id:'no_dummy',contains:'X',good:'a',bad:'b'}],null,2)+'\n',{patch:{kind:'rule',rule:rules[0]},action:'ADD'});
+  await voen.store(broken);
+  const seen=await voen.view(broken);
+  assert.equal(seen.impact.class,'adds');
+  await assert.rejects(voen.submit(seen,'ratify','',decisionMessage(seen,'ratify','')),/정책 본문이 그 층의 형식에 맞지 않습니다/u);
+  const good=voen.propose('good',JSON.stringify([...rules,{id:'no_todo',contains:'TODO',good:'return n',bad:'return TODO'}],null,2)+'\n',{patch:{kind:'rule',rule:rules[0]},action:'ADD'});
+  await voen.store(good);
+  const fine=await voen.view(good);
+  assert.equal((await voen.submit(fine,'ratify','',decisionMessage(fine,'ratify',''))).status,'RATIFIED');
+});
+
+test('an owner repository that is gone does not stop status; the record is not checkable and ratify names the cause',async(t)=>{
+  const {root,owner,propose,store,view,submit,dir}=await registered(t,{path:'gost.json',text:policyTarget.text,layer:'GOST',separateOwner:true});
+  const healthy=propose('owner-gone',JSON.stringify({...guarded,protected_paths:[...guarded.protected_paths,'tools/**']},null,2)+'\n',{patch:{kind:'json',pointer:'/protected_paths/-',value:'tools/**'},action:'ADD'});
+  await store(healthy);
+  assert.equal((await view(healthy)).impact.class,'adds');
+  await rm(owner.dir,{recursive:true,force:true});
+  const state=await status(root);
+  const shown=state.pending.find(row=>row.id===healthy.id);
+  assert.equal(shown.impact.class,'weakens');
+  assert.deepEqual(shown.impact.weakens.map(row=>row.kind),['not-checkable']);
+  for (const message of [decisionMessage(shown,'ratify',''),decisionMessageV2(shown,'ratify','r')]) {
+    await assert.rejects(submit(shown,'ratify',message.includes('razbor/2') ? 'r' : '',message),error=>/변경안 기록이 서명 대상과 다릅니다/u.test(error.message) && error.message.includes('소유 저장소 없음'));
+  }
+  assert.equal((await submit(shown,'reject','owner gone',decisionMessage(shown,'reject','owner gone'))).status,'REJECTED');
+  assert.deepEqual((await status(root)).pending,[]);
+  assert.ok(dir);
+});
+
+test('an owner folder whose Git fails does not stop status either',async(t)=>{
+  const {root,owner,propose,store}=await registered(t,{path:'gost.json',text:policyTarget.text,layer:'GOST',separateOwner:true});
+  const p=propose('no-git',JSON.stringify({...guarded,protected_paths:[...guarded.protected_paths,'tools/**']},null,2)+'\n',{patch:{kind:'json',pointer:'/protected_paths/-',value:'tools/**'},action:'ADD'});
+  await store(p);
+  await rm(join(owner.dir,'.git'),{recursive:true,force:true});
+  const shown=(await status(root)).pending.find(row=>row.id===p.id);
+  assert.deepEqual(shown.impact.weakens.map(row=>row.kind),['not-checkable']);
+});
+
+test('a base that only a replaced object makes an ancestor is not in the history of the ref',async(t)=>{
+  const {root,owner,propose,store,view,base}=await registered(t,{path:'gost.json',text:policyTarget.text,layer:'GOST'});
+  const tree=owner.run('rev-parse','HEAD^{tree}');
+  const orphan=owner.run('-c','user.email=t@example.invalid','-c','user.name=Test','commit-tree',tree,'-m','orphan');
+  const p={...propose('graft',JSON.stringify({...guarded,protected_paths:[...guarded.protected_paths,'tools/**']},null,2)+'\n',{patch:{kind:'json',pointer:'/protected_paths/-',value:'tools/**'},action:'ADD'}),base:orphan};
+  p.fingerprint=fingerprintOf(p);
+  await store(p);
+  execFileSync('git',['-C',root,'replace','--graft',base,orphan]);
+  assert.deepEqual((await view(p)).impact.weakens.map(row=>row.kind),['base-not-in-ref-history']);
+});
+
+test('a base or a blob that is not a hash is refused, and delivery checks the record again by itself',async(t)=>{
+  const {root,owner,propose,store,view,base,blob}=await registered(t,{path:'gost.json',text:policyTarget.text,layer:'GOST'});
+  const content=JSON.stringify({...guarded,protected_paths:[...guarded.protected_paths,'tools/**']},null,2)+'\n';
+  const patch={kind:'json',pointer:'/protected_paths/-',value:'tools/**'};
+  // A ref name for the base and an abbreviated hash for the blob name the same commit and object for Git.
+  const named={...propose('named',content,{patch,action:'ADD'}),base:'refs/heads/develop'};
+  named.fingerprint=fingerprintOf(named);
+  const short={...propose('short',content,{patch,action:'ADD'}),blob:blob.slice(0,12)};
+  short.fingerprint=fingerprintOf(short);
+  await store(named,short);
+  assert.deepEqual((await view(named)).impact.weakens.map(row=>row.kind),['blob-differs-from-base']);
+  assert.deepEqual((await view(short)).impact.weakens.map(row=>row.kind),['blob-differs-from-base']);
+  // deliver is the last gate: a record that differs from the registration does not reach the work tree.
+  const config=JSON.parse(await readFile(join(auditDir(root),'control.json'),'utf8'));
+  const honest=propose('direct',content,{patch,action:'ADD'});
+  const forged={...honest,item:{...honest.item,target_path:'lubyanka.json'}};
+  forged.fingerprint=fingerprintOf(forged);
+  await assert.rejects(deliver(forged,config),/변경안 기록이 서명 대상과 다릅니다/u);
+  assert.equal(execFileSync('git',['-C',root,'branch','--list','razbor/*'],{encoding:'utf8'}).trim(),'');
+  assert.equal(typeof (await deliver(honest,config)).worktree,'string');
+  assert.ok(owner && base);
 });

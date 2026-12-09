@@ -1472,6 +1472,11 @@
       "head": "확정한 예심 답변이 다릅니다."
     },
     {
+      "code": "INTAKE-DOCUMENT-MISMATCH",
+      "kind": "INPUT",
+      "head": "<…> · 제품 문서 누락 또는 추가"
+    },
+    {
       "code": "INTAKE-ITEM-BOUNDARY",
       "kind": "INPUT",
       "head": "원문 번호 경계를 확인하세요."
@@ -2344,7 +2349,7 @@
     {
       "code": "RAZBOR-EXPLICIT-SIGNATURE",
       "kind": "POLICY",
-      "head": "이 변경안은 <…> · <…>."
+      "head": "이 변경안은 <…> · <…>"
     },
     {
       "code": "RAZBOR-LEDGER-MISMATCH",
@@ -2377,6 +2382,11 @@
       "head": "감사 잠금 조회 실패"
     },
     {
+      "code": "RAZBOR-POLICY-INVALID",
+      "kind": "INTEGRITY",
+      "head": "변경안의 정책 본문이 그 층의 형식에 맞지 않습니다"
+    },
+    {
       "code": "RAZBOR-PRIVATE-KEY",
       "kind": "INPUT",
       "head": "라즈보르 공개키 자리에 개인키가 들어 있습니다."
@@ -2400,6 +2410,11 @@
       "code": "RAZBOR-RATIFY-WORKTREE",
       "kind": "ENVIRONMENT",
       "head": "비준 전용 작업 트리 불일치"
+    },
+    {
+      "code": "RAZBOR-RECORD-DIFFERS",
+      "kind": "INTEGRITY",
+      "head": "변경안 기록이 서명 대상과 다릅니다"
     },
     {
       "code": "RAZBOR-SIGNATURE",
@@ -2565,11 +2580,6 @@
       "code": "SESSION-ADAPTER-DECLARATION",
       "kind": "INTEGRITY",
       "head": "세션 어댑터 선언이 다릅니다 · <…>"
-    },
-    {
-      "code": "SESSION-ADAPTER-RUN",
-      "kind": "ENVIRONMENT",
-      "head": "세션 어댑터 실행 실패"
     },
     {
       "code": "SESSION-EVENT-MALFORMED",

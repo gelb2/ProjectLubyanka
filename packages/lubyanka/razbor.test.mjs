@@ -103,7 +103,7 @@ test('a proposal records how it changes what the checks guard, and a weakening i
   assert.equal(validateECN(reply(shorter),packet,[target],{})[0].impact.class,'removes-text');
   const gone={...item,action:'DELETE',concrete_patch:{...item.concrete_patch,new_text:''}};
   assert.equal(validateECN(reply(gone),packet,[target],{})[0].impact.class,'removes-text');
-  assert.equal(impactOf({concrete_patch:{kind:'source',symbol:'f',old_text:'a',new_text:'b'}},'a','b').class,'source');
+  assert.equal(impactOf('lib/f.mjs','a','b').class,'source');
   // A policy that cannot be read is explicit too, not silent.
-  assert.equal(impactOf({concrete_patch:{kind:'json'}},undefined,'{}').class,'weakens');
+  assert.equal(impactOf('gost.json',undefined,'{}').class,'weakens');
 });

@@ -3926,3 +3926,49 @@ test('a refusal that reaches the verdict classifier is classified as a plain Err
     assert.deepEqual([coded.type, coded.faultCode], ['FAULT', 'CANCELLED']);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+// --- decision 102: a refused session install or run says the head the adapter said, as 0.14.7 did ---------------------------
+test('session-install and session-run refuse with the head of 0.14.7, and the same exit code',t=>{
+  const old=released(t).bin;
+  const world=realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-session-refusals-')));
+  t.after(()=>rmSync(world,{recursive:true,force:true}));
+  const gitPath=execFileSync('which',['git'],{encoding:'utf8'}).trim();
+  const tools=join(world,'tools'),bare=join(world,'bare'),fake=join(world,'fake');
+  for (const dir of [tools,bare,fake]) mkdirSync(dir);
+  symlinkSync(gitPath,join(tools,'git'));symlinkSync(gitPath,join(fake,'git'));
+  writeFileSync(join(fake,'codex'),'#!/bin/sh\ncat >/dev/null\nif [ -n "$FAKE_ONE" ]; then echo \'{"type":"turn.started"}\'; else echo notjson; fi\n',{mode:0o755});
+  symlinkSync(gitPath,join(bare,'git'));
+  const base={HOME:world,TMPDIR:world,GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1'};
+  const repo=(name,extra=()=>{})=>{
+    const root=join(world,name);
+    mkdirSync(root);
+    execFileSync('git',['init','-q','-b','develop'],{cwd:root,env:{...base,PATH:process.env.PATH}});
+    extra(root);
+    return root;
+  };
+  const cli=(bin,args,env)=>{
+    const result=spawnSync(process.execPath,[bin,...args],{env:{...base,...env},encoding:'utf8',timeout:120000});
+    return {code:result.status,head:String(result.stderr).split(/ · |\n/u)[0].trim(),stderr:result.stderr};
+  };
+  const real={PATH:process.env.PATH};
+  const order=join(world,'order.txt');
+  writeFileSync(order,'Do the thing.\n');
+  const cases=[
+    ['a sandbox setting of the project',(bin,root)=>cli(bin,['session-install',root],real),
+      root=>{mkdirSync(join(root,'.codex'));writeFileSync(join(root,'.codex','config.toml'),'sandbox_mode = "workspace-write"\n');},'세션 읽기 전용 설정이 충돌합니다'],
+    ['CODEX_HOME in the working folder',(bin,root)=>cli(bin,['session-install',root],{...real,CODEX_HOME:join(root,'.codex')}),()=>{},'사용자 전역 설정과 분리된'],
+    ['a broken hooks.json',(bin,root)=>cli(bin,['session-install',root],real),
+      root=>{mkdirSync(join(root,'.codex'));writeFileSync(join(root,'.codex','hooks.json'),'{ broken');},'JSON'],
+    ['no codex on the path',(bin,root)=>{cli(bin,['session-install',root],real);return cli(bin,['session-run',root,order],{PATH:bare});},()=>{},'spawn codex ENOENT'],
+    ['an output that is not JSON',(bin,root)=>{cli(bin,['session-install',root],real);return cli(bin,['session-run',root,order],{PATH:fake});},()=>{},'JSON 이벤트'],
+    ['a client that opens no thread',(bin,root)=>{cli(bin,['session-install',root],real);return cli(bin,['session-run',root,order],{PATH:fake,FAKE_ONE:'1'});},()=>{},'클라이언트 세션 결합 오류'],
+  ];
+  let n=0;
+  for (const [name,go,prepare,expected] of cases) {
+    const before=go(old,repo('old-'+(++n),prepare)),after=go(bin,repo('new-'+n,prepare));
+    assert.equal(before.code,1,name+' (0.14.7): '+before.stderr);
+    assert.ok(before.head.includes(expected),name+' (0.14.7): '+before.head);
+    assert.equal(after.code,before.code,name);
+    assert.equal(after.head,before.head,name+': '+after.stderr);
+  }
+});

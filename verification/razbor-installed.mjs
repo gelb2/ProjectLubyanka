@@ -23,7 +23,7 @@ function cli(action,args=[],code=0,at=root) {
 function write(dir,file,data) { writeFileSync(join(dir,file),typeof data==='string'?data:JSON.stringify(data)); }
 const installedModule=path=>import(pathToFileURL(join(dirname(bin),path)));
 const {terminalPacket,trigger}=await installedModule('razbor-evidence.mjs');
-const {decisionMessage}=await installedModule('razbor.mjs');
+const {signingMessage}=await installedModule('razbor.mjs');
 
 try {
   mkdirSync(root); mkdirSync(control);
@@ -161,7 +161,7 @@ try {
       assert.deepEqual(state.pending.map(p=>p.item.action),['ADD','ADD','PROMOTE_TO_VOENPRED']);
       const p=state.pending.at(-1);
       const reason='Synthetic gate promotion';
-      write(control,'approve-rule.json',{id:p.id,reason,signature:sign(null,Buffer.from(decisionMessage(p,'ratify',reason)),privateKey).toString('base64')});
+      write(control,'approve-rule.json',{id:p.id,reason,signature:sign(null,Buffer.from(signingMessage(p,'ratify',reason)),privateKey).toString('base64')});
       const ratified=cli('razbor',['ratify',join(control,'approve-rule.json')]);
       assert.equal(JSON.parse(readFileSync(join(ratified.worktree,'rules.json')))[0].contains,'exports.value=-1');
       const adopted=join(space,'adopted');
@@ -183,7 +183,7 @@ try {
       assert.ok(proposal);
       assert.notEqual(proposal.content,doc);
       const reason='Synthetic host owner ratification';
-      const signature=sign(null,Buffer.from(decisionMessage(proposal,'ratify',reason)),privateKey).toString('base64');
+      const signature=sign(null,Buffer.from(signingMessage(proposal,'ratify',reason)),privateKey).toString('base64');
       write(control,'approval.json',{id:proposal.id,reason,signature});
       const receipt=cli('razbor',['ratify',join(control,'approval.json')]);
       assert.equal(receipt.status,'RATIFIED');

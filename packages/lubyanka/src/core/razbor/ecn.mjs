@@ -154,22 +154,29 @@ function observedAdditions(diff) {
   return chunks;
 }
 
-// How a proposal changes what the checks guard. A GOST change is classified by policyImpact; a rule file only adds;
-// a text patch removes text when it deletes or shortens; a source patch is not classified by machine.
+// How a proposal changes what the checks guard. It is read from what the owner's signature binds: the path of the target,
+// the target's text at the signed Git object, and the resulting text. Nothing the journal keeps beside them (the kind of the
+// patch, the quoted passages) is used. A policy file (.json object) is classified by policyImpact; a rule file (.json list)
+// weakens only when an entry is gone; a document removes text when the result is shorter; any other file is source.
 // 'weakens', 'removes-text' and 'source' are the classes that the owner's signature must name.
 export const explicitClasses = ['weakens', 'removes-text', 'source'];
-export function impactOf(item, beforeText, content) {
-  const patch = item.concrete_patch;
-  if (patch?.kind === 'json') {
+const documentFile = /\.(?:md|markdown|txt|rst|adoc)$/iu;
+export function impactOf(path, beforeText, content) {
+  if (/\.json$/iu.test(path)) {
     let before, after;
     try { before = JSON.parse(beforeText); after = JSON.parse(content); } catch { return impactRecord('weakens', [{ at: '', kind: 'unreadable' }]); }
-    const { weakens } = policyImpact(before, after);
+    if (Array.isArray(before) && Array.isArray(after)) {
+      const gone = before.filter(entry => !after.some(other => isDeepStrictEqual(other, entry)));
+      return gone.length ? impactRecord('weakens', gone.map(entry => ({ at: '', kind: 'removed-entry', before: entry }))) : impactRecord('adds', []);
+    }
+    // A side that is not an object (a list for an object, a scalar) or cannot be read is not judged: it weakens, so that the
+    // owner's explicit signature is the only way to deliver it.
+    const { weakens, unjudged } = policyImpact(before, after);
+    if (!weakens.length && unjudged.length) return impactRecord('weakens', unjudged.map(row => ({ at: row.at, kind: row.reason })));
     return impactRecord(weakens.length ? 'weakens' : 'adds', weakens);
   }
-  if (patch?.kind === 'rule') return impactRecord('adds', []);
-  if (patch?.kind === 'text')
-    return impactRecord(item.action === 'DELETE' || patch.new_text.length < patch.old_text.length ? 'removes-text' : 'edits-text', []);
-  return impactRecord('source', []);
+  if (!documentFile.test(path)) return impactRecord('source', []);
+  return impactRecord(typeof beforeText !== 'string' || content.length < beforeText.length ? 'removes-text' : 'edits-text', []);
 }
 
 export function validateECN(reply,packet,targets,counts,due=[]) {
@@ -197,7 +204,7 @@ export function validateECN(reply,packet,targets,counts,due=[]) {
       requireThat(observed.some(chunk=>matchesRule(item.concrete_patch.rule,chunk)),'실제 추가 코드에서 재현되지 않는 검측 규칙');
     }
     const fingerprint=hash(JSON.stringify([target.owner,target.path,target.blob,content]));
-    return {item,owner:target.owner,ref:target.ref,blob:target.blob,fingerprint,content,impact:impactOf(item,target.text,content)};
+    return {item,owner:target.owner,ref:target.ref,blob:target.blob,fingerprint,content,impact:impactOf(target.path,target.text,content)};
   });
   requireThat(new Set(results.map(r=>r.fingerprint)).size===results.length,'중복 제안');
   for (const code of due) requireThat(results.some(r=>r.item.defect_code===code && r.item.action==='PROMOTE_TO_VOENPRED'),'필수 승격 누락');

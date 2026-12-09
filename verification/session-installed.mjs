@@ -239,6 +239,12 @@ try {
   if (mode==='amendments' || mode==='carry' || mode==='actions' && amendmentReply==='revised') config.intakeScout[2]=config.intakeScout[2].replace(
     "new_text:t.path===",
     "new_text:t.amend?t.current+(p.phase==='documents'?'Resolved guidance.\\n':'Draft guidance.\\n'):t.path===");
+  // The scout always leaves the existing product document out: the draft fills it as unchanged by the order.
+  if (mode==='unchanged-questions') config.intakeScout[config.intakeScout.length-1]=config.intakeScout.at(-1).replace(
+    'targets.map(t=>({path:t.path','targets.filter(()=>false).map(t=>({path:t.path');
+  // The scan fills the product document as unchanged; the re-scout of the answer then writes a change for it.
+  if (mode==='unchanged-rescouted') config.intakeScout[config.intakeScout.length-1]=config.intakeScout.at(-1).replace(
+    'targets.map(t=>({path:t.path',"targets.filter(()=>p.phase==='documents').map(t=>({path:t.path");
   if (mode==='actions') {
     writeFileSync(join(root,'NOTES.md'),'Fixture notes for the greeting.\n');
     const questions=['mixed','direct','revised'].includes(amendmentReply);
@@ -766,6 +772,53 @@ try {
     console.log('Installed local session: rejected bare and stale amendment approvals and sealed the revised text.');
     return;
   }
+  if (mode==='unchanged-questions') {
+    // A question and a filled document are on the same card: the user answers the question as before and the filled
+    // document is sealed with that answer. The filled list is shown with the question, never as a wait of its own.
+    const drafted=workflow('scan',{scope,basis:{contract:'contract.md'}});
+    assert.deepEqual(drafted.record.unchangedDocuments,{'TASK-01':[productDoc]});
+    assert.deepEqual(drafted.record.draft.questions.map(({id})=>id),['Q1']);
+    const asked=await sessionOutcome(root,session);
+    assert.equal(asked.status,'input_required');
+    assert.deepEqual(asked.questions,drafted.record.draft.questions);
+    assert.match(asked.reason,/이 지시로 바뀌지 않음.*TASK-01: GUIDE\.md/u);
+    event('UserPromptSubmit',{prompt:amendmentReply});
+    const approved=workflow('approve');
+    assert.equal(approved.status,'approved');
+    assert.deepEqual(approved.unchangedDocuments ?? approved.record.unchangedDocuments,{'TASK-01':[productDoc]});
+    assert.equal(approved.decisions[0].selection,amendmentReply==='Q1 B' ? 'B' : 'A');
+    assert.deepEqual(approved.documents['TASK-01'].map(({path,old_text,new_text})=>[path,old_text===new_text]),[[productDoc,true]]);
+    console.log('Installed local session: a question and a filled document were answered and sealed together by '+JSON.stringify(amendmentReply)+'.');
+    return;
+  }
+  if (mode==='unchanged-rescouted') {
+    // The user saw the document filled as unchanged and answered Q1 B. The re-scout writes a change for it: the list the
+    // user approved is gone, so the session waits with the new card and the agent cannot approve in the same submission.
+    const drafted=workflow('scan',{scope,basis:{contract:'contract.md'}});
+    assert.deepEqual(drafted.record.unchangedDocuments,{'TASK-01':[productDoc]});
+    assert.deepEqual(drafted.record.draft.questions.map(({id})=>id),['Q1']);
+    event('UserPromptSubmit',{prompt:amendmentReply});
+    const rescouted=workflow('approve');
+    assert.equal(rescouted.status,'pending');
+    assert.equal(rescouted.reason,'AMENDMENT_RESCOUTED');
+    assert.equal(rescouted.record.unchangedDocuments,undefined);
+    assert.ok(rescouted.warnings.some(line=>/이제 정찰이 쓴 변경안으로 바뀝니다.*TASK-01: GUIDE\.md/u.test(line)),'the re-scout result says the document changes');
+    const waiting=await sessionOutcome(root,session);
+    assert.equal(waiting.status,'input_required');
+    assert.match(waiting.reason,/이제 정찰이 쓴 변경안으로 바뀝니다.*TASK-01: GUIDE\.md.*승인이라고 답하세요/u);
+    assert.deepEqual(event('Stop',{}),{});
+    // Neither the agent nor the same answer again seals it; only the user's approval in a later message does.
+    assert.throws(()=>workflow('approve'),/이제 정찰이 쓴 변경안으로 바뀝니다/u);
+    event('UserPromptSubmit',{prompt:amendmentReply});
+    assert.throws(()=>workflow('approve'),/이제 정찰이 쓴 변경안으로 바뀝니다/u);
+    event('UserPromptSubmit',{prompt:'승인'});
+    const approved=workflow('approve');
+    assert.equal(approved.status,'approved');
+    assert.deepEqual(approved.documents['TASK-01'].map(({path,old_text,new_text})=>[path,old_text===new_text]),[[productDoc,false]]);
+    assert.equal(approved.decisions[0].selection,'B');
+    console.log('Installed local session: a re-scout that rewrote a filled document waited for the user.');
+    return;
+  }
   if (mode==='openings') {
     // The workflow takes the opening and the answer only from a later user submission.
     const draft=workflow('scan',{scope:openingScope,basis:{contract:'contract.md'}});
@@ -1243,6 +1296,10 @@ if (mode==='amendments') {
   console.log('Installed local session: amendment prompts sealed explicit answers, defaults and token-only approvals.');
 } else if (mode==='carry') {
   for (const reply of ['session','cli']) await trial(reply);
+} else if (mode==='unchanged-questions') {
+  for (const reply of ['승인','Q1 A','기본값 승인','Q1 B']) await trial(reply);
+} else if (mode==='unchanged-rescouted') {
+  await trial('Q1 B');
 } else if (mode==='actions') {
   for (const reply of ['read','only','mixed','direct','revised','rescanned']) await trial(reply);
   console.log('Installed local session: read tokens, explicit action choices and approval after rescanning.');

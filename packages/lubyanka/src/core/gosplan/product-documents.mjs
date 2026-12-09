@@ -3,6 +3,7 @@ import {git,gitText} from '../shared/lab.mjs';
 import {contractPendingMarker,hash,hasText,managedAgentPreservedLines,managedMarker} from '../shared/project.mjs';
 import {behaviorFolder,repoPath,pathsOverlap} from '../shared/pipeline-contract.mjs';
 import {globPattern,pathMatches,protectedPath} from '../shared/ports.mjs';
+import {refusal,SAME} from '../shared/refusal.mjs';
 
 export function readProductDocument(root, tree, path, amend) {
   const entry=gitText(root,['--literal-pathspecs','ls-tree',tree,'--',path]);
@@ -68,7 +69,6 @@ export function documentTargets(root,tree,config,policy,basis,scopes,opened={},a
 
 export const documentInstruction='For each task and every listed documentTargets path return documents:{TASK_ID:[{path,old_text,new_text}]}. Return an empty array for a task with no document targets. Write observable product behavior for readers, in the language of the project. Preserve unrelated statements. For an existing document replace a unique passage, or append a new paragraph with empty old_text. For a new file write a Markdown heading and concrete behavior. For behavior already accurately documented, old_text and new_text may be the same unique, nonempty passage. Do not copy private conversation or credentials.';
 export const amendmentInstruction=' For targets marked amend, write the requested instruction or contract text. Use the exact wording from the order when supplied. To insert it at the top, replace a unique leading passage with the new text followed by that passage. A target whose amend is agents or agents-contract is the root AGENTS.md: it must contain exactly one '+managedMarker+' marker, and its package-managed instruction lines stay byte for byte. Do not add that marker to any other file. Preserve unrelated statements. Contract text must be nonempty and cannot add '+contractPendingMarker+'. Every amendment must change the file unless the target is marked alreadyApplied and the current text fulfills the order. In that case, quote the same unique, nonempty passage as old_text and new_text.';
-import { refusal, SAME } from '../shared/refusal.mjs';
 
 export function validateAmendment(path,kind,current,text,before=current,alreadyApplied=false) {
   if (text===before && !(alreadyApplied && text===current)) throw refusal('PRODDOC-AMENDMENT-NOOP', 'INPUT', `지침·계약 변경안이 파일을 바꾸지 않습니다 · ${path}`, {cause: '지침·계약 변경안의 최종 본문이 기준 커밋의 파일과 같습니다.', next: '변경안의 최종 본문을 바꾸거나 그 변경안을 뺀 뒤 같은 명령을 다시 실행하세요.'});
@@ -160,14 +160,17 @@ export function documentEdits(targets,proposal,raw,amendments={},options={}) {
     const unfillable=expected.filter(row=>missing.includes(row.path) && (row.amend || !row.current));
     if (repeated.length || !options.fill || unfillable.length) {
       if (options.fill) refillable=false;
-      wrong.push(id+' · 제품 문서 누락 또는 추가 · 기대 경로: '+(paths.join(', ') || '없음')+' · 받은 경로: '+(got.join(', ') || '없음')+
+      wrong.push({id,detail:id+' · 기대 경로: '+(paths.join(', ') || '없음')+' · 받은 경로: '+(got.join(', ') || '없음')+
         (missing.length ? ' · 빠진 경로: '+missing.join(', ') : '')+(extra.length || repeated.length ? ' · 더해졌거나 겹친 경로: '+[...extra,...repeated].join(', ') : '')+
         (unfillable.length ? ' · 지침·계약 변경 대상이나 새 문서는 "이 지시로 바뀌지 않음"으로 채울 수 없습니다 · '+unfillable.map(row=>row.path+(row.amend ? ' (지침·계약 변경 대상)' : ' (새 문서: 본문을 써야 함)')).join(', ')+
-        ' · 다음: intake scan을 다시 실행하면 정찰에 다시 묻습니다. 계속 빠지면 지시 원문에 그 문서의 경로와 쓸 내용을 적으세요' : ''));
+        ' · 계속 빠지면 지시 원문에 그 문서의 경로와 쓸 내용을 적으세요' : '')});
     } else filled[id]=missing;
   }
-  if (wrong.length) throw Object.assign(Error(wrong.join('\n')+'\n다음: 정찰이 위 기대 경로마다 변경안을 한 번씩 내도록 지시문을 고치거나, 정찰기를 확인한 뒤 intake scan을 다시 실행하세요.'),
-    {documentMismatch:mismatch,refillable});
+  for (const id of Object.keys(proposal)) if (!Object.hasOwn(targets,id)) options.warnings?.push(id+' · 기대 목록에 없는 과업의 제품 문서 변경안을 버렸습니다');
+  if (wrong.length) throw Object.assign(refusal('INTAKE-DOCUMENT-MISMATCH', 'INPUT', `${wrong[0].id} · 제품 문서 누락 또는 추가`, {
+    cause: wrong.map(row=>row.detail).join('\n'),
+    next: options.after ?? '정찰이 위 기대 경로마다 변경안을 한 번씩 내도록 지시문을 고치거나, 정찰기를 확인한 뒤 intake scan을 다시 실행하세요.',
+  }),{documentMismatch:mismatch,refillable});
   const result={};
   const projected=new Map();
   for (const [id,expected] of Object.entries(targets)) {
