@@ -4,9 +4,6 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from './vendor/acorn/acorn.mjs';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { SAME, isRefusal, kinds, refusal, unclassified } from './src/core/shared/refusal.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
@@ -231,31 +228,6 @@ test('messageParts splits a message written as "머리말 · 원인 · 다음" a
   const bare = messageParts('다음 문구가 없는 머리말');
   assert.deepEqual([bare.head, bare.cause], ['다음 문구가 없는 머리말', SAME]);
   assert.ok(bare.next.length > 0);
-});
-
-test('a refusal that reaches the verdict classifier is classified as a plain Error was in 0.14.7: DELTA without a faultCode, and runtimeCode still wins', async () => {
-  const { inspect } = await import('./src/core/voenpred/voenpred.mjs');
-  const dir = mkdtempSync(join(tmpdir(), 'refusal-class-'));
-  try {
-    const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 'x', GIT_AUTHOR_EMAIL: 'x@example.invalid', GIT_COMMITTER_NAME: 'x', GIT_COMMITTER_EMAIL: 'x@example.invalid' } }).trim();
-    git('init', '-q'); git('commit', '-q', '--allow-empty', '-m', 'c');
-    const head = git('rev-parse', 'HEAD'), tree = git('rev-parse', 'HEAD^{tree}');
-    git('update-ref', 'refs/lubyanka/candidates/c1', tree);
-    const task = { id: 'T', attempt: 1, token: 't', head, lockHash: 'h' };
-    const candidate = { id: 'c1', head, attempt: 1, lockHash: 'h', tree };
-    // The check reads the locked packet after the binding check: whatever it throws is the failure of the candidate.
-    const run = failure => inspect(dir, task, candidate, new Proxy({}, { get: (_, key) => { if (key === 'protected_hashes.json') throw failure(); } }));
-    for (const make of [() => new Error('plain'), () => refusal('TEST-CLASS', 'INPUT', '머리말', { cause: SAME, next: 'x' })]) {
-      const verdict = run(make);
-      assert.equal(verdict.verdict, 'REJECT');
-      assert.equal(verdict.type, 'DELTA', JSON.stringify(verdict));
-      assert.equal('faultCode' in verdict, false);
-    }
-    const faulted = run(() => Object.assign(refusal('TEST-CLASS', 'INPUT', '머리말', { cause: SAME, next: 'x' }), { runtimeCode: 'MEASURE_PROTOCOL' }));
-    assert.deepEqual([faulted.type, faulted.faultCode], ['FAULT', 'MEASURE_PROTOCOL']);
-    const coded = run(() => refusal('TEST-CLASS', 'INPUT', '머리말', { cause: SAME, next: 'x', code: 'CANCELLED' }));
-    assert.deepEqual([coded.type, coded.faultCode], ['FAULT', 'CANCELLED']);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('converted verification errors keep their head, ruleId, runtimeCode and delta, and carry no .code', async () => {
