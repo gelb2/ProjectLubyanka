@@ -1,11 +1,15 @@
+import { existsSync } from 'node:fs';
 import { controlLease } from './halt.mjs';
 import { closedNote, closedOutput, closedState, finishedTask } from '../gosplan/dispatch.mjs';
-import { baseFile, latest, publish, runningTask } from '../gosplan/gosplan.mjs';
+import { baseFile, latest, owedOrder, publish, runningTask } from '../gosplan/gosplan.mjs';
+import { drainSlot, workerSlots } from '../sharashka/worker-processes.mjs';
 import { command, gitText } from '../shared/lab.mjs';
-import { hash } from '../shared/project.mjs';
+import { hash, stateDir } from '../shared/project.mjs';
 import { packageVersion } from '../shared/version.mjs';
 
-// `lubyanka ledger <Git 루트> close (--campaign <id> | --task <id>) --reason "<사유>" [--evidence <커밋>...]` (decision 128).
+// `lubyanka ledger <Git 루트> close (--campaign <id> | --task <id>) --reason "<사유>" [--evidence <커밋>]...` (decisions 128, 134).
+// A deferred order that a later ledger owes is closed by its own campaign (the debt is recorded as closed in the ledger that carries it).
+// `--add-evidence <커밋>` adds evidence commits to a ledger that was closed already (a new close record revision).
 // It closes a ledger that no process is running: every task of it that is not finished becomes USER_CLOSED, in a new revision that keeps
 // every record. The ledger then counts as finished: it holds no new order back and owes nothing. Nothing here is a user confirmation:
 // the close comes from the command line, and every place that shows it says so.
@@ -14,34 +18,68 @@ const refuse = (head, cause, next) => new Error(head + ' · 원인: ' + cause + 
 const objectName = /^[a-f0-9]{40,64}$/u;
 const branchOf = ref => String(ref ?? '').replace(/^refs\/heads\//u, '');
 
-function identify(ledger, campaign, task) {
+const taskScope='--task는 과업(착수) ID의 앞 8자 이상이고 그 원장의 끝나지 않은 과업 전부를 정리합니다(과업 하나만 따로 정리하지 않습니다)';
+
+// The ledger the command names: the latest one, or the deferred order that the latest one owes (its debt).
+async function identify(root, ledger, campaign, task) {
   const given = campaign ?? task;
   const named = campaign !== undefined ? 'campaign' : '과업(task)';
   if (typeof given !== 'string' || !/^[a-f0-9-]{8,64}$/iu.test(given)) {
     throw refuse('정리할 원장을 알 수 없습니다', named + ' 값 ' + JSON.stringify(given) + '이 식별자(앞 8자 이상)로 읽히지 않습니다',
-      'lubyanka gosplan <Git 루트> status로 원장의 campaign과 과업 ID를 확인한 뒤 그 값(앞 8자 이상)으로 --campaign 또는 --task를 주세요');
+      'lubyanka gosplan <Git 루트> status로 원장의 campaign과 과업 ID를 확인한 뒤 그 값(앞 8자 이상)으로 --campaign 또는 --task를 주세요. ' + taskScope);
   }
-  const own = campaign !== undefined ? ledger.campaign : ledger.plan?.task;
-  if (typeof own !== 'string' || !own.toLowerCase().startsWith(given.toLowerCase())) {
-    throw refuse('정리할 원장이 이 저장소에 없습니다', named + ' ' + given + '에 맞는 원장이 없습니다. 가장 최근 원장은 campaign ' + String(ledger.campaign).slice(0, 12) +
-      (ledger.plan?.task ? ', 과업 ' + ledger.plan.task : '') + '(브랜치 ' + branchOf(ledger.ref) + ')입니다',
-      'lubyanka gosplan <Git 루트> status로 확인한 campaign 또는 과업 ID로 다시 실행하세요. 정리할 수 있는 원장은 가장 최근 원장 하나입니다');
+  const matches = (own) => typeof own === 'string' && own.toLowerCase().startsWith(given.toLowerCase());
+  if (matches(campaign !== undefined ? ledger.campaign : ledger.plan?.task)) return {debt: undefined};
+  if (ledger.owed) {
+    let debt;
+    try { debt = await owedOrder(root, ledger.owed); }
+    catch (error) {
+      throw refuse('미뤄 둔 지시의 원장을 읽을 수 없습니다', '캠페인 ' + String(ledger.owed.campaign).slice(0, 12) + '의 원장 판본을 확인하지 못했습니다(' + String(error.message).split(' · ')[0].slice(0, 200) + ')',
+        'lubyanka gosplan <Git 루트> status로 원장을 확인하세요');
+    }
+    if (matches(campaign !== undefined ? debt.campaign : debt.plan?.task)) return {debt};
   }
+  throw refuse('정리할 원장이 이 저장소에 없습니다', named + ' ' + given + '에 맞는 원장이 없습니다. 가장 최근 원장은 campaign ' + String(ledger.campaign).slice(0, 12) +
+    (ledger.plan?.task ? ', 과업 ' + ledger.plan.task : '') + '(브랜치 ' + branchOf(ledger.ref) + ')입니다' +
+    (ledger.owed ? '. 이 원장이 빚진 지시는 campaign ' + String(ledger.owed.campaign).slice(0, 12) + '입니다' : ''),
+    'lubyanka gosplan <Git 루트> status로 확인한 campaign 또는 과업 ID로 다시 실행하세요. 정리할 수 있는 원장은 가장 최근 원장과 그 원장이 빚진(미뤄 둔) 지시입니다' +
+    (ledger.owed ? '. 미뤄 둔 지시를 그만두려면 --campaign ' + String(ledger.owed.campaign).slice(0, 12) + '로 정리하세요' : '') + '. ' + taskScope);
 }
 
-function refuseRunning(ledger, warn) {
-  const running = ledger.tasks.find(task => runningTask(task, warn));
-  if (!running) return;
-  const lease = running.politruk?.status === 'RUNNING' ? running.politruk : running.worker;
-  throw refuse('실행 중인 원장은 정리할 수 없습니다', '과업 ' + running.id + '의 워커나 감찰(pid ' + lease.pid + ')이 지금 돌고 있습니다(원장 ' + ledger.campaign.slice(0, 12) + '). 정리하면 그 실행의 결과가 버려집니다',
-    '그 실행이 끝나기를 기다린 뒤 gosplan status로 상태를 확인하세요. 멈춘 프로세스이면 그 프로세스(pid ' + lease.pid + ')를 직접 끝낸 뒤 같은 명령을 다시 실행하세요');
+// What a process number names now, as the system lists it (undefined where it cannot be read).
+function commandLine(root, pid) {
+  const listed = command('ps', ['-o', 'command=', '-p', String(pid)], root);
+  const text = listed.status === 0 ? String(listed.stdout ?? '').trim() : '';
+  return text || undefined;
+}
+// A process this package started runs `managed.mjs` or the installed `lubyanka` command.
+const packageProcess = /(?:^|[\\/\s])managed\.mjs(?:\s|$)|[\\/]lubyanka(?:\s|$)/u;
+
+function refuseRunning(root, ledger, warn, unverified) {
+  for (const task of ledger.tasks) {
+    const lease = task.politruk?.status === 'RUNNING' ? task.politruk : task.worker;
+    let unreadable = false;
+    if (!runningTask(task, text => { unreadable = true; warn(text); })) {
+      if (unreadable) unverified.push({id: task.id, pid: lease.pid});
+      continue;
+    }
+    // A reservation 0.14.7 wrote has no start time: its process number may belong to another process now. What the number names is looked at first.
+    const line = commandLine(root, lease.pid);
+    if (!lease.started && line !== undefined && !packageProcess.test(line)) {
+      warn('과업 ' + task.id + '의 실행 예약(pid ' + lease.pid + ', 시작 시각 없음)의 프로세스 번호를 지금은 다른 프로세스가 쓰고 있어(명령줄: ' + line.slice(0, 200) + ') 실행 중으로 보지 않고 기록으로 닫습니다. 그 프로세스는 건드리지 않았습니다.');
+      unverified.push({id: task.id, pid: lease.pid, command: line.slice(0, 200)});
+      continue;
+    }
+    throw refuse('실행 중인 원장은 정리할 수 없습니다', '과업 ' + task.id + '의 워커나 감찰(pid ' + lease.pid + (line === undefined ? '' : ', 명령줄: ' + line.slice(0, 200)) + ')이 지금 돌고 있습니다(원장 ' + ledger.campaign.slice(0, 12) + '). 정리하면 그 실행의 결과가 버려집니다',
+      '그 실행이 끝나기를 기다린 뒤 gosplan status로 상태를 확인하세요. 위 명령줄이 이 원장의 워커가 아니라 멈춘 프로세스이면 그 프로세스(pid ' + lease.pid + ')를 직접 끝낸 뒤 같은 명령을 다시 실행하세요');
+  }
 }
 
 function refuseFinished(ledger) {
   if (ledger.tasks.every(finishedTask)) {
     if (ledger.closed) {
       throw refuse('이미 정리된 원장입니다', '원장 ' + ledger.campaign.slice(0, 12) + '은 ' + ledger.closed.at + '에 명령줄로 정리됐습니다(사유: ' + ledger.closed.reason + ')',
-        '다시 정리할 일은 없습니다. 새 지시는 지시 폴더를 지정해 execute로 발령하세요');
+        '근거 커밋을 더하려면 lubyanka ledger <Git 루트> close --campaign ' + ledger.campaign.slice(0, 12) + ' --add-evidence <커밋> --reason "<사유>"를 실행하세요. 그 밖에 다시 정리할 일은 없습니다. 새 지시는 지시 폴더를 지정해 execute로 발령하세요');
     }
     throw refuse('끝난 원장은 정리할 수 없습니다', '원장 ' + ledger.campaign.slice(0, 12) + '의 과업이 모두 반영되어 닫을 과업이 없습니다',
       'finish 절차로 이어 가거나 새 지시를 발령하세요');
@@ -88,7 +126,28 @@ function checkedEvidence(root, ledger, given) {
   return found;
 }
 
-export async function ledgerClose(root, { campaign, task, reason, evidence = [] } = {}) {
+// The reservation of an active run is held per work copy; the ledger is shared by all of them. The close takes it in every work copy of this
+// repository (in a fixed order), so a run in another work copy is waited for as a run in this one is.
+function workCopies(root) {
+  const listed = command('git', ['worktree', 'list', '--porcelain'], root);
+  const paths = listed.status === 0 ? String(listed.stdout).split('\n').filter(line => line.startsWith('worktree ')).map(line => line.slice('worktree '.length)) : [];
+  return [...new Set([root, ...paths.filter(path => existsSync(path))])].sort();
+}
+function inEveryWorkCopy(root, purpose, action) {
+  const roots = workCopies(root);
+  const hold = index => index >= roots.length ? action() : controlLease(roots[index], purpose, () => hold(index + 1));
+  return hold(0);
+}
+
+async function drainClosed(root, rows, warn) {
+  for (const row of rows) {
+    if (!row.worker?.processes) continue;
+    try { await Promise.all(workerSlots(stateDir(root), row.worker).map(drainSlot)); }
+    catch (error) { warn('과업 ' + row.id + '의 워커 슬롯을 비우지 못했습니다(' + String(error.message).slice(0, 120) + '). 기록은 정리했습니다.'); }
+  }
+}
+
+export async function ledgerClose(root, { campaign, task, reason, evidence = [], addEvidence = [] } = {}) {
   if ((campaign === undefined) === (task === undefined)) {
     throw refuse('정리할 원장을 하나 지정하세요', '--campaign과 --task 중 정확히 하나가 필요합니다',
       'lubyanka ledger <Git 루트> close --campaign <campaign> --reason "<사유>" 또는 --task <과업 ID>로 실행하세요');
@@ -98,39 +157,86 @@ export async function ledgerClose(root, { campaign, task, reason, evidence = [] 
     throw refuse('정리 사유가 필요합니다', '--reason에 사람이 읽을 한 줄(500자 이내, 줄바꿈 없음)이 없습니다',
       '왜 이 기록을 닫는지 한 줄로 적어 --reason "<사유>"를 붙이세요. 기록에는 이 문구가 그대로 남습니다');
   }
-  const warnings = [];
+  const adding = addEvidence.length > 0;
+  if (adding && evidence.length) {
+    throw refuse('근거를 두 가지로 줄 수 없습니다', '--evidence(정리와 함께 주는 근거)와 --add-evidence(이미 정리한 원장에 더하는 근거)를 한 번에 줄 수 없습니다',
+      '정리하는 명령에는 --evidence만, 이미 정리한 원장에 근거를 더하는 명령에는 --add-evidence만 주세요');
+  }
+  const warnings = [], unverified = [];
   const look = async () => {
+    warnings.length = 0; unverified.length = 0;
     const ledger = await latest(root, { repairInvalidStop: true });
     if (!ledger) throw refuse('정리할 원장이 없습니다', '이 저장소에는 고스플란 원장이 없습니다', 'lubyanka gosplan <Git 루트> status로 확인하세요');
-    identify(ledger, campaign, task);
+    const {debt} = await identify(root, ledger, campaign, task);
+    if (adding) {
+      if (debt || !ledger.closed) {
+        throw refuse('근거를 더할 정리된 원장이 없습니다', debt ? '미뤄 둔 지시의 정리에는 근거를 더하는 길이 없습니다' : '원장 ' + ledger.campaign.slice(0, 12) + '은 명령줄로 정리된 적이 없습니다',
+          '정리하지 않은 원장은 lubyanka ledger <Git 루트> close --campaign <campaign> --reason "<사유>" --evidence <커밋>으로 근거와 함께 정리하세요');
+      }
+      return {ledger};
+    }
+    if (debt) { refuseRunning(root, debt, text => warnings.push(text), unverified); return {ledger, debt}; }
     refuseFinished(ledger);
-    refuseRunning(ledger, text => warnings.push(text));
-    return ledger;
+    refuseRunning(root, ledger, text => warnings.push(text), unverified);
+    return {ledger};
   };
   // A running ledger is refused before the command waits for the reservation of an active run.
   await look();
-  return controlLease(root, 'active-work', async () => {
-    const ledger = await look();
-    const commits = checkedEvidence(root, ledger, evidence);
+  return inEveryWorkCopy(root, 'active-work', async () => {
+    const {ledger, debt} = await look();
+    const target = debt ?? ledger;
     const at = new Date().toISOString();
-    const closing = ledger.tasks.filter(row => !finishedTask(row));
+    const publishRecord = async (files) => {
+      try { await publish(root, ledger, files); }
+      catch (error) {
+        if (error.code === 'CANCELLED') {
+          throw refuse('취소된 과업의 원장은 정리할 수 없습니다', '과업 ' + ledger.plan?.task + '는 사용자가 취소해 취소 영수증이 있습니다', 'gosplan status로 원장을 확인하고 새 지시를 발령하세요');
+        }
+        throw error;
+      }
+    };
+    if (adding) {
+      const commits = checkedEvidence(root, ledger, addEvidence);
+      const known = closedEvidenceOf(ledger);
+      const fresh = commits.filter(commit => !known.includes(commit));
+      if (!fresh.length) {
+        throw refuse('더할 근거가 없습니다', '준 커밋은 모두 이미 이 원장의 정리 기록에 근거로 들어 있습니다', 'gosplan status로 정리 기록의 근거 커밋을 확인하세요');
+      }
+      const record = { via: 'cli', add: true, campaign: ledger.campaign, ref: ledger.ref, head: ledger.head, reason: why, evidence: [...known, ...fresh], added: fresh, at, version: packageVersion, tasks: ledger.closed.tasks };
+      const body = JSON.stringify(record);
+      ledger.closed = { ...ledger.closed, evidence: record.evidence, additions: [...(ledger.closed.additions ?? []), { reason: why, evidence: fresh, at, version: packageVersion }], record: hash(body), revision: ledger.revision + 1 };
+      await publishRecord({ 'ledger-close.json': body });
+      const closed = await latest(root);
+      return { status: 'closed', campaign: ledger.campaign, branch: branchOf(ledger.ref), revision: closed.revision, added: fresh, ...closedOutput(closed), note: closedNote,
+        ...(warnings.length ? { warnings } : {}) };
+    }
+    const commits = checkedEvidence(root, target, evidence);
+    const closing = target.tasks.filter(row => !finishedTask(row));
     const tasks = closing.map(row => ({ id: row.id, from: row.state }));
-    const record = { via: 'cli', campaign: ledger.campaign, ref: ledger.ref, head: ledger.head, reason: why, evidence: commits, at, version: packageVersion, tasks };
+    await drainClosed(root, closing, text => warnings.push(text));
+    const record = { via: 'cli', campaign: target.campaign, ref: target.ref, head: target.head, reason: why, evidence: commits, at, version: packageVersion, tasks,
+      ...(unverified.length ? { unverified } : {}), ...(debt ? { debt: true, carrier: ledger.campaign } : {}) };
     const body = JSON.stringify(record);
+    if (debt) {
+      // The deferred order is closed in the ledger that owes it: the debt is recorded as closed there and is no longer shown or owed.
+      const {revision, campaign: owed} = ledger.owed;
+      ledger.owedClosed = [...(ledger.owedClosed ?? []), { campaign: owed, revision, ref: debt.ref, head: debt.head, via: 'cli', reason: why, evidence: commits, at, version: packageVersion, tasks, record: hash(body) }];
+      delete ledger.owed;
+      await publishRecord({ 'ledger-close.json': body });
+      const closed = await latest(root);
+      return { status: 'closed', debt: true, campaign: debt.campaign, branch: branchOf(debt.ref), carrier: ledger.campaign, revision: closed.revision,
+        closed: { note: closedNote, ...record }, note: closedNote, ...(warnings.length ? { warnings } : {}) };
+    }
     for (const row of closing) {
       row.closed = { from: row.state, via: 'cli', reason: why, evidence: commits, at, version: packageVersion };
       row.state = closedState;
     }
     ledger.closed = { ...record, record: hash(body), revision: ledger.revision + 1 };
-    try { await publish(root, ledger, { 'ledger-close.json': body }); }
-    catch (error) {
-      if (error.code === 'CANCELLED') {
-        throw refuse('취소된 과업의 원장은 정리할 수 없습니다', '과업 ' + ledger.plan?.task + '는 사용자가 취소해 취소 영수증이 있습니다', 'gosplan status로 원장을 확인하고 새 지시를 발령하세요');
-      }
-      throw error;
-    }
+    await publishRecord({ 'ledger-close.json': body });
     const closed = await latest(root);
     return { status: 'closed', campaign: ledger.campaign, branch: branchOf(ledger.ref), revision: closed.revision, ...closedOutput(closed), note: closedNote,
       ...(warnings.length ? { warnings } : {}) };
   });
 }
+
+const closedEvidenceOf = ledger => Array.isArray(ledger.closed?.evidence) ? ledger.closed.evidence : [];

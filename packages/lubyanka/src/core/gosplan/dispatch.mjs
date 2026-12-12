@@ -69,9 +69,18 @@ export const closedNote='명령줄로 정리됨(사용자 확인이 기록되지
 export function closedOutput(ledger) {
   const row=ledger?.closed;
   if (!row) return {};
-  const {via,reason,evidence,at,version,tasks}=row;
-  return {closed:{note:closedNote,via,reason,evidence,at,version,tasks}};
+  const {via,reason,evidence,at,version,tasks,additions,unverified}=row;
+  return {closed:{note:closedNote,via,reason,evidence,at,version,tasks,...(additions?.length ? {additions} : {}),...(unverified?.length ? {unverified} : {})}};
 }
+
+// Where a commit of a closed ledger's evidence is accepted (begin, status, verify merge, the merge hook, the finish report), the place says so
+// (decision 134): which record, how it was closed, and that nobody confirmed it.
+export function acceptedNote(accepted) {
+  const by=new Map();
+  for (const row of accepted ?? []) by.set(row.campaign,[...(by.get(row.campaign) ?? []),row.commit.slice(0,12)]);
+  return [...by].map(([campaign,commits])=>'정리 기록(campaign '+String(campaign).slice(0,12)+', 명령줄 정리, 사용자 확인 없음)의 근거로 받아들인 커밋: '+commits.join(', ')).join(' · ');
+}
+export const acceptedOutput=accepted=>accepted?.length ? {accepted_evidence:{note:acceptedNote(accepted),commits:accepted}} : {};
 
 export function selectTask(ledger) {
   if (!ledger) return undefined;

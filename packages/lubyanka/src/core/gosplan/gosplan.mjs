@@ -7,7 +7,7 @@ import {admission,leaseProcess,limits,retryBudget,validateHalts,cancelled} from 
 import {acceptsProtocol,policyFiles,portProtocol,protectedPath,requiresApproval} from '../shared/ports.mjs';
 import {firstOfRecord,floorProblem,instructionDigest,stamp} from '../shared/formats.mjs';
 import {graceFor,graceHolds,isLegacyLedger,legacyWarning,ledgerDamage,ledgerGrace,restartFromTip,taskDamage} from '../shared/legacy-inventory.mjs';
-import { closedOutput, closedState, dependencyGraph, finishedTask, selectTask } from './dispatch.mjs';
+import { acceptedOutput, closedOutput, closedState, dependencyGraph, finishedTask, selectTask } from './dispatch.mjs';
 import { projectInterface } from './interface-handoff.mjs';
 import { workerLimits } from '../sharashka/leash.mjs';
 import { isDeepStrictEqual } from 'node:util';
@@ -1174,7 +1174,10 @@ export async function gosplan(root, action, control) {
   if (action === 'status' && !control) {
     const ledger = await latest(root);
     if (!ledger) throw new Error('아직 고스플란 원장이 없습니다.');
-    return {...ledger, ...closedOutput(ledger), ...(ledger.owed ? await owedOutput(root, ledger) : {})};
+    // The close records of other ledgers whose evidence commits this branch holds are named: their commits are accepted on those records.
+    const {earlierClosed}=await import('../control/fallback.mjs');
+    const earlier=await earlierClosed(root, ledger.campaign).catch(() => []);
+    return {...ledger, ...closedOutput(ledger), ...acceptedOutput(earlier), ...(ledger.owed ? await owedOutput(root, ledger) : {})};
   }
   throw new Error('gosplan <Git 루트> prepare <지시 폴더> | dispatch | status');
 }

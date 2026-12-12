@@ -1,7 +1,7 @@
 import { closedOutput, finishedTask, partialSummary, selectTask } from '../gosplan/dispatch.mjs';
 import { approvedPlan } from '../../../plan-authority.mjs';
 import { status as auditStatus, unavailableAudits } from '../razbor/razbor.mjs';
-import { gitText } from '../shared/lab.mjs';
+import { command, gitText } from '../shared/lab.mjs';
 import { loadState, stateDir } from '../shared/project.mjs';
 import { dispatch, latest, legacyMergeRefusal, owedOutput, prepare } from '../gosplan/gosplan.mjs';
 import { worker } from '../sharashka/worker.mjs';
@@ -22,6 +22,20 @@ export async function execute(root, control) {
   }
   const all = [...new Set([...(result?.warnings ?? []), ...warnings])];
   return all.length && result && typeof result === 'object' ? { ...result, warnings: all } : result;
+}
+
+const branchOf=ref=>String(ref ?? '').replace(/^refs\/heads\//u,'');
+
+// Everything the run after a recovery would refuse is checked before the recovery is written, the ledger's branch included: the run needs
+// that branch checked out and ending where the ledger ends (decision 134).
+async function beforeRecovery(root,ledger) {
+  const name=branchOf(ledger.ref);
+  const tip=command('git',['rev-parse','--verify','--quiet',ledger.ref+'^{commit}'],root);
+  if (tip.status!==0) throw new Error('원장의 브랜치가 없어 실행을 이어 갈 수 없습니다 · 원인: 브랜치 ' + name + '이(가) 이 저장소에 없습니다. 회수 기록을 쓰지 않았습니다 · 다음: git branch ' + name + ' ' + String(ledger.head) + ' 으로 되살린 뒤 그 브랜치에서 execute하거나, lubyanka ledger <Git 루트> close --campaign ' + String(ledger.campaign).slice(0,12) + ' --reason "<사유>"로 원장을 정리하세요.');
+  const at=command('git',['symbolic-ref','-q','HEAD'],root).stdout.toString().trim();
+  if (at!==ledger.ref) throw new Error('원장의 브랜치에서 실행해야 합니다 · 원인: 지금 작업 브랜치는 ' + (at ? branchOf(at) : '(브랜치 아님)') + '이고 원장은 ' + name + '에 있습니다. 회수 기록을 쓰지 않았습니다 · 다음: git switch ' + name + ' 뒤 execute를 다시 실행하세요.');
+  if (tip.stdout.toString().trim()!==ledger.head) throw new Error('원장의 브랜치 끝이 원장과 다릅니다 · 원인: 브랜치 ' + name + '의 끝 ' + tip.stdout.toString().trim().slice(0,12) + '이 원장 끝 ' + String(ledger.head).slice(0,12) + '과 다릅니다. 회수 기록을 쓰지 않았습니다 · 다음: 브랜치를 원장 끝으로 되돌리거나(git branch -f ' + name + ' ' + ledger.head + ') 원장을 정리하세요(lubyanka ledger <Git 루트> close).');
+  await approvedPlan(root,ledger);
 }
 
 async function executeLoop(root, control, warnings) {
@@ -46,18 +60,20 @@ async function executeLoop(root, control, warnings) {
       mergeable=true;
     }
     if (!task) {
-      // A ledger the user closed from the command line is not this work copy's task when another task holds the state: nothing here to finish.
+      // A ledger the user closed from the command line with nothing finished in it is closed, not done (decision 134).
       const closed=closedOutput(ledger);
-      if (closed.closed && (await loadState(stateDir(root))).task!==ledger.plan?.task)
-        return {status:'closed',campaign:ledger.campaign,branch:String(ledger.ref).replace(/^refs\/heads\//u,''),...closed,
-          next:'이 원장은 정리되어 끝난 것으로 봅니다. 새 지시는 지시 폴더를 지정해 execute로 발령하세요.'};
+      if (closed.closed && (!ledger.tasks.some(t=>t.state==='DONE') || (await loadState(stateDir(root))).task!==ledger.plan?.task))
+        return {status:'closed',campaign:ledger.campaign,branch:branchOf(ledger.ref),...closed,
+          next:'이 원장은 정리되어 끝난 것으로 봅니다. 완료로 보고할 과업이 없습니다. 새 지시는 지시 폴더를 지정해 execute로 발령하세요.'};
       if (ledger.dependencies && ledger.tasks.some(t=>!finishedTask(t))) {
         const summary=partialSummary(ledger,await auditStatus(root));
         const stopped=ledger.tasks.find(t=>t.state==='QUARANTINED');
         return stopped ? {...summary,...await exhaustionNote(root,stopped)} : summary;
       }
       const state = await loadState(stateDir(root));
-      const head = gitText(root,['rev-parse',ledger.ref]);
+      const tip = command('git',['rev-parse','--verify','--quiet',ledger.ref+'^{commit}'],root);
+      if (tip.status!==0) throw new Error('원장의 브랜치를 읽을 수 없습니다 · 원인: 브랜치 ' + branchOf(ledger.ref) + '이(가) 이 저장소에 없습니다. 다음: git branch ' + branchOf(ledger.ref) + ' <원장 끝 ' + String(ledger.head).slice(0,12) + '> 으로 되살린 뒤 그 브랜치에서 execute하거나, lubyanka ledger <Git 루트> close로 원장을 정리하세요.');
+      const head = tip.stdout.toString().trim();
       await completedCampaign(root,state,gitText(root,['rev-parse',head + '^{tree}']),head);
       // An earlier run's post-run audit that no provider could make is told here, with its cause (it is not only in the audit log).
       const unavailable=unavailableAudits(await auditStatus(root).catch(()=>undefined));
@@ -66,7 +82,7 @@ async function executeLoop(root, control, warnings) {
     if (task.state==='QUARANTINED') return {status:'pending',state:task.state,id:task.id,halt_proof:task.halt_proof,razbor:task.razborTerminal?.id,...await exhaustionNote(root,task)};
     if (task.state==='PURGING' || ['RUNNING','CHECKING_ABORT'].includes(task.worker?.status) || task.politruk?.status === 'RUNNING') {
       // Whatever can refuse the run is checked before the recovery is written: a refusal here leaves the one recovery unspent (decision 125).
-      await approvedPlan(root,ledger);
+      await beforeRecovery(root,ledger);
       const recovered=await recover(root);
       warnings.push(...(recovered.warnings ?? []));
       if (recovered.status==='pending' && recovered.state!=='QUARANTINED') return recovered;

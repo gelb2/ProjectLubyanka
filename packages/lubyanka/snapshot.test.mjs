@@ -3968,3 +3968,270 @@ test('the Stop hook lets a turn end on a ledger closed from the command line and
   assert.match(stop.systemMessage,/closed from the command line for the session test/u);
   assert.equal(r.providerCalls(),0,'no worker was run');
 });
+
+// --- decision 134: what the first review of the ledger close found ---------------------------------------------------------
+const waitUntil=async(check,words,ms=90000)=>{
+  for (const deadline=Date.now()+ms; Date.now()<deadline;) { if (check()) return; await new Promise(resolve=>setTimeout(resolve,200)); }
+  assert.fail(words);
+};
+// A ledger of two tasks whose worker is hung and then killed, with the provider processes killed too: the run that died.
+const strandedRun=async r=>{
+  assert.equal(r.cli('gosplan','prepare',r.control).code,0);
+  writeFileSync(join(r.dir,'hang'),'1');
+  const child=spawn(process.execPath,[currentBin,'execute',r.root],{cwd:r.root,env:r.env,stdio:'ignore'});
+  const exited=new Promise(resolve=>child.once('exit',resolve));
+  const pidsFile=join(r.dir,'hang.pids');
+  await waitUntil(()=>existsSync(pidsFile) && r.ledger().tasks.some(task=>task.worker?.status==='RUNNING'),'the worker never reached RUNNING');
+  child.kill('SIGKILL');await exited;
+  for (const pid of readFileSync(pidsFile,'utf8').trim().split('\n').map(Number)) { try { process.kill(pid,'SIGKILL'); } catch { /* already gone */ } }
+  rmSync(join(r.dir,'hang'),{force:true});
+  return r.ledger();
+};
+const decisionsOf=r=>r.ledger().tasks[0].decisions?.map(row=>row.action) ?? [];
+
+test('a ledger closed with nothing done is closed, not done: execute says closed, and verify feature takes no feature from it; evidence is named only by the flags',async t=>{
+  const r=await twoTaskRepository(t,'ok');
+  assert.equal(r.cli('gosplan','prepare',r.control).code,0);
+  const campaign=r.ledger().campaign;
+  // A word after the flags is no evidence commit (decision 134): it is a wrong use, and nothing is written.
+  const before=r.ledger().revision;
+  const wrong=r.cli('ledger','close','--campaign',campaign,'--reason','nothing to do','--evidence',r.git('rev-parse','HEAD'),r.git('rev-parse','HEAD'));
+  assert.equal(wrong.code,1,wrong.out);assert.match(wrong.out,/lubyanka 사용법을 확인하세요/u);
+  assert.equal(r.ledger().revision,before);
+  assert.equal(r.cli('ledger','close','--campaign',campaign,'--reason','nothing to do').code,0);
+  const executed=r.cli('execute');
+  assert.equal(executed.code,0,executed.out);
+  const said=JSON.parse(executed.stdout);
+  assert.equal(said.status,'closed');assert.equal(said.closed.note,closeNote);assert.deepEqual(said.closed.tasks.map(row=>row.id),['TASK-01','TASK-02']);
+  const verify=r.cli('verify','feature');
+  assert.equal(verify.code,1,verify.out);
+  assert.match(verify.out,/이 지시는 사용자 정리로 닫혀 검증할 기능이 없습니다 · 원인: .+ · 다음: 새 지시를 begin으로 시작하세요/u);
+  for (const file of ['a.cjs','b.cjs']) assert.equal(readFileSync(join(r.root,file),'utf8'),'exports.value=()=>0;\n','nothing was written to the product');
+});
+
+test('execute refuses before it writes the recovery when the ledger branch is not checked out or is gone, and a closed stranded run frees its worker slot',async t=>{
+  const r=await twoTaskRepository(t,'ok/ok');
+  const stranded=await strandedRun(r);
+  const revision=stranded.revision;
+  r.git('switch','-q','develop');
+  const away=r.cli('execute');
+  assert.equal(away.code,1,away.out);
+  assert.match(away.out,/^원장의 브랜치에서 실행해야 합니다 · 원인: 지금 작업 브랜치는 develop이고 원장은 feature\/x에 있습니다\..* · 다음: git switch feature\/x/u);
+  assert.deepEqual(decisionsOf(r),[],'no recovery was written');assert.equal(r.ledger().revision,revision);
+  r.git('branch','-m','feature/x','feature/gone');
+  const gone=r.cli('execute');
+  assert.equal(gone.code,1,gone.out);
+  assert.match(gone.out,/^원장의 브랜치가 없어 실행을 이어 갈 수 없습니다 · 원인: 브랜치 feature\/x이\(가\) 이 저장소에 없습니다\..* · 다음: git branch feature\/x /u);
+  assert.deepEqual(decisionsOf(r),[]);assert.equal(r.ledger().revision,revision);
+  // The recovery is still the ledger's: the branch back, the run goes on.
+  r.git('branch','-m','feature/gone','feature/x');r.git('switch','-q','feature/x');
+  assert.equal(r.cli('execute').code,0);
+  assert.deepEqual(decisionsOf(r),['RECOVER']);
+});
+
+test('closing a stranded run frees the worker slots it held and seals the closed task as a case for the post-run audit',async t=>{
+  const r=await twoTaskRepository(t,'ok/ok');
+  const stranded=await strandedRun(r);
+  const worker=stranded.tasks[0].worker;
+  const slots=join(r.root,'.git','lubyanka','worker-sessions',worker.session);
+  assert.ok(existsSync(slots),'the run left its worker slots');
+  assert.equal(r.cli('ledger','close','--campaign',stranded.campaign,'--reason','the run died and the order is given up').code,0);
+  for (const slot of readdirSync(slots)) assert.ok(existsSync(join(slots,slot,'drained.json')),'slot '+slot+' was drained by the close');
+  assert.ok(r.ledger().tasks[0].razborTerminal?.id,'the closed task is a case of the post-run audit');
+  assert.equal(r.ledger().tasks[1].razborTerminal,undefined,'a task that never ran has no case');
+});
+
+test('a deferred order that a later ledger owes is closed by its campaign: the debt is recorded as closed in the carrier and is no longer shown',async t=>{
+  const r=await twoTaskRepository(t,'quota');
+  const held=r.cli('execute',r.control);
+  assert.equal(held.code,2,held.out);
+  const first=r.ledger();
+  assert.deepEqual(first.tasks.map(row=>row.state),['DONE','IN_PROGRESS']);
+  // A second order that writes other files, begun on a new branch at the integration tip, defers the first.
+  r.fresh('feature/y');
+  const folder=join(r.dir,'control-second');mkdirSync(folder);
+  const put=(name,value)=>writeFileSync(join(folder,name),typeof value==='string'?value:JSON.stringify(value));
+  put('orders.md',r.rewritten);put('basis.json',{contract:'contract.md'});put('intake.json',{kind:'change'});
+  put('gost.json',{version:1,method_locks:[],forbidden_shortcuts:[],protected_paths:['contract.md'],visual_tokens:{}});
+  const scope=file=>({read:[],write:[file],snapshots:[],intentional_constraints:[]});
+  put('scope.json',{'TASK-01':scope('c.cjs'),'TASK-02':scope('d.cjs')});
+  const check=file=>({image:'native',build:['node','--check',file],oracle:{command:['node','-e',"console.log(JSON.stringify({value:require('./"+file+"').value()}))"],expected:{value:1}}});
+  put('checks.json',{'TASK-01':check('c.cjs'),'TASK-02':check('d.cjs')});
+  const workflow=await import(newWorkflow);
+  workflow.approveWorkflow(r.root,currentBin,r.env,join(folder,'orders.md'),join(r.dir,'second-plan.json'));
+  put('defer.json',{campaign:first.campaign,reason:'the second order goes first'});
+  const prepared=r.cli('gosplan','prepare',folder);
+  assert.equal(prepared.code,0,prepared.out);
+  const carrier=r.ledger();
+  assert.ok(carrier.owed,'the second order owes the first');
+  assert.equal(carrier.owed.campaign,first.campaign);
+  const shown=JSON.parse(r.cli('gosplan','status').stdout);
+  assert.equal(shown.owed.campaign,first.campaign);
+  // A campaign that is neither of the two is refused, and the refusal says how the deferred order is closed.
+  const unknown=r.cli('ledger','close','--campaign','deadbeefdeadbeef','--reason','x');
+  refusedClose(unknown,'정리할 원장이 이 저장소에 없습니다');
+  assert.ok(unknown.out.includes('--campaign '+first.campaign.slice(0,12)+'로 정리하세요'),unknown.out);
+  const closing=r.cli('ledger','close','--campaign',first.campaign,'--reason','the first order is given up');
+  assert.equal(closing.code,0,closing.out);
+  const said=JSON.parse(closing.stdout);
+  assert.equal(said.status,'closed');assert.equal(said.debt,true);assert.equal(said.campaign,first.campaign);assert.equal(said.carrier,carrier.campaign);
+  const after=r.ledger();
+  assert.equal(after.owed,undefined,'the debt is not owed any more');
+  assert.equal(after.campaign,carrier.campaign);assert.deepEqual(after.tasks.map(row=>row.state),carrier.tasks.map(row=>row.state),'the carrier ledger is untouched');
+  assert.equal(after.owedClosed[0].campaign,first.campaign);assert.equal(after.owedClosed[0].via,'cli');assert.deepEqual(after.owedClosed[0].tasks,[{id:'TASK-02',from:'IN_PROGRESS'}]);
+  assert.equal(JSON.parse(r.cli('gosplan','status').stdout).owed,undefined,'and it is not shown');
+  assert.equal(hash(readFileSync(join(r.root,'.git','lubyanka','gosplan',String(after.revision).padStart(12,'0'),'ledger-close.json'))),after.owedClosed[0].record);
+  refusedClose(r.cli('ledger','close','--campaign',first.campaign,'--reason','again'),'정리할 원장이 이 저장소에 없습니다');
+});
+
+test('a reservation without a start time (0.14.7) whose process number belongs to another process is a record, not a run: the other process is left alone and shown',async t=>{
+  const r=await providerRepository(t);
+  r.setCodex('ok');r.setClaude('ok');
+  assert.equal(r.cli('gosplan','prepare',r.control).code,0);
+  assert.equal(r.cli('gosplan','dispatch').code,0);
+  const campaign=r.ledger().campaign;
+  const forge=async(pid,{started}={})=>{
+    const held=await gosplanModule.latest(r.root);
+    held.tasks[0].worker={session:'0.14.7',status:'RUNNING',pid,...(started?{started}:{}),candidates:[]};
+    await gosplanModule.publish(r.root,held);
+  };
+  // A process of this package, by its command line, is a run: refused, with the command line shown before any advice to end it.
+  const lookalike=spawn(process.execPath,['-e','setTimeout(()=>{},120000)','--','managed.mjs'],{stdio:'ignore'});
+  const stranger=spawn('/bin/sleep',['120'],{stdio:'ignore'});
+  t.after(()=>{ lookalike.kill('SIGKILL');stranger.kill('SIGKILL'); });
+  await forge(lookalike.pid);
+  const running=r.cli('ledger','close','--campaign',campaign,'--reason','stale record');
+  refusedClose(running,'실행 중인 원장은 정리할 수 없습니다');
+  assert.ok(running.out.includes('명령줄: '+process.execPath),running.out);
+  assert.ok(running.out.indexOf('명령줄:')<running.out.indexOf('직접 끝낸'),'the command line comes before the advice to end the process');
+  // Another process under that number: a record. It is closed, the process is not touched, and what it was is told.
+  await forge(stranger.pid);
+  const closing=r.cli('ledger','close','--campaign',campaign,'--reason','stale record');
+  assert.equal(closing.code,0,closing.out);
+  const said=JSON.parse(closing.stdout.slice(closing.stdout.indexOf('{')));
+  assert.match(said.warnings.join('\n'),new RegExp('pid '+stranger.pid+',.*명령줄: /bin/sleep 120.*그 프로세스는 건드리지 않았습니다'),'u');
+  assert.equal(said.closed.unverified[0].pid,stranger.pid);assert.match(said.closed.unverified[0].command,/\/bin\/sleep 120/u);
+  assert.doesNotThrow(()=>process.kill(stranger.pid,0),'the other process still runs');
+  assert.equal(r.ledger().tasks[0].state,'USER_CLOSED');
+});
+
+test('a reservation whose process cannot be looked at is closed with a warning, and the close record says it was not checked',async t=>{
+  const r=await providerRepository(t);
+  r.setCodex('ok');r.setClaude('ok');
+  assert.equal(r.cli('gosplan','prepare',r.control).code,0);
+  assert.equal(r.cli('gosplan','dispatch').code,0);
+  const campaign=r.ledger().campaign;
+  const held=await gosplanModule.latest(r.root);
+  // Process 1 belongs to another user: it cannot be signalled from here, and ps is not asked for a start time that was never written.
+  held.tasks[0].worker={session:'0.14.7',status:'RUNNING',pid:1,candidates:[]};
+  await gosplanModule.publish(r.root,held);
+  const closing=r.cli('ledger','close','--campaign',campaign,'--reason','the record is stale');
+  assert.equal(closing.code,0,closing.out);
+  const said=JSON.parse(closing.stdout.slice(closing.stdout.indexOf('{')));
+  assert.ok(said.warnings.length>=1);
+  assert.deepEqual(r.ledger().closed.unverified.map(row=>row.pid),[1]);
+  assert.deepEqual(said.closed.unverified.map(row=>row.pid),[1]);
+});
+
+test('a close waits for the reservation of a run in another work copy of the repository',async t=>{
+  const r=await providerRepository(t);
+  r.setCodex('ok');r.setClaude('ok');
+  assert.equal(r.cli('gosplan','prepare',r.control).code,0);
+  const campaign=r.ledger().campaign;
+  const other=r.inWorktree('feature/w');
+  const {controlLease}=await import('./src/core/control/halt.mjs');
+  let finished=false,closing;
+  await controlLease(other.path,'active-work',async()=>{
+    closing=r.spawned('ledger','close','--campaign',campaign,'--reason','another work copy runs').then(done=>{ finished=true;return done; });
+    await new Promise(resolve=>setTimeout(resolve,3000));
+    assert.equal(finished,false,'the close went on while a run of another work copy held its reservation');
+  });
+  const done=await closing;
+  assert.equal(done.code,0,done.out);
+});
+
+test('evidence is added to a ledger that was closed: a hand commit that the close did not name is accepted afterwards, and the refusals name their cause and next step',async t=>{
+  const r=await twoTaskRepository(t,'quota');
+  r.cli('execute',r.control);
+  const before=r.ledger();
+  writeFileSync(join(r.root,'b.cjs'),'exports.value=()=>1;\n');
+  r.git('-c','core.hooksPath=/dev/null','commit','-qam','b by hand, hooks off');
+  const evidence=r.git('rev-parse','HEAD');
+  assert.equal(r.cli('ledger','close','--campaign',before.campaign,'--reason','b done by hand').code,0);
+  // Without the evidence the branch does not verify, and the refusal says why and how it goes on.
+  const blocked=r.cli('verify','feature');
+  assert.equal(blocked.code,1,blocked.out);
+  assert.match(blocked.out,/^현재 지시의 네 단계 원장 완료 기록이 필요합니다 · 원인: 브랜치 끝 [0-9a-f]{12}이 원장 끝 [0-9a-f]{12} 위에 원장의 근거로 적히지 않은 커밋 1개\([0-9a-f]{12}\)를 두고 있습니다 · 다음: lubyanka ledger <Git 루트> close --campaign [0-9a-f]{12} --add-evidence <커밋> --reason "<사유>"/u);
+  // Closing again says how evidence is added.
+  const again=r.cli('ledger','close','--campaign',before.campaign,'--reason','again');
+  refusedClose(again,'이미 정리된 원장입니다');assert.match(again.out,/--add-evidence <커밋>/u);
+  // Wrong uses.
+  refusedClose(r.cli('ledger','close','--campaign',before.campaign,'--reason','x','--add-evidence',evidence,'--evidence',evidence),'근거를 두 가지로 줄 수 없습니다');
+  refusedClose(r.cli('ledger','close','--campaign',before.campaign,'--reason','x','--add-evidence','0000000000000000000000000000000000000001'),'근거 커밋이 이 저장소에 없습니다');
+  const closed=r.ledger();
+  const added=r.cli('ledger','close','--campaign',before.campaign,'--reason','the commit by hand is the work of TASK-02','--add-evidence',evidence);
+  assert.equal(added.code,0,added.out);
+  const now=r.ledger();
+  assert.equal(now.revision,closed.revision+1,'a new revision, the earlier ones stay');
+  assert.deepEqual(now.closed.evidence,[evidence]);assert.deepEqual(now.closed.additions.map(row=>row.evidence),[[evidence]]);
+  assert.deepEqual(now.tasks,closed.tasks,'no task record changed');
+  assert.equal(hash(readFileSync(join(r.root,'.git','lubyanka','gosplan',String(now.revision).padStart(12,'0'),'ledger-close.json'))),now.closed.record);
+  refusedClose(r.cli('ledger','close','--campaign',before.campaign,'--reason','x','--add-evidence',evidence),'더할 근거가 없습니다');
+  // Evidence cannot be added to a ledger that was never closed.
+  assert.equal(JSON.parse(r.cli('gosplan','status').stdout).closed.additions.length,1);
+  // The branch verifies and finishes, and the finish report says on which close record the commit was taken, at the top of the report.
+  r.finishMerge('feature/x');
+  const state=JSON.parse(readFileSync(join(r.root,'.git','lubyanka','task.json'),'utf8'));
+  const report=readFileSync(join(r.root,'.git','lubyanka','report-'+state.task+'-merge.json'),'utf8');
+  assert.match(report,/정리 기록\(campaign [0-9a-f]{12}, 명령줄 정리, 사용자 확인 없음\)의 근거로 받아들인 커밋: [0-9a-f]{12}/u);
+  assert.match(report,/명령줄로 정리됨\(사용자 확인이 기록되지 않음\)/u);
+  assert.ok(JSON.parse(report).verification?.closed?.note,'the closed ledger and its tasks are at the top level of the verification summary');
+});
+
+test('where the evidence of a closed ledger is accepted, begin, status and verify merge say which close record it was: a stacked order does not hide it',async t=>{
+  const r=await twoTaskRepository(t,'quota');
+  r.cli('execute',r.control);
+  const first=r.ledger();
+  writeFileSync(join(r.root,'b.cjs'),'exports.value=()=>1;\n');
+  r.git('-c','core.hooksPath=/dev/null','commit','-qam','b by hand, hooks off');
+  const evidence=r.git('rev-parse','HEAD');
+  assert.equal(r.cli('ledger','close','--campaign',first.campaign,'--reason','b done by hand','--evidence',evidence).code,0);
+  const note=new RegExp('정리 기록\\(campaign '+first.campaign.slice(0,12)+', 명령줄 정리, 사용자 확인 없음\\)의 근거로 받아들인 커밋: '+evidence.slice(0,12),'u');
+  // The next order is begun on the same branch: begin says it.
+  const file=join(r.dir,'next.md');writeFileSync(file,r.added);
+  const begun=r.cli('begin',file);
+  assert.equal(begun.code,0,begun.out);
+  assert.match(JSON.parse(begun.stdout).accepted_evidence.note,note);
+  const next=r.begin('control-next',r.added);
+  assert.equal(r.cli('gosplan','prepare',next).code,0);
+  assert.notEqual(r.ledger().campaign,first.campaign);
+  // The first ledger's close is no longer the latest ledger's, and status still shows where its commit is accepted.
+  const status=JSON.parse(r.cli('gosplan','status').stdout);
+  assert.equal(status.closed,undefined);
+  assert.match(status.accepted_evidence.note,note);
+});
+
+test('a candidate that passed both judges and the merge check and was fast-forwarded before it was settled is still an audited commit after the ledger is closed',async t=>{
+  const r=await twoTaskRepository(t,'ok');
+  for (const step of [['gosplan','prepare',r.control],['gosplan','dispatch'],['worker','run'],['voenpred'],['politruk'],['settle','offer']]) {
+    const done=r.cli(...step);
+    assert.equal(done.code,0,step.join(' ')+'\n'+done.out);
+  }
+  const ledger=r.ledger();
+  assert.equal(ledger.tasks[0].state,'POLITRUK_PASS');
+  assert.equal(r.sh('git',['merge','--ff-only',ledger.tasks[0].offer.merge],r.root).code,0);
+  assert.equal(r.cli('ledger','close','--campaign',ledger.campaign,'--reason','stop here').code,0);
+  const file=join(r.dir,'next.md');writeFileSync(file,r.added);
+  const begun=r.cli('begin',file);
+  assert.equal(begun.code,0,'the audited commit is not refused as unaudited\n'+begun.out);
+});
+
+test('a ledger whose branch is gone is refused with a cause and a next step, not with a Git error',async t=>{
+  const r=await twoTaskRepository(t,'ok');
+  assert.equal(r.cli('execute',r.control).code,0);
+  assert.deepEqual(r.ledger().tasks.map(row=>row.state),['DONE','DONE']);
+  r.git('switch','-q','develop');r.git('branch','-D','feature/x');
+  const gone=r.cli('execute');
+  assert.equal(gone.code,1,gone.out);
+  assert.match(gone.out,/^원장의 브랜치를 읽을 수 없습니다 · 원인: 브랜치 feature\/x이\(가\) 이 저장소에 없습니다\. 다음: git branch feature\/x /u);
+});
