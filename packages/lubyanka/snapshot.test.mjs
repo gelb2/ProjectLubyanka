@@ -3793,7 +3793,7 @@ test('ledger close refuses what it must refuse and records what it closes: a run
   const running=r.ledger();
   const refusedRunning=r.cli('ledger','close','--campaign',campaign,'--reason','stop it');
   refusedClose(refusedRunning,'실행 중인 원장은 정리할 수 없습니다');
-  assert.match(refusedRunning.out,new RegExp('원인: 과업 TASK-01의 워커나 감찰\\(pid '+process.pid+'\\)이 지금 돌고 있습니다'));
+  assert.match(refusedRunning.out,new RegExp('원인: 과업 TASK-01의 워커나 감찰\\(pid '+process.pid+'(, 명령줄: .+)?\\)이 지금 돌고 있습니다'));
   assert.equal(r.ledger().revision,running.revision,'nothing was written');
   // The same reservation, once its process is gone (the start time no longer matches), is only a record.
   const stale=await gosplanModule.latest(r.root);
