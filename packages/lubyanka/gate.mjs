@@ -1,6 +1,6 @@
 import {admission,cancelled,withProjectLock} from './src/core/control/halt.mjs';
 import {selectTask} from './dispatch.mjs';
-import {latest as latestLedger, latestOwedOutput} from './gosplan.mjs';
+import {latest as latestLedger, latestClosedOutput, latestOwedOutput} from './gosplan.mjs';
 import {settingsRefusal} from './src/core/gosplan/gosplan.mjs';
 import { approvedIntake } from './intake.mjs';
 import { randomUUID } from 'node:crypto';
@@ -162,7 +162,7 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
       const paths = await resolveDocuments(root, docs.config.oracle, docs.config.selfCritique, procedure);
       await start(root, paths, reviewPath, new Set(), (name,content)=>oracleIssues(name,content,docs.config.oracleProfile), { quiet: true });
     }
-    const owed = await latestOwedOutput(root);
+    const owed = { ...await latestClosedOutput(root), ...await latestOwedOutput(root) };
     await save(directory, 'task.json', {
       root, task, kind, intakeVersion:kind === 'development' ? 1 : undefined, resumed: resume, instruction, branch: branchName, head: head(root), baseline, base,
       hashes: docs.hashes, reconsiderPhrases:docs.config.reconsiderPhrases ?? [], reviewPath, receipts: {}, previousFailure, recoveryRequired,

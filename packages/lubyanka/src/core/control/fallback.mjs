@@ -3,14 +3,14 @@ import {workerSlots,drainSlot} from '../sharashka/worker-processes.mjs';
 import {acceptsProtocol} from '../shared/ports.mjs';
 import {read as readFormat} from '../shared/formats.mjs';
 import {requiresApproval} from '../shared/ports.mjs';
-import { dependencyGraph, selectTask } from '../gosplan/dispatch.mjs';
+import { closedOutput, dependencyGraph, finishedTask, selectTask } from '../gosplan/dispatch.mjs';
 import { assessAbort } from '../sharashka/abort-review.mjs';
 import { join } from 'node:path';
 import { readFile, readdir } from 'node:fs/promises';
 
 import { latest, owedOutput, publish, recordDir, controllerDir, resumeRun, settingsGuard, timeoutRefusals as timeoutWaits } from '../gosplan/gosplan.mjs';
 import { amendmentPromotionPlan, approvedPlan, rehashAmendments } from '../../../plan-authority.mjs';
-import { git,gitText } from '../shared/lab.mjs';
+import { command,git,gitText } from '../shared/lab.mjs';
 import { hasWorktreeChanges, hash,stateDir } from '../shared/project.mjs';
 import { lockedPacket, outsideScope } from '../sharashka/worker.mjs';
 import { workerBudget } from '../sharashka/leash.mjs';
@@ -491,6 +491,9 @@ export async function unauditedBase(root,head,integrationTip) {
     let ledger;
     try { ledger=JSON.parse(await readFile(join(controllerDir(root),name,'ledger.json'))); } catch { continue; }
     if (ledger.revision!==Number(name) || !Array.isArray(ledger.tasks)) continue;
+    // A commit the user named as evidence when closing a ledger is accounted for by that record (it exists and was on the ledger's branch
+    // or in the integration history when it was named). Only those commits: any other commit on the branch is still unaudited.
+    for (const c of closedEvidence(ledger)) open.delete(c);
     for (const task of ledger.tasks) {
       if (task.state!=='DONE') continue;
       const hit=[task.merged,task.offer?.proposal].filter(c=>open.has(c));
@@ -502,6 +505,22 @@ export async function unauditedBase(root,head,integrationTip) {
   }
   const left=commits.filter(c=>open.has(c));
   return {count:left.length,commits:left};
+}
+
+// The evidence commits a ledger's close record names (full object names only).
+export function closedEvidence(ledger) {
+  const list=ledger?.closed?.evidence;
+  return Array.isArray(list) ? list.filter(c=>/^[a-f0-9]{40,64}$/u.test(c)) : [];
+}
+
+// A branch end above the ledger's own end that is only commits the close record names as evidence: the work the user did by hand
+// where the ledger stopped. The finished tasks of that ledger are then verified and finished from there.
+export function endsAboveLedger(root,ledger,source) {
+  const evidence=new Set(closedEvidence(ledger));
+  if (!evidence.size || !/^[a-f0-9]{40,64}$/u.test(source ?? '')) return false;
+  if (command('git',['merge-base','--is-ancestor',ledger.head,source],root).status!==0) return false;
+  const above=gitText(root,['rev-list',source,'--not',ledger.head]).split('\n').filter(Boolean);
+  return above.length>0 && above.every(c=>evidence.has(c));
 }
 
 // True when a ledger of this repository recorded this commit as the end of this branch: the standing order's own
@@ -520,12 +539,14 @@ export async function endsOrderBranch(root,head,ref) {
 
 export async function completedCampaign(root,state,tree,source) {
   const ledger = await latest(root);
-  if (!ledger?.plan || ledger.plan.task !== state.task || ledger.tasks.some(t=>t.state !== 'DONE') ||
-      (source && source !== ledger.head)) throw new Error('현재 지시의 네 단계 원장 완료 기록이 필요합니다.');
+  if (!ledger?.plan || ledger.plan.task !== state.task || ledger.tasks.some(t=>!finishedTask(t)) ||
+      (source && source !== ledger.head && !endsAboveLedger(root,ledger,source))) throw new Error('현재 지시의 네 단계 원장 완료 기록이 필요합니다.');
   const {integrationRef} = await approvedPlan(root,ledger);
-  const head=await verifySettlements(root,ledger,integrationRef,state.head);
+  const settled=await verifySettlements(root,ledger,integrationRef,state.head);
+  // Where the branch ends on the evidence commits of a closed ledger, the candidate is that end.
+  const head=source && source !== ledger.head ? source : settled;
   if (gitText(root,['rev-parse',head + '^{tree}']) !== tree) throw new Error('완료한 원장과 제품 시험 후보가 다릅니다.');
-  return {campaign:ledger.campaign,head,task:ledger.plan.task,revision:ledger.revision};
+  return {campaign:ledger.campaign,head,task:ledger.plan.task,revision:ledger.revision,...closedOutput(ledger)};
 }
 
 // A replacement starts on the last accepted commit. Its carried rows still belong

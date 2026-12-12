@@ -1,4 +1,5 @@
-import { partialSummary, selectTask } from '../gosplan/dispatch.mjs';
+import { closedOutput, finishedTask, partialSummary, selectTask } from '../gosplan/dispatch.mjs';
+import { approvedPlan } from '../../../plan-authority.mjs';
 import { status as auditStatus, unavailableAudits } from '../razbor/razbor.mjs';
 import { gitText } from '../shared/lab.mjs';
 import { loadState, stateDir } from '../shared/project.mjs';
@@ -45,7 +46,12 @@ async function executeLoop(root, control, warnings) {
       mergeable=true;
     }
     if (!task) {
-      if (ledger.dependencies && ledger.tasks.some(t=>t.state!=='DONE')) {
+      // A ledger the user closed from the command line is not this work copy's task when another task holds the state: nothing here to finish.
+      const closed=closedOutput(ledger);
+      if (closed.closed && (await loadState(stateDir(root))).task!==ledger.plan?.task)
+        return {status:'closed',campaign:ledger.campaign,branch:String(ledger.ref).replace(/^refs\/heads\//u,''),...closed,
+          next:'이 원장은 정리되어 끝난 것으로 봅니다. 새 지시는 지시 폴더를 지정해 execute로 발령하세요.'};
+      if (ledger.dependencies && ledger.tasks.some(t=>!finishedTask(t))) {
         const summary=partialSummary(ledger,await auditStatus(root));
         const stopped=ledger.tasks.find(t=>t.state==='QUARANTINED');
         return stopped ? {...summary,...await exhaustionNote(root,stopped)} : summary;
@@ -55,10 +61,12 @@ async function executeLoop(root, control, warnings) {
       await completedCampaign(root,state,gitText(root,['rev-parse',head + '^{tree}']),head);
       // An earlier run's post-run audit that no provider could make is told here, with its cause (it is not only in the audit log).
       const unavailable=unavailableAudits(await auditStatus(root).catch(()=>undefined));
-      return {status:'done',head,tasks:ledger.tasks.map(t=>({id:t.id,head:t.merged})),...await owedOutput(root,ledger),...(unavailable.length ? {post_audit_unavailable:unavailable} : {})};
+      return {status:'done',head,tasks:ledger.tasks.filter(t=>t.state==='DONE').map(t=>({id:t.id,head:t.merged})),...closedOutput(ledger),...await owedOutput(root,ledger),...(unavailable.length ? {post_audit_unavailable:unavailable} : {})};
     }
     if (task.state==='QUARANTINED') return {status:'pending',state:task.state,id:task.id,halt_proof:task.halt_proof,razbor:task.razborTerminal?.id,...await exhaustionNote(root,task)};
     if (task.state==='PURGING' || ['RUNNING','CHECKING_ABORT'].includes(task.worker?.status) || task.politruk?.status === 'RUNNING') {
+      // Whatever can refuse the run is checked before the recovery is written: a refusal here leaves the one recovery unspent (decision 125).
+      await approvedPlan(root,ledger);
       const recovered=await recover(root);
       warnings.push(...(recovered.warnings ?? []));
       if (recovered.status==='pending' && recovered.state!=='QUARANTINED') return recovered;

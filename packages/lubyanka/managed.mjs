@@ -38,6 +38,7 @@ const usage = [
     'lubyanka intake <Git 루트> <scan 지시폴더|status|approve 답변파일>',
     'lubyanka execute <Git 루트> [지시 폴더]',
     'lubyanka gosplan <Git 루트> <prepare 지시폴더|replace 지시폴더|dispatch|status>',
+    'lubyanka ledger <Git 루트> close (--campaign <campaign> | --task <과업 ID>) --reason <사유> [--evidence <커밋>...]',
     'lubyanka worker <Git 루트> run [격리 시험 설정]',
     'lubyanka <voenpred|politruk|retry|recover> <Git 루트>',
     'lubyanka settle <Git 루트> <offer|integrate|approve 승인파일>',
@@ -113,12 +114,17 @@ async function main() {
       resume: { type: 'boolean' }, kind: { type: 'string' },
       'manual-file': { type: 'string' }, 'scenario-file': { type: 'string' },
       'accept-tip': { type: 'string' }, 'accept-release-tip': { type: 'string' }, 'accept-remotes': { type: 'boolean' }, reason: { type: 'string' },
+      campaign: { type: 'string' }, task: { type: 'string' }, evidence: { type: 'string', multiple: true },
     },
   });
   const [action, path, arg, source, ...extra] = positionals;
-  if (!path || extra.length || (action !== 'session-install' && (values.workspace || values['allow-workflow'])) || (action !== 'begin' && (values.resume || values.kind)) ||
+  // `--evidence a b c` names several commits: the ones after the first are read as positionals.
+  const closing = action === 'ledger' && arg === 'close';
+  if (!path || (extra.length && !closing) || (action !== 'session-install' && (values.workspace || values['allow-workflow'])) || (action !== 'begin' && (values.resume || values.kind)) ||
       (action !== 'verify' && (values['manual-file'] !== undefined || values['scenario-file'] !== undefined)) ||
-      (action !== 'install-hooks' && (values['accept-tip'] !== undefined || values['accept-release-tip'] !== undefined || values['accept-remotes'] !== undefined || values.reason !== undefined))) {
+      (action !== 'install-hooks' && !closing && values.reason !== undefined) ||
+      (action !== 'install-hooks' && (values['accept-tip'] !== undefined || values['accept-release-tip'] !== undefined || values['accept-remotes'] !== undefined)) ||
+      (!closing && (values.campaign !== undefined || values.task !== undefined || values.evidence !== undefined))) {
     throw new Error('lubyanka 사용법을 확인하세요.\n' + usage.join('\n'));
   }
   if (action === 'judge' && arg && source) {
@@ -135,6 +141,10 @@ async function main() {
   // Before any task logic: what stands here now is what an earlier version left (decision 35).
   await ensureInventory(root);
   if (action !== 'install-hooks') await ensureConnected(root);
+  if (closing) {
+    const {ledgerClose}=await import('./src/core/control/ledger-close.mjs');
+    return report(await ledgerClose(root,{campaign:values.campaign,task:values.task,reason:values.reason,evidence:[...(values.evidence ?? []),...(source ? [source] : []),...extra]}));
+  }
   if (action==='session-run' && arg) {
     const {runControlled}=await import('./session-run.mjs');
     return report(await runControlled(root,await readFile(arg,'utf8'),source));

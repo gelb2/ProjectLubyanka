@@ -7,7 +7,7 @@ import {admission,leaseProcess,limits,retryBudget,validateHalts,cancelled} from 
 import {acceptsProtocol,policyFiles,portProtocol,protectedPath,requiresApproval} from '../shared/ports.mjs';
 import {firstOfRecord,floorProblem,instructionDigest,stamp} from '../shared/formats.mjs';
 import {graceFor,graceHolds,isLegacyLedger,legacyWarning,ledgerDamage,ledgerGrace,restartFromTip,taskDamage} from '../shared/legacy-inventory.mjs';
-import { dependencyGraph, selectTask } from './dispatch.mjs';
+import { closedOutput, closedState, dependencyGraph, finishedTask, selectTask } from './dispatch.mjs';
 import { projectInterface } from './interface-handoff.mjs';
 import { workerLimits } from '../sharashka/leash.mjs';
 import { isDeepStrictEqual } from 'node:util';
@@ -367,6 +367,12 @@ export async function owedOutput(root, ledger) {
   return {owed:{campaign, firstLine:[...line].slice(0,120).join(''), branch:summary.branch, reason}};
 }
 
+// A ledger that was closed from the command line says so wherever a person reads it: begin, gosplan status, execute and the reports.
+export async function latestClosedOutput(root) {
+  try { return closedOutput(await readLatestLedger(root)); }
+  catch { return {}; }
+}
+
 export async function latestOwedOutput(root) {
   // Starting a task does not adjudicate the active ledger or require a readable halt proof.
   try { return await owedOutput(root, await readLatestLedger(root)); }
@@ -448,6 +454,8 @@ export const timeoutRefusals = 3;
 // The process is the one that wrote the reservation (its start time is compared with the recorded one, as a lease is). Where that cannot be
 // told (another user's process, ps not allowed) it does not count as running, and `warn` is told why (decision 74).
 export function runningTask(task, warn, start) {
+  // A task the user closed runs nothing, whatever reservation its record still shows.
+  if (task.state === closedState) return false;
   const lease = task.politruk?.status === 'RUNNING' ? task.politruk : task.worker;
   if (!['RUNNING', 'CHECKING_ABORT'].includes(lease?.status) || !Number.isSafeInteger(lease.pid) || lease.pid < 1) return false;
   const found = leaseProcess(lease.pid, lease.started, start);
@@ -462,7 +470,7 @@ export function resumeRun(task) {
 // The cause a hold recorded, without the closing sentences of the message it came in (what was not spent, and its own next step).
 const stopCause = reason => String(reason ?? '').replace(/\s+/gu, ' ').split(/\. 시도 횟수를 쓰지 않았고/u)[0].slice(0, 300);
 export async function restingLedger(root, ledger, integrationRef, warn) {
-  const open = ledger.tasks.filter(task => task.state !== 'DONE');
+  const open = ledger.tasks.filter(task => !finishedTask(task));
   if (!open.length) return null;
   // A run that is alive is no rest, whatever it still carries of an earlier wait or refusal (decision 65).
   if (open.some(task => runningTask(task, warn))) return null;
@@ -716,7 +724,7 @@ export async function prepare(root, control, replace = false, warnings = []) {
     const {'defer.json': sealedDefer, ...activeInputs} = active.digests;
     const repeated = sealedDefer ? isDeepStrictEqual(activeInputs, digests) : active.campaign === campaign;
     if (repeated) {
-      if (!active.plan || active.tasks.some(task=>task.state !== 'DONE')) return active;
+      if (!active.plan || active.tasks.some(task=>!finishedTask(task))) return active;
       const state = await loadState(stateDir(root));
       if (state.task === active.plan.task) return active;
     }
@@ -726,12 +734,12 @@ export async function prepare(root, control, replace = false, warnings = []) {
   let owed = active?.owed;
   const activeHalted = Boolean(active?.plan?.task) && active.plan.task !== owner.task && !superseded &&
     (!replace || owed && active.ref !== ref) && await haltedWithProof(root, active);
-  const owedReady = owed && (active.tasks.every(task => task.state === 'DONE') || superseded || activeHalted);
+  const owedReady = owed && (active.tasks.every(finishedTask) || superseded || activeHalted);
   const unfinishedCarrier = owed && !owedReady ?
     '미뤄 둔 지시를 진 원장이 끝나지 않았습니다 · ' + active.campaign.slice(0,12) : undefined;
   const previous = owedReady ? await owedOrder(root, owed, blockedBy) : active;
   const activeEnded = !owedReady && (superseded || activeHalted);
-  const held = !activeEnded && previous?.tasks.find(t=>t.state !== 'DONE');
+  const held = !activeEnded && previous?.tasks.find(t=>!finishedTask(t));
   const head = gitText(root, ['rev-parse', ref]);
   const originHead=owner.head;
   // A task the inventory lists (begun by 0.14.7 or earlier) continues: the ledger opened for it seals the integration
@@ -1166,7 +1174,7 @@ export async function gosplan(root, action, control) {
   if (action === 'status' && !control) {
     const ledger = await latest(root);
     if (!ledger) throw new Error('아직 고스플란 원장이 없습니다.');
-    return ledger.owed ? {...ledger, ...await owedOutput(root, ledger)} : ledger;
+    return {...ledger, ...closedOutput(ledger), ...(ledger.owed ? await owedOutput(root, ledger) : {})};
   }
   throw new Error('gosplan <Git 루트> prepare <지시 폴더> | dispatch | status');
 }

@@ -2952,7 +2952,10 @@ test('recover does not take a reservation whose process start cannot be read for
 });
 
 // Decision 73: the tasks that are done do not make another task's rewrite the same order.
+const currentBin=bin;
+// `options.old` is a released package (see `released`): the repository is then built by that version and `useNew()` switches every later command to this code.
 const twoTaskRepository=async(t,state,options={})=>{
+  const bin=options.old?.bin ?? currentBin;
   const dir=realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-two-')));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const env={PATH:process.env.PATH,HOME:dir,TMPDIR:dir,GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1',
@@ -2967,21 +2970,23 @@ let q={}; try { q=JSON.parse(raw.slice(raw.indexOf(marker)+marker.length)); } ca
 // The mode is one word for both tasks, or "<a.cjs mode>/<b.cjs mode>": 'outside' writes a file the task has no right to write.
 const kind=q.diff?'inspect':'work', file=q.scope?.write?.[0] ?? 'a.cjs', modes=fs.readFileSync(MODE,'utf8').trim().split('/'), b=modes.length>1 ? modes[file==='a.cjs'?0:1] : (file==='b.cjs' ? modes[0] : 'ok');
 const refuse=text=>{ if(named==='claude'){console.log(JSON.stringify({is_error:true,result:text}));} else {console.log(JSON.stringify({type:'error',message:text}));console.log(JSON.stringify({type:'turn.failed',error:{message:text}}));} process.exit(1); };
+if (kind==='work' && fs.existsSync(HANGFILE)) { fs.appendFileSync(HANGFILE+'.pids',process.pid+'\n'); setTimeout(()=>{},900000); return; }
 if (kind==='work' && file==='b.cjs' && b==='quota') refuse("You've hit your usage limit. Try again later.");
 if (kind==='work' && file==='b.cjs' && b==='login') refuse('Not logged in · Please run /login');
 const sleep=/^sleep:(\d+)$/.exec(b);
 if (kind==='work' && sleep) { const until=Date.now()+Number(sleep[1]); while (Date.now()<until) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,50); }
-let r={status:'PROPOSED',changes:[{path:b==='outside'?'contract.md':file,text:'exports.value=()=>1;\n'}],dissent:''};
+let r={status:'PROPOSED',changes:[{path:b==='outside'?'contract.md':file,text:'exports.value=()=>'+(b==='wrong'?9:1)+';\n'}],dissent:''};
 if (kind==='inspect') r={verdict:'PASS',category:'NONE',evidence:file+':1 - Returns as ordered.'};
 if(named==='claude')console.log(JSON.stringify({subtype:'success',result:JSON.stringify(r)}));
 else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(r));console.log('{"type":"turn.completed"}');}
-`.replace('MODE',JSON.stringify(mode));
+`.replace('MODE',JSON.stringify(mode)).replaceAll('HANGFILE',JSON.stringify(join(dir,'hang')));
   for (const name of ['codex','claude']) writeFileSync(join(providers,name),shim,{mode:0o755});
   const penv={...env,PATH:providers+':'+env.PATH};
   const sh=(program,args,cwd)=>{ const r=spawnSync(program,args,{cwd,env:penv,encoding:'utf8',timeout:300000}); return {code:r.status,out:(r.stdout??'')+(r.stderr??''),stdout:r.stdout??''}; };
   const root=join(dir,'repo');mkdirSync(root);
   const git=(...args)=>{ const r=sh('git',args,root); assert.equal(r.code,0,args.join(' ')+'\n'+r.out); return r.stdout.trim(); };
-  const workflow=await import(newWorkflow);
+  const workflow=await import(options.old?.workflow ?? newWorkflow);
+  let active={bin,workflow};
   const order='1. Return one from a.cjs.\n2. Return one from b.cjs.\n';
   const rewritten='1. Return one from a.cjs.\n2. Make b.cjs export a function named other that returns zero.\n';
   const added='1. Return one from a.cjs.\n2. Return one from b.cjs.\nKeep the file short.\n';
@@ -3012,12 +3017,13 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
   };
   const control=folder('control',order);
   workflow.approveWorkflow(root,bin,penv,join(control,'orders.md'),join(control,'plan.json'));
-  const cli=(...args)=>sh(process.execPath,[bin,args[0],root,...args.slice(1)],root);
+  const cli=(...args)=>sh(process.execPath,[active.bin,args[0],root,...args.slice(1)],root);
+  const useNew=async()=>{ active={bin:currentBin,workflow:await import(newWorkflow)}; };
   const ledger=()=>{
     const directory=join(root,'.git','lubyanka','gosplan'),last=readdirSync(directory).filter(n=>/^\d{12}$/u.test(n)).sort().at(-1);
     return JSON.parse(readFileSync(join(directory,last,'ledger.json'),'utf8'));
   };
-  const begin=(name,text)=>{ const next=folder(name,text);workflow.approveWorkflow(root,bin,penv,join(next,'orders.md'),join(dir,name+'-plan.json'));return next; };
+  const begin=(name,text)=>{ const next=folder(name,text);active.workflow.approveWorkflow(root,active.bin,penv,join(next,'orders.md'),join(dir,name+'-plan.json'));return next; };
   // What a person does when a refusal says so (decision 85): an administrator changes a setting on the integration branch (hooks off for
   // that commit, install-hooks takes the new tip), and a new branch is made at the tip.
   const raiseSetting=change=>{
@@ -3026,8 +3032,8 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     change(config);
     writeFileSync(join(root,'lubyanka.json'),JSON.stringify(config,null,2));
     git('-c','core.hooksPath=/dev/null','commit','-qam','change a setting');
-    let installed=sh(process.execPath,[bin,'install-hooks',root],root);
-    if (installed.code!==0) installed=sh(process.execPath,[bin,'install-hooks',root,'--accept-tip',git('rev-parse','develop'),'--reason','the administrator changed a setting'],root);
+    let installed=sh(process.execPath,[active.bin,'install-hooks',root],root);
+    if (installed.code!==0) installed=sh(process.execPath,[active.bin,'install-hooks',root,'--accept-tip',git('rev-parse','develop'),'--reason','the administrator changed a setting'],root);
     assert.equal(installed.code,0,installed.out);
   };
   const fresh=branch=>{ git('switch','-q','develop');git('switch','-qc',branch); };
@@ -3053,7 +3059,7 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
     assert.equal(finished.code,0,finished.out);
     assert.equal(JSON.parse(readFileSync(join(root,'.git','lubyanka','task.json'),'utf8')).finished,'merge');
   };
-  return {dir,root,cli,ledger,begin,control,git,set:value=>writeFileSync(mode,value),order,rewritten,added,addedFirst,addedBoth,rewrittenFirst,raiseSetting,fresh,finishMerge};
+  return {dir,root,cli,ledger,begin,control,git,useNew,sh,env:penv,set:value=>writeFileSync(mode,value),order,rewritten,added,addedFirst,addedBoth,rewrittenFirst,raiseSetting,fresh,finishMerge};
 };
 for (const state of ['quota','login']) test('a ledger whose earlier task is done and whose later task '+(state==='quota' ? 'waits for a provider' : 'was refused for a login')+' is not replaced by an order that rewrites the later task; the earlier order stays owed, and a line added is the same order',async t=>{
   const r=await twoTaskRepository(t,state);
@@ -3763,4 +3769,187 @@ test('a record this version stamped that lost its start is damaged: begin --resu
   const out=h.cli('begin',h.root,changed);
   assert.equal(out.code,0,out.out);
   assert.ok(JSON.parse(readFileSync(file,'utf8')).base);
+});
+
+// --- decision 128: closing a ledger from the command line ------------------------------------------------------------------
+const closeNote='명령줄로 정리됨(사용자 확인이 기록되지 않음)';
+const refusedClose=(done,head)=>{
+  assert.equal(done.code,1,done.out);
+  assert.ok(done.out.startsWith(head),done.out);
+  assert.match(done.out,/ · 원인: .+ · 다음: .+/u,'the refusal names its cause and a next step');
+};
+
+test('ledger close refuses what it must refuse and records what it closes: a running ledger, an unknown ledger, a bad evidence commit, a second close',async t=>{
+  const r=await providerRepository(t);
+  r.setCodex('ok');r.setClaude('ok');
+  assert.equal(r.cli('gosplan','prepare',r.control).code,0);
+  assert.equal(r.cli('gosplan','dispatch').code,0);
+  const before=r.ledger(),campaign=before.campaign,task=before.plan.task;
+  // A reservation that names this very process, with its recorded start time, is a run that is alive now.
+  const {ownLease}=await import('./src/core/control/halt.mjs');
+  const held=await gosplanModule.latest(r.root);
+  held.tasks[0].worker={session:'running-now',status:'RUNNING',...ownLease(),candidates:[]};
+  await gosplanModule.publish(r.root,held);
+  const running=r.ledger();
+  const refusedRunning=r.cli('ledger','close','--campaign',campaign,'--reason','stop it');
+  refusedClose(refusedRunning,'실행 중인 원장은 정리할 수 없습니다');
+  assert.match(refusedRunning.out,new RegExp('원인: 과업 TASK-01의 워커나 감찰\\(pid '+process.pid+'\\)이 지금 돌고 있습니다'));
+  assert.equal(r.ledger().revision,running.revision,'nothing was written');
+  // The same reservation, once its process is gone (the start time no longer matches), is only a record.
+  const stale=await gosplanModule.latest(r.root);
+  stale.tasks[0].worker={session:'dead',status:'RUNNING',pid:process.pid,started:'Mon Jan  1 00:00:00 2001',candidates:[]};
+  await gosplanModule.publish(r.root,stale);
+  const afterStale=r.ledger();
+  // Usage and identification.
+  refusedClose(r.cli('ledger','close','--reason','x'),'정리할 원장을 하나 지정하세요');
+  refusedClose(r.cli('ledger','close','--campaign',campaign,'--task',task,'--reason','x'),'정리할 원장을 하나 지정하세요');
+  refusedClose(r.cli('ledger','close','--campaign',campaign),'정리 사유가 필요합니다');
+  refusedClose(r.cli('ledger','close','--campaign',campaign,'--reason','   '),'정리 사유가 필요합니다');
+  refusedClose(r.cli('ledger','close','--campaign','deadbeefdeadbeef','--reason','x'),'정리할 원장이 이 저장소에 없습니다');
+  refusedClose(r.cli('ledger','close','--task','12345678-1234-1234-1234-123456789012','--reason','x'),'정리할 원장이 이 저장소에 없습니다');
+  refusedClose(r.cli('ledger','close','--campaign','abc','--reason','x'),'정리할 원장을 알 수 없습니다');
+  // Evidence: a commit that is not in the repository, and one that is on neither the ledger's branch nor the integration history.
+  refusedClose(r.cli('ledger','close','--campaign',campaign,'--reason','x','--evidence','0000000000000000000000000000000000000001'),'근거 커밋이 이 저장소에 없습니다');
+  const orphan=r.git('commit-tree','-m','not on any branch',r.git('rev-parse','HEAD^{tree}'));
+  refusedClose(r.cli('ledger','close','--campaign',campaign,'--reason','x','--evidence',orphan),'근거 커밋이 원장의 브랜치에도 통합 이력에도 없습니다');
+  assert.equal(r.ledger().revision,afterStale.revision,'no refusal wrote anything');
+  // Closed by the task id, with the integration tip as evidence (it is in the integration history).
+  const tip=r.git('rev-parse','develop');
+  const done=r.cli('ledger','close','--task',task,'--reason','finished by hand, the ledger is not needed','--evidence',tip);
+  assert.equal(done.code,0,done.out);
+  const out=JSON.parse(done.stdout);
+  assert.equal(out.status,'closed');assert.equal(out.closed.note,closeNote);assert.deepEqual(out.closed.evidence,[tip]);
+  const closed=r.ledger();
+  assert.equal(closed.revision,afterStale.revision+1);
+  assert.deepEqual(closed.tasks.map(row=>row.state),['USER_CLOSED']);
+  assert.deepEqual(closed.tasks[0].closed,{from:'IN_PROGRESS',via:'cli',reason:'finished by hand, the ledger is not needed',evidence:[tip],at:closed.closed.at,version:packageVersionOf});
+  assert.equal(closed.tasks[0].worker.session,'dead','nothing the ledger recorded is deleted');
+  assert.equal(closed.closed.via,'cli');assert.deepEqual(closed.closed.tasks,[{id:'TASK-01',from:'IN_PROGRESS'}]);
+  const recordFile=join(r.root,'.git','lubyanka','gosplan',String(closed.revision).padStart(12,'0'),'ledger-close.json');
+  assert.equal(hash(readFileSync(recordFile)),closed.closed.record,'the close record is written beside the revision and sealed in it');
+  // Every later read of the ledger passes: the halt proof check and the seal read it as before.
+  const status=JSON.parse(r.cli('gosplan','status').stdout);
+  assert.equal(status.closed.note,closeNote);assert.equal(status.closed.reason,'finished by hand, the ledger is not needed');assert.deepEqual(status.closed.evidence,[tip]);
+  // Closing twice, and closing a ledger that is not the latest one's.
+  refusedClose(r.cli('ledger','close','--campaign',campaign,'--reason','again'),'이미 정리된 원장입니다');
+  assert.equal(r.ledger().revision,closed.revision);
+  // begin shows it, and the closed ledger holds nothing back: the next order is prepared on the same branch, owes nothing and replaces nothing.
+  const text=join(r.dir,'next-order.md');writeFileSync(text,r.otherOrder);
+  const begun=r.cli('begin',text);
+  assert.equal(begun.code,0,begun.out);
+  assert.equal(JSON.parse(begun.stdout).closed.note,closeNote);
+  const next=r.otherControl();
+  r.beginHere(next);
+  const prepared=r.cli('gosplan','prepare',next);
+  assert.equal(prepared.code,0,prepared.out);
+  const now=r.ledger();
+  assert.notEqual(now.campaign,campaign);assert.equal(now.owed,undefined);assert.equal(now.supersedes,undefined);
+});
+
+// State (가), built by the released 0.14.7: TASK-01 in progress and its worker killed, the recovery spent, the branch deleted and the task state
+// of the work copy taken by another order. Nothing in 0.14.7 closes it without running the worker again.
+test('a ledger 0.14.7 left in progress with its recovery spent, its branch deleted and its task state overwritten is closed from the command line, and the next order runs to finish',async t=>{
+  const old=released(t);
+  const r=await twoTaskRepository(t,'ok/ok',{old});
+  assert.equal(r.cli('gosplan','prepare',r.control).code,0);
+  // 0.14.7 runs the worker; the provider hangs; the run and the provider are killed by their process IDs.
+  writeFileSync(join(r.dir,'hang'),'1');
+  const child=spawn(process.execPath,[old.bin,'execute',r.root],{cwd:r.root,env:r.env,stdio:'ignore'});
+  const exited=new Promise(resolve=>child.once('exit',resolve));
+  const pidsFile=join(r.dir,'hang.pids');
+  for (const deadline=Date.now()+90000; Date.now()<deadline && !(existsSync(pidsFile) && r.ledger().tasks.some(task=>task.worker?.status==='RUNNING'));) await new Promise(resolve=>setTimeout(resolve,200));
+  assert.ok(r.ledger().tasks.some(task=>task.worker?.status==='RUNNING'),'the worker reached RUNNING');
+  child.kill('SIGKILL');await exited;
+  for (const pid of readFileSync(pidsFile,'utf8').trim().split('\n').map(Number)) { try { process.kill(pid,'SIGKILL'); } catch { /* already gone */ } }
+  rmSync(join(r.dir,'hang'),{force:true});
+  const stranded=r.ledger(),task=stranded.plan.task,headA=stranded.head;
+  // Another order is begun on another branch, and the work copy returns to the branch of the first with the first's end.
+  r.git('switch','-q','develop');r.git('branch','-D','feature/x');
+  r.git('switch','-qc','feature/y');
+  const controlB=r.begin('control-b',r.rewritten);
+  r.git('branch','feature/x',headA);r.git('switch','-q','feature/x');
+  assert.notEqual(JSON.parse(readFileSync(join(r.root,'.git','lubyanka','task.json'),'utf8')).task,task,'the task state is the other order\'s');
+  // Decision 125: this code refuses `execute` on the plan receipt before it recovers, so the one recovery is not spent.
+  await r.useNew();
+  const decisions=()=>r.ledger().tasks[0].decisions?.map(row=>row.action) ?? [];
+  const revision=r.ledger().revision;
+  for (let round=0;round<2;round++) {
+    const refused=r.cli('execute');
+    assert.equal(refused.code,1,refused.out);
+    assert.match(refused.out,/승인한 개발 계획과 고스플란의 원문 또는 기준 커밋이 다릅니다/u);
+    assert.deepEqual(decisions(),[],'no recovery was written');
+    assert.equal(r.ledger().revision,revision);
+  }
+  // 0.14.7 itself writes the recovery first and refuses after (the same state, the same refusal).
+  const released0147=r.sh(process.execPath,[old.bin,'execute',r.root],r.root);
+  assert.equal(released0147.code,1,released0147.out);
+  assert.match(released0147.out,/승인한 개발 계획과 고스플란의 원문 또는 기준 커밋이 다릅니다/u);
+  assert.deepEqual(decisions(),['RECOVER'],'0.14.7 spent the recovery on a run it then refused');
+  // The branch is deleted: state (가).
+  r.git('switch','-q','develop');r.git('branch','-D','feature/x');
+  // Nothing else opens: a new order is held back by the unfinished ledger.
+  r.git('switch','-q','feature/y');
+  const held=r.cli('gosplan','prepare',controlB);
+  assert.equal(held.code,1,held.out);
+  assert.match(held.out,/^미완료 원장이 있어 새 지시 묶음을 열 수 없습니다\./u);
+  // Closed from the command line by the task id; the worker does not run again.
+  const closing=r.cli('ledger','close','--task',task,'--reason','the order was done by hand and the branch was deleted');
+  assert.equal(closing.code,0,closing.out);
+  const closed=r.ledger();
+  assert.deepEqual(closed.tasks.map(row=>row.id+' '+row.state),['TASK-01 USER_CLOSED','TASK-02 USER_CLOSED']);
+  assert.deepEqual(closed.tasks.map(row=>row.closed.from),['IN_PROGRESS','PENDING']);
+  assert.equal(closed.revision,revision+2,'the recovery of 0.14.7 and the close are the two revisions after the stranded one');
+  assert.deepEqual(closed.tasks[0].decisions.map(row=>row.action),['RECOVER'],'the record of the recovery stays');
+  const status=JSON.parse(r.cli('gosplan','status').stdout);
+  assert.equal(status.closed.note,closeNote);
+  assert.equal(status.owed,undefined,'the close creates no debt');
+  // The next unrelated order opens on a new branch at the integration tip, runs and finishes.
+  r.fresh('feature/z');
+  const next=r.begin('control-next',r.added);
+  const executed=r.cli('execute',next);
+  assert.equal(executed.code,0,executed.out);
+  assert.equal(JSON.parse(executed.stdout).status,'done');
+  assert.notEqual(r.ledger().campaign,closed.campaign);assert.equal(r.ledger().owed,undefined);
+  r.finishMerge('feature/z');
+});
+
+// State (나), built by the released 0.14.7: TASK-01 quarantined for exhausted retries, TASK-02 done, a commit by hand with the hooks off on the same
+// branch, and that branch's verify feature blocked by the quarantine.
+test('a ledger quarantined for exhausted retries with a hooks-off commit on its branch is closed with that commit as evidence: the branch verifies and finishes, the base check accepts exactly that commit',async t=>{
+  const old=released(t);
+  const r=await twoTaskRepository(t,'wrong/ok',{old});
+  assert.equal(r.cli('gosplan','prepare',r.control).code,0);
+  r.cli('execute');
+  assert.deepEqual(r.ledger().tasks.map(row=>row.id+' '+row.state),['TASK-01 QUARANTINED','TASK-02 DONE']);
+  assert.equal(r.ledger().tasks[0].hold,'PURGES_EXHAUSTED');
+  writeFileSync(join(r.root,'a.cjs'),'exports.value=()=>1;\n');
+  r.git('-c','core.hooksPath=/dev/null','commit','-qam','by hand, hooks off');
+  const evidence=r.git('rev-parse','HEAD'),campaign=r.ledger().campaign;
+  const blocked=r.cli('verify','feature');
+  assert.notEqual(blocked.code,0,blocked.out);
+  assert.match(blocked.out,/격리된 태스크가 남아 있습니다\./u);
+  await r.useNew();
+  // Another commit of the same kind that is not named: a child of the evidence commit that no branch holds.
+  const other=r.git('commit-tree','-p',evidence,'-m','another commit by hand',evidence+'^{tree}');
+  const {unauditedBase}=await import('./src/core/control/fallback.mjs');
+  const tip=r.git('rev-parse','develop');
+  assert.deepEqual((await unauditedBase(r.root,other,tip)).commits,[other,evidence],'both are unaudited before the close');
+  // Until the ledger is closed the quarantine still blocks the branch, and a commit that is not on the branch is no evidence.
+  assert.match(r.cli('verify','feature').out,/격리된 태스크가 남아 있습니다\./u);
+  refusedClose(r.cli('ledger','close','--campaign',campaign,'--reason','by hand','--evidence',other),'근거 커밋이 원장의 브랜치에도 통합 이력에도 없습니다');
+  const closing=r.cli('ledger','close','--campaign',campaign.slice(0,12),'--reason','TASK-01 was done by hand on this branch','--evidence',evidence);
+  assert.equal(closing.code,0,closing.out);
+  const closed=r.ledger();
+  assert.deepEqual(closed.tasks.map(row=>row.id+' '+row.state),['TASK-01 USER_CLOSED','TASK-02 DONE']);
+  assert.equal(closed.tasks[0].halt_proof.reason,'PURGES_EXHAUSTED','the quarantine record stays');
+  assert.deepEqual(closed.closed.evidence,[evidence]);
+  // The base check: the evidence commit is accounted for, any other commit is still not.
+  assert.deepEqual((await unauditedBase(r.root,evidence,tip)).commits,[],'the evidence commit is not refused');
+  assert.deepEqual((await unauditedBase(r.root,other,tip)).commits,[other],'a commit that is not evidence still is');
+  // The remaining finished task of that ledger is verified, merged and finished from the branch.
+  const feature=r.cli('verify','feature');
+  assert.equal(feature.code,0,feature.out);
+  r.finishMerge('feature/x');
+  const reported=JSON.parse(readFileSync(join(r.root,'.git','lubyanka','report-'+JSON.parse(readFileSync(join(r.root,'.git','lubyanka','task.json'),'utf8')).task+'-merge.json'),'utf8'));
+  assert.match(JSON.stringify(reported),/명령줄로 정리됨\(사용자 확인이 기록되지 않음\)/u,'the report says how the ledger was closed');
 });
