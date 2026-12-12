@@ -86,8 +86,8 @@ try {
     const child=spawn(process.execPath,[path,bin,...options],{cwd,env,stdio:['ignore','pipe','pipe']});
     let stdout='',stderr='';
     child.stdout.on('data',chunk=>{stdout+=chunk;});child.stderr.on('data',chunk=>{stderr+=chunk;});
-    // The suites that run the whole package test file (a good twenty minutes on their own, more when other suites run beside them) get three quarters of an hour.
-    const timer=setTimeout(()=>child.kill('SIGKILL'),2_700_000);
+    // The suites that run the whole package test file (a good twenty minutes on their own, more when other suites run beside them) get an hour and a half.
+    const timer=setTimeout(()=>child.kill('SIGKILL'),5_400_000);
     child.once('error',error=>{clearTimeout(timer);resolve({name,options,error});});
     child.once('close',(status,signal)=>{clearTimeout(timer);resolve({name,options,status,signal,stdout,stderr});});
   });

@@ -3953,3 +3953,18 @@ test('a ledger quarantined for exhausted retries with a hooks-off commit on its 
   const reported=JSON.parse(readFileSync(join(r.root,'.git','lubyanka','report-'+JSON.parse(readFileSync(join(r.root,'.git','lubyanka','task.json'),'utf8')).task+'-merge.json'),'utf8'));
   assert.match(JSON.stringify(reported),/명령줄로 정리됨\(사용자 확인이 기록되지 않음\)/u,'the report says how the ledger was closed');
 });
+
+// Decision 133: a session that holds a task whose ledger was closed from the command line is not kept from ending its turn.
+test('the Stop hook lets a turn end on a ledger closed from the command line and says how it was closed',async t=>{
+  const r=await providerRepository(t);
+  r.setCodex('ok');r.setClaude('ok');
+  assert.equal(r.cli('gosplan','prepare',r.control).code,0);
+  assert.equal(r.cli('gosplan','dispatch').code,0);
+  const closing=r.cli('ledger','close','--task',r.begun.task,'--reason','closed from the command line for the session test');
+  assert.equal(closing.code,0,closing.out);
+  const stop=r.stop();
+  assert.equal(stop.decision,undefined,JSON.stringify(stop));
+  assert.match(stop.systemMessage,/명령줄로 정리됨\(사용자 확인이 기록되지 않음\)/u);
+  assert.match(stop.systemMessage,/closed from the command line for the session test/u);
+  assert.equal(r.providerCalls(),0,'no worker was run');
+});

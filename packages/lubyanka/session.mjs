@@ -16,7 +16,7 @@ import {completedReport,mayCorrectFinish,rejectOverlappingRequest,finish as fini
 import {scenarioContract} from './src/core/sharashka/sharashka.mjs';
 import {current,receiptFor} from './plan-authority.mjs';
 import {isDeepStrictEqual} from 'node:util';
-import {selectTask} from './dispatch.mjs';
+import {closedNote,finishedTask,selectTask} from './dispatch.mjs';
 import { signedRows } from './politruk.mjs';
 import { waitedWords } from './src/core/shared/provider.mjs';
 import { sessionHooks } from './hooks.mjs';
@@ -115,7 +115,7 @@ async function cancelSession(root,session,task,submission,reason) {
   const ledger=await latest(root);
   const campaign=ledger?.plan?.task===task ? ledger : null;
   const row=campaign && selectTask(campaign);
-  if (row?.offer && gitText(root,['rev-parse',campaign.ref])===row.offer.merge || campaign?.tasks.every(t=>t.state==='DONE'))
+  if (row?.offer && gitText(root,['rev-parse',campaign.ref])===row.offer.merge || campaign?.tasks.every(finishedTask))
     throw Error('이미 반영된 과업의 정산이 진행 중입니다.');
   const interrupted=await jsonFile(join(dir,'prompt.json'));
   const receipt=await recordCancellation(root,{status:'cancelled',task,session,submission,reason,originalHash:hash(state.instruction),
@@ -276,6 +276,9 @@ async function outcomeOf(root,session) {
   }
   const ledger=await latest(root);
   if (ledger?.plan?.task!==state.task) return null;
+  // A ledger the user closed from the command line, with nothing of it done: there is nothing left to run or finish, and the turn ends on that.
+  if (ledger.closed && ledger.tasks.every(t=>t.state==='USER_CLOSED'))
+    return {status:'closed',task:state.task,note:closedNote,reason:ledger.closed.reason,evidence:ledger.closed.evidence};
   if (owner.offer?.submission===prompt.submission && ledger.tasks.some(t=>t.state==='POLITRUK_PASS' &&
       t.token===owner.offer.token && t.worker?.candidates.some(c=>c.id===t.winner && c.tree===owner.offer.tree)))
     return {status:'approval_required',task:state.task,tree:owner.offer.tree,token:owner.offer.token};
@@ -326,6 +329,7 @@ async function refuseStop(root,dir,submission,task,reason) {
 // The turn may end. A wait or a provider that is not coming back is also said to the user, in the reason it found.
 function allowStop(outcome) {
   if (outcome?.status==='waiting') return {systemMessage:'루비얀카 · 이번 턴을 대기로 끝냅니다 · '+outcome.reason+' · '+outcome.waited+' · '+outcome.next};
+  if (outcome?.status==='closed') return {systemMessage:'루비얀카 · 이번 턴을 끝냅니다 · 이 과업의 원장은 '+outcome.note+' · 사유: '+outcome.reason+(outcome.evidence?.length ? ' · 근거 커밋: '+outcome.evidence.join(', ') : '')};
   if (outcome?.cause==='provider') return {systemMessage:'루비얀카 · 이번 턴을 멈춥니다 · '+outcome.reason};
   return {};
 }
@@ -351,7 +355,7 @@ async function stopDecision(root,session) {
       : 'Recover the submitted '+state.pendingRequest.kind+' on the same task.';
   } else if (owner && state?.task===owner.task && state.receipts?.plan && !state.finished) {
     const ledger=await latest(root);
-    if (ledger?.plan?.task === state.task && ledger.tasks.length && ledger.tasks.every(task => task.state === 'DONE')) {
+    if (ledger?.plan?.task === state.task && ledger.tasks.length && ledger.tasks.every(finishedTask)) {
       const ready = state.receipts.feature && state.pendingRequest?.kind !== 'verify';
       const action = ready ? 'workflow finish' : 'workflow verify';
       const registration=await scenarioStatus(root,state);
@@ -387,7 +391,7 @@ async function finishSettled(root,session,submission) {
   const state=await optionalRecord(join(directory,'task.json'));
   const ledger=await latest(root);
   if (!owner || state?.failed || state?.draftFailure || owner.task!==state?.task || ledger?.plan?.task!==state.task ||
-      !ledger.tasks.every(t=>t.state==='DONE') || await cancelled(root,state.task)) return null;
+      !ledger.tasks.every(finishedTask) || await cancelled(root,state.task)) return null;
   const pending = state.pendingRequest;
   const activeOwner=await optionalRecord(join(directory,'session-owner.json'));
   if (activeOwner?.session !== session || activeOwner.task !== state.task) return null;
