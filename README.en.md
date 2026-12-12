@@ -43,6 +43,23 @@ Execution runs through four stages—Gosplan intake and dispatch, Sharashka isol
 - [Library implementation plan (Korean)](notes-research/LUBYANKA-SHARASHKA-IMPLEMENTATION-PLAN.md)
 - [Project oracle](lubyanka-oracle.json) · [Project self-critique (Korean)](LUBYANKA-SELF-CRITIQUE.md)
 
+## Outside work that gave us hints
+
+On 2026-12-11 we studied `llm-assemble`, a skill made by Dominic (도미닉). The source, as given to us: "Swift, iOS 방이었지만 요즘은 Ai토크 - 도미닉" (a developer chat room that began as a Swift and iOS room and is now called AI Talk). In that skill the main-session agent acts as lead. It launches Codex, Claude Code, and Antigravity from the command line and divides the work among them. It compares file states before and after each run to judge the write scope, and it asks another model for a review in a fixed format. We read the skill's instructions and runner code and compared them with the code of Lubyanka 0.14.7. We did not run the skill's tests.
+
+The study gave us hints for the items below. As of 2026-12-12 they are under review and none is implemented.
+
+- A question that changes no product file is not opened as a task.
+- Reading needs no approval and only the write scope is enforced. Read approval stays only for private material such as the reference values of the independent check.
+- The model assigned to a task runs the host's existing tests itself before it submits.
+- The format of a model's reply is enforced with the schema option of the command-line tool.
+- Before work starts, the model and the hooks are called once for real.
+- A verdict comes back as a list of defects, and the record keeps which files were checked and what was not checked.
+- A document shared by several orders is settled first, and the orders are then opened at the same time.
+- Antigravity is used as a third model provider.
+
+The skill's files are not in this repository. They carry no license notice. That skill trusts the main-session agent, and Lubyanka does not trust the main-session agent either. So we do not adopt the skill's enforcement method.
+
 ## Installation and verification
 
 [Install the official npm package](packages/lubyanka/README.en.md#installation) · [Configure a local Codex session (Korean)](packages/lubyanka/managed.md#codex-세션에서-개발-지시-받기)
