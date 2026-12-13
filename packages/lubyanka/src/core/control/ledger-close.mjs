@@ -58,7 +58,7 @@ const packageProcess = /(?:^|[\\/\s])managed\.mjs(?:\s|$)|[\\/]lubyanka(?:\s|$)/
 function ownPackageProcess(root, line) {
   const words = line.split(/\s+/u);
   if (!/^(?:.*[\\/])?(?:node|lubyanka)$/u.test(words[0]) || !packageProcess.test(line)) return false;
-  const others = words.slice(1).filter(word => word.startsWith('/') && !/managed\.mjs$|[\\/]lubyanka$/u.test(word) && !/[\\/]node_modules[\\/]/u.test(word));
+  const others = words.slice(1).filter(word => word.startsWith('/') && !/managed\.mjs$|[\\/]lubyanka$/u.test(word));
   return others.every(word => word === root || word.startsWith(root + '/'));
 }
 
