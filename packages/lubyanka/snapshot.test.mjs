@@ -4115,6 +4115,22 @@ test('a reservation without a start time (0.14.7) whose process number belongs t
   assert.equal(r.ledger().tasks[0].state,'USER_CLOSED');
 });
 
+test('a reservation without a start time whose number a package process of another repository, holds is a record, not a run of this ledger',async t=>{
+  const r=await providerRepository(t);
+  r.setCodex('ok');r.setClaude('ok');
+  assert.equal(r.cli('gosplan','prepare',r.control).code,0);
+  assert.equal(r.cli('gosplan','dispatch').code,0);
+  const campaign=r.ledger().campaign;
+  const forge=async pid=>{ const held=await gosplanModule.latest(r.root);held.tasks[0].worker={session:'0.14.7',status:'RUNNING',pid,candidates:[]};await gosplanModule.publish(r.root,held); };
+  const other=spawn(process.execPath,['-e','setTimeout(()=>{},120000)','/elsewhere/other-repo/node_modules/lubyanka-oracle-scaffold/managed.mjs','_razbor_drain','/elsewhere/other-repo'],{stdio:'ignore'});
+  t.after(()=>{ other.kill('SIGKILL'); });
+  await forge(other.pid);
+  const first=r.cli('ledger','close','--campaign',campaign,'--reason','stale record');
+  assert.equal(first.code,0,'another repository package process is not this ledger run: '+first.out);
+  assert.doesNotThrow(()=>process.kill(other.pid,0),'it was left alone');
+  assert.equal(r.ledger().tasks[0].state,'USER_CLOSED');
+});
+
 test('a reservation whose process cannot be looked at is closed with a warning, and the close record says it was not checked',async t=>{
   const r=await providerRepository(t);
   r.setCodex('ok');r.setClaude('ok');
@@ -4209,6 +4225,10 @@ test('where the evidence of a closed ledger is accepted, begin, status and verif
   const status=JSON.parse(r.cli('gosplan','status').stdout);
   assert.equal(status.closed,undefined);
   assert.match(status.accepted_evidence.note,note);
+  // The name says verify merge: the branch that holds the evidence is verified for the merge and the check names the close record (decision 136).
+  r.git('switch','-q','feature/x');
+  const merging=r.cli('verify','merge','feature/x');
+  assert.match(merging.out,note,'verify merge says which close record the evidence was taken on');
 });
 
 test('a candidate that passed both judges and the merge check and was fast-forwarded before it was settled is still an audited commit after the ledger is closed',async t=>{
@@ -4234,4 +4254,98 @@ test('a ledger whose branch is gone is refused with a cause and a next step, not
   const gone=r.cli('execute');
   assert.equal(gone.code,1,gone.out);
   assert.match(gone.out,/^원장의 브랜치를 읽을 수 없습니다 · 원인: 브랜치 feature\/x이\(가\) 이 저장소에 없습니다\. 다음: git branch feature\/x /u);
+});
+
+// --- decision 136: what the second review of the ledger close found ---------------------------------------------------------
+// A session whose own ledger the command line closed with nothing done: the closed task holds the session no longer.
+const closedSession=async t=>{
+  const r=await providerRepository(t);
+  r.setCodex('ok');r.setClaude('ok');
+  assert.equal(r.cli('gosplan','prepare',r.control).code,0);
+  assert.equal(r.cli('ledger','close','--task',r.begun.task,'--reason','given up before anything was done').code,0);
+  const session=r.session,sessionId='session-provider-'+r.dir.slice(-6);
+  writeFileSync(join(r.root,'.git','lubyanka','session-owner.json'),JSON.stringify({task:r.begun.task,session}));
+  writeFileSync(join(r.sessionDirectory,'owner.json'),JSON.stringify({task:r.begun.task,submission:'submission-1',begin:r.begun}));
+  const env={...process.env,PATH:r.defaultPath,HOME:r.dir,TMPDIR:r.dir};
+  const hook=event=>{ const x=spawnSync(process.execPath,[sessionEntry,'hook',r.root],{cwd:r.root,encoding:'utf8',timeout:300000,env,input:JSON.stringify({session_id:sessionId,cwd:r.root,...event})}); return {code:x.status,out:(x.stdout??'')+(x.stderr??'')}; };
+  const tool=(action,data={})=>{
+    const prompt=JSON.parse(readFileSync(join(r.sessionDirectory,'prompt.json'),'utf8'));
+    writeFileSync(join(r.sessionDirectory,'tool-'+createHashSha('sha256').update(JSON.stringify({action,data,session})).digest('hex')+'.json'),JSON.stringify({submission:prompt.submission,issued:Date.now()}));
+    const called=spawnSync(process.execPath,[sessionEntry,'serve',r.root],{cwd:r.root,encoding:'utf8',timeout:300000,env,
+      input:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'workflow',arguments:{session,action,data}}})+'\n'});
+    const reply=JSON.parse(called.stdout.trim().split('\n').at(-1));
+    return {error:Boolean(reply.result?.isError),text:reply.result?.content?.[0]?.text ?? ''};
+  };
+  return {r,hook,tool,session};
+};
+
+test('a session whose ledger was closed with nothing done is not held by it: the next order is begun as a new task',async t=>{
+  const {r,hook,tool}=await closedSession(t);
+  const next=hook({hook_event_name:'UserPromptSubmit',prompt:r.otherOrder});
+  assert.equal(next.code,0,next.out);
+  const begun=tool('begin');
+  assert.equal(begun.error,false,begun.text);
+  const task=JSON.parse(begun.text).task;
+  assert.ok(task && task!==r.begun.task,'a new task was opened, not the closed one: '+begun.text);
+  const state=JSON.parse(readFileSync(join(r.root,'.git','lubyanka','task.json'),'utf8'));
+  assert.equal(state.task,task);
+  assert.equal(JSON.parse(readFileSync(join(r.root,'.git','lubyanka','session-owner.json'),'utf8')).task,task);
+});
+
+test('a session whose ledger was closed with nothing done may cancel the task: the cancellation is not refused as a settlement in progress',async t=>{
+  const {r,hook}=await closedSession(t);
+  const cancel=hook({hook_event_name:'UserPromptSubmit',prompt:'취소 '+r.begun.task+' 그만둡니다'});
+  assert.doesNotMatch(cancel.out,/정산이 진행 중/u,cancel.out);
+  assert.doesNotMatch(cancel.out,/"decision":"block"/u,cancel.out);
+});
+
+test('a commit made after the close is no evidence of it, whether it is named by --add-evidence or --task: the close seals the branch ends it saw',async t=>{
+  const r=await twoTaskRepository(t,'quota');
+  r.cli('execute',r.control);
+  const before=r.ledger();
+  // A hand commit that already existed when the ledger was closed is still accepted afterwards.
+  writeFileSync(join(r.root,'b.cjs'),'exports.value=()=>1;\n');
+  r.git('-c','core.hooksPath=/dev/null','commit','-qam','b by hand before the close');
+  const early=r.git('rev-parse','HEAD');
+  assert.equal(r.cli('ledger','close','--campaign',before.campaign,'--reason','b given up').code,0);
+  assert.equal(r.ledger().closed.tips.includes(early),true,'the close seals the branch end');
+  // A commit that was there at the close is accepted afterwards.
+  const added=r.cli('ledger','close','--campaign',before.campaign,'--reason','the earlier hand commit','--add-evidence',early);
+  assert.equal(added.code,0,added.out);
+  // The REVIEW-F reproduction: a hooks-off commit after the close that changes a protected contract file.
+  writeFileSync(join(r.root,'contract.md'),'changed by hand after the close\n');
+  writeFileSync(join(r.root,'c.cjs'),'exports.value=()=>1;\n');
+  r.git('-c','core.hooksPath=/dev/null','commit','-qam','contract changed after the close');
+  const late=r.git('rev-parse','HEAD');
+  const revision=r.ledger().revision;
+  refusedClose(r.cli('ledger','close','--task',before.plan.task,'--reason','added through the task','--add-evidence',late),'근거 커밋이 정리 때 있던 이력에 없습니다');
+  refusedClose(r.cli('ledger','close','--campaign',before.campaign,'--reason','added through the campaign','--add-evidence',late),'근거 커밋이 정리 때 있던 이력에 없습니다');
+  refusedClose(r.cli('ledger','close','--campaign',before.campaign,'--reason','both','--add-evidence',early,'--add-evidence',late),'근거 커밋이 정리 때 있던 이력에 없습니다');
+  assert.equal(r.ledger().revision,revision,'nothing was written');
+  const blocked=r.cli('verify','feature');
+  assert.equal(blocked.code,1,blocked.out);
+  assert.deepEqual(r.ledger().closed.evidence,[early],'the commit that was there at the close stays accepted');
+});
+
+test('the branch that the closed ledger ends on says which close record it takes in verify feature, verify merge, the merge hook and the finish report',async t=>{
+  const r=await twoTaskRepository(t,'quota');
+  r.cli('execute',r.control);
+  const before=r.ledger();
+  writeFileSync(join(r.root,'b.cjs'),'exports.value=()=>1;\n');
+  r.git('-c','core.hooksPath=/dev/null','commit','-qam','b by hand, hooks off');
+  const evidence=r.git('rev-parse','HEAD');
+  assert.equal(r.cli('ledger','close','--campaign',before.campaign,'--reason','b done by hand','--evidence',evidence).code,0);
+  const note=new RegExp('정리 기록\\(campaign '+before.campaign.slice(0,12)+', 명령줄 정리, 사용자 확인 없음\\)의 근거로 받아들인 커밋: '+evidence.slice(0,12),'u');
+  const said=/명령줄로 정리됨\(사용자 확인이 기록되지 않음\)/u;
+  const feature=r.cli('verify','feature');
+  assert.equal(feature.code,0,feature.out);
+  assert.match(feature.out,note,'verify feature');assert.match(feature.out,said,'verify feature');
+  const merging=r.cli('verify','merge','feature/x');
+  assert.equal(merging.code,0,merging.out);
+  assert.match(merging.out,note,'verify merge');assert.match(merging.out,said,'verify merge');
+  r.git('switch','-q','develop');
+  const merged=r.sh('git',['merge','--no-ff','-m','Merge feature/x','feature/x'],r.root);
+  assert.equal(merged.code,0,merged.out);
+  assert.match(merged.out,note,'the merge hook');assert.match(merged.out,said,'the merge hook');
+  assert.equal(r.sh('git',['merge-base','--is-ancestor',evidence,'develop'],r.root).code,0);
 });

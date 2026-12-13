@@ -105,6 +105,9 @@ export const cancellationAttempt=/^(?:취소|cancel)(?:(?:\s+(?:(?=[a-f0-9-]*[0-
 // The whole statement is that one line: no line break of any kind and no control character but a tab.
 export const cancellationOrder=/^(?:취소|cancel)[ \t]+([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})[ \t]+((?=[^\p{L}\p{N}]*[\p{L}\p{N}])[^\s\p{Cc}](?:[^\p{Cc}\u2028\u2029]|\t){0,499})$/iu;
 
+// A ledger closed from the command line with no task done holds no task of the session: nothing was done and nothing is left to settle (decision 136).
+const closedUndone=ledger=>Boolean(ledger?.closed) && ledger.tasks.length>0 && ledger.tasks.every(finishedTask) && !ledger.tasks.some(task=>task.state==='DONE');
+
 async function cancelSession(root,session,task,submission,reason) {
   const dir=sessionDir(root,session);
   const owner=await jsonFile(join(dir,'owner.json'));
@@ -115,7 +118,7 @@ async function cancelSession(root,session,task,submission,reason) {
   const ledger=await latest(root);
   const campaign=ledger?.plan?.task===task ? ledger : null;
   const row=campaign && selectTask(campaign);
-  if (row?.offer && gitText(root,['rev-parse',campaign.ref])===row.offer.merge || campaign?.tasks.every(finishedTask))
+  if (row?.offer && gitText(root,['rev-parse',campaign.ref])===row.offer.merge || campaign?.tasks.every(finishedTask) && !closedUndone(campaign))
     throw Error('이미 반영된 과업의 정산이 진행 중입니다.');
   const interrupted=await jsonFile(join(dir,'prompt.json'));
   const receipt=await recordCancellation(root,{status:'cancelled',task,session,submission,reason,originalHash:hash(state.instruction),
@@ -664,17 +667,18 @@ async function workflow(root, args) {
       if (error.code !== 'ENOENT') throw error;
     });
     const priorCancelled=active && await cancelled(root,active.task);
+    const released=Boolean(active && !active.finished && closedUndone(await latest(root).then(held=>held?.plan?.task===active.task ? held : null)));
     if (priorCancelled?.session===session &&
         (priorCancelled.submission===prompt.submission || prior?.submission===prompt.submission)) return priorCancelled;
     if (active?.pendingRequest && !priorCancelled) throw Error('현재 과업에서 접수된 요청을 먼저 복구하세요.');
-    if (active && !active.finished && !priorCancelled && ownership?.task === active.task && active.task !== prior?.task)
+    if (active && !active.finished && !priorCancelled && !released && ownership?.task === active.task && active.task !== prior?.task)
       throw Error('다른 세션의 과업이 진행 중입니다.');
     let original = prompt.prompt;
     const resume = Boolean(!priorCancelled && prior && prior.task === active?.task && (active.failed || active.draftFailure));
     if (resume) original = prior.begin.instruction;
     else if (
       prior && !priorCancelled &&
-      ((prior.task === active?.task && !active.finished) || prior.submission === prompt.submission)
+      ((prior.task === active?.task && !active.finished && !released) || prior.submission === prompt.submission)
     )
       return prior.begin;
     await sessionHooks(root);

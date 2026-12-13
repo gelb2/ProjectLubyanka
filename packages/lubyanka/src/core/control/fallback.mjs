@@ -3,7 +3,7 @@ import {workerSlots,drainSlot} from '../sharashka/worker-processes.mjs';
 import {acceptsProtocol} from '../shared/ports.mjs';
 import {read as readFormat} from '../shared/formats.mjs';
 import {requiresApproval} from '../shared/ports.mjs';
-import { acceptedNote, acceptedOutput, closedOutput, closedState, dependencyGraph, finishedTask, selectTask } from '../gosplan/dispatch.mjs';
+import { acceptedNote, acceptedOutput, closedNote, closedOutput, closedState, dependencyGraph, finishedTask, selectTask } from '../gosplan/dispatch.mjs';
 import { assessAbort } from '../sharashka/abort-review.mjs';
 import { join } from 'node:path';
 import { readFile, readdir } from 'node:fs/promises';
@@ -494,7 +494,11 @@ export async function unauditedBase(root,head,integrationTip) {
     if (ledger.revision!==Number(name) || !Array.isArray(ledger.tasks)) continue;
     // A commit the user named as evidence when closing a ledger is accounted for by that record (it exists and was on the ledger's branch
     // or in the integration history when it was named). Only those commits: any other commit on the branch is still unaudited.
-    for (const c of closedEvidence(ledger)) if (open.delete(c)) accepted.set(c,{commit:c,campaign:ledger.campaign,reason:ledger.closed?.reason,at:ledger.closed?.at});
+    for (const c of closedEvidence(ledger)) if (open.delete(c)) {
+      // A deferred order closed through the ledger that owes it: the record is the deferred order's own, not the carrier's.
+      const own=(Array.isArray(ledger.owedClosed) ? ledger.owedClosed : []).find(row=>Array.isArray(row?.evidence) && row.evidence.includes(c) && !ledger.closed?.evidence?.includes(c));
+      accepted.set(c,{commit:c,campaign:own?.campaign ?? ledger.campaign,reason:own?.reason ?? ledger.closed?.reason,at:own?.at ?? ledger.closed?.at});
+    }
     for (const task of ledger.tasks) {
       // A candidate that passed both judges and the merge check before the ledger was closed stays a commit a task audited (decision 134).
       const offered=task.state===closedState && task.closed?.from==='POLITRUK_PASS' && task.offer?.merge;
@@ -564,7 +568,7 @@ export function refuseEmptyClose(ledger) {
     throw new Error('이 지시는 사용자 정리로 닫혀 검증할 기능이 없습니다 · 원인: 원장 ' + ledger.campaign.slice(0,12) + '의 과업이 모두 명령줄로 정리됐고(' + ledger.closed.reason + ') 끝난 과업이 하나도 없습니다 · 다음: 새 지시를 begin으로 시작하세요.');
 }
 
-export async function completedCampaign(root,state,tree,source) {
+export async function completedCampaign(root,state,tree,source,say=false) {
   const ledger = await latest(root);
   if (!ledger?.plan || ledger.plan.task !== state.task || ledger.tasks.some(t=>!finishedTask(t))) {
     const open=ledger?.plan?.task===state.task ? ledger.tasks.filter(t=>!finishedTask(t)) : [];
@@ -589,6 +593,11 @@ export async function completedCampaign(root,state,tree,source) {
   // The commits of other closed ledgers this branch holds on the strength of their close records are named in the report.
   let accepted=[];
   if (typeof state.baseline==='string' && state.baseline) { try { accepted=(await unauditedBase(root,head,state.baseline)).accepted ?? []; } catch { accepted=[]; } }
+  // Where the branch ends on a closed ledger's own branch, the place that checks it says which record it took and that nobody confirmed it (decision 136).
+  if (say) {
+    if (ledger.closed) process.stderr.write(closedNote + ' · 원장 ' + ledger.campaign.slice(0,12) + ' · 사유: ' + ledger.closed.reason + '\n');
+    if (accepted.length) process.stderr.write(acceptedNote(accepted) + '\n');
+  }
   return {campaign:ledger.campaign,head,task:ledger.plan.task,revision:ledger.revision,...closedOutput(ledger),...acceptedOutput(accepted)};
 }
 

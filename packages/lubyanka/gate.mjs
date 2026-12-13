@@ -267,7 +267,7 @@ function confirmTreeDocs(root, tree, hashes, merge) {
 async function featureEvidence(root, directory, state, source) {
   const receipt = await receiptFor(directory, state, 'feature');
   if (receipt.tree === treeOf(root,source) && receipt.completedHead === source) {
-    await completedCampaign(root,state,receipt.tree,source);
+    await completedCampaign(root,state,receipt.tree,source,true);
     return;
   }
   if (receipt.tree !== treeOf(root, source) || !isDeepStrictEqual(parentsOf(root, source), [state.head])) {
@@ -307,7 +307,7 @@ async function candidate(root, directory, phase, state, docs, source) {
     const commit = head(root);
     if (commit !== state.head) {
       const tree = gitText(root,['write-tree']);
-      await completedCampaign(root,state,tree,commit);
+      await completedCampaign(root,state,tree,commit,true);
       return {tree,parent:state.head,completedHead:commit};
     }
     const branch = gitText(root, ['symbolic-ref', '--short', 'HEAD']);
@@ -809,7 +809,7 @@ export async function guardReferences(root, protectedBranch, text) {
       if (receipt.target !== old || !isTestedMerge(root, receipt, next)) {
         throw new Error('최신 통합 브랜치와 병합 후보를 함께 샤라시카로 검증하세요.');
       }
-      await completedCampaign(root,state,receipt.tree,receipt.source);
+      await completedCampaign(root,state,receipt.tree,receipt.source,true);
       await checkBase(root, state, docs, old);
       accepted.push(() => recordIntegrationTips(root,[old,next]));
     } catch (error) {

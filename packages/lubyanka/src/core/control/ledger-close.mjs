@@ -54,6 +54,13 @@ function commandLine(root, pid) {
 }
 // A process this package started runs `managed.mjs` or the installed `lubyanka` command.
 const packageProcess = /(?:^|[\\/\s])managed\.mjs(?:\s|$)|[\\/]lubyanka(?:\s|$)/u;
+// Of this repository (decision 136): run by node or the lubyanka command, and naming no other repository's folder as an absolute argument.
+function ownPackageProcess(root, line) {
+  const words = line.split(/\s+/u);
+  if (!/^(?:.*[\\/])?(?:node|lubyanka)$/u.test(words[0]) || !packageProcess.test(line)) return false;
+  const others = words.slice(1).filter(word => word.startsWith('/') && !/managed\.mjs$|[\\/]lubyanka$/u.test(word) && !/[\\/]node_modules[\\/]/u.test(word));
+  return others.every(word => word === root || word.startsWith(root + '/'));
+}
 
 function refuseRunning(root, ledger, warn, unverified) {
   for (const task of ledger.tasks) {
@@ -65,7 +72,7 @@ function refuseRunning(root, ledger, warn, unverified) {
     }
     // A reservation 0.14.7 wrote has no start time: its process number may belong to another process now. What the number names is looked at first.
     const line = commandLine(root, lease.pid);
-    if (!lease.started && line !== undefined && !packageProcess.test(line)) {
+    if (!lease.started && line !== undefined && !ownPackageProcess(root, line)) {
       warn('과업 ' + task.id + '의 실행 예약(pid ' + lease.pid + ', 시작 시각 없음)의 프로세스 번호를 지금은 다른 프로세스가 쓰고 있어(명령줄: ' + line.slice(0, 200) + ') 실행 중으로 보지 않고 기록으로 닫습니다. 그 프로세스는 건드리지 않았습니다.');
       unverified.push({id: task.id, pid: lease.pid, command: line.slice(0, 200)});
       continue;
@@ -100,11 +107,16 @@ const tipOf = (root, ref) => {
   return shown && shown.status === 0 ? shown.stdout.toString().trim() : undefined;
 };
 
+// The ends the close seals (decision 136): the ledger's branch, the end the ledger recorded and the integration branch, as they are when the
+// close is made. A commit made after the close is no evidence of it.
+const sealedTips = (root, ledger) => [...new Set([tipOf(root, ledger.ref), ledger.head, tipOf(root, integrationRefOf(root, ledger))].filter(Boolean))];
+
 // Every evidence commit exists in this repository and is on the ledger's branch (its end now or the end the ledger recorded) or in the
-// integration history. They are recorded as full object names.
-function checkedEvidence(root, ledger, given) {
+// integration history. They are recorded as full object names. Evidence added later is taken from the ends the close sealed only.
+function checkedEvidence(root, ledger, given, sealed) {
   const integration = tipOf(root, integrationRefOf(root, ledger));
   const branch = tipOf(root, ledger.ref);
+  const tips = sealed ?? [branch, ledger.head, integration];
   const found = [];
   for (const value of given) {
     if (typeof value !== 'string' || !value.trim() || value.startsWith('-')) {
@@ -116,7 +128,12 @@ function checkedEvidence(root, ledger, given) {
       throw refuse('근거 커밋이 이 저장소에 없습니다', value + '은 이 저장소에서 커밋으로 읽히지 않습니다',
         '커밋이 있는 저장소에서 git log로 해시를 확인해 --evidence에 적으세요. 다른 복제본의 커밋이면 그 커밋을 가져온 뒤 다시 실행하세요');
     }
-    if (![branch, ledger.head, integration].some(tip => reachable(root, commit, tip))) {
+    if (sealed && !sealed.some(tip => reachable(root, commit, tip))) {
+      throw refuse('근거 커밋이 정리 때 있던 이력에 없습니다', '커밋 ' + commit.slice(0, 12) + '은 이 원장을 정리한 때의 원장 브랜치·원장 끝·통합 브랜치(' + sealed.map(tip => tip.slice(0, 12)).join(', ') +
+        ')의 이력에 들어 있지 않습니다. 정리한 뒤에 만든 커밋은 근거가 될 수 없습니다',
+        '정리 뒤의 변경은 새 지시를 begin으로 시작해 정해진 절차로 들이세요. 정리 때 이미 있던 커밋이면 그 커밋의 해시를 확인해 다시 실행하세요');
+    }
+    if (!sealed && !tips.some(tip => reachable(root, commit, tip))) {
       throw refuse('근거 커밋이 원장의 브랜치에도 통합 이력에도 없습니다', '커밋 ' + commit.slice(0, 12) + '은 원장의 브랜치(' + branchOf(ledger.ref) + (branch ? '' : ', 지금은 없음') +
         ')의 이력에도 통합 브랜치' + (integration ? '' : '(이 저장소에 없음)') + '의 이력에도 들어 있지 않습니다',
         '그 커밋이 있는 브랜치를 원장의 브랜치로 되살리거나 통합 브랜치에 병합한 뒤 다시 실행하거나, 근거에서 그 커밋을 빼세요');
@@ -175,7 +192,12 @@ export async function ledgerClose(root, { campaign, task, reason, evidence = [],
       }
       return {ledger};
     }
-    if (debt) { refuseRunning(root, debt, text => warnings.push(text), unverified); return {ledger, debt}; }
+    if (debt) {
+      refuseRunning(root, debt, text => warnings.push(text), unverified);
+      // The ledger that carries the debt is not waited for while it runs: it is refused with its cause and next step, as a running ledger is.
+      refuseRunning(root, ledger, () => {}, []);
+      return {ledger, debt};
+    }
     refuseFinished(ledger);
     refuseRunning(root, ledger, text => warnings.push(text), unverified);
     return {ledger};
@@ -196,13 +218,13 @@ export async function ledgerClose(root, { campaign, task, reason, evidence = [],
       }
     };
     if (adding) {
-      const commits = checkedEvidence(root, ledger, addEvidence);
+      const commits = checkedEvidence(root, ledger, addEvidence, Array.isArray(ledger.closed.tips) && ledger.closed.tips.length ? ledger.closed.tips : [ledger.head]);
       const known = closedEvidenceOf(ledger);
       const fresh = commits.filter(commit => !known.includes(commit));
       if (!fresh.length) {
         throw refuse('더할 근거가 없습니다', '준 커밋은 모두 이미 이 원장의 정리 기록에 근거로 들어 있습니다', 'gosplan status로 정리 기록의 근거 커밋을 확인하세요');
       }
-      const record = { via: 'cli', add: true, campaign: ledger.campaign, ref: ledger.ref, head: ledger.head, reason: why, evidence: [...known, ...fresh], added: fresh, at, version: packageVersion, tasks: ledger.closed.tasks };
+      const record = { via: 'cli', add: true, campaign: ledger.campaign, ref: ledger.ref, head: ledger.head, reason: why, evidence: [...known, ...fresh], added: fresh, at, version: packageVersion, tasks: ledger.closed.tasks, ...(ledger.closed.tips ? { tips: ledger.closed.tips } : {}) };
       const body = JSON.stringify(record);
       ledger.closed = { ...ledger.closed, evidence: record.evidence, additions: [...(ledger.closed.additions ?? []), { reason: why, evidence: fresh, at, version: packageVersion }], record: hash(body), revision: ledger.revision + 1 };
       await publishRecord({ 'ledger-close.json': body });
@@ -211,16 +233,17 @@ export async function ledgerClose(root, { campaign, task, reason, evidence = [],
         ...(warnings.length ? { warnings } : {}) };
     }
     const commits = checkedEvidence(root, target, evidence);
+    const tips = sealedTips(root, target);
     const closing = target.tasks.filter(row => !finishedTask(row));
     const tasks = closing.map(row => ({ id: row.id, from: row.state }));
     await drainClosed(root, closing, text => warnings.push(text));
-    const record = { via: 'cli', campaign: target.campaign, ref: target.ref, head: target.head, reason: why, evidence: commits, at, version: packageVersion, tasks,
+    const record = { via: 'cli', campaign: target.campaign, ref: target.ref, head: target.head, reason: why, evidence: commits, at, version: packageVersion, tasks, tips,
       ...(unverified.length ? { unverified } : {}), ...(debt ? { debt: true, carrier: ledger.campaign } : {}) };
     const body = JSON.stringify(record);
     if (debt) {
       // The deferred order is closed in the ledger that owes it: the debt is recorded as closed there and is no longer shown or owed.
       const {revision, campaign: owed} = ledger.owed;
-      ledger.owedClosed = [...(ledger.owedClosed ?? []), { campaign: owed, revision, ref: debt.ref, head: debt.head, via: 'cli', reason: why, evidence: commits, at, version: packageVersion, tasks, record: hash(body) }];
+      ledger.owedClosed = [...(ledger.owedClosed ?? []), { campaign: owed, revision, ref: debt.ref, head: debt.head, via: 'cli', reason: why, evidence: commits, at, version: packageVersion, tasks, tips, record: hash(body) }];
       delete ledger.owed;
       await publishRecord({ 'ledger-close.json': body });
       const closed = await latest(root);
