@@ -4140,12 +4140,11 @@ test('the hint for a branch moved below the ledger end names where the end is he
   const refused=r.cli('execute');
   assert.equal(refused.code,1,refused.out);assert.deepEqual(decisionsOf(r),[]);
   const text=flatOut(refused.out);
-  const m=/다음: 브랜치가 원장 끝 아래로 옮겨졌습니다\. 원장 끝을 keep-end 브랜치가 가지고 있으니 git switch --detach 와 git branch -D (\S+) 와 git branch (\S+) ([0-9a-f]{40})를 차례로 실행하고 git switch (\S+)로 돌아오세요\(/u.exec(text);
+  const m=/다음: 브랜치가 원장 끝 아래로 옮겨졌습니다\. 먼저 git branch (\S+)-hand로 사본을 두세요\(.*?\)\. 원장 끝을 keep-end 브랜치가 가지고 있어 설치된 훅이 받습니다\. 그 뒤 git switch --detach 와 git branch -D (\S+) 와 git branch (\S+) ([0-9a-f]{40})를 차례로 실행하고 git switch (\S+)로 돌아오세요/u.exec(text);
   assert.ok(m,text);
-  const [,drop,name,end,back]=m;
-  assert.equal(end,stranded.head);
-  assert.ok(!/먼저 git branch \S+-hand로 사본/u.test(text),'a branch below the end has no hand commit to copy');
-  runSteps(r,[['switch','--detach'],['branch','-D',drop],['branch',name,end],['switch',back]]);
+  const [,copy,drop,name,end,back]=m;
+  assert.equal(end,stranded.head);assert.equal(copy,name);
+  runSteps(r,[['branch',copy+'-hand'],['switch','--detach'],['branch','-D',drop],['branch',name,end],['switch',back]]);
   assert.equal(r.git('rev-parse',name),stranded.head);
   executeToEnd(r);
   assert.ok(reachableFromBranch(r,stranded.head).includes(name));
@@ -4156,10 +4155,79 @@ test('the hint for a branch moved below the ledger end names where the end is he
   const alone=q.cli('execute');
   assert.equal(alone.code,1,alone.out);
   const said=flatOut(alone.out);
-  assert.match(said,/다음: 브랜치가 원장 끝 아래로 옮겨졌고 원장 끝을 가진 다른 브랜치가 없어 되돌릴 수 없습니다\(설치된 훅이 거부합니다\)\. lubyanka ledger <Git 루트> close --campaign /u);
+  assert.match(said,/다음: 브랜치가 원장 끝 아래로 옮겨졌습니다\. 원장 끝을 가진 다른 브랜치가 없어 되돌릴 수 없습니다\. 원장 끝이 기록된 원격에 있다면 git fetch로 가져온 뒤 execute를 다시 실행하세요\(.*?\)\. 아니면 lubyanka ledger <Git 루트> close --campaign /u);
+  assert.ok(!said.includes('거부합니다'),'the hooks may accept the branch from the recorded remote');
   q.git('switch','-q','--detach');q.git('-c','core.hooksPath=/dev/null','branch','-D','feature/x');
   assert.notEqual(q.sh('git',['branch','feature/x',second.head],q.root).code,0,'the hooks refuse the branch the other hints would have named');
   assert.equal(q.cli('ledger','close','--campaign',second.campaign.slice(0,12),'--reason','the branch was moved below the end').code,0);
+});
+
+// decision 139: the copy comes first for a branch that was rewritten by hand (hooks off), and following the refusal word for word keeps
+// the rewritten commit on a branch. The ledger end is held by another local branch, or only by the remote-tracking copy of the ledger branch.
+const amendByHand=r=>{
+  writeFileSync(join(r.root,'contract-hand.txt'),'amended\n');r.git('add','contract-hand.txt');
+  r.git('-c','core.hooksPath=/dev/null','commit','-q','--amend','-m','the worker commit amended by hand');
+  return r.git('rev-parse','HEAD');
+};
+const followDiverged=(r,stranded,found,holder)=>{
+  const refused=r.cli('execute');
+  assert.equal(refused.code,1,refused.out);assert.deepEqual(decisionsOf(r),[],'no recovery was written');
+  const text=flatOut(refused.out);
+  const m=/다음: 브랜치가 원장 끝과 갈라졌습니다\. 먼저 git branch (\S+)로 사본을 두세요\(.*?\)\. (.*?)\. 그 뒤 git switch --detach 와 git branch -D (\S+) 와 git branch (\S+) ([0-9a-f]{40})를 차례로 실행하고 git switch (\S+)로 돌아오세요/u.exec(text);
+  assert.ok(m,text);
+  const [,copy,why,drop,name,end,back]=m;
+  assert.ok(why.includes(holder),why);
+  assert.equal(end,stranded.head);
+  assert.ok(!/손 커밋을 버리고/u.test(text));
+  runSteps(r,[['branch',copy],['switch','--detach'],['branch','-D',drop],['branch',name,end],['switch',back]]);
+  assert.ok(reachableFromBranch(r,found).includes(copy),'the amended commit is kept on the copy');
+  executeToEnd(r);
+  assert.ok(reachableFromBranch(r,stranded.head).includes(name),'the finished task stays on a branch');
+  assert.ok(reachableFromBranch(r,found).includes(copy),'the amended commit stays on a branch');
+  assert.equal(r.cli('verify','feature').code,0);
+};
+
+test('the hint for a branch that diverged from the ledger end starts with the copy: following it word for word keeps the amended commit (local holder)',async t=>{
+  const r=await twoTaskRepository(t,'ok/ok');
+  const stranded=await strandedAfterOne(r);
+  r.git('branch','keep-end',stranded.head);
+  const found=amendByHand(r);
+  assert.notEqual(r.sh('git',['merge-base','--is-ancestor',stranded.head,found],r.root).code,0);
+  assert.notEqual(r.sh('git',['merge-base','--is-ancestor',found,stranded.head],r.root).code,0);
+  followDiverged(r,stranded,found,'keep-end');
+});
+
+test('the hint for a branch that diverged from the ledger end starts with the copy: following it word for word keeps the amended commit (only the remote-tracking copy holds the end)',async t=>{
+  const r=await twoTaskRepository(t,'ok/ok');
+  const stranded=await strandedAfterOne(r);
+  const bare=join(r.dir,'origin.git');
+  assert.equal(r.sh('git',['init','-q','--bare',bare],r.dir).code,0);
+  assert.equal(r.sh('git',['remote','add','origin',bare],r.root).code,0);
+  const pushed=r.sh('git',['push','-q','origin','feature/x'],r.root);assert.equal(pushed.code,0,pushed.out);
+  assert.deepEqual(r.sh('git',['for-each-ref','--format=%(refname:short)','--contains',stranded.head,'refs/heads','refs/remotes'],r.root).out.trim().split('\n').sort(),['feature/x','origin/feature/x'],'only the ledger branch and its remote-tracking copy hold the end');
+  const found=amendByHand(r);
+  followDiverged(r,stranded,found,'origin/feature/x');
+});
+
+test('a missing ledger branch whose end only a remote-tracking reference holds: the hint recreates it from that reference, which the hooks accept, and does not say they refuse',async t=>{
+  const r=await twoTaskRepository(t,'ok/ok');
+  const stranded=await strandedAfterOne(r);
+  const bare=join(r.dir,'origin.git');
+  assert.equal(r.sh('git',['init','-q','--bare',bare],r.dir).code,0);
+  assert.equal(r.sh('git',['remote','add','origin',bare],r.root).code,0);
+  assert.equal(r.sh('git',['push','-q','origin','feature/x'],r.root).code,0);
+  runSteps(r,[['switch','--detach'],['branch','-D','feature/x']]);
+  const gone=r.cli('execute');
+  assert.equal(gone.code,1,gone.out);assert.deepEqual(decisionsOf(r),[]);
+  const text=flatOut(gone.out);
+  const m=/다음: git branch (\S+) ([0-9a-f]{40}) 를 실행하고 git switch (\S+) 로 옮긴 뒤 execute하세요\(원격 추적 참조 origin\/feature\/x이\(가\) 원장 끝을 가지고 있어 이 참조에서 다시 만드는 것을 설치된 훅이 받습니다\)/u.exec(text);
+  assert.ok(m,text);
+  assert.ok(!text.includes('거부합니다'));
+  const [,name,end,back]=m;
+  assert.equal(end,stranded.head);
+  runSteps(r,[['branch',name,end],['switch',back]]);
+  executeToEnd(r);
+  assert.ok(reachableFromBranch(r,stranded.head).includes(name));
 });
 
 test('the hint for a missing ledger branch is one the hooks accept: another branch that holds the end brings it back, with none the close is named',async t=>{
@@ -4182,7 +4250,8 @@ test('the hint for a missing ledger branch is one the hooks accept: another bran
   q.git('switch','-q','--detach');q.git('-c','core.hooksPath=/dev/null','branch','-D','feature/x');
   const alone=q.cli('execute');
   assert.equal(alone.code,1,alone.out);assert.deepEqual(decisionsOf(q),[]);
-  assert.match(flatOut(alone.out),/다음: 원장 끝을 가진 다른 브랜치가 없어 설치된 훅이 git branch feature\/x [0-9a-f]{40}를 거부합니다\. lubyanka ledger <Git 루트> close --campaign /u);
+  assert.match(flatOut(alone.out),/다음: 원장 끝을 가진 다른 브랜치가 없습니다\. 원장 끝이 기록된 원격에 있다면 git fetch로 가져온 뒤 execute를 다시 실행하세요\(.*?\)\. 원장을 포기하려면 lubyanka ledger <Git 루트> close --campaign /u);
+  assert.ok(!flatOut(alone.out).includes('거부합니다'));
   assert.notEqual(q.sh('git',['branch','feature/x',second.head],q.root).code,0);
   assert.equal(q.cli('ledger','close','--campaign',second.campaign.slice(0,12),'--reason','the branch is gone').code,0);
 });
@@ -4425,7 +4494,8 @@ test('a ledger whose branch is gone is refused with a cause and a next step, not
   r.git('switch','-q','develop');r.git('branch','-D','feature/x');
   const gone=r.cli('execute');
   assert.equal(gone.code,1,gone.out);
-  assert.match(gone.out,/^원장의 브랜치를 읽을 수 없습니다 · 원인: 브랜치 feature\/x이\(가\) 이 저장소에 없습니다\. 다음: 원장 끝을 가진 다른 브랜치가 없어 설치된 훅이 git branch feature\/x [0-9a-f]{40}를 거부합니다\. lubyanka ledger <Git 루트> close --campaign /u);
+  assert.match(gone.out,/^원장의 브랜치를 읽을 수 없습니다 · 원인: 브랜치 feature\/x이\(가\) 이 저장소에 없습니다\. 다음: 원장은 모든 과업이 끝났고 끝난 원장은 정리하지 않습니다\. 원장 끝을 가진 다른 브랜치도 없습니다\. 새 지시는 begin이나 지시 폴더를 지정한 execute로 발령하세요\./u);
+  assert.ok(!/close --campaign/u.test(gone.out),'a finished ledger is not offered the close, which refuses it');
 });
 
 // --- decision 136: what the second review of the ledger close found ---------------------------------------------------------
