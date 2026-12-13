@@ -4425,7 +4425,7 @@ test('a ledger whose branch is gone is refused with a cause and a next step, not
   r.git('switch','-q','develop');r.git('branch','-D','feature/x');
   const gone=r.cli('execute');
   assert.equal(gone.code,1,gone.out);
-  assert.match(gone.out,/^원장의 브랜치를 읽을 수 없습니다 · 원인: 브랜치 feature\/x이\(가\) 이 저장소에 없습니다\. 다음: git branch feature\/x /u);
+  assert.match(gone.out,/^원장의 브랜치를 읽을 수 없습니다 · 원인: 브랜치 feature\/x이\(가\) 이 저장소에 없습니다\. 다음: 원장 끝을 가진 다른 브랜치가 없어 설치된 훅이 git branch feature\/x [0-9a-f]{40}를 거부합니다\. lubyanka ledger <Git 루트> close --campaign /u);
 });
 
 // --- decision 136: what the second review of the ledger close found ---------------------------------------------------------
