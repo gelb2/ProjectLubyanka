@@ -34,7 +34,7 @@ async function beforeRecovery(root,ledger) {
   if (tip.status!==0) throw new Error('원장의 브랜치가 없어 실행을 이어 갈 수 없습니다 · 원인: 브랜치 ' + name + '이(가) 이 저장소에 없습니다. 회수 기록을 쓰지 않았습니다 · 다음: git branch ' + name + ' ' + String(ledger.head) + ' 으로 되살린 뒤 그 브랜치에서 execute하거나, lubyanka ledger <Git 루트> close --campaign ' + String(ledger.campaign).slice(0,12) + ' --reason "<사유>"로 원장을 정리하세요.');
   const at=command('git',['symbolic-ref','-q','HEAD'],root).stdout.toString().trim();
   if (at!==ledger.ref) throw new Error('원장의 브랜치에서 실행해야 합니다 · 원인: 지금 작업 브랜치는 ' + (at ? branchOf(at) : '(브랜치 아님)') + '이고 원장은 ' + name + '에 있습니다. 회수 기록을 쓰지 않았습니다 · 다음: git switch ' + name + ' 뒤 execute를 다시 실행하세요.');
-  if (tip.stdout.toString().trim()!==ledger.head) throw new Error('원장의 브랜치 끝이 원장과 다릅니다 · 원인: 브랜치 ' + name + '의 끝 ' + tip.stdout.toString().trim().slice(0,12) + '이 원장 끝 ' + String(ledger.head).slice(0,12) + '과 다릅니다. 회수 기록을 쓰지 않았습니다 · 다음: 브랜치를 원장 끝으로 되돌리거나(그 브랜치에 있으면 Git이 거부하므로 git switch --detach 뒤 git branch -f ' + name + ' ' + ledger.head + '를 실행하고 git switch ' + name + '로 돌아오세요) 원장을 정리하세요(lubyanka ledger <Git 루트> close).');
+  if (tip.stdout.toString().trim()!==ledger.head) throw new Error('원장의 브랜치 끝이 원장과 다릅니다 · 원인: 브랜치 ' + name + '의 끝 ' + tip.stdout.toString().trim().slice(0,12) + '이 원장 끝 ' + String(ledger.head).slice(0,12) + '과 다릅니다. 회수 기록을 쓰지 않았습니다 · 다음: 브랜치를 원장 끝으로 되돌리거나(손 커밋을 남기려면 git branch ' + name + '-hand로 사본을 두고, git switch --detach 뒤 git branch -D ' + name + ' 와 git branch ' + name + ' ' + ledger.head + '를 실행하고 git switch ' + name + '로 돌아오세요. 설치된 훅은 브랜치를 강제로 옮기는 git branch -f를 받지 않습니다) 원장을 정리하세요(lubyanka ledger <Git 루트> close).');
   await approvedPlan(root,ledger);
 }
 

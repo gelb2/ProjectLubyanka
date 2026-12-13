@@ -667,7 +667,7 @@ async function workflow(root, args) {
       if (error.code !== 'ENOENT') throw error;
     });
     const priorCancelled=active && await cancelled(root,active.task);
-    const released=Boolean(active && !active.finished && closedUndone(await latest(root).then(held=>held?.plan?.task===active.task ? held : null)));
+    const released=Boolean(active && !active.finished && closedUndone(await latest(root).then(held=>held?.plan?.task===active.task ? held : null).catch(()=>null)));
     if (priorCancelled?.session===session &&
         (priorCancelled.submission===prompt.submission || prior?.submission===prompt.submission)) return priorCancelled;
     if (active?.pendingRequest && !priorCancelled) throw Error('현재 과업에서 접수된 요청을 먼저 복구하세요.');

@@ -292,7 +292,8 @@ async function checkBase(root, state, docs, target) {
   throw new Error(await unauditedMessage(root, found, target, docs.config.integrationBranch));
 }
 
-async function candidate(root, directory, phase, state, docs, source) {
+// `notes` collects what the closed-ledger check says (the ledger closed by the user, evidence accepted on a close record) so the result carries it too.
+async function candidate(root, directory, phase, state, docs, source, notes = {}) {
   if (!state.plan) throw new Error('plan을 완료해야 시험할 수 있습니다.');
   if (phase === 'plan') {
     if (head(root) !== state.head) throw new Error(`계획 대상 커밋이 바뀌었습니다. ${reread}`);
@@ -307,7 +308,9 @@ async function candidate(root, directory, phase, state, docs, source) {
     const commit = head(root);
     if (commit !== state.head) {
       const tree = gitText(root,['write-tree']);
-      await completedCampaign(root,state,tree,commit,true);
+      const done=await completedCampaign(root,state,tree,commit,true);
+      if (done.closed) notes.closed=done.closed;
+      if (done.accepted_evidence) notes.accepted_evidence=done.accepted_evidence;
       return {tree,parent:state.head,completedHead:commit};
     }
     const branch = gitText(root, ['symbolic-ref', '--short', 'HEAD']);
@@ -489,7 +492,8 @@ export async function verify(root, phase, source, { manualFile, scenarioFile, re
     const { state, docs } = await current(root, directory, retireStaleRequest);
     if (state.kind === 'development') await requireHooks(root, directory);
     if (await cancelled(root,state.task)) throw Error('취소된 과업입니다.');
-    const snapshot = await candidate(root, directory, phase, state, docs, source);
+    const notes = {};
+    const snapshot = await candidate(root, directory, phase, state, docs, source, notes);
     const filename = `evidence-${state.task}-${phase}.json`;
     const evidence = { task: state.task, phase, ...snapshot, checks: [] };
     if (request && phase !== 'feature') throw Error('세션 검측 요청은 feature 단계에서만 지원합니다.');
@@ -540,14 +544,14 @@ export async function verify(root, phase, source, { manualFile, scenarioFile, re
       const archived = await archive(root, state.task, filename, await readFile(join(directory, filename)));
       if (evidence.verdict.status !== 'pass') {
         await save(directory, 'task.json', { ...settled, receipts: {}, failed: { task: state.task, phase, filename, evidenceHash } });
-        return { ...evidence.verdict, evidence: join(directory, filename), archive: archived, next: reread };
+        return { ...evidence.verdict, ...notes, evidence: join(directory, filename), archive: archived, next: reread };
       }
       const receipts = { ...state.receipts };
       for (const following of phases.slice(phases.indexOf(phase) + 1)) delete receipts[following];
       receipts[phase] = { ...snapshot, filename, evidenceHash };
       const previousFailure = state.previousFailure?.phase === phase ? undefined : state.previousFailure;
       await save(directory, 'task.json', { ...settled, receipts, previousFailure });
-      return { ...evidence.verdict, evidence: join(directory, filename), archive: archived, tree: snapshot.tree,
+      return { ...evidence.verdict, ...notes, evidence: join(directory, filename), archive: archived, tree: snapshot.tree,
         ...(evidence.planReview?.unlinked?.length ? { unlinkedRequirements: evidence.planReview.unlinked } : {}) };
     });
   });

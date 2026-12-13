@@ -519,15 +519,19 @@ export async function earlierClosed(root,campaign) {
   let names=[];
   try { names=(await readdir(controllerDir(root))).filter(n=>/^\d{12}$/u.test(n)).sort().reverse(); }
   catch (error) { if (error.code!=='ENOENT') throw error; }
-  const seen=new Set([campaign]),found=[];
+  const seen=new Set(),found=[];
   const at=gitText(root,['rev-parse','HEAD']);
   for (const name of names) {
     let ledger;
     try { ledger=JSON.parse(await readFile(join(controllerDir(root),name,'ledger.json'))); } catch { continue; }
     if (seen.has(ledger.campaign)) continue;
     seen.add(ledger.campaign);
-    for (const c of closedEvidence(ledger)) if (command('git',['merge-base','--is-ancestor',c,at],root).status===0)
-      found.push({commit:c,campaign:ledger.campaign,reason:ledger.closed?.reason,at:ledger.closed?.at});
+    // Each commit is named with the record that holds it: the ledger's own close, or the close of a deferred order it carried.
+    // The newest ledger's own close is shown by its status; its deferred-order closes are shown here.
+    const rows=[...(ledger.campaign===campaign ? [] : [{campaign:ledger.campaign,row:ledger.closed}]),
+      ...(Array.isArray(ledger.owedClosed) ? ledger.owedClosed : []).map(row=>({campaign:row?.campaign ?? ledger.campaign,row}))];
+    for (const {campaign:from,row} of rows) for (const c of closedEvidence({closed:row})) if (!found.some(f=>f.commit===c) && command('git',['merge-base','--is-ancestor',c,at],root).status===0)
+      found.push({commit:c,campaign:from,reason:row?.reason,at:row?.at});
   }
   return found;
 }
