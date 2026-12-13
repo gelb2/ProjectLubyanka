@@ -26,15 +26,40 @@ export async function execute(root, control) {
 
 const branchOf=ref=>String(ref ?? '').replace(/^refs\/heads\//u,'');
 
+// Branches other than the ledger's that hold the ledger end. The installed hooks let a missing branch be created only at a commit another branch
+// (local or remote) already holds, so what the hints below name depends on whether there is one.
+const holdersOf=(root,ledger)=>{ try { return gitText(root,['for-each-ref','--format=%(refname:short)','--contains',String(ledger.head),'refs/heads','refs/remotes']).split('\n').map(row=>row.trim()).filter(row=>row && row!==branchOf(ledger.ref)); } catch { return []; } };
+const closeStep=ledger=>'lubyanka ledger <Git 루트> close --campaign ' + String(ledger.campaign).slice(0,12) + ' --reason "<사유>"로 원장을 정리하세요.';
+
+// The branch is gone (decision 138): it can be made again only at a commit another branch holds.
+function missingNext(root,ledger,name) {
+  const holder=holdersOf(root,ledger)[0];
+  if (holder) return 'git branch ' + name + ' ' + String(ledger.head) + ' 를 실행하고 git switch ' + name + ' 로 옮긴 뒤 execute하세요(원장 끝을 ' + holder + ' 브랜치가 가지고 있어 설치된 훅이 받습니다). 아니면 ' + closeStep(ledger);
+  return '원장 끝을 가진 다른 브랜치가 없어 설치된 훅이 git branch ' + name + ' ' + String(ledger.head) + '를 거부합니다. ' + closeStep(ledger);
+}
+
+// The branch ends elsewhere than the ledger (decision 138). Above the ledger end (a hand commit) the copy comes first: the hooks make the branch again
+// only at a commit another branch holds, and the copy is that branch and keeps the hand commits. Below it, or off to the side, the end is on
+// no copy of this branch: another branch that holds it, or the close.
+function movedNext(root,ledger,name,found) {
+  const above=command('git',['merge-base','--is-ancestor',String(ledger.head),found],root).status===0;
+  const end=String(ledger.head);
+  if (above) return '먼저 git branch ' + name + '-hand로 사본을 두세요(설치된 훅은 다른 브랜치가 가진 커밋에서만 브랜치를 다시 만들게 하고, 손 커밋도 이 사본에 남습니다). 그 뒤 git switch --detach 와 git branch -D ' + name + ' 와 git branch ' + name + ' ' + end + '를 차례로 실행하고 git switch ' + name + '로 돌아오세요. 설치된 훅은 브랜치를 강제로 옮기는 git branch -f를 받지 않습니다. 손 커밋을 버리고 원장을 정리하려면 ' + closeStep(ledger);
+  const holder=holdersOf(root,ledger)[0];
+  if (holder) return '브랜치가 원장 끝 아래로 옮겨졌습니다. 원장 끝을 ' + holder + ' 브랜치가 가지고 있으니 git switch --detach 와 git branch -D ' + name + ' 와 git branch ' + name + ' ' + end + '를 차례로 실행하고 git switch ' + name + '로 돌아오세요(브랜치 ' + name + '의 끝 ' + found.slice(0,12) + '의 커밋을 남기려면 먼저 git branch ' + name + '-old로 사본을 두세요). 아니면 ' + closeStep(ledger);
+  return '브랜치가 원장 끝 아래로 옮겨졌고 원장 끝을 가진 다른 브랜치가 없어 되돌릴 수 없습니다(설치된 훅이 거부합니다). ' + closeStep(ledger);
+}
+
 // Everything the run after a recovery would refuse is checked before the recovery is written, the ledger's branch included: the run needs
 // that branch checked out and ending where the ledger ends (decision 134).
 async function beforeRecovery(root,ledger) {
   const name=branchOf(ledger.ref);
   const tip=command('git',['rev-parse','--verify','--quiet',ledger.ref+'^{commit}'],root);
-  if (tip.status!==0) throw new Error('원장의 브랜치가 없어 실행을 이어 갈 수 없습니다 · 원인: 브랜치 ' + name + '이(가) 이 저장소에 없습니다. 회수 기록을 쓰지 않았습니다 · 다음: git branch ' + name + ' ' + String(ledger.head) + ' 으로 되살린 뒤 그 브랜치에서 execute하거나, lubyanka ledger <Git 루트> close --campaign ' + String(ledger.campaign).slice(0,12) + ' --reason "<사유>"로 원장을 정리하세요.');
+  if (tip.status!==0) throw new Error('원장의 브랜치가 없어 실행을 이어 갈 수 없습니다 · 원인: 브랜치 ' + name + '이(가) 이 저장소에 없습니다. 회수 기록을 쓰지 않았습니다 · 다음: ' + missingNext(root,ledger,name));
   const at=command('git',['symbolic-ref','-q','HEAD'],root).stdout.toString().trim();
   if (at!==ledger.ref) throw new Error('원장의 브랜치에서 실행해야 합니다 · 원인: 지금 작업 브랜치는 ' + (at ? branchOf(at) : '(브랜치 아님)') + '이고 원장은 ' + name + '에 있습니다. 회수 기록을 쓰지 않았습니다 · 다음: git switch ' + name + ' 뒤 execute를 다시 실행하세요.');
-  if (tip.stdout.toString().trim()!==ledger.head) throw new Error('원장의 브랜치 끝이 원장과 다릅니다 · 원인: 브랜치 ' + name + '의 끝 ' + tip.stdout.toString().trim().slice(0,12) + '이 원장 끝 ' + String(ledger.head).slice(0,12) + '과 다릅니다. 회수 기록을 쓰지 않았습니다 · 다음: 브랜치를 원장 끝으로 되돌리거나(손 커밋을 남기려면 git branch ' + name + '-hand로 사본을 두고, git switch --detach 뒤 git branch -D ' + name + ' 와 git branch ' + name + ' ' + ledger.head + '를 실행하고 git switch ' + name + '로 돌아오세요. 설치된 훅은 브랜치를 강제로 옮기는 git branch -f를 받지 않습니다) 원장을 정리하세요(lubyanka ledger <Git 루트> close).');
+  const found=tip.stdout.toString().trim();
+  if (found!==ledger.head) throw new Error('원장의 브랜치 끝이 원장과 다릅니다 · 원인: 브랜치 ' + name + '의 끝 ' + found.slice(0,12) + '이 원장 끝 ' + String(ledger.head).slice(0,12) + '과 다릅니다. 회수 기록을 쓰지 않았습니다 · 다음: ' + movedNext(root,ledger,name,found));
   await approvedPlan(root,ledger);
 }
 
@@ -72,7 +97,7 @@ async function executeLoop(root, control, warnings) {
       }
       const state = await loadState(stateDir(root));
       const tip = command('git',['rev-parse','--verify','--quiet',ledger.ref+'^{commit}'],root);
-      if (tip.status!==0) throw new Error('원장의 브랜치를 읽을 수 없습니다 · 원인: 브랜치 ' + branchOf(ledger.ref) + '이(가) 이 저장소에 없습니다. 다음: git branch ' + branchOf(ledger.ref) + ' <원장 끝 ' + String(ledger.head).slice(0,12) + '> 으로 되살린 뒤 그 브랜치에서 execute하거나, lubyanka ledger <Git 루트> close로 원장을 정리하세요.');
+      if (tip.status!==0) throw new Error('원장의 브랜치를 읽을 수 없습니다 · 원인: 브랜치 ' + branchOf(ledger.ref) + '이(가) 이 저장소에 없습니다. 다음: ' + missingNext(root,ledger,branchOf(ledger.ref)));
       const head = tip.stdout.toString().trim();
       await completedCampaign(root,state,gitText(root,['rev-parse',head + '^{tree}']),head);
       // An earlier run's post-run audit that no provider could make is told here, with its cause (it is not only in the audit log).

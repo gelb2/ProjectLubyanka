@@ -3988,6 +3988,42 @@ const strandedRun=async r=>{
   return r.ledger();
 };
 const decisionsOf=r=>r.ledger().tasks[0].decisions?.map(row=>row.action) ?? [];
+// TASK-01 done by its worker, then TASK-02's worker hung and the run killed: the ledger end is TASK-01's worker commit, which only the ledger branch holds
+// (it is not the integration tip), the shape where the copy of the branch matters to the hooks (decision 138).
+const strandedAfterOne=async r=>{
+  for (const name of ['codex','claude']) {
+    const file=join(r.dir,'providers',name);const text=readFileSync(file,'utf8');
+    const patched=text.replace("if (kind==='work' && fs.existsSync(","if (kind==='work' && file==='b.cjs' && fs.existsSync(");
+    assert.notEqual(patched,text,'the shim was patched');writeFileSync(file,patched,{mode:0o755});
+  }
+  assert.equal(r.cli('gosplan','prepare',r.control).code,0);
+  writeFileSync(join(r.dir,'hang'),'1');
+  const child=spawn(process.execPath,[currentBin,'execute',r.root],{cwd:r.root,env:r.env,stdio:'ignore'});
+  const exited=new Promise(resolve=>child.once('exit',resolve));
+  const pidsFile=join(r.dir,'hang.pids');
+  await waitUntil(()=>existsSync(pidsFile) && r.ledger().tasks[0].state==='DONE' && r.ledger().tasks[1].worker?.status==='RUNNING','TASK-02 never reached RUNNING after TASK-01 was done',180000);
+  child.kill('SIGKILL');await exited;
+  for (const pid of readFileSync(pidsFile,'utf8').trim().split('\n').map(Number)) { try { process.kill(pid,'SIGKILL'); } catch { /* already gone */ } }
+  rmSync(join(r.dir,'hang'),{force:true});
+  const ledger=r.ledger();
+  assert.equal(ledger.tasks[0].state,'DONE');assert.notEqual(ledger.head,r.git('rev-parse','develop'),'the ledger end is not the integration tip');
+  return ledger;
+};
+const handCommit=(r,text='hand\n')=>{
+  writeFileSync(join(r.root,'contract-hand.txt'),text);r.git('add','contract-hand.txt');
+  r.git('-c','core.hooksPath=/dev/null','commit','-qm','by hand after the run died');
+  return r.git('rev-parse','HEAD');
+};
+// The refusal's own words, run as written: every git step in the order given, each of which the installed hooks must accept.
+const flatOut=out=>String(out).replace(/\s+/gu,' ');
+const runSteps=(r,steps)=>{ for (const args of steps) { const done=r.sh('git',args,r.root); assert.equal(done.code,0,'git '+args.join(' ')+'\n'+done.out); } };
+const reachableFromBranch=(r,commit)=>r.sh('git',['branch','--contains',commit,'--format=%(refname:short)'],r.root).out.trim().split('\n').filter(Boolean);
+const executeToEnd=(r,ledgerTasks=2)=>{
+  const go=r.cli('execute');
+  assert.equal(go.code,0,go.out);
+  assert.equal(JSON.parse(go.stdout).status,'done');
+  assert.deepEqual(r.ledger().tasks.map(row=>row.state),Array(ledgerTasks).fill('DONE'));
+};
 
 test('a ledger closed with nothing done is closed, not done: execute says closed, and verify feature takes no feature from it; evidence is named only by the flags',async t=>{
   const r=await twoTaskRepository(t,'ok');
@@ -4039,7 +4075,7 @@ test('the next step execute names when the ledger branch gained a hand commit is
   assert.equal(refused.code,1,refused.out);
   assert.deepEqual(decisionsOf(r),[],'no recovery was written');
   const text=refused.out.replace(/\s+/gu,' ');
-  const m=/손 커밋을 남기려면 git branch (\S+)로 사본을 두고, git switch --detach 뒤 git branch -D (\S+) 와 git branch (\S+) ([0-9a-f]{40})를 실행하고 git switch (\S+)로 돌아오세요/u.exec(text);
+  const m=/다음: 먼저 git branch (\S+)로 사본을 두세요\(.*?\)\. 그 뒤 git switch --detach 와 git branch -D (\S+) 와 git branch (\S+) ([0-9a-f]{40})를 차례로 실행하고 git switch (\S+)로 돌아오세요/u.exec(text);
   assert.ok(m,text);
   const [,copy,drop,name,end,back]=m;
   assert.equal(end,stranded.head);assert.equal(drop,name);assert.equal(back,name);
@@ -4059,6 +4095,96 @@ test('the next step execute names when the ledger branch gained a hand commit is
   assert.equal(r.git('rev-parse',copy),hand,'the hand commit is kept on the copy');
   assert.equal(r.cli('execute').code,0);
   assert.deepEqual(decisionsOf(r),['RECOVER']);
+});
+
+test('the branch-end hint starts with the copy: where the ledger end is an earlier task\'s commit only the ledger branch holds, following it word for word keeps that commit and the run goes on; skipping the copy is refused by the hooks',async t=>{
+  const r=await twoTaskRepository(t,'ok/ok');
+  const stranded=await strandedAfterOne(r);
+  const done=stranded.tasks[0].merged ?? stranded.head;
+  assert.deepEqual(reachableFromBranch(r,stranded.head),['feature/x'],'only the ledger branch holds the finished task');
+  const hand=handCommit(r);
+  const refused=r.cli('execute');
+  assert.equal(refused.code,1,refused.out);
+  assert.deepEqual(decisionsOf(r),[],'no recovery was written');
+  const text=flatOut(refused.out);
+  const m=/다음: 먼저 git branch (\S+)로 사본을 두세요\(.*?\)\. 그 뒤 git switch --detach 와 git branch -D (\S+) 와 git branch (\S+) ([0-9a-f]{40})를 차례로 실행하고 git switch (\S+)로 돌아오세요/u.exec(text);
+  assert.ok(m,text);
+  const [,copy,drop,name,end,back]=m;
+  assert.equal(end,stranded.head);assert.equal(drop,name);assert.equal(back,name);
+  assert.ok(!text.includes('git branch -f '+name+' '),'the step the hooks refuse is not named');
+  runSteps(r,[['branch',copy],['switch','--detach']]);
+  assert.notEqual(r.sh('git',['branch','-f',name,end],r.root).code,0,'the hooks refuse the forced move');
+  runSteps(r,[['branch','-D',drop],['branch',name,end],['switch',back]]);
+  assert.equal(r.git('rev-parse',name),stranded.head);assert.equal(r.git('rev-parse',copy),hand,'the hand commit is kept on the copy');
+  assert.ok(reachableFromBranch(r,done).includes(name),'the finished task is on a branch');
+  executeToEnd(r);
+  assert.deepEqual(r.ledger().tasks.flatMap(row=>row.decisions?.map(d=>d.action) ?? []),['RECOVER']);
+  assert.ok(reachableFromBranch(r,stranded.head).includes(name),'the finished task commit stays on a branch after the run');
+  assert.equal(r.cli('verify','feature').code,0);
+  // The first step is not optional: without the copy the hooks refuse to make the branch again, and the finished task would be on no branch.
+  const q=await twoTaskRepository(t,'ok/ok');
+  const second=await strandedAfterOne(q);
+  handCommit(q);
+  runSteps(q,[['switch','--detach'],['branch','-D','feature/x']]);
+  const skipped=q.sh('git',['branch','feature/x',second.head],q.root);
+  assert.notEqual(skipped.code,0,'the hooks refuse the branch made again without the copy');
+  assert.match(skipped.out,/통과 기록이 없습니다/u);
+});
+
+test('the hint for a branch moved below the ledger end names where the end is held: another branch that holds it, or the close',async t=>{
+  const r=await twoTaskRepository(t,'ok/ok');
+  const stranded=await strandedAfterOne(r);
+  r.git('branch','keep-end',stranded.head);
+  r.git('-c','core.hooksPath=/dev/null','reset','-q','--hard','HEAD~1');
+  assert.notEqual(r.git('rev-parse','HEAD'),stranded.head);
+  const refused=r.cli('execute');
+  assert.equal(refused.code,1,refused.out);assert.deepEqual(decisionsOf(r),[]);
+  const text=flatOut(refused.out);
+  const m=/다음: 브랜치가 원장 끝 아래로 옮겨졌습니다\. 원장 끝을 keep-end 브랜치가 가지고 있으니 git switch --detach 와 git branch -D (\S+) 와 git branch (\S+) ([0-9a-f]{40})를 차례로 실행하고 git switch (\S+)로 돌아오세요\(/u.exec(text);
+  assert.ok(m,text);
+  const [,drop,name,end,back]=m;
+  assert.equal(end,stranded.head);
+  assert.ok(!/먼저 git branch \S+-hand로 사본/u.test(text),'a branch below the end has no hand commit to copy');
+  runSteps(r,[['switch','--detach'],['branch','-D',drop],['branch',name,end],['switch',back]]);
+  assert.equal(r.git('rev-parse',name),stranded.head);
+  executeToEnd(r);
+  assert.ok(reachableFromBranch(r,stranded.head).includes(name));
+  // With no other branch holding the end the hint says so and names the close, and the hooks do refuse the branch it would make.
+  const q=await twoTaskRepository(t,'ok/ok');
+  const second=await strandedAfterOne(q);
+  q.git('-c','core.hooksPath=/dev/null','reset','-q','--hard','HEAD~1');
+  const alone=q.cli('execute');
+  assert.equal(alone.code,1,alone.out);
+  const said=flatOut(alone.out);
+  assert.match(said,/다음: 브랜치가 원장 끝 아래로 옮겨졌고 원장 끝을 가진 다른 브랜치가 없어 되돌릴 수 없습니다\(설치된 훅이 거부합니다\)\. lubyanka ledger <Git 루트> close --campaign /u);
+  q.git('switch','-q','--detach');q.git('-c','core.hooksPath=/dev/null','branch','-D','feature/x');
+  assert.notEqual(q.sh('git',['branch','feature/x',second.head],q.root).code,0,'the hooks refuse the branch the other hints would have named');
+  assert.equal(q.cli('ledger','close','--campaign',second.campaign.slice(0,12),'--reason','the branch was moved below the end').code,0);
+});
+
+test('the hint for a missing ledger branch is one the hooks accept: another branch that holds the end brings it back, with none the close is named',async t=>{
+  const r=await twoTaskRepository(t,'ok/ok');
+  const stranded=await strandedAfterOne(r);
+  r.git('branch','-m','feature/x','feature/gone');
+  const gone=r.cli('execute');
+  assert.equal(gone.code,1,gone.out);assert.deepEqual(decisionsOf(r),[]);
+  const text=flatOut(gone.out);
+  const m=/다음: git branch (\S+) ([0-9a-f]{40}) 를 실행하고 git switch (\S+) 로 옮긴 뒤 execute하세요\(원장 끝을 feature\/gone 브랜치가 가지고 있어 설치된 훅이 받습니다\)/u.exec(text);
+  assert.ok(m,text);
+  const [,name,end,back]=m;
+  assert.equal(end,stranded.head);assert.equal(name,back);
+  runSteps(r,[['branch',name,end],['switch',back]]);
+  executeToEnd(r);
+  assert.ok(reachableFromBranch(r,stranded.head).includes(name));
+  // No other branch holds the end: the hooks refuse the branch, so the hint names the close and not the branch.
+  const q=await twoTaskRepository(t,'ok/ok');
+  const second=await strandedAfterOne(q);
+  q.git('switch','-q','--detach');q.git('-c','core.hooksPath=/dev/null','branch','-D','feature/x');
+  const alone=q.cli('execute');
+  assert.equal(alone.code,1,alone.out);assert.deepEqual(decisionsOf(q),[]);
+  assert.match(flatOut(alone.out),/다음: 원장 끝을 가진 다른 브랜치가 없어 설치된 훅이 git branch feature\/x [0-9a-f]{40}를 거부합니다\. lubyanka ledger <Git 루트> close --campaign /u);
+  assert.notEqual(q.sh('git',['branch','feature/x',second.head],q.root).code,0);
+  assert.equal(q.cli('ledger','close','--campaign',second.campaign.slice(0,12),'--reason','the branch is gone').code,0);
 });
 
 test('closing a stranded run frees the worker slots it held and seals the closed task as a case for the post-run audit',async t=>{
