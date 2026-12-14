@@ -4,6 +4,7 @@ import {release} from 'node:os';
 import {delimiter,isAbsolute,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
+import {acceptedRuntimeSeal,runtimeSeals} from './src/core/shared/formats.mjs';
 
 function platformRunner() {
   if (process.platform==='win32') throw Error('이 호스트에는 작업 종료를 보장하는 검증 어댑터가 필요합니다.');
@@ -25,7 +26,9 @@ function resolveHarness() {
   throw Error('설치된 호스트 샌드박스 실행기를 찾을 수 없습니다.');
 }
 
-export function identify(configuration) {
+// A fingerprint sealed by a released version stays valid after the package is upgraded: the files that
+// version bound are recomputed from the release table, on this host. `seals` is for tests.
+export function identify(configuration,{seals=runtimeSeals,onReleased}={}) {
   if (typeof configuration!=='string' || !/^[a-zA-Z0-9][a-zA-Z0-9./:@_-]{0,255}$/u.test(configuration))
     throw Error('실행기 설정 또는 고정 지문이 필요합니다.');
   if (configuration!=='native' && !/^sha256:[0-9a-f]{64}$/u.test(configuration))
@@ -38,6 +41,7 @@ export function identify(configuration) {
     join(runnerSupport,'macos','razbor.mjs'),join(runnerSupport,'native','verify.mjs'),join(runnerSupport,'native','target.mjs'),process.execPath,executable,'/bin/sh'];
   const hash=createHash('sha256').update(JSON.stringify([name,process.arch,release()]));
   const buffer=Buffer.allocUnsafe(256*1024);
+  const digests=[];
   for (const path of inputs) {
     const file=openSync(realpathSync(path),'r');
     const digest=createHash('sha256');
@@ -45,11 +49,16 @@ export function identify(configuration) {
       let n;
       while ((n=readSync(file,buffer))>0) digest.update(buffer.subarray(0,n));
     } finally {closeSync(file);}
-    hash.update(digest.digest());
+    const value=digest.digest();
+    digests.push(value);
+    hash.update(value);
   }
   const id='sha256:'+hash.digest('hex');
-  if (configuration.startsWith('sha256:') && configuration!==id)
-    throw Object.assign(Error('봉인한 실행기 지문이 변경됐습니다.'),{code:'RUNTIME_CHANGED'});
+  if (configuration.startsWith('sha256:') && configuration!==id) {
+    const released=acceptedRuntimeSeal(configuration,id,{platform:name,arch:process.arch,release:release(),host:digests.slice(-3)},seals);
+    if (!released) throw Object.assign(Error('봉인한 실행기 지문이 변경됐습니다.'),{code:'RUNTIME_CHANGED'});
+    onReleased?.(released);
+  }
   return id;
 }
 

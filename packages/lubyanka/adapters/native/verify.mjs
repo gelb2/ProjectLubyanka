@@ -30,7 +30,7 @@ function registeredTools(rows,root,directory) {
 }
 export async function verify(launch) {
   const packet=JSON.parse(readFileSync(0,'utf8'));
-  const {root,tree,args,timeout,report,plan,writable=false,cancelFile,packetOnly=false,workspace,verifyTools=[]}=packet;
+  const {root,tree,args,timeout,report,plan,writable=false,cancelFile,packetOnly=false,workspace,verifyTools=[],measure=false}=packet;
   if (!Array.isArray(args) || typeof args[0]!=='string' || !args[0] || args[0].startsWith('-') ||
       args.some(arg=>typeof arg!=='string' || arg.includes('\0')) ||
       !Number.isSafeInteger(timeout) || timeout<1 || timeout>2147483647)
@@ -69,12 +69,12 @@ export async function verify(launch) {
     }
     const tools=registeredTools(verifyTools,realpathSync(root),directory);
     const env={PATH:[bin,'/usr/bin','/bin','/usr/sbin','/sbin'].join(delimiter),HOME:scratch,TMPDIR:scratch,
-      ...(plan===undefined?{}:{LUBYANKA_PLAN_JSON:plan})};
+      ...(plan===undefined?{}:{LUBYANKA_PLAN_JSON:plan}),...(measure?{LUBYANKA_TARGET_MEASURE:'1'}:{})};
     const config=launch({directory,source,scratch,writable,tools,node,env,args,readPaths});
-    const child=spawn(config.executable,config.args,{cwd:source,env:config.env,detached:true,stdio:[input??'ignore','pipe','pipe','pipe']});
+    const child=spawn(config.executable,config.args,{cwd:source,env:config.env,detached:true,stdio:[input??'ignore','pipe','pipe','pipe',...(measure?['pipe']:[])]});
     group=child.pid;
     let failure='',message='',exitCode,cleaning=false,bytes=0,timer,monitor,streamTimer,reapTimer,rejectRun;
-    const output={stdout:[],stderr:[]};
+    const output={stdout:[],stderr:[]},measured=[];let measuredBytes=0;
     function finish(reason='',detail=''){
       if(reason && !failure){failure=reason;message=detail;}
       if(cleaning)return;
@@ -87,7 +87,7 @@ export async function verify(launch) {
       streamTimer=setTimeout(()=>{
         unconfirmed=true;
         failure ||= 'OUTPUT_STREAM_NOT_CLOSED';
-        child.stdout.destroy();child.stderr.destroy();child.stdio[3].destroy();
+        child.stdout.destroy();child.stderr.destroy();child.stdio[3].destroy();child.stdio[4]?.destroy();
       },1000);
     }
     try {
@@ -95,6 +95,12 @@ export async function verify(launch) {
         bytes+=chunk.length;
         if(bytes<=2*1024*1024)output[key].push(chunk);else finish('OUTPUT_LIMIT');
       });
+      // Descriptor 4 is the measurement channel: only the measuring side holds the write end.
+      child.stdio[4]?.on('data',chunk=>{
+        measuredBytes+=chunk.length;
+        if(measuredBytes<=65536)measured.push(chunk);else finish('MEASUREMENT_LIMIT');
+      });
+      child.stdio[4]?.on('error',()=>{});
       createInterface({input:child.stdio[3]}).on('line',line=>{
         try{
           const record=JSON.parse(line);
@@ -116,7 +122,7 @@ export async function verify(launch) {
     }finally{clearTimeout(timer);clearInterval(monitor);clearTimeout(streamTimer);clearTimeout(reapTimer);}
     if(!failure && exitCode===undefined)failure='LAUNCH_FAILED';
     console.log(JSON.stringify({exitCode:failure?1:exitCode,stdout:Buffer.concat(output.stdout).toString(),
-      stderr:(message || Buffer.concat(output.stderr).toString() || failure),...(failure && {runtimeCode:failure})}));
+      stderr:(message || Buffer.concat(output.stderr).toString() || failure),...(measure && {measurement:Buffer.concat(measured).toString()}),...(failure && {runtimeCode:failure})}));
   }finally{
     if(input!==undefined)closeSync(input);
     if(ticket || waitForReap) {

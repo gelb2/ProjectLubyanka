@@ -1,11 +1,11 @@
 import {protectedPath} from '../shared/ports.mjs';
-import { baseFile } from '../gosplan/gosplan.mjs';
+import { baseFile, settingsCommit, useModelsFor } from '../gosplan/gosplan.mjs';
 import { overlappingOwedPath } from '../gosplan/owed.mjs';
 import { gitText, hostLimitsOf, runLab } from '../shared/lab.mjs';
 import { repoPath } from '../shared/pipeline-contract.mjs';
 import { hasText } from '../shared/project.mjs';
 import { hostAnalysis, sourceImports } from '../../../source-analysis.mjs';
-import { assign, oneShot, otherProvider } from '../shared/provider.mjs';
+import { assign, bothCommands, oneShot, otherProvider } from '../shared/provider.mjs';
 import { workerScope, workerSpace } from './worker-space.mjs';
 
 const reasons = new Set(['TYPE_IMPOSSIBLE','MISSING_DEPENDENCY','AXIOM_CONFLICT','UNDER_SCOPED']);
@@ -39,7 +39,7 @@ export const abortInstruction = actions => 'Fresh read-only auditor. Judge if th
 export function assessAbort(root,ledger,task,locked,claim,provider) {
   const sealedScope=locked['scope.json'];
   const scope=workerScope(sealedScope,locked['amended.json']);
-  const space=workerSpace(root,task.head,sealedScope,locked,{origin:ledger.originHead});
+  const space=workerSpace(root,task.head,sealedScope,locked,{origin:settingsCommit(root,ledger)});
   const coord=coordinate(root,task,locked,claim,space);
   if (coord.action?.choice==='check') return {verdict:'FAKE_ABORT',coord:claim.blocking_coord,
     evidence:'사용자가 검사 '+coord.action.check+'에 묶은 행위입니다'};
@@ -51,11 +51,11 @@ export function assessAbort(root,ledger,task,locked,claim,provider) {
       !scope.intentional_constraints.some(q=>q.includes(coord.path)) && !scope.snapshots.includes(coord.path)) {
     for (const from of scope.write) {
       if (!gitText(root,['--literal-pathspecs','ls-tree',task.head,'--',from])) continue;
-      const imports=sourceImports(root,task.head,from,ledger.originHead);
+      const imports=sourceImports(root,task.head,from,settingsCommit(root,ledger));
       for (const edge of imports.edges.filter(e=>e.to===coord.path)) packet.dependencies.push({from,...edge});
     }
     if (packet.dependencies.length) {
-      let proof=hostAnalysis(root,ledger.originHead,'scopeProof',{...packet,tree:task.head});
+      let proof=hostAnalysis(root,settingsCommit(root,ledger),'scopeProof',{...packet,tree:task.head});
       const checks=locked['checks.json'];
       if (proof===undefined && checks?.build) {
         const run=runLab(root,task.head,checks.image,checks.build,undefined,hostLimitsOf(checks));
@@ -73,11 +73,12 @@ export function assessAbort(root,ledger,task,locked,claim,provider) {
       }
     }
   }
-  const checks=hostAnalysis(root,ledger.originHead,'abortProof',{...packet,tree:task.head});
+  const checks=hostAnalysis(root,settingsCommit(root,ledger),'abortProof',{...packet,tree:task.head});
   if (checks!==undefined) packet.independentProof=checks;
   const instruction=abortInstruction(locked['clarified_axioms.json'].actions);
   const preferred=provider==='claude' ? 'codex' : otherProvider('codex');
-  const {response,...assignment}=assign(preferred,name=>oneShot(name,instruction,packet));
+  useModelsFor(root,ledger);
+  const {response,...assignment}=assign(preferred,name=>oneShot(name,instruction,packet,[],undefined,locked['worker-limits.json']?.audit_timeout!==undefined ? {timeout:locked['worker-limits.json'].audit_timeout} : undefined),{not:provider,lead:'실행 불가 심사를 마칠 수 없습니다',why:bothCommands});
   if (Object.keys(response ?? {}).sort().join(',')!=='coord,evidence,verdict' || !['VALID_ABORT','FAKE_ABORT'].includes(response.verdict) ||
       response.coord!==claim.blocking_coord || !line(response.evidence) || response.verdict==='VALID_ABORT' && coord.missing) throw Error('항명 감찰의 좌표·판정·근거가 유효하지 않습니다.');
   return {...assignment,...response};

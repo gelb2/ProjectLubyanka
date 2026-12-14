@@ -17,7 +17,7 @@ export async function runControlled(root,order,resume) {
     priorSubmission=JSON.parse(await readFile(join(stateDir(root),'sessions',hash(resume),'prompt.json'),'utf8')).submission;
     // A cancel does not depend on what the session was waiting for, nor on that state being readable.
     const prior=cancelOrder ? null : await sessionOutcome(root,hash(resume));
-    if (!cancelOrder && !['input_required','approval_required'].includes(prior?.status)) throw Error('이 저장소에서 사용자 응답을 기다리는 세션이 필요합니다.');
+    if (!cancelOrder && !['input_required','approval_required','waiting'].includes(prior?.status)) throw Error('이 저장소에서 사용자 응답을 기다리는 세션이 필요합니다.');
   }
   const registration=JSON.parse(await readFile(join(stateDir(root),'session-workspace.json'),'utf8'));
   if (registration.root!==root) throw Error('현재 경로에서 session-install을 다시 실행하세요.');

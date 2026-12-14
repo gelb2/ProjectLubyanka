@@ -1,4 +1,5 @@
-import {portProtocol} from '../shared/ports.mjs';
+import {acceptsProtocol} from '../shared/ports.mjs';
+import {floorProblem,floorRefusal} from '../shared/formats.mjs';
 import { pathsOverlap } from '../shared/pipeline-contract.mjs';
 import { sourceImports, trackedPaths } from '../../../source-analysis.mjs';
 
@@ -60,12 +61,35 @@ export function orderDependencies(tasks,scopes,orders,sets) {
   return edges;
 }
 
+// A task the user closed from the command line (`ledger close`): it is finished for admission and was never done. Its record stays.
+export const closedState='USER_CLOSED';
+export const finishedTask=task=>task.state==='DONE' || task.state===closedState;
+export const closedNote='명령줄로 정리됨(사용자 확인이 기록되지 않음)';
+// What a person reads of a ledger that was closed: the note, why, the evidence commits, when, and which tasks were closed from which state.
+export function closedOutput(ledger) {
+  const row=ledger?.closed;
+  if (!row) return {};
+  const {via,reason,evidence,at,version,tasks,additions,unverified}=row;
+  return {closed:{note:closedNote,via,reason,evidence,at,version,tasks,...(additions?.length ? {additions} : {}),...(unverified?.length ? {unverified} : {})}};
+}
+
+// Where a commit of a closed ledger's evidence is accepted (begin, status, verify merge, the merge hook, the finish report), the place says so
+// (decision 134): which record, how it was closed, and that nobody confirmed it.
+export function acceptedNote(accepted) {
+  const by=new Map();
+  for (const row of accepted ?? []) by.set(row.campaign,[...(by.get(row.campaign) ?? []),row.commit.slice(0,12)]);
+  return [...by].map(([campaign,commits])=>'정리 기록(campaign '+String(campaign).slice(0,12)+', 명령줄 정리, 사용자 확인 없음)의 근거로 받아들인 커밋: '+commits.join(', ')).join(' · ');
+}
+export const acceptedOutput=accepted=>accepted?.length ? {accepted_evidence:{note:acceptedNote(accepted),commits:accepted}} : {};
+
 export function selectTask(ledger) {
   if (!ledger) return undefined;
-  if (ledger.plan && ledger.portProtocol!==portProtocol && ledger.tasks.some(t=>t.state!=='DONE')) {
+  if (ledger.plan && !acceptsProtocol(ledger.portProtocol) && ledger.tasks.some(t=>!finishedTask(t))) {
+    const before=floorProblem({...ledger,version:1});
+    if (before) throw floorRefusal(before, '원장 판본 ' + ledger.revision);
     throw Error('이전 배차의 판정 정책이 다릅니다. 발령 당시 버전에서 마치거나 새 예심·계획으로 gosplan replace를 실행하세요.');
   }
-  if (!ledger.dependencies) return ledger.tasks.find(task=>task.state!=='DONE');
+  if (!ledger.dependencies) return ledger.tasks.find(task=>!finishedTask(task));
   const leased=ledger.tasks.filter(task=>['IN_PROGRESS','VOENPRED_PASS','POLITRUK_PASS','PURGING'].includes(task.state));
   if (leased.length>1 || leased.length && ledger.active!==leased[0].id) throw Error('활성 태스크 예약 불일치');
   if (leased.length) return leased[0];
@@ -75,9 +99,10 @@ export function selectTask(ledger) {
 }
 
 export function partialSummary(ledger,audit) {
-  const unfinished=new Set(ledger.tasks.filter(t=>t.state!=='DONE').map(t=>t.id));
+  const unfinished=new Set(ledger.tasks.filter(t=>!finishedTask(t)).map(t=>t.id));
   return {status:'partial',head:ledger.head,tasks:ledger.tasks.map(task=>{
     if (task.state==='DONE') return {id:task.id,state:task.state,head:task.merged};
+    if (task.state===closedState) return {id:task.id,state:task.state,reason:task.closed?.reason};
     if (task.state==='QUARANTINED') {
       const event=task.razborTerminal?.id, saved=audit.events.find(e=>e.id===event);
       const ecn=(saved?.audits ?? []).flatMap(row=>(row.proposals ?? []).map(item=>item.id));

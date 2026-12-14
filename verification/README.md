@@ -34,9 +34,11 @@ node verification/standalone.mjs
 node verification/release.mjs
 ```
 
-풀 리퀘스트 필수 검사는 문서 링크, 브랜치 경로, 아키텍처 경계, 단위 시험이다. `standalone.mjs`와 `release.mjs`(설치 시험 26개 묶음), 실모델 시험 30개는 필수 검사와 공개 관문에 들어 있지 않다. `bash verification/full-suite.sh`가 전부 실행하고 `--installed`는 모델이 필요 없는 구간만 실행한다. `release.mjs`의 `LUBYANKA_RELEASE_PART`와 `LUBYANKA_SUITE_SHARD`는 설치 시험을 나눠 돌릴 때 쓴다. 사용 앱이 보고한 사례는 [피드백 회귀 시험](feedback-retest.mjs)이 합성 저장소에서 다시 실행한다. [접수와 판정 순서](../governance/PROJECT-CHARTER.md#사용-앱-피드백의-접수와-판정)
+풀 리퀘스트 필수 검사는 문서 링크, 브랜치 경로, 아키텍처 경계, 단위 시험이다. `standalone.mjs`와 `release.mjs`(설치 시험 27개 묶음), 실모델 시험 30개는 필수 검사와 공개 관문에 들어 있지 않다. `bash verification/full-suite.sh`가 전부 실행하고 `--installed`는 모델이 필요 없는 구간만 실행한다. `release.mjs`의 `LUBYANKA_RELEASE_PART`와 `LUBYANKA_SUITE_SHARD`는 설치 시험을 나눠 돌릴 때 쓴다. `release.mjs`는 `verification/runtime-seal-table.mjs`로 실행기 지문 표의 마지막 줄이 지금 패키지 파일과 같은지 확인한다. 공개된 버전의 지문은 이 표에 있어야 새 버전이 옛 버전에서 배차된 과업을 이어 간다. 공개된 0.14.7 코드로 만든 상태를 이어받는 시험은 `git archive v0.14.7`로 그 코드를 꺼낸다. 저장소에 `v0.14.7` 태그가 없으면 건너뛰지 않고 실패한다. Git 저장소를 만드는 시험은 `snapshot.test.mjs`에 둔다. 단위 시험(`npm run test:unit`)은 Git 없는 환경에서 돈다. 단위 시험에서 건너뛴 시험은 0이어야 한다. 사용 앱이 보고한 사례는 [피드백 회귀 시험](feedback-retest.mjs)이 합성 저장소에서 다시 실행한다. [접수와 판정 순서](../governance/PROJECT-CHARTER.md#사용-앱-피드백의-접수와-판정)
 
-`release.mjs`는 피드백 회귀 시험을 여섯 묶음(`feedback`, `owed`, `owed-ended`, `amendments`, `intake`, `carry`)으로 실행한다. 설치한 CLI 경로를 지정하면 각 묶음을 따로 실행한다. 마지막 인자를 생략하면 여섯 묶음을 모두 실행한다. `carry` 묶음은 지침 변경을 승인한 뒤 통합 브랜치에 무관한 수정 커밋이 들어오고 작업 브랜치를 다시 만든 착수에서 정찰이 다시 불리지 않고 예심이 승인 상태로 돌아오는 것을 단정한다. 파일을 추가하는 커밋, 읽기 범위의 파일 변경, 정책이나 설정 변경, 지시 폴더 입력 변경, 취소된 과업에서는 정찰이 다시 불리고 예심이 승인을 기다리는 것을 단정한다.
+`release.mjs`는 피드백 회귀 시험을 아홉 묶음(`feedback`, `owed`, `owed-ended`, `amendments`, `intake`, `carry`, `bypass`, `causes`, `audit`)으로 실행한다. 설치한 CLI 경로를 지정하면 각 묶음을 따로 실행한다. 마지막 인자를 생략하면 아홉 묶음을 모두 실행한다. `carry` 묶음은 지침 변경을 승인한 뒤 통합 브랜치에 무관한 수정 커밋이 들어오고 작업 브랜치를 다시 만든 착수에서 정찰이 다시 불리지 않고 예심이 승인 상태로 돌아오는 것을 단정한다. 파일을 추가하는 커밋, 읽기 범위의 파일 변경, 정책이나 설정 변경, 지시 폴더 입력 변경, 취소된 과업에서는 정찰이 다시 불리고 예심이 승인을 기다리는 것을 단정한다.
+
+`bypass` 묶음은 작업 브랜치가 통합 끝이나 정산된 커밋 위에서만 착수되는지 본다. 단계별 설정 대조를 본다. 바닥 아래 원장과 손상된 원장의 거부가 말하는 길로 새 원장이 열리는지 본다. 병합 훅의 밑 확인을 본다. 0.14.7이 시작한 과업을 경고와 함께 이어 가는지도 본다. `causes` 묶음은 워커의 빈 답이 다른 제공자의 둘째 의견으로 가는지 본다. 그 원문을 남기는지 본다. 두 제공자가 모두 바꾸지 않았을 때만 시도 한 번을 쓰는지 본다. 한도 응답 뒤의 전환도 본다. `audit` 묶음은 감찰 입력 한도를 넘는 변경이 나뉘어 감찰되는지 본다. 모든 조각이 통과할 때만 통과하는지도 본다. 설치본 세션 시험에는 `worktree` 모드가 더해졌다. 훅 설치 전과 뒤에 만든 작업 트리에서 훅이 걸리는지 본다.
 
 ```sh
 node verification/feedback-retest.mjs <설치-CLI> feedback
@@ -45,6 +47,9 @@ node verification/feedback-retest.mjs <설치-CLI> owed-ended
 node verification/feedback-retest.mjs <설치-CLI> amendments
 node verification/feedback-retest.mjs <설치-CLI> intake
 node verification/feedback-retest.mjs <설치-CLI> carry
+node verification/feedback-retest.mjs <설치-CLI> bypass
+node verification/feedback-retest.mjs <설치-CLI> causes
+node verification/feedback-retest.mjs <설치-CLI> audit
 ```
 
 `release.mjs`는 별도 이미지 없이 `native` 런타임(`image` 값 `native`)으로 호스트가 등록한 검증 명령을 실행한다. npm 후보를 패킹해 빈 임시 폴더에 오프라인으로 설치한 뒤, Git 후보 스냅샷에서 파일·네트워크 범위를 제한해 실행하고 임시 디렉터리를 폐기한다. 시험 Git 저장소와 시험 지침·정답지·계정 상태로 동작을 재현한다.

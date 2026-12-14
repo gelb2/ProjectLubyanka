@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { actionChoices, behaviorFolder, validateGost, validateScope, validateVerdict, offersDocumentsOnly, openingApproval } from './pipeline-contract.mjs';
+import { actionChoices, behaviorFolder, declaredDocumentsOnly, validateGost, validateScope, validateVerdict, offersDocumentsOnly, emptyAnswerBasis, emptyAnswerOffer, openingApproval } from './pipeline-contract.mjs';
 import { ssotVerificationFiles } from './ssot.mjs';
 import { amendmentKind } from './worker-space.mjs';
 
@@ -38,6 +38,8 @@ test('공통 계약은 상위 보호 규칙을 완화하거나 판정 근거를 
     assert.throws(() => validateScope({ ...scope, write: [path] }, gost));
   }
   assert.throws(() => validateScope({ ...scope, protected_paths: [] }, gost));
+  assert.equal(validateScope({ ...scope, documents_only: true }, gost).documents_only, true);
+  assert.throws(() => validateScope({ ...scope, documents_only: 'yes' }, gost), /documents_only/u);
   assert.throws(() => validateGost({ ...gost, version: 2 }));
   const pass = { verdict: 'PASS', category: 'NONE', evidence: 'src/a.js:1' };
   assert.equal(validateVerdict(pass), pass);
@@ -118,6 +120,29 @@ test('빈 변경은 승인 문서가 바뀐 초회 후보에서만 후보가 된
   assert.equal(offersDocumentsOnly({}, changed, false), false);
 });
 
+test('빈 답은 쓰기 파일이 없거나 문서 전용으로 선언된 과업에서만 바로 후보가 된다', () => {
+  const none = emptyAnswerBasis({ writable: [], declared: undefined, fixture: false });
+  const declared = emptyAnswerBasis({ writable: ['src/a.js'], declared: true, fixture: false });
+  const open = emptyAnswerBasis({ writable: ['src/a.js'], declared: undefined, fixture: false });
+  assert.deepEqual([none, declared, open], ['NO_WRITABLE', 'DECLARED', undefined]);
+  assert.equal(emptyAnswerBasis({ writable: ['src/a.js'], declared: false, fixture: false }), undefined);
+  assert.equal(emptyAnswerBasis({ writable: ['src/a.js'], declared: true, fixture: true }), 'FIXTURE');
+  const base = { documentsChanged: true, correcting: false };
+  // Documents-only and no-writable tasks offer the documents on one empty answer.
+  assert.deepEqual(emptyAnswerOffer({ ...base, basis: declared, providers: ['codex'] }), { basis: 'DECLARED', providers: ['codex'] });
+  assert.deepEqual(emptyAnswerOffer({ ...base, basis: none, providers: ['claude'] }), { basis: 'NO_WRITABLE', providers: ['claude'] });
+  // A task with a writable product file asks the other provider: one empty answer offers nothing.
+  assert.equal(emptyAnswerOffer({ ...base, basis: open, providers: ['codex'] }), undefined);
+  // Two providers that both changed nothing, with an approved document changed, agree.
+  assert.deepEqual(emptyAnswerOffer({ ...base, basis: open, providers: ['codex', 'claude'] }), { basis: 'AGREED', providers: ['codex', 'claude'] });
+  // The same provider twice is one answer.
+  assert.equal(emptyAnswerOffer({ ...base, basis: open, providers: ['codex', 'codex'] }), undefined);
+  // Without a changed document, or while correcting, nothing is offered whatever the basis.
+  assert.equal(emptyAnswerOffer({ ...base, documentsChanged: false, basis: declared, providers: ['codex'] }), undefined);
+  assert.equal(emptyAnswerOffer({ ...base, correcting: true, basis: declared, providers: ['codex'] }), undefined);
+  assert.equal(emptyAnswerOffer({ ...base, documentsChanged: false, basis: open, providers: ['codex', 'claude'] }), undefined);
+});
+
 test('경로를 여는 승인은 승인 낱말 뒤에 여는 경로를 빠짐없이 한 번씩 적은 것이다', () => {
   const one=['NOTES.md'], two=['NOTES.md','a.test.cjs'];
   // Without questions the approval is the whole reply.
@@ -166,14 +191,19 @@ test('경로를 여는 승인은 승인 낱말 뒤에 여는 경로를 빠짐없
   assert.equal(openingApproval('Q1 B\r\napprove NOTES.md',true,one),'Q1 B');
   // Names made of one another, followed by more text, are refused without a long search.
   const nested=Array.from({length:22},(_,i)=>Array(i+1).fill('a.md').join(' '));
-  const began=Date.now();
+  // The work is counted in the CPU time of this process, not in the time on the clock: a loaded machine slows the clock and not the work.
+  // The search takes about 0.7 s of it on a performance core and about 2.8 s on an efficiency core (a machine under load puts the work on either),
+  // so the bound is 5 s: a search ten times as long fails. Without the cap on the states it explores the search still ends, after some forty
+  // seconds, which this bound also fails.
+  const cpu=()=>{ const used=process.cpuUsage(); return (used.user+used.system)/1000; };
+  const began=cpu();
   assert.equal(openingApproval('approve '+nested.join(' ')+'\nadditional text',false,nested),undefined);
   assert.equal(openingApproval('approve '+nested.join(' ')+' x',false,nested),undefined);
-  assert.ok(Date.now()-began<3000,'the search is bounded');
+  assert.ok(cpu()-began<5000,'the search is bounded');
   // A long reply whose approval line is not the last one is refused at once.
-  const long=Date.now();
+  const long=cpu();
   assert.equal(openingApproval(',approve x'.repeat(20000)+'\n'+' '.repeat(200000)+'z',false,one),undefined);
-  assert.ok(Date.now()-long<1000,'earlier lines are not searched');
+  assert.ok(cpu()-long<1000,'earlier lines are not searched');
   assert.equal(openingApproval('Q1 B\n승인 NOTES.md\n\n',true,one),'Q1 B');
 });
 
@@ -193,4 +223,32 @@ test('session approval names both openings and the displayed amendment tokens',(
   for (const reply of ['승인','승인 notes.md','승인 '+amend.join(' '),'승인 '+names.replace('abcdef','abcdee'),
     '승인 '+names+' '+amend[0],'승인 '+names.replace('@0123456789abcdef','')])
     assert.equal(openingApproval(reply,false,open,amend),undefined,reply);
+});
+
+test('channel_reference_paths is a list of repository-relative paths, in both policy versions; anything else is refused by its name',() => {
+  const v3 = { version: 3, method_locks: [], protected_paths: [], ssot_docs: [], forbidden_patterns: [],
+    verify_commands: [{ id: 'smoke', cmd: ['node', '--check', 'x.cjs'], timeout_ms: 10000, required: true }] };
+  for (const policy of [v3, gost]) {
+    assert.deepEqual(validateGost({ ...policy, channel_reference_paths: ['src/**', 'scripts/measure.mjs'] }).channel_reference_paths, ['src/**', 'scripts/measure.mjs']);
+    assert.deepEqual(validateGost({ ...policy, channel_reference_paths: [] }).channel_reference_paths, []);
+    for (const bad of ['src/**', [1], ['/abs'], ['../up'], ['a\\b'], ['x', 'x'], [''], [['nested']], null])
+      assert.throws(() => validateGost({ ...policy, channel_reference_paths: bad }), /channel_reference_paths/u, JSON.stringify(bad));
+  }
+  assert.throws(() => validateGost({ ...gost, channel_reference_path: ['x'] }), /미등록 필드 · channel_reference_path/u);
+});
+
+test('documents_only in the scope file is honoured only when the approved intake result lists the task',() => {
+  const scopeFile = { ...scope, documents_only: true };
+  const listed = { documentsOnly: ['TASK-01'] };
+  assert.equal(declaredDocumentsOnly(scopeFile, listed, 'TASK-01'), true);
+  // The agent's word alone changes nothing; neither does a record for another task or a record without the flag.
+  assert.equal(declaredDocumentsOnly(scopeFile, undefined, 'TASK-01'), false);
+  assert.equal(declaredDocumentsOnly(scopeFile, {}, 'TASK-01'), false);
+  assert.equal(declaredDocumentsOnly(scopeFile, listed, 'TASK-02'), false);
+  assert.equal(declaredDocumentsOnly(scope, listed, 'TASK-01'), false);
+  assert.equal(declaredDocumentsOnly({ ...scope, documents_only: false }, listed, 'TASK-01'), false);
+  // A task with no writable product file keeps the NO_WRITABLE basis without any record.
+  assert.equal(emptyAnswerBasis({ writable: [], declared: declaredDocumentsOnly(scopeFile, undefined, 'TASK-01'), fixture: false }), 'NO_WRITABLE');
+  assert.equal(emptyAnswerBasis({ writable: ['src/a.js'], declared: declaredDocumentsOnly(scopeFile, undefined, 'TASK-01'), fixture: false }), undefined);
+  assert.equal(emptyAnswerBasis({ writable: ['src/a.js'], declared: declaredDocumentsOnly(scopeFile, listed, 'TASK-01'), fixture: false }), 'DECLARED');
 });
