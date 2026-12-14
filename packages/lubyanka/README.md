@@ -8,6 +8,8 @@
 
 번호별 지시를 봉인한 뒤 `lubyanka execute <Git 루트> <지시 폴더>`로 생산·검측·독립 감찰을 실행한다. Codex 작업자와 Claude 감찰관을 우선 배정한다. [지시 폴더와 원장 실행 계약](pipeline.md)
 
+끝났거나 그만둔 일의 작업 기록은 `lubyanka ledger <Git 루트> close --campaign <campaign> --reason <사유> [--evidence <커밋>]`로 모델을 다시 돌리지 않고 닫는다. 닫은 뒤 다음 지시가 열린다. 설명은 [장부 정리](managed.md#장부-정리)에 있다.
+
 ## 설치
 
 저장소 릴리스의 tarball 주소를 의존성으로 지정해 설치한다. `package-lock.json`의 tarball 주소와 무결성 값을 릴리스와 대조한다. 재설치에는 `npm ci`를 쓴다. 저장소가 공개라 받는 데 인증이 필요 없다.

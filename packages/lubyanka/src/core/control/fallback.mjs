@@ -3,14 +3,14 @@ import {workerSlots,drainSlot} from '../sharashka/worker-processes.mjs';
 import {acceptsProtocol} from '../shared/ports.mjs';
 import {read as readFormat} from '../shared/formats.mjs';
 import {requiresApproval} from '../shared/ports.mjs';
-import { dependencyGraph, selectTask } from '../gosplan/dispatch.mjs';
+import { acceptedNote, acceptedOutput, closedNote, closedOutput, closedState, dependencyGraph, finishedTask, selectTask } from '../gosplan/dispatch.mjs';
 import { assessAbort } from '../sharashka/abort-review.mjs';
 import { join } from 'node:path';
 import { readFile, readdir } from 'node:fs/promises';
 
 import { latest, owedOutput, publish, recordDir, controllerDir, resumeRun, settingsGuard, timeoutRefusals as timeoutWaits } from '../gosplan/gosplan.mjs';
 import { amendmentPromotionPlan, approvedPlan, rehashAmendments } from '../../../plan-authority.mjs';
-import { git,gitText } from '../shared/lab.mjs';
+import { command,git,gitText } from '../shared/lab.mjs';
 import { hasWorktreeChanges, hash,stateDir } from '../shared/project.mjs';
 import { lockedPacket, outsideScope } from '../sharashka/worker.mjs';
 import { workerBudget } from '../sharashka/leash.mjs';
@@ -482,7 +482,8 @@ export async function unauditedBase(root,head,integrationTip) {
   const commits=listed ? listed.split('\n') : [];
   if (commits.length>1000) return {count:commits.length,commits:commits.slice(0,1),tooMany:true};
   const open=new Set(commits);
-  if (!open.size) return {count:0,commits:[]};
+  if (!open.size) return {count:0,commits:[],accepted:[]};
+  const accepted=new Map();
   let names=[];
   try { names=(await readdir(controllerDir(root))).filter(n=>/^\d{12}$/u.test(n)).sort().reverse(); }
   catch (error) { if (error.code!=='ENOENT') throw error; }
@@ -491,9 +492,18 @@ export async function unauditedBase(root,head,integrationTip) {
     let ledger;
     try { ledger=JSON.parse(await readFile(join(controllerDir(root),name,'ledger.json'))); } catch { continue; }
     if (ledger.revision!==Number(name) || !Array.isArray(ledger.tasks)) continue;
+    // A commit the user named as evidence when closing a ledger is accounted for by that record (it exists and was on the ledger's branch
+    // or in the integration history when it was named). Only those commits: any other commit on the branch is still unaudited.
+    for (const c of closedEvidence(ledger)) if (open.delete(c)) {
+      // A deferred order closed through the ledger that owes it: the record is the deferred order's own, not the carrier's.
+      const own=(Array.isArray(ledger.owedClosed) ? ledger.owedClosed : []).find(row=>Array.isArray(row?.evidence) && row.evidence.includes(c) && !ledger.closed?.evidence?.includes(c));
+      accepted.set(c,{commit:c,campaign:own?.campaign ?? ledger.campaign,reason:own?.reason ?? ledger.closed?.reason,at:own?.at ?? ledger.closed?.at});
+    }
     for (const task of ledger.tasks) {
-      if (task.state!=='DONE') continue;
-      const hit=[task.merged,task.offer?.proposal].filter(c=>open.has(c));
+      // A candidate that passed both judges and the merge check before the ledger was closed stays a commit a task audited (decision 134).
+      const offered=task.state===closedState && task.closed?.from==='POLITRUK_PASS' && task.offer?.merge;
+      if (task.state!=='DONE' && !offered) continue;
+      const hit=[task.merged,task.offer?.proposal,...(offered ? [task.offer.merge] : [])].filter(c=>open.has(c));
       if (!hit.length) continue;
       let candidate;
       try { candidate=await checkedCandidate(root,task,true); } catch { continue; }
@@ -501,7 +511,46 @@ export async function unauditedBase(root,head,integrationTip) {
     }
   }
   const left=commits.filter(c=>open.has(c));
-  return {count:left.length,commits:left};
+  return {count:left.length,commits:left,accepted:[...accepted.values()]};
+}
+
+// The close records of the other ledgers whose evidence commits this work copy's head holds: begin, status and the reports show them.
+export async function earlierClosed(root,campaign) {
+  let names=[];
+  try { names=(await readdir(controllerDir(root))).filter(n=>/^\d{12}$/u.test(n)).sort().reverse(); }
+  catch (error) { if (error.code!=='ENOENT') throw error; }
+  const seen=new Set(),found=[];
+  const at=gitText(root,['rev-parse','HEAD']);
+  for (const name of names) {
+    let ledger;
+    try { ledger=JSON.parse(await readFile(join(controllerDir(root),name,'ledger.json'))); } catch { continue; }
+    if (seen.has(ledger.campaign)) continue;
+    seen.add(ledger.campaign);
+    // Each commit is named with the record that holds it: the ledger's own close, or the close of a deferred order it carried.
+    // The newest ledger's own close is shown by its status; its deferred-order closes are shown here.
+    const rows=[...(ledger.campaign===campaign ? [] : [{campaign:ledger.campaign,row:ledger.closed}]),
+      ...(Array.isArray(ledger.owedClosed) ? ledger.owedClosed : []).map(row=>({campaign:row?.campaign ?? ledger.campaign,row}))];
+    for (const {campaign:from,row} of rows) for (const c of closedEvidence({closed:row})) if (!found.some(f=>f.commit===c) && command('git',['merge-base','--is-ancestor',c,at],root).status===0)
+      found.push({commit:c,campaign:from,reason:row?.reason,at:row?.at});
+  }
+  return found;
+}
+
+// The evidence commits a ledger's close record names (full object names only).
+export function closedEvidence(ledger) {
+  const rows=[ledger?.closed,...(Array.isArray(ledger?.owedClosed) ? ledger.owedClosed : [])];
+  const list=rows.flatMap(row=>Array.isArray(row?.evidence) ? row.evidence : []);
+  return list.filter(c=>/^[a-f0-9]{40,64}$/u.test(c));
+}
+
+// A branch end above the ledger's own end that is only commits the close record names as evidence: the work the user did by hand
+// where the ledger stopped. The finished tasks of that ledger are then verified and finished from there.
+export function endsAboveLedger(root,ledger,source) {
+  const evidence=new Set(closedEvidence(ledger));
+  if (!evidence.size || !/^[a-f0-9]{40,64}$/u.test(source ?? '')) return false;
+  if (command('git',['merge-base','--is-ancestor',ledger.head,source],root).status!==0) return false;
+  const above=gitText(root,['rev-list',source,'--not',ledger.head]).split('\n').filter(Boolean);
+  return above.length>0 && above.every(c=>evidence.has(c));
 }
 
 // True when a ledger of this repository recorded this commit as the end of this branch: the standing order's own
@@ -518,14 +567,42 @@ export async function endsOrderBranch(root,head,ref) {
   return false;
 }
 
-export async function completedCampaign(root,state,tree,source) {
+export function refuseEmptyClose(ledger) {
+  if (ledger?.closed && !ledger.tasks.some(t=>t.state==='DONE'))
+    throw new Error('이 지시는 사용자 정리로 닫혀 검증할 기능이 없습니다 · 원인: 원장 ' + ledger.campaign.slice(0,12) + '의 과업이 모두 명령줄로 정리됐고(' + ledger.closed.reason + ') 끝난 과업이 하나도 없습니다 · 다음: 새 지시를 begin으로 시작하세요.');
+}
+
+export async function completedCampaign(root,state,tree,source,say=false) {
   const ledger = await latest(root);
-  if (!ledger?.plan || ledger.plan.task !== state.task || ledger.tasks.some(t=>t.state !== 'DONE') ||
-      (source && source !== ledger.head)) throw new Error('현재 지시의 네 단계 원장 완료 기록이 필요합니다.');
+  if (!ledger?.plan || ledger.plan.task !== state.task || ledger.tasks.some(t=>!finishedTask(t))) {
+    const open=ledger?.plan?.task===state.task ? ledger.tasks.filter(t=>!finishedTask(t)) : [];
+    throw new Error('현재 지시의 네 단계 원장 완료 기록이 필요합니다 · 원인: ' + (open.length ? '원장의 과업 ' + open.map(t=>t.id + '(' + t.state + ')').join(', ') + '이 끝나지 않았습니다' : '가장 최근 원장이 이 과업의 지시가 아닙니다') +
+      ' · 다음: ' + (open.length ? 'execute로 원장을 끝까지 실행하거나 gosplan status로 확인하세요.' : 'gosplan status로 원장을 확인하고 이 과업의 지시를 발령하세요.'));
+  }
+  // A ledger the user closed with nothing finished in it has no work to verify or report (decision 134).
+  refuseEmptyClose(ledger);
+  if (source && source !== ledger.head && !endsAboveLedger(root,ledger,source)) {
+    const above=/^[a-f0-9]{40,64}$/u.test(source) && command('git',['merge-base','--is-ancestor',ledger.head,source],root).status===0
+      ? gitText(root,['rev-list',source,'--not',ledger.head]).split('\n').filter(Boolean).filter(c=>!closedEvidence(ledger).includes(c)) : undefined;
+    throw new Error('현재 지시의 네 단계 원장 완료 기록이 필요합니다 · 원인: ' + (above
+      ? '브랜치 끝 ' + source.slice(0,12) + '이 원장 끝 ' + ledger.head.slice(0,12) + ' 위에 원장의 근거로 적히지 않은 커밋 ' + above.length + '개(' + above.slice(0,3).map(c=>c.slice(0,12)).join(', ') + ')를 두고 있습니다'
+      : '브랜치 끝 ' + String(source).slice(0,12) + '이 원장의 끝 ' + ledger.head.slice(0,12) + '과 다릅니다') +
+      ' · 다음: ' + (ledger.closed ? 'lubyanka ledger <Git 루트> close --campaign ' + ledger.campaign.slice(0,12) + ' --add-evidence <커밋> --reason "<사유>"로 그 커밋을 근거로 더하거나, 원장 끝의 브랜치에서 다시 시험하세요.' : '원장 끝의 브랜치에서 다시 시험하세요.'));
+  }
   const {integrationRef} = await approvedPlan(root,ledger);
-  const head=await verifySettlements(root,ledger,integrationRef,state.head);
+  const settled=await verifySettlements(root,ledger,integrationRef,state.head);
+  // Where the branch ends on the evidence commits of a closed ledger, the candidate is that end.
+  const head=source && source !== ledger.head ? source : settled;
   if (gitText(root,['rev-parse',head + '^{tree}']) !== tree) throw new Error('완료한 원장과 제품 시험 후보가 다릅니다.');
-  return {campaign:ledger.campaign,head,task:ledger.plan.task,revision:ledger.revision};
+  // The commits of other closed ledgers this branch holds on the strength of their close records are named in the report.
+  let accepted=[];
+  if (typeof state.baseline==='string' && state.baseline) { try { accepted=(await unauditedBase(root,head,state.baseline)).accepted ?? []; } catch { accepted=[]; } }
+  // Where the branch ends on a closed ledger's own branch, the place that checks it says which record it took and that nobody confirmed it (decision 136).
+  if (say) {
+    if (ledger.closed) process.stderr.write(closedNote + ' · 원장 ' + ledger.campaign.slice(0,12) + ' · 사유: ' + ledger.closed.reason + '\n');
+    if (accepted.length) process.stderr.write(acceptedNote(accepted) + '\n');
+  }
+  return {campaign:ledger.campaign,head,task:ledger.plan.task,revision:ledger.revision,...closedOutput(ledger),...acceptedOutput(accepted)};
 }
 
 // A replacement starts on the last accepted commit. Its carried rows still belong
