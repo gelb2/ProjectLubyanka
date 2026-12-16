@@ -45,20 +45,42 @@ Execution runs through four stages—Gosplan intake and dispatch, Sharashka isol
 
 ## Outside work that gave us hints
 
-On 2026-12-11 we studied `llm-assemble`, a skill made by Dominic (도미닉). The source, as given to us: "Swift, iOS 방이었지만 요즘은 Ai토크 - 도미닉" (a developer chat room that began as a Swift and iOS room and is now called AI Talk). In that skill the main-session agent acts as lead. It launches Codex, Claude Code, and Antigravity from the command line and divides the work among them. It compares file states before and after each run to judge the write scope, and it asks another model for a review in a fixed format. We read the skill's instructions and runner code and compared them with the code of Lubyanka 0.14.7. We did not run the skill's tests.
+We examined two skills made by Dominic (도미닉, GitHub: Dominic-DK). The source where we first learned about them is "Swift, iOS 방이었지만 요즘은 Ai토크 - 도미닉" (a developer chat room that began as a Swift and iOS room and is now called AI Talk). Both repositories are under the MIT license. We did not place the files of either skill in this repository. We point to them by URL.
 
-The study gave us hints for the items below. As of 2026-12-12 they are under review and none is implemented.
+### llm-assemble
 
-- A question that changes no product file is not opened as a task.
-- Reading needs no approval and only the write scope is enforced. Read approval stays only for private material such as the reference values of the independent check.
-- The model assigned to a task runs the host's existing tests itself before it submits.
-- The format of a model's reply is enforced with the schema option of the command-line tool.
-- Before work starts, the model and the hooks are called once for real.
-- A verdict comes back as a list of defects, and the record keeps which files were checked and what was not checked.
-- A document shared by several orders is settled first, and the orders are then opened at the same time.
+[llm-assemble](https://github.com/Dominic-DK/llm-assemble) is a skill in which the main-session agent acts as the lead and runs Codex, Claude Code, Gemini CLI, and Antigravity from the command line to divide work among them. It compares file states before and after execution to judge write scope. It gets a review in a fixed format from a model of a different family. On 2026-12-11, we read a version received as an archive file. On 2026-12-16, we read commit dd9c3e1 of the official repository. We compared it against the code of Lubyanka 0.14.7 and 0.14.8. We did not run the tests of that skill.
+
+The following items gave us hints.
+
+- A question that does not change product files is not opened as a task.
+- Reading does not require approval. Only the write scope is enforced. Read approval remains only for private data such as reference values for independent checks.
+- The model assigned to the task runs the existing host tests itself before submission.
+- The format of model responses is enforced with the schema option of the command-line tool.
+- Before starting work, the model and hooks are each actually invoked once.
+- The verdict is returned as a list of defects. The checked files and the unchecked scope are recorded in the log.
+- Documents shared by multiple instructions are finalized first. The instructions are opened in parallel afterward.
 - Antigravity is used as a third model provider.
+- When invoking a model, shell API key environment variables are removed from the child process. This prevents a command-line tool signed in with a subscription from incurring pay-as-you-go charges.
+- A spending cap is set per instruction and per day.
+- The procedure is divided by the type of work. Questions without writes, changes with fixed content, and changes that alter product behavior are handled separately.
+- For each run, the safeguards that were actually applied and the uninspected scope are written to the log.
+- The files that the independent check actually read are verified from the log.
 
-The skill's files are not in this repository. They carry no license notice. That skill trusts the main-session agent, and Lubyanka does not trust the main-session agent either. So we do not adopt the skill's enforcement method.
+### hyper-goal
+
+[hyper-goal](https://github.com/Dominic-DK/hyper-goal) is a skill that rewrites a one-line request into a goal with a higher standard and executes it. It does not include a feature list. It adds a constraint that requires connecting the entry point to core interactions first. It contains the author's experiment log. Four tasks were each run once under two conditions. It records a counterexample from one of those tasks, where the model spent all its time on foundational work and did not connect the interactive UI. On 2026-12-16, we read commit db693ad. We did not run the tests or scripts of that skill.
+
+The following items gave us hints.
+
+- In an instruction split into multiple tasks, tasks for the entry point and user flow are placed first. Host checks verify that the entry point opens and the core flow works before running partial checks.
+- On a task set with fixed task prompts and check prompts, two versions are run to compare pass rates and attempt counts.
+
+We do not adopt the method of inflating the goal itself. Lubyanka is a tool that enforces the scope of the original instruction. That method increases scope and cost.
+
+### Status
+
+As of 2026-12-16, nothing has been implemented. We decided to include six of the first eight items in the llm-assemble list in upcoming versions. The scope of read approval will be decided again when the approval step is revised. We put the Antigravity provider on hold. The remaining items are under review. Lubyanka has a different premise from the two skills. The two skills trust the main-session agent. Lubyanka does not trust even the main-session agent. Therefore, we do not adopt the enforcement methods of the two skills.
 
 ## Installation and verification
 
