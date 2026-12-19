@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { gitText } from '../shared/lab.mjs';
 import { runGit } from '../shared/git.mjs';
 import { hostConfig } from './config.mjs';
@@ -106,16 +106,29 @@ export function leftovers(root, { cwd } = {}) {
     if (names.includes(tree.branch)) continue;
     if (!workMerged(root, tree, names)) continue;
     tidy.push(tree);
-    found.push({ kind: 'worktree', id: tree.path, detail: `병합된 브랜치 ${tree.branch}의 작업 트리`,
-      command: tree.ref ? `git worktree remove ${shq(tree.path)} && git branch -d ${shq(tree.branch)}` : `git worktree remove ${shq(tree.path)}` });
+    const ignored = attempt(() => gitText(tree.path, ['status', '--porcelain=v1', '--ignored']), `${tree.path}의 무시 대상`);
+    const hidden = ignored ? ignored.split('\n').filter(line => line.startsWith('!! ')).length : 0;
+    const remove = tree.ref ? `git worktree remove ${shq(tree.path)} && git branch -d ${shq(tree.branch)}` : `git worktree remove ${shq(tree.path)}`;
+    found.push({ kind: 'worktree', id: tree.path, detail: `병합된 브랜치 ${tree.branch}의 작업 트리${hidden ? ` · 무시 대상 ${hidden}개` : ''}`,
+      command: `git -C ${shq(tree.path)} status --short --ignored 로 무시 대상 파일까지 보고 남길 것은 옮긴 뒤 ${remove}` });
   }
   for (const tree of [main, ...tidy].filter(Boolean)) {
     const status = attempt(() => gitText(tree.path, ['status', '--porcelain=v1', '--untracked-files=all']), `${tree.path}의 상태`);
     const count = status ? status.split('\n').filter(Boolean).length : 0;
-    if (count) found.push({ kind: 'dirty', id: tree.path, detail: `미커밋 ${count}줄`, command: `git -C ${shq(tree.path)} status --short 로 보고, 변경을 그 브랜치에 커밋해 원격에 올리거나 leftovers.json에 남길 이유를 적는다` });
+    if (!count) continue;
+    const shared = !tree.ref || names.includes(tree.branch);
+    const branch = shq('keep/dirty-' + (basename(tree.path).replace(/[^\w.-]/gu, '-') || 'work'));
+    const where = shq(tree.path);
+    found.push({ kind: 'dirty', id: tree.path, detail: `미커밋 ${count}줄`, command: shared
+      ? `git -C ${where} status --short 로 보고, 새 브랜치로 옮겨 커밋·푸시한다: git -C ${where} switch -c ${branch} && git -C ${where} add -A && git -C ${where} commit -m '작업 보존' && git -C ${where} push -u origin ${branch} (또는 leftovers.json에 남길 이유를 적는다)`
+      : `git -C ${where} status --short 로 보고, 변경을 그 브랜치에 커밋해 원격에 올리거나 leftovers.json에 남길 이유를 적는다` });
   }
   for (const stash of stashes(root)) {
-    found.push({ kind: 'stash', id: stash.sha, detail: `stash@{${stash.number}} ${stash.detail}`, command: `git stash show -p 'stash@{${stash.number}}' 로 보고, 남길 변경이면 git stash branch 'keep/stash-${stash.sha.slice(0, 8)}' 'stash@{${stash.number}}' 로 옮겨 커밋·푸시하거나 leftovers.json에 적는다 (SHA ${stash.sha})` });
+    // A stash commit that a remote-tracking branch reaches is kept on the remote.
+    if (attempt(() => gitText(root, ['for-each-ref', '--contains', stash.sha, '--format=%(refname)', 'refs/remotes']))) continue;
+    const keep = shq('keep/stash-' + stash.sha.slice(0, 8));
+    found.push({ kind: 'stash', id: stash.sha, detail: `stash@{${stash.number}} ${stash.detail}`,
+      command: `git stash show -p 'stash@{${stash.number}}' 로 보고, 남길 변경이면 git branch ${keep} ${stash.sha} && git push -u origin ${keep} 로 보존하거나 leftovers.json에 적는다 (SHA ${stash.sha})` });
   }
   if (attempt(() => gitText(root, ['remote']), '원격 목록')) {
     const checked = new Set(names.map(name => `refs/heads/${name}`));
