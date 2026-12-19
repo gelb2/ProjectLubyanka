@@ -112,10 +112,10 @@ export function leftovers(root, { cwd } = {}) {
   for (const tree of [main, ...tidy].filter(Boolean)) {
     const status = attempt(() => gitText(tree.path, ['status', '--porcelain=v1', '--untracked-files=all']), `${tree.path}의 상태`);
     const count = status ? status.split('\n').filter(Boolean).length : 0;
-    if (count) found.push({ kind: 'dirty', id: tree.path, detail: `미커밋 ${count}줄`, command: `git -C ${shq(tree.path)} status --short 로 보고 커밋하거나 되돌린다` });
+    if (count) found.push({ kind: 'dirty', id: tree.path, detail: `미커밋 ${count}줄`, command: `git -C ${shq(tree.path)} status --short 로 보고, 변경을 그 브랜치에 커밋해 원격에 올리거나 leftovers.json에 남길 이유를 적는다` });
   }
   for (const stash of stashes(root)) {
-    found.push({ kind: 'stash', id: stash.sha, detail: `stash@{${stash.number}} ${stash.detail}`, command: `git stash show -p 'stash@{${stash.number}}' 로 보고 git stash drop 'stash@{${stash.number}}' 또는 적용 (SHA ${stash.sha})` });
+    found.push({ kind: 'stash', id: stash.sha, detail: `stash@{${stash.number}} ${stash.detail}`, command: `git stash show -p 'stash@{${stash.number}}' 로 보고, 남길 변경이면 git stash branch 'keep/stash-${stash.sha.slice(0, 8)}' 'stash@{${stash.number}}' 로 옮겨 커밋·푸시하거나 leftovers.json에 적는다 (SHA ${stash.sha})` });
   }
   if (attempt(() => gitText(root, ['remote']), '원격 목록')) {
     const checked = new Set(names.map(name => `refs/heads/${name}`));

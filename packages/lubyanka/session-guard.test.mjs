@@ -441,7 +441,7 @@ test('a stash is named by its commit, so a shifted number still matches; a recor
   const blocked = await stop(root, turn);
   assert.equal(blocked.decision, 'block');
   assert.ok(blocked.reason.includes(second) && !blocked.reason.includes(`남은 stash: ${first}`));
-  assert.match(blocked.reason, /git stash drop 'stash@\{0\}'/u);
+  assert.match(blocked.reason, /git stash branch 'keep\/stash-[0-9a-f]{8}' 'stash@\{0\}'/u);
   await record('2028-01-01');
   assert.match((await stop(root, turn)).reason, /기한이 너무 먼 기록/u);
   await record('2026-02-30');
@@ -825,4 +825,31 @@ test('a deploy word is a program, a script a program runs, the script after run,
   for (const command of ['bash ship.sh', 'npm run deploy', 'make release', './deploy.sh', 'vercel --prod']) {
     assert.equal((await stop(root, [user('x'), bash(command), said])).decision, 'block', command);
   }
+});
+
+test('refusal text preserves work and never recommends a destructive command, and tells the agent not to repeat its answer', async () => {
+  const { base, root } = await repo();
+  const wt = join(base, 'done');
+  git(root, 'worktree', 'add', '-q', '-b', 'feat/done', wt);
+  await writeFile(join(wt, 'c.txt'), 'c');
+  git(wt, 'add', '-A');
+  git(wt, 'commit', '-q', '-m', 'c');
+  git(root, 'merge', '-q', '--ff-only', 'feat/done');
+  git(root, 'push', '-q', 'origin', 'develop');
+  await writeFile(join(wt, 'x.txt'), 'x');
+  await writeFile(join(root, 'a.txt'), 'changed');
+  git(root, 'stash', 'push', '-q', '-m', 'keep');
+  const blocked = await stop(root, [user('x'), bash('git push origin develop'), say('GitHub에 올렸습니다.')]);
+  const advice = blocked.reason.split('\n').filter(line => line.startsWith('남은 '));
+  assert.equal(advice.length, 3);
+  for (const line of advice) assert.doesNotMatch(line, /drop|--force|-D\b|되돌린다|reset --hard|checkout -- |clean/u, line);
+  assert.ok(advice.some(line => line.includes(`git worktree remove '${wt}' && git branch -d 'feat/done'`)));
+  assert.ok(advice.some(line => /status --short 로 보고, 변경을 그 브랜치에 커밋해 원격에 올리거나 leftovers\.json/u.test(line)));
+  assert.ok(advice.some(line => /git stash branch 'keep\/stash-[0-9a-f]{8}' 'stash@\{0\}'/u.test(line)));
+  assert.match(blocked.reason, /지우기 전에 미커밋 변경과 stash를 커밋으로 보존한다\..*&& 로 잇는다\./u);
+  const lines = blocked.reason.split('\n');
+  assert.equal(lines.at(-1), '확인 명령을 실행하거나 문장을 실제 상태로 고친 뒤 끝내라.');
+  assert.equal(lines.at(-2), '사용자에게 앞의 답을 다시 쓰지 말고, 실행한 확인과 바뀐 문장만 짧게 덧붙인다.');
+  const claim = await stop(root, [user('x'), say('GitHub에 올렸습니다.')]);
+  assert.equal(claim.reason.split('\n').at(-2), '사용자에게 앞의 답을 다시 쓰지 말고, 실행한 확인과 바뀐 문장만 짧게 덧붙인다.');
 });

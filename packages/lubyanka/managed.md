@@ -362,7 +362,7 @@ npm exec -- lubyanka session-run /path/to/git-root reply.txt <session-id>
 
 남기려면 `<git 공용 폴더>/lubyanka/leftovers.json`에 `{"items":[{"kind":"worktree","id":"<경로>","reason":"","removeWhen":"","removeBy":"2026-12-31"}]}`를 적는다. `id`는 작업 트리와 미커밋은 경로, 브랜치는 이름, stash는 커밋 SHA다. 네 항목이 모두 비어 있지 않아야 한다. `removeBy`는 실제 있는 ISO 날짜이고 날짜만 쓰면 그 날 23:59:59(로컬)까지다. 아직 지나지 않았고 지금부터 180일 안이어야 인정한다. 지난 기한은 "기한이 지난 기록", 먼 기한은 "기한이 너무 먼 기록"으로 거부한다.
 
-막는 응답은 `{"decision":"block","reason":"세션 감시: ..."}`이고 문제마다 필요한 증거와 실행할 명령, 실제 경로·브랜치·stash SHA가 든 정리 명령을 적는다. 한 턴에서 연속으로 세 번째 막게 되면 이유와 관계없이 턴을 끝내고 `<git 공용 폴더>/lubyanka/session-guard/<세션 ID 지문>.json`의 `released`(최근 20건)에 남긴다. 새 턴(`stop_hook_active`가 false)과 통과한 턴 뒤에는 처음부터 센다. 대화 기록을 읽을 수 없거나 훅이 실패하면 막지 않는다.
+거부 문구는 지우기 전에 미커밋 변경과 stash를 커밋으로 보존하라고 안내하고 강제 삭제·되돌리기 명령을 권하지 않으며, 사용자에게 앞의 답을 되풀이하지 말고 바뀐 부분만 덧붙이라고 적는다. 막는 응답은 `{"decision":"block","reason":"세션 감시: ..."}`이고 문제마다 필요한 증거와 실행할 명령, 실제 경로·브랜치·stash SHA가 든 정리 명령을 적는다. 한 턴에서 연속으로 세 번째 막게 되면 이유와 관계없이 턴을 끝내고 `<git 공용 폴더>/lubyanka/session-guard/<세션 ID 지문>.json`의 `released`(최근 20건)에 남긴다. 새 턴(`stop_hook_active`가 false)과 통과한 턴 뒤에는 처음부터 센다. 대화 기록을 읽을 수 없거나 훅이 실패하면 막지 않는다.
 
 ## 과업 취소와 Stop 기록 요건
 

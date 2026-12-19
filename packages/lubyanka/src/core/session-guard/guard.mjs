@@ -36,6 +36,7 @@ function problems(event, root, now) {
       lines.push(`병합·원격 반영·배포 뒤에 남은 것 ${left.length}건:`);
       for (const item of left) lines.push(`남은 ${item.kind}: ${item.id} (${item.detail}) · 정리: ${item.command}`);
       lines.push('남기려면 <git 공용 폴더>/lubyanka/leftovers.json 의 {"items":[{"kind","id","reason","removeWhen","removeBy"}]}에 남길 이유, 지울 조건, 지울 시점(ISO 날짜, 지나지 않았고 지금부터 180일 안인 것)을 적는다. stash의 id는 커밋 SHA다.');
+      lines.push('지우기 전에 미커밋 변경과 stash를 커밋으로 보존한다. --force, git branch -D, git stash drop, git checkout -- ., git reset --hard, git clean은 쓰지 않는다. 명령을 ; 로 잇지 말고 && 로 잇는다.');
     }
   }
   return lines;
@@ -44,7 +45,7 @@ function problems(event, root, now) {
 function reasonOf(lines) {
   const claims = lines.some(line => line.startsWith('근거 없는 주장')), left = lines.some(line => line.startsWith('병합·원격'));
   const head = claims && left ? '근거 없는 주장과 정리하지 않은 남은 것이 있다.' : left ? '정리하지 않은 남은 것이 있다.' : '근거 없는 주장이 있다.';
-  return ['세션 감시: ' + head, ...lines, '확인 명령을 실행하거나 문장을 실제 상태로 고친 뒤 끝내라.'].join('\n');
+  return ['세션 감시: ' + head, ...lines, '사용자에게 앞의 답을 다시 쓰지 말고, 실행한 확인과 바뀐 문장만 짧게 덧붙인다.', '확인 명령을 실행하거나 문장을 실제 상태로 고친 뒤 끝내라.'].join('\n');
 }
 
 function stateFile(root, event) {
