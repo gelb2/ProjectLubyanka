@@ -844,8 +844,8 @@ test('refusal text preserves work and never recommends a destructive command, an
   assert.equal(advice.length, 3);
   for (const line of advice) assert.doesNotMatch(line, /drop|--force|-D\b|되돌린다|reset --hard|checkout -- |clean/u, line);
   assert.ok(advice.some(line => line.includes(`git -C '${wt}' status --short --ignored 로 무시 대상 파일까지 보고 남길 것은 옮긴 뒤 git worktree remove '${wt}' && git branch -d 'feat/done'`)));
-  assert.ok(advice.some(line => /status --short 로 보고, 변경을 그 브랜치에 커밋해 원격에 올리거나 leftovers\.json/u.test(line)));
-  assert.ok(advice.some(line => /git branch 'keep\/stash-[0-9a-f]{8}' [0-9a-f]{40} && git push -u origin 'keep\/stash-[0-9a-f]{8}'/u.test(line)));
+  assert.ok(advice.some(line => /status --short 로 본다\. 이 세션이 만든 변경이면 그 작업의 브랜치\(통합·배포 브랜치가 아닌 것\)에 파일을 골라 커밋해 올리고, 다른 세션의 작업이거나 정할 수 없으면 leftovers\.json에 남길 이유를 적는다\. 비밀 파일은 커밋하지 않고, 폴더의 브랜치를 바꾸지 않는다/u.test(line)));
+  assert.ok(advice.some(line => /내용에 비밀 파일이 있으면 올리지 말고 leftovers\.json에 적는다\. 남길 변경이면 git branch 'keep\/stash-[0-9a-f]{8}' [0-9a-f]{40} && git push -u origin 'keep\/stash-[0-9a-f]{8}'/u.test(line)));
   assert.match(blocked.reason, /지우기 전에 미커밋 변경과 stash를 커밋으로 보존한다\..*&& 로 잇는다\./u);
   const lines = blocked.reason.split('\n');
   assert.equal(lines.at(-1), '확인 명령을 실행하거나 문장을 실제 상태로 고친 뒤 끝내라.');
@@ -879,14 +879,15 @@ test('a stash pushed to the remote as a branch is kept; a local branch alone is 
   git(root, 'push', '-q', 'origin', 'develop');
   await writeFile(join(wt, '.env'), 'SECRET');
   const withEnv = (await stop(root, turn)).reason;
-  assert.match(withEnv, /무시 대상 1개/u);
+  assert.match(withEnv, /무시 대상 항목 1개/u);
   assert.ok(withEnv.includes(`git -C '${wt}' status --short --ignored 로 무시 대상 파일까지 보고 남길 것은 옮긴 뒤`));
   assert.ok(!withEnv.includes('SECRET'));
   // Uncommitted changes in a folder on the integration branch go to a new branch; on another branch they are committed there.
   await writeFile(join(root, 'dirty.txt'), 'x');
-  const onShared = (await stop(root, turn)).reason.split('\n').find(line => line.startsWith('남은 dirty: ' + root));
-  assert.ok(onShared.includes(`git -C '${root}' switch -c 'keep/dirty-repo' && git -C '${root}' add -A && git -C '${root}' commit -m '작업 보존' && git -C '${root}' push -u origin 'keep/dirty-repo'`));
-  git(root, 'checkout', '-q', '-b', 'topic');
-  const onTopic = (await stop(root, turn)).reason.split('\n').find(line => line.startsWith('남은 dirty: ' + root));
-  assert.ok(onTopic.includes('변경을 그 브랜치에 커밋해 원격에 올리거나') && !onTopic.includes('switch -c'));
+  const guidance = /status --short 로 본다\. 이 세션이 만든 변경이면 .*비밀 파일은 커밋하지 않고, 폴더의 브랜치를 바꾸지 않는다/u;
+  const dirtyLine = async () => (await stop(root, turn)).reason.split('\n').find(line => line.startsWith('남은 dirty: ' + root));
+  for (const line of [await dirtyLine(), (git(root, 'checkout', '-q', '-b', 'topic'), await dirtyLine())]) {
+    assert.match(line, guidance);
+    assert.doesNotMatch(line, /switch|add -A|push|commit -|keep\/dirty/u);
+  }
 });
