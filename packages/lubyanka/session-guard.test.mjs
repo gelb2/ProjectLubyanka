@@ -482,6 +482,8 @@ test('the integration branch the host names is used, not develop; a behind branc
   assert.equal(blocked.decision, 'block');
   assert.match(blocked.reason, /behind: dev/u);
   assert.match(blocked.reason, /behind: prod/u);
+  assert.ok(blocked.reason.includes(`git -C '${root}' merge --ff-only 'refs/remotes/origin/dev'`), 'a branch checked out in a worktree is merged there');
+  assert.ok(blocked.reason.includes("git fetch 'origin' 'prod:prod'"), 'a branch checked out nowhere is fetched into itself');
   git(root, 'merge', '-q', '--ff-only', 'origin/dev');
   git(root, 'branch', '-f', 'prod', 'origin/prod');
   assert.deepEqual(await stop(root, [user('x'), bash('git push origin dev'), say('끝.')]), {});
@@ -890,4 +892,25 @@ test('a stash pushed to the remote as a branch is kept; a local branch alone is 
     assert.match(line, guidance);
     assert.doesNotMatch(line, /switch|add -A|push|commit -|keep\/dirty/u);
   }
+});
+
+test('a stash with untracked files is never offered for the remote; the ordinary one keeps its advice; deploy advice only checks', async () => {
+  const { root } = await repo();
+  const turn = [user('x'), bash('git push origin develop'), say('끝.')];
+  await writeFile(join(root, 'a.txt'), 'changed');
+  await writeFile(join(root, 'credentials.json'), '{}');
+  git(root, 'stash', 'push', '-q', '-u', '-m', 'with new');
+  const withNew = (await stop(root, turn)).reason.split('\n').find(line => line.startsWith('남은 stash'));
+  assert.ok(withNew.includes("git stash show -p --include-untracked 'stash@{0}'"));
+  assert.ok(withNew.includes('추적되지 않은 파일 포함') && withNew.includes('leftovers.json에 남길 이유를 적는다'));
+  assert.doesNotMatch(withNew, /git push|git branch/u);
+  git(root, 'stash', 'drop', '-q');
+  await writeFile(join(root, 'a.txt'), 'changed again');
+  git(root, 'stash', 'push', '-q', '-m', 'plain');
+  const plain = (await stop(root, turn)).reason.split('\n').find(line => line.startsWith('남은 stash'));
+  assert.ok(plain.includes("git stash show -p --include-untracked 'stash@{0}'") && /git branch 'keep\/stash-[0-9a-f]{8}' [0-9a-f]{40} && git push -u origin/u.test(plain));
+  assert.ok(!plain.includes('추적되지 않은 파일 포함'));
+  const deploy = (await stop(root, [user('x'), say('운영에 배포했습니다.')])).reason;
+  assert.doesNotMatch(deploy, /ship\.sh|deploy\.sh/u);
+  assert.match(deploy, /배포 상태 확인 명령\(배포 도구의 상태·기록 조회, 운영 주소 curl -sI\)을 실행한다/u);
 });

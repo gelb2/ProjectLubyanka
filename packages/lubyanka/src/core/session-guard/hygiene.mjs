@@ -87,12 +87,13 @@ function behindRemote(root, name) {
   if (!local) return undefined;
   let remotes = [];
   const upstream = resolveRef(root, `refs/heads/${name}@{upstream}`);
-  if (upstream) remotes = [{ ref: `${name}@{upstream}`, tip: upstream }];
+  const upstreamName = upstream && attempt(() => gitText(root, ['rev-parse', '--symbolic-full-name', `refs/heads/${name}@{upstream}`]));
+  if (upstream && upstreamName) remotes = [{ ref: upstreamName, tip: upstream }];
   else {
     const refs = attempt(() => gitText(root, ['for-each-ref', '--format=%(refname)', 'refs/remotes']), '원격 참조') ?? '';
     remotes = refs.split('\n').filter(ref => ref.endsWith('/' + name) && ref.split('/').length === 4).map(ref => ({ ref, tip: resolveRef(root, ref) })).filter(entry => entry.tip);
   }
-  for (const remote of remotes) if (remote.tip !== local && !contains(root, remote.tip, local)) return remote.ref.replace(/^refs\/remotes\//u, '');
+  for (const remote of remotes) if (remote.tip !== local && !contains(root, remote.tip, local)) return remote.ref;
   return undefined;
 }
 
@@ -122,9 +123,12 @@ export function leftovers(root, { cwd } = {}) {
   for (const stash of stashes(root)) {
     // A stash commit that a remote-tracking branch reaches is kept on the remote.
     if (attempt(() => gitText(root, ['for-each-ref', '--contains', stash.sha, '--format=%(refname)', 'refs/remotes']), `${stash.sha.slice(0, 8)}의 원격 보존 여부`)) continue;
-    const keep = shq('keep/stash-' + stash.sha.slice(0, 8));
-    found.push({ kind: 'stash', id: stash.sha, detail: `stash@{${stash.number}} ${stash.detail}`,
-      command: `git stash show -p 'stash@{${stash.number}}' 로 보고, 내용에 비밀 파일이 있으면 올리지 말고 leftovers.json에 적는다. 남길 변경이면 git branch ${keep} ${stash.sha} && git push -u origin ${keep} 로 보존하거나 leftovers.json에 적는다 (SHA ${stash.sha})` });
+    const keep = shq('keep/stash-' + stash.sha.slice(0, 8)), at = `'stash@{${stash.number}}'`;
+    const withNew = Boolean(attempt(() => gitText(root, ['rev-parse', '--verify', '-q', `${stash.sha}^3`])));
+    found.push({ kind: 'stash', id: stash.sha, detail: `stash@{${stash.number}} ${stash.detail}${withNew ? ' · 추적되지 않은 파일 포함' : ''}`,
+      command: withNew
+        ? `git stash show -p --include-untracked ${at} 로 보고, 추적되지 않은 파일이 든 stash는 원격에 올리지 말고 leftovers.json에 남길 이유를 적는다 (SHA ${stash.sha})`
+        : `git stash show -p --include-untracked ${at} 로 보고, 내용에 비밀 파일이 있으면 올리지 말고 leftovers.json에 적는다. 남길 변경이면 git branch ${keep} ${stash.sha} && git push -u origin ${keep} 로 보존하거나 leftovers.json에 적는다 (SHA ${stash.sha})` });
   }
   if (attempt(() => gitText(root, ['remote']), '원격 목록')) {
     const checked = new Set(names.map(name => `refs/heads/${name}`));
@@ -141,7 +145,11 @@ export function leftovers(root, { cwd } = {}) {
   }
   for (const name of names) {
     const remote = behindRemote(root, name);
-    if (remote) found.push({ kind: 'behind', id: name, detail: `로컬 ${name}이 ${remote}의 끝을 포함하지 않음`, command: `git fetch 뒤 git merge --ff-only ${remote} (${name}에서)` });
+    if (!remote) continue;
+    const short = remote.replace(/^refs\/remotes\//u, ''), out = trees.find(tree => tree.branch === name);
+    const command = out ? `git fetch 뒤 git -C ${shq(out.path)} merge --ff-only ${shq(remote)}`
+      : `git fetch ${shq(short.split('/')[0])} ${shq(`${name}:${name}`)}`;
+    found.push({ kind: 'behind', id: name, detail: `로컬 ${name}이 ${short}의 끝을 포함하지 않음`, command });
   }
   return found;
 }

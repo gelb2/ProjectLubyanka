@@ -6,7 +6,7 @@ const searchNames = new Set(['Grep', 'Glob', 'Read', 'WebFetch', 'WebSearch']);
 const longestPattern = 200;
 
 const guidance = {
-  deploy: ['같은 턴에 배포 명령과 배포 상태 확인(성공한 Bash)이 없다.', 'bash ship.sh && curl -sI <운영 주소>'],
+  deploy: ['같은 턴에 배포 명령과 배포 상태 확인(성공한 Bash)이 없다.', '배포 상태 확인 명령(배포 도구의 상태·기록 조회, 운영 주소 curl -sI)을 실행한다'],
   deployProgress: ['같은 턴에 배포 명령이나 배포 상태를 보는 명령(vercel inspect, gh run view 따위)이 없다.', 'vercel inspect <배포 주소> 또는 gh run view'],
   merge: ['같은 턴에 병합 명령이나 병합 확인(성공한 Bash)이 없다.', 'git branch --merged <통합 브랜치>'],
   push: ['같은 턴에 이 저장소의 git push 성공이나 원격 끝 확인이 없다.', 'git ls-remote origin'],
