@@ -351,7 +351,7 @@ test('only real, finished commands of this repository are evidence', async () =>
   // Tests: || hides a failure; cat and a bare word are no test run.
   const tested = say('시험을 통과했습니다.');
   for (const command of ['npm test || true', 'cat node_modules/.bin/vitest', 'echo npm test', 'node --test || echo failed']) assert.equal((await stop(root, [user('x'), bash(command), tested])).decision, 'block', command);
-  for (const command of ['npm test', 'npm run test -- --watch=false', 'node --test a.test.mjs', 'CI=1 npx vitest run', 'cd . && pytest -q']) assert.deepEqual(await stop(root, [user('x'), bash(command), tested]), {}, command);
+  for (const command of ['npm test', 'npm run test -- --watch=false', 'node --test a.test.mjs', 'CI=1 npm test', 'cd . && pytest -q']) assert.deepEqual(await stop(root, [user('x'), bash(command), tested]), {}, command);
   // A merge of a branch counts; abort and merge-base do not.
   const merged = say('병합했습니다.');
   assert.equal((await stop(root, [user('x'), bash('git merge --abort'), merged])).decision, 'block');
@@ -789,13 +789,40 @@ test('a failure is a summary line with a number above zero; the word in a test n
   assert.ok(text.length < 8100 && text.startsWith('aaa') && text.endsWith('# fail 0') && !text.includes('#MIDDLE#') && text.includes('가운데 생략'));
 });
 
-test('a test run is told by its shape, not by a tool name list', async () => {
+test('a test run is told by its shape: a strong shape is evidence as the last command, a weak one only with a passing summary', async () => {
   const { root } = await repo();
   const said = say('시험을 통과했습니다.');
-  for (const command of ['npm test', 'pnpm run test', 'yarn test', 'go test ./...', 'cargo test', 'swift test', 'xcodebuild test -scheme A', 'pytest -q', 'python3 -m pytest', 'vitest run', 'npx vitest run', 'node --test a.test.mjs', 'bash scripts/run-tests.sh', 'make test']) {
+  const decide = async (command, output = 'ok') => (await stop(root, [user('x'), bash(command, { output }), said])).decision;
+  // Strong: the command alone is enough.
+  for (const command of ['npm test', 'pnpm test', 'yarn run test', 'node --test a.test.mjs', 'pytest -q', 'python -m pytest', 'go test ./...', 'cargo test', 'swift test', 'xcodebuild test -scheme X', 'make test']) {
+    assert.equal(await decide(command), undefined, command);
+  }
+  // Weak: the arguments only hint at tests, so the output must show a passing summary.
+  for (const command of ['npx vitest run', 'npx playwright test', 'bash scripts/run-tests.sh']) {
+    assert.equal(await decide(command), 'block', command + ' without a summary');
+    assert.equal(await decide(command, '5 passed'), undefined, command + ' with one');
+  }
+  assert.equal(await decide('go build ./... && go vet ./...', 'ok\tpkg\t0.1s'), 'block');
+  assert.equal(await decide('npx vitest run', 'ok  \tpkg\t0.1s'), undefined);
+  assert.equal(await decide('xcodebuild -scheme X build-for-testing', '** TEST SUCCEEDED **'), undefined);
+  assert.equal(await decide('npx vitest run', '** TEST FAILED **'), 'block');
+  assert.equal(await decide('npx vitest run', 'FAIL\tpkg\t0.1s\n0 failures'), 'block');
+  // None: commands that only mention tests or tools.
+  for (const command of ['test -f package.json', 'which pytest', 'type pytest', 'man test', 'pip install pytest', 'npm install -D vitest', 'npm ls vitest', 'npm view vitest version', 'export TESTING=1',
+    'jq .scripts.test package.json', 'sqlite3 test.db .tables', 'docker run test-image', 'python -c "print(1)" test', 'ls test', 'cat tests/a.js', 'grep test README', 'mkdir tests', 'git log --grep test',
+    'curl https://example.com/test', 'npm run build', 'echo test']) {
+    assert.equal(await decide(command), 'block', command);
+  }
+});
+
+test('a deploy word is a program, a script a program runs, the script after run, or the one word of make; not a file tool\'s name or a checked script', async () => {
+  const { root } = await repo();
+  await writeFile(join(root, 'dirty.txt'), 'x');
+  const said = say('끝.');
+  for (const command of ['shellcheck deploy.sh', 'test -f deploy.sh', 'pushd release', 'scp ship.sh host:/tmp', 'rmdir release', 'realpath deploy.sh', 'bat deploy.sh', 'nl deploy.sh', 'bash -n deploy.sh', 'sh -c "echo deploy.sh"']) {
     assert.deepEqual(await stop(root, [user('x'), bash(command), said]), {}, command);
   }
-  for (const command of ['ls test', 'cat tests/a.js', 'grep test README', 'mkdir tests', 'git log --grep test', 'curl https://example.com/test', 'npm run build', 'echo test']) {
+  for (const command of ['bash ship.sh', 'npm run deploy', 'make release', './deploy.sh', 'vercel --prod']) {
     assert.equal((await stop(root, [user('x'), bash(command), said])).decision, 'block', command);
   }
 });

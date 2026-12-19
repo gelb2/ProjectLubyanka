@@ -167,11 +167,12 @@ const deployWord = /^(?:.*\/)?(?:deploy|release|ship)(?:\.(?:sh|mjs|cjs|js|ts|py
 const deployTools = new Set(['vercel', 'netlify', 'firebase', 'fly', 'flyctl', 'wrangler']);
 // Programs that read, list, move or search files: a deploy or test word they get is a name, not something they run.
 const fileTools = new Set(['ls', 'mkdir', 'head', 'tail', 'cat', 'rm', 'cp', 'mv', 'code', 'open', 'less', 'vi', 'vim', 'nano', 'touch', 'stat', 'file',
-  'grep', 'rg', 'find', 'echo', 'printf', 'wc', 'sed', 'awk', 'chmod', 'git', 'curl', 'wget', 'diff', 'tar', 'zip', 'ln', 'du', 'tree']);
+  'grep', 'rg', 'find', 'echo', 'printf', 'wc', 'sed', 'awk', 'chmod', 'git', 'curl', 'wget', 'diff', 'tar', 'zip', 'ln', 'du', 'tree',
+  'test', '[', 'pushd', 'popd', 'rmdir', 'realpath', 'shellcheck', 'scp', 'rsync', 'bat', 'nl', 'readlink', 'basename', 'dirname', 'man', 'which', 'type', 'whereis']);
 const operands = action => action.words.slice(1).filter(word => !word.startsWith('-'));
 
-// A deploy word counts as the program, as the script after `run`, or as the first operand of a program that runs things;
-// never as the name a file tool gets.
+// A deploy word counts as the program, as the script after `run`, as the script a program runs (not one it only checks),
+// or as the one word after a program that is no file tool (`make release`); never as the name a file tool gets.
 export function isDeploy(action, ctx) {
   if (action.inert || action.orFollowed || action.program === 'git') return false;
   const [first, second, third] = action.words;
@@ -180,7 +181,10 @@ export function isDeploy(action, ctx) {
   if (deployWord.test(first)) return true;
   if (fileTools.has(action.program)) return false;
   if (second === 'run' && deployWord.test(third ?? '')) return true;
-  return deployWord.test(operands(action)[0] ?? '');
+  const script = operands(action)[0];
+  const checking = action.words.some(word => ['-n', '--check', '-c', '--dry-run'].includes(word));
+  if (!checking && script !== undefined && (script.startsWith('./') || /\.\w+$/u.test(script)) && deployWord.test(script)) return true;
+  return deployWord.test(second ?? '');
 }
 export function isDeployStatus(action, ctx) {
   if (action.inert || action.orFollowed) return false;
@@ -192,25 +196,27 @@ export function isDeployStatus(action, ctx) {
 export const isFetch = action => !action.inert && !action.orFollowed && ['curl', 'wget'].includes(action.program) && action.words.some(word => /^https?:\/\//iu.test(word));
 
 // A failure is a summary line with a number above zero, not the word in a test's name.
-const bad = /# fail [1-9]\d*|\b[1-9]\d* failed\b|\b[1-9]\d* failing\b|Tests:.*\b[1-9]\d* failed|test result: FAILED/u;
-const passed = text => /# fail 0\b/u.test(text) || /\b0 failing\b/u.test(text) || /\d+ passed/u.test(text) || /Tests:\s+\d+ passed/u.test(text) || /test result: ok/u.test(text);
+const bad = /# fail [1-9]\d*|\b[1-9]\d* failed\b|\b[1-9]\d* failing\b|Tests:.*\b[1-9]\d* failed|test result: FAILED|TEST FAILED|^FAIL\t|\b[1-9]\d* failures\b/mu;
+const passed = text => /# fail 0\b/u.test(text) || /\b0 failures\b/u.test(text) || /TEST SUCCEEDED/u.test(text) || /^ok\s*\t/mu.test(text) || /\b0 failing\b/u.test(text) || /\d+ passed/u.test(text) || /Tests:\s+\d+ passed/u.test(text) || /test result: ok/u.test(text);
 
-// A test run has the shape of one: a program named for tests, a node --test, or `test` in the subcommand place.
+// A test run has a strong shape (a program named for tests, `test` as the subcommand, `run test`, node --test, -m <runner>),
+// a weak one (`test` somewhere in the arguments of a program that is no file tool), or none.
 function runsTests(action) {
-  if (action.program === 'node') return action.words.includes('--test');
-  if (/test/iu.test(action.program)) return true;
+  if (action.program === 'node') return action.words.includes('--test') ? 'strong' : false;
+  if (action.program !== 'test' && action.program !== '[' && /test/iu.test(action.program)) return 'strong';
   if (fileTools.has(action.program)) return false;
-  const [, second, third] = action.words, places = operands(action).slice(0, 2);
-  if (second === 'run' && /test/iu.test(basename(third ?? ''))) return true;
-  return places.some(word => /test/iu.test(basename(word)));
+  const [, second, third] = action.words, module = action.words[action.words.indexOf('-m') + 1];
+  if (second === 'test' || (second === 'run' && third === 'test') || (action.words.includes('-m') && /test/iu.test(module ?? ''))) return 'strong';
+  return action.words.slice(1).some(word => /test/iu.test(basename(word))) ? 'weak' : false;
 }
 
 // A test run is evidence when the call's output shows a passing summary and no failure mark anywhere, wherever
 // the command stands in the line. Without a summary it counts only as the last command, not followed by ||, & or ;.
 export function isTest(action) {
-  if (action.inert || !runsTests(action)) return false;
+  const shape = action.inert ? false : runsTests(action);
+  if (!shape) return false;
   const text = action.use?.result?.text ?? '';
   if (bad.test(text)) return false;
   if (passed(text)) return true;
-  return !action.orFollowed && action.op === null;
+  return shape === 'strong' && !action.orFollowed && action.op === null;
 }
