@@ -164,20 +164,23 @@ export function isMerge(action, ctx) {
     action.program === 'gh' && !action.orFollowed && action.words[1] === 'pr' && action.words[2] === 'merge' && !action.words.includes('--help') && ghHere(action, ctx);
 }
 const deployWord = /^(?:.*\/)?(?:deploy|release|ship)(?:\.(?:sh|mjs|cjs|js|ts|py|rb)|:[\w-]+)?$/u;
-const runners = new Set(['bash', 'sh', 'zsh', 'node', 'make']);
 const deployTools = new Set(['vercel', 'netlify', 'firebase', 'fly', 'flyctl', 'wrangler']);
-// A deploy word counts as the program or as the script a runner starts, never as an argument of ls, rm, head or an editor.
+// Programs that read, list, move or search files: a deploy or test word they get is a name, not something they run.
+const fileTools = new Set(['ls', 'mkdir', 'head', 'tail', 'cat', 'rm', 'cp', 'mv', 'code', 'open', 'less', 'vi', 'vim', 'nano', 'touch', 'stat', 'file',
+  'grep', 'rg', 'find', 'echo', 'printf', 'wc', 'sed', 'awk', 'chmod', 'git', 'curl', 'wget', 'diff', 'tar', 'zip', 'ln', 'du', 'tree']);
+const operands = action => action.words.slice(1).filter(word => !word.startsWith('-'));
+
+// A deploy word counts as the program, as the script after `run`, or as the first operand of a program that runs things;
+// never as the name a file tool gets.
 export function isDeploy(action, ctx) {
   if (action.inert || action.orFollowed || action.program === 'git') return false;
   const [first, second, third] = action.words;
   if (action.program === 'gh') return second === 'release' && third === 'create' && ghHere(action, ctx);
   if (deployTools.has(action.program)) return action.words.includes('--prod') || second === 'deploy';
   if (deployWord.test(first)) return true;
-  const script = action.words.slice(1).find(word => !word.startsWith('-'));
-  if (runners.has(action.program)) return script !== undefined && deployWord.test(script);
-  if (action.program === 'npm') return second === 'run' && deployWord.test(third ?? '');
-  if (['pnpm', 'yarn'].includes(action.program)) return deployWord.test(second === 'run' ? third ?? '' : second ?? '');
-  return false;
+  if (fileTools.has(action.program)) return false;
+  if (second === 'run' && deployWord.test(third ?? '')) return true;
+  return deployWord.test(operands(action)[0] ?? '');
 }
 export function isDeployStatus(action, ctx) {
   if (action.inert || action.orFollowed) return false;
@@ -192,17 +195,14 @@ export const isFetch = action => !action.inert && !action.orFollowed && ['curl',
 const bad = /# fail [1-9]\d*|\b[1-9]\d* failed\b|\b[1-9]\d* failing\b|Tests:.*\b[1-9]\d* failed|test result: FAILED/u;
 const passed = text => /# fail 0\b/u.test(text) || /\b0 failing\b/u.test(text) || /\d+ passed/u.test(text) || /Tests:\s+\d+ passed/u.test(text) || /test result: ok/u.test(text);
 
+// A test run has the shape of one: a program named for tests, a node --test, or `test` in the subcommand place.
 function runsTests(action) {
-  const [, second, third] = action.words, name = action.program;
-  if (['npm', 'pnpm', 'yarn'].includes(name)) return second === 'test' || (second === 'run' && third === 'test');
-  if (name === 'node') return action.words.includes('--test');
-  if (['pytest', 'vitest'].includes(name)) return true;
-  if (['npx', 'pnpm', 'yarn', 'bunx'].includes(name) && ['pytest', 'vitest'].includes(second)) return true;
-  if (/^python3?$/u.test(name)) return second === '-m' && third === 'pytest';
-  if (name === 'playwright') return second === 'test';
-  if (['go', 'cargo', 'swift'].includes(name)) return second === 'test';
-  if (name === 'xcodebuild') return action.words.includes('test');
-  return false;
+  if (action.program === 'node') return action.words.includes('--test');
+  if (/test/iu.test(action.program)) return true;
+  if (fileTools.has(action.program)) return false;
+  const [, second, third] = action.words, places = operands(action).slice(0, 2);
+  if (second === 'run' && /test/iu.test(basename(third ?? ''))) return true;
+  return places.some(word => /test/iu.test(basename(word)));
 }
 
 // A test run is evidence when the call's output shows a passing summary and no failure mark anywhere, wherever

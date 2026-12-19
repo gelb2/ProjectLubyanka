@@ -788,3 +788,14 @@ test('a failure is a summary line with a number above zero; the word in a test n
   const text = readTurn(path).toolUses[0].result.text;
   assert.ok(text.length < 8100 && text.startsWith('aaa') && text.endsWith('# fail 0') && !text.includes('#MIDDLE#') && text.includes('가운데 생략'));
 });
+
+test('a test run is told by its shape, not by a tool name list', async () => {
+  const { root } = await repo();
+  const said = say('시험을 통과했습니다.');
+  for (const command of ['npm test', 'pnpm run test', 'yarn test', 'go test ./...', 'cargo test', 'swift test', 'xcodebuild test -scheme A', 'pytest -q', 'python3 -m pytest', 'vitest run', 'npx vitest run', 'node --test a.test.mjs', 'bash scripts/run-tests.sh', 'make test']) {
+    assert.deepEqual(await stop(root, [user('x'), bash(command), said]), {}, command);
+  }
+  for (const command of ['ls test', 'cat tests/a.js', 'grep test README', 'mkdir tests', 'git log --grep test', 'curl https://example.com/test', 'npm run build', 'echo test']) {
+    assert.equal((await stop(root, [user('x'), bash(command), said])).decision, 'block', command);
+  }
+});

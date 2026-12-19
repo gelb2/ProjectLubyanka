@@ -11,7 +11,7 @@ const guidance = {
   merge: ['같은 턴에 병합 명령이나 병합 확인(성공한 Bash)이 없다.', 'git branch --merged <통합 브랜치>'],
   push: ['같은 턴에 이 저장소의 git push 성공이나 원격 끝 확인이 없다.', 'git ls-remote origin'],
   commit: ['같은 턴에 이 저장소의 git commit 성공이나 커밋 확인이 없다.', 'git log -1 --stat'],
-  test: ['같은 턴에 시험 명령 성공이 없다(|| 로 실패를 덮은 시험은 세지 않는다).', 'npm test'],
+  test: ['같은 턴에 시험 명령 성공이 없다(|| 로 실패를 덮은 시험은 세지 않는다).', '이 프로젝트의 시험 명령을 실행하고 통과 요약이 보이게 하라'],
   cleanup: ['같은 턴에 git worktree list, git status, git stash list 실행이 셋 다 없다.', 'git worktree list && git status --short && git stash list'],
   absence: ['같은 턴에 검색·열기 도구나 명령 실행이 없다.', 'grep -rn <대상> . 또는 Read·WebFetch로 직접 확인'],
 };
