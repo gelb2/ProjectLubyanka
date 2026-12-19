@@ -33,6 +33,7 @@ const usage = [
     'lubyanka install-hooks <Git 루트> --accept-remotes --reason <확인한 내용>',
     'lubyanka session-run <Git 루트> <지시 파일> [승인 대기 중인 세션 ID]',
     'lubyanka session-install <Git 루트> [--workspace 세션폴더] [--allow-workflow]',
+    'lubyanka guard-install <Git 루트> [--shared] [--integration <브랜치>] [--release <브랜치>]',
     'lubyanka contract <gost.json> [scope.json]',
     'lubyanka razbor <Git 루트> <configure 설정|status|drain|ratify 서명|reject 서명>',
     'lubyanka intake <Git 루트> <scan 지시폴더|status|approve 답변파일>',
@@ -112,7 +113,7 @@ async function main() {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
     options: {
-      workspace: { type: 'string' }, 'allow-workflow': { type: 'boolean' },
+      workspace: { type: 'string' }, 'allow-workflow': { type: 'boolean' }, shared: { type: 'boolean' }, integration: { type: 'string' }, release: { type: 'string' },
       resume: { type: 'boolean' }, kind: { type: 'string' },
       'manual-file': { type: 'string' }, 'scenario-file': { type: 'string' },
       'accept-tip': { type: 'string' }, 'accept-release-tip': { type: 'string' }, 'accept-remotes': { type: 'boolean' }, reason: { type: 'string' },
@@ -122,7 +123,7 @@ async function main() {
   const [action, path, arg, source, ...extra] = positionals;
   // Evidence commits are named only by `--evidence` and `--add-evidence` (repeated for several): a word after them is no commit (decision 134).
   const closing = action === 'ledger' && arg === 'close';
-  if (!path || extra.length || (closing && source !== undefined) || (action !== 'session-install' && (values.workspace || values['allow-workflow'])) || (action !== 'begin' && (values.resume || values.kind)) ||
+  if (!path || extra.length || (closing && source !== undefined) || (action !== 'guard-install' && (values.shared || values.integration !== undefined || values.release !== undefined)) || (action !== 'session-install' && (values.workspace || values['allow-workflow'])) || (action !== 'begin' && (values.resume || values.kind)) ||
       (action !== 'verify' && (values['manual-file'] !== undefined || values['scenario-file'] !== undefined)) ||
       (action !== 'install-hooks' && !closing && values.reason !== undefined) ||
       (action !== 'install-hooks' && (values['accept-tip'] !== undefined || values['accept-release-tip'] !== undefined || values['accept-remotes'] !== undefined)) ||
@@ -140,6 +141,7 @@ async function main() {
     return report({ status: 'valid', version: policy.version });
   }
   const root = await realpath(path);
+  if (action === 'guard-install' && !arg) return report(await (await import('./src/core/session-guard/install.mjs')).guardInstall(root, { shared: values.shared, integration: values.integration, release: values.release }));
   // Before any task logic: what stands here now is what an earlier version left (decision 35).
   await ensureInventory(root);
   if (action !== 'install-hooks') await ensureConnected(root);
