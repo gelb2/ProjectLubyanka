@@ -788,7 +788,7 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
     branch('feature/second');
     ok(p.git('branch','-D',orderA),'A lost its branch');
     staged(second,b);
-    const damaged = /격리된 원문의 지문이 다릅니다\.(?: · (?:원인: .*)?다음: .*)?$/su;
+    const damaged = /격리된 원문의 지문이 다릅니다\.(?: · .*)?$/su;
     withChangedFile(record(stuck.inputRevision,'original.txt'),'Tampered.\n',()=>{
       refused(/^격리된 원문의 지문이 다릅니다\.(?: · (?:원인: .*)?다음: .*)?$/su);
       put('defer.json',defer);

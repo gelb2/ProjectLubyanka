@@ -6,7 +6,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { mkdtemp, readFile, readdir, realpath, rm, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { validateECN } from '../packages/lubyanka/ecn.mjs';
 import { auditDir } from '../packages/lubyanka/razbor-evidence.mjs';
 import { decisionMessage, decisionMessageV2, decide, configure, status, summary, signingMessage, rotationMessage, fingerprintOf, deliver } from '../packages/lubyanka/razbor.mjs';
@@ -219,8 +219,19 @@ test('a journal edit that names another Git object is refused, and the next step
   assert.deepEqual((await status(root)).pending,[]);
 });
 
+// configure() records the audit CLIs it finds on PATH, and a CI runner has none. These tests bring their own: nothing runs them.
+async function standInClis(t,root) {
+  const bin=join(root,'stand-in-cli');
+  await mkdir(bin);
+  for (const name of ['claude','codex']) await writeFile(join(bin,name),'#!/usr/bin/env node\nprocess.exit(1);\n',{mode:0o755});
+  const path=process.env.PATH;
+  process.env.PATH=bin+delimiter+path;
+  t.after(()=>{process.env.PATH=path;});
+}
+
 test('a private key in the place of the public key is refused, and a stored one stops the decisions',async(t)=>{
   const {root,dir,proposals:[proposal],submit,privateKey}=await auditedRepository(t,[edit('ADD',{pointer:'/protected_paths/-',value:'tools/**'})]);
+  await standInClis(t,root);
   const secret=privateKey.export({type:'pkcs8',format:'pem'});
   const settings=join(dir,'settings.json');
   const input={provider:'claude',image:'native',batch:5,recent:5,targets:[],publicKey:secret};
@@ -240,6 +251,7 @@ test('a private key in the place of the public key is refused, and a stored one 
 
 test('a private key given as an object is refused, and a stored private key names the one way out when the key is changed',async(t)=>{
   const {dir,root,privateKey}=await auditedRepository(t,[edit('ADD',{pointer:'/protected_paths/-',value:'tools/**'})]);
+  await standInClis(t,root);
   const settings=join(dir,'settings.json');
   const input={provider:'claude',image:'native',batch:5,recent:5,targets:[]};
   await rm(join(dir,'control.json'));
@@ -253,6 +265,7 @@ test('a private key given as an object is refused, and a stored private key name
 
 test('the registered key signs the change of the key; a change without it is refused with the way',async(t)=>{
   const {root,dir}=await auditedRepository(t,[edit('ADD',{pointer:'/protected_paths/-',value:'tools/**'})]);
+  await standInClis(t,root);
   const settings=join(dir,'settings.json');
   const first=generateKeyPairSync('ed25519');
   const input={provider:'claude',image:'native',batch:5,recent:5,targets:[],publicKey:first.publicKey.export({type:'spki',format:'pem'})};
