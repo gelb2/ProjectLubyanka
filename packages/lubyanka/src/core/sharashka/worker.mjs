@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { Worker, parentPort, workerData } from 'node:worker_threads';
-import { baseFile, latest, providerModelsFor, publish, resumeRun, settingsCommit, taskLock } from '../gosplan/gosplan.mjs';
+import { baseFile, damagedRecordNext, latest, providerModelsFor, publish, resumeRun, settingsCommit, taskLock } from '../gosplan/gosplan.mjs';
 import { changedDocumentSpan, readProductDocument } from '../gosplan/product-documents.mjs';
 import { runPacket,command, git, gitText, imageId } from '../shared/lab.mjs';
 import { hash, json,stateDir } from '../shared/project.mjs';
@@ -36,12 +36,15 @@ const amendmentInstruction = ' The controller applies the entries marked amend. 
 // A long or multi-line note is recorded as one line. The candidate's files decide its fate.
 export const recordedDissent = text => text.replace(/\s+/gu,' ').trim().slice(0,500);
 
+// A task does not carry its ledger's campaign id: the next step says where to read it.
+const lockNext = () => damagedRecordNext('<campaign 앞 12자(gosplan status가 보여 줍니다)>');
+
 export async function lockedPacket(root, task) {
-  if (hash(JSON.stringify(task.lockHashes)) !== task.lockHash) throw refusal('WORKER-LOCK-DIGEST', 'INTEGRITY', '원장의 잠금 지문이 다릅니다.', {cause: '과업의 잠금 지문 목록이 원장이 적은 잠금 지문과 다릅니다.'});
+  if (hash(JSON.stringify(task.lockHashes)) !== task.lockHash) throw refusal('WORKER-LOCK-DIGEST', 'INTEGRITY', '원장의 잠금 지문이 다릅니다.', {cause: '과업의 잠금 지문 목록이 원장이 적은 잠금 지문과 다릅니다.', next: lockNext()});
   const locked = {};
   for (const [name, digest] of Object.entries(task.lockHashes)) {
     const bytes = await readFile(join(taskLock(root, task), name));
-    if (hash(bytes) !== digest) throw refusal('WORKER-LOCKED-FILE', 'INTEGRITY', `봉인한 자료가 바뀌었습니다 · ${name}`, {cause: `봉인한 잠금 파일이 발령 때의 지문과 다릅니다.`});
+    if (hash(bytes) !== digest) throw refusal('WORKER-LOCKED-FILE', 'INTEGRITY', `봉인한 자료가 바뀌었습니다 · ${name}`, {cause: `봉인한 잠금 파일이 발령 때의 지문과 다릅니다.`, next: lockNext()});
     locked[name] = ['raw_order.txt','orders.md'].includes(name) ? bytes.toString('utf8') : json(bytes, name);
   }
   return locked;

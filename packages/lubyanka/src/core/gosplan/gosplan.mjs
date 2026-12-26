@@ -1021,6 +1021,9 @@ export function measurementChannelFor(config, platform = process.platform) {
   return { channel: 'file', warning: '이 과업의 측정은 파일 통로로 봉인됩니다. 후보가 측정값을 위조할 수 있어 관측 기록에 forgeable 표시가 붙습니다 · 원인: 서술자 통로는 ' + descriptorPlatform + '에서만 시험했고 이 플랫폼은 ' + platform + '입니다 · 다음: 이 플랫폼에서 서술자 통로를 확인했다면 통합 브랜치의 ' + configName + '에 "measurementChannel": "descriptor"를 적어 켜세요.' };
 }
 
+// What to do when a record of an unfinished ledger is not what was issued. Both ways were run for each refusal that says this.
+export const damagedRecordNext = campaign => `백업이 있으면 되돌리세요. 없고 이 원장이 끝나지 않았으면 둘 가운데 하나를 하세요. (1) 이 원장의 브랜치에서 같은 지시로 begin부터 verify plan까지 다시 한 뒤 gosplan replace <지시 폴더>를 실행하기; (2) lubyanka ledger <Git 루트> close --campaign ${campaign} --reason "<사유>"로 이 원장을 닫고, 통합 브랜치의 끝에서 새 브랜치를 만들어 같은 지시로 begin부터 다시 발령하기.`;
+
 export async function dispatch(root) {
   const ledger = await latest(root);
   if (!ledger) throw refusal('GOSPLAN-LEDGER-MISSING-PREPARE', 'STATE', '먼저 고스플란 원장을 준비하세요.', {cause: '아직 이 저장소에 고스플란 원장이 없습니다.', next: 'gosplan prepare <지시 폴더>로 원장을 준비한 뒤 dispatch를 다시 실행하세요.'});
@@ -1039,10 +1042,10 @@ export async function dispatch(root) {
   const inputs = {};
   for (const [name, digest] of Object.entries(ledger.digests)) {
     inputs[name] = await controlFile(source, name);
-    if (hash(inputs[name]) !== digest) throw refusal('GOSPLAN-SEALED-INPUT', 'INTEGRITY', `봉인한 입력이 변경되었습니다 · ${name}`, {cause: '발령 때 봉인한 입력이 지금 저장된 것과 다릅니다.'});
+    if (hash(inputs[name]) !== digest) throw refusal('GOSPLAN-SEALED-INPUT', 'INTEGRITY', `봉인한 입력이 변경되었습니다 · ${name}`, {cause: '발령 때 봉인한 입력이 지금 저장된 것과 다릅니다.', next: damagedRecordNext(ledger.campaign.slice(0,12))});
   }
   const raw = ledger.intakeSeal ? inputs['original.txt'].subarray(task.rawStart,task.rawEnd) : inputs['orders.md'].subarray(task.start, task.end);
-  if (hash(raw) !== task.rawHash) throw refusal('GOSPLAN-SECTION-DIGEST', 'INTEGRITY', '원문 구간이 원장과 다릅니다.', {cause: '과업의 원문 구간 지문이 원장에 적힌 것과 다릅니다.'});
+  if (hash(raw) !== task.rawHash) throw refusal('GOSPLAN-SECTION-DIGEST', 'INTEGRITY', '원문 구간이 원장과 다릅니다.', {cause: '과업의 원문 구간 지문이 원장에 적힌 것과 다릅니다.', next: damagedRecordNext(ledger.campaign.slice(0,12))});
   const policy = validateGost(json(inputs['gost.json'], 'gost.json'));
   verifyGoalReferences(policy,path=>baseFile(root,ledger.head,path));
   policy.method_locks = [...new Set([...policy.method_locks,...(ledger.invariants ?? []).map(row=>row.quote)])];
@@ -1050,9 +1053,9 @@ export async function dispatch(root) {
   if (task.expandedScope) {
     const expansion=task.expandedScope;
     const data=await controlFile(recordDir(root,expansion.revision),'scope-expansion.json');
-    if (hash(data)!==expansion.digest) throw refusal('GOSPLAN-EXPANSION-DIGEST', 'INTEGRITY', '확장 범위 영수증 지문 오류', {cause: '범위 확장 영수증의 지문이 원장의 기록과 다릅니다.'});
+    if (hash(data)!==expansion.digest) throw refusal('GOSPLAN-EXPANSION-DIGEST', 'INTEGRITY', '확장 범위 영수증 지문 오류', {cause: '범위 확장 영수증의 지문이 원장의 기록과 다릅니다.', next: damagedRecordNext(ledger.campaign.slice(0,12))});
     const receipt=json(data,'범위 확장');
-    if (receipt.task!==task.id || receipt.path!==expansion.path || receipt.originHead!==ledger.originHead) throw refusal('GOSPLAN-EXPANSION-BOUND', 'INTEGRITY', '확장 범위의 원장 결합 오류', {cause: '범위 확장 영수증이 이 원장의 과업·경로·기준 커밋과 맞지 않습니다.'});
+    if (receipt.task!==task.id || receipt.path!==expansion.path || receipt.originHead!==ledger.originHead) throw refusal('GOSPLAN-EXPANSION-BOUND', 'INTEGRITY', '확장 범위의 원장 결합 오류', {cause: '범위 확장 영수증이 이 원장의 과업·경로·기준 커밋과 맞지 않습니다.', next: damagedRecordNext(ledger.campaign.slice(0,12))});
     originalScope.read=originalScope.read.filter(p=>p!==expansion.path);
     originalScope.write.push(expansion.path);
   }

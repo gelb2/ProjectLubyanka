@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { command, git, gitText } from './lab.mjs';
 import { readRegularFile, resolveDocument } from './lifecycle.mjs';
 import { firstOfRecord, isStamped, kindOfFile, preUpgradeName, read as readFormat, stamp } from './formats.mjs';
-import { refusal, SAME } from './refusal.mjs';
+import { refusal, SAME, isRefusal } from './refusal.mjs';
 const fixConfig = what => `통합 브랜치의 lubyanka.json에서 ${what}를 고쳐 반영한 뒤 같은 명령을 다시 실행하세요.`;
 
 export const configName = 'lubyanka.json';
@@ -326,6 +326,8 @@ export async function hookEvidence(root) {
   }
   try { return (await readdir(join(dir, 'tip-acceptances'))).length > 0; } catch (error) { return error.code !== 'ENOENT' && error.code !== 'ENOTDIR'; }
 }
+// An error that another message carries in parentheses. A refusal gives its head only: its next step is not the one of the message around it.
+export const wrappedHead = error => isRefusal(error) ? error.head : error.message.split('\n')[0];
 const trace = '훅을 연결한 흔적(훅 영수증, 훅 원본 기록, 승인 영수증 중 남은 것)';
 export const lostTipRecord = (tip, why) => '통합 브랜치의 기준 기록(integration-tip.json)을 ' + why + ' · ' + trace + '이 남아 있어 첫 설치로 보지 않습니다 · 현재 끝 ' + tip.slice(0, 12) +
   '. 다음: 변경 내용을 확인한 뒤 터미널에서 lubyanka install-hooks <Git 루트> --accept-tip ' + tip + ' --reason "<확인한 내용>"을 실행하세요. 세션과 자동 연결은 이 기준을 옮기지 않습니다.';
@@ -339,7 +341,7 @@ export async function checkIntegrationTip(root, tip) {
   try { record = await recordedTips(root, 'integration-tip.json', '통합 브랜치 기록'); }
   catch (error) {
     if (error.code === 'FORMAT_NEWER' || !tip) throw error;
-    throw new Error(lostTipRecord(tip, '읽을 수 없습니다(' + error.message.split('\n')[0] + ')'));
+    throw new Error(lostTipRecord(tip, '읽을 수 없습니다(' + wrappedHead(error) + ')'));
   }
   if (record === null && tip && await hookEvidence(root)) throw new Error(lostTipRecord(tip, '찾을 수 없습니다'));
   seen('통합', record?.tips, tip);
@@ -358,7 +360,7 @@ export async function checkReleaseTip(root, branch, tip) {
   try { record = await recordedTips(root, 'release-tip.json', '배포 브랜치 기록'); }
   catch (error) {
     if (error.code === 'FORMAT_NEWER' || !tip) throw error;
-    throw new Error(lostReleaseRecord(branch, tip, '읽을 수 없습니다(' + error.message.split('\n')[0] + ')'));
+    throw new Error(lostReleaseRecord(branch, tip, '읽을 수 없습니다(' + wrappedHead(error) + ')'));
   }
   if (record === null && tip && await hookEvidence(root)) throw new Error(lostReleaseRecord(branch, tip, '찾을 수 없습니다'));
   if (record?.branch === branch) seen('배포', record.tips, tip);
@@ -369,7 +371,7 @@ export async function checkRemotesRecord(root) {
     if (await recordedRemotes(root) === null && await hookEvidence(root)) throw Object.assign(new Error(lostRemotesRecord('찾을 수 없습니다')), { lost: true });
   } catch (error) {
     if (error.code === 'FORMAT_NEWER' || error.lost) throw error;
-    throw new Error(lostRemotesRecord('읽을 수 없습니다(' + error.message.split('\n')[0] + ')'));
+    throw new Error(lostRemotesRecord('읽을 수 없습니다(' + wrappedHead(error) + ')'));
   }
 }
 // The three records install-hooks keeps, those that are on disk whether readable or not.

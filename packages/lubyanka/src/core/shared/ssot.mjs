@@ -110,7 +110,7 @@ export function sealDocuments(root, head, policy, scope, checks) {
     for (const id of document.verified_by) {
       const {port,cmd:declared}=bindingCommand(checks,id);
       const cmd=port ? commandArgs(declared) : declared;
-      if (row.verified_by && !port) throw refusal('SSOT-POLICY-VERIFIER', 'INPUT', `호스트 정책의 SSOT 검증 ID 누락 · ${id}`, { cause: 'ssot_docs가 가리키는 검증 ID가 verify_commands에 없습니다.', next: fixChecks('verify_commands') });
+      if (row.verified_by && !port) throw refusal('SSOT-POLICY-VERIFIER', 'INPUT', `호스트 정책의 SSOT 검증 ID 누락 · ${id}`, { cause: 'ssot_docs가 가리키는 검증 ID가 verify_commands에 없습니다.', next: fixPolicy('verify_commands') });
       if (!Array.isArray(cmd) || !cmd.every(a=>typeof a==='string')) throw refusal('SSOT-COMMAND', 'INPUT', `SSOT 검증 명령 누락 · ${id}`, { cause: '그 검증 ID의 명령이 문자열 배열이 아니거나 없습니다.', next: fixChecks('verify_commands 또는 bindings') });
       for (const file of cmd.filter(a=>tracked.includes(a))) {
         if (verifierFile(document,port,cmd,file) && !policy.protected_paths.some(path=>protectedPath(path,file))) throw refusal('SSOT-PROTECT', 'POLICY', `SSOT 검증 파일을 보호하세요 · ${file}`, { cause: '검증기가 쓰는 파일이 protected_paths에 없습니다.', next: fixPolicy('protected_paths') });

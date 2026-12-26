@@ -284,7 +284,7 @@ test('unclassified() keeps the original message and adds a next step', () => {
   assert.equal(unclassified(planned), planned);
   assert.match(unclassified('plain string').message, /^plain string · 다음: /u);
   // A message that already says what to do next keeps it as the only one, and is not called unclassified.
-  for (const said of ['머리말 · 원인: 이유 · 다음: 고치세요.', '머리말\n다음: 고치세요.']) {
+  for (const said of ['머리말 · 원인: 이유 · 다음: 고치세요.', '머리말\n다음: 고치세요.', '머리말입니다. 다음: 고치세요.']) {
     const kept = unclassified(new Error(said));
     assert.equal(kept.message, said);
     assert.equal(isRefusal(kept), true);
@@ -298,6 +298,10 @@ test('unclassified() keeps the original message and adds a next step', () => {
   // What a child process refused is passed on as it said it.
   assert.equal(relayed('프로젝트의 기존 실행 권한 설정과 충돌합니다.', 'X-Y').message, '프로젝트의 기존 실행 권한 설정과 충돌합니다.');
   assert.equal(relayed('머리말 · 다음: 고치세요.', 'X-Y').message, '머리말 · 다음: 고치세요.');
+  // The child's next step in the form "…. 다음: " counts as one: what it said is a refusal and gets no second one.
+  const child = relayed('머리말입니다. 다음: 고치세요.', 'X-Y');
+  assert.equal(isRefusal(child), true);
+  assert.equal(unclassified(child).message, '머리말입니다. 다음: 고치세요.');
 });
 
 test('no default next step names a command that does not exist', () => {

@@ -2,7 +2,9 @@ import {createHash} from 'node:crypto';
 // The host owns the rule text, command and file selectors. This module owns their contracts.
 import {Script} from 'node:vm';
 import {refusal} from './refusal.mjs';
-const fixPolicy=key=>`통합 브랜치의 lubyanka.json(또는 gost.json)에서 ${key}를 고쳐 반영한 뒤 같은 명령을 다시 실행하세요.`;
+// These keys are keys of the policy file, not of lubyanka.json: the one tracked at the host root, or for a v1 or v2 policy the order folder's.
+const policyFile='정책 파일(호스트 루트에 추적한 gost.json 또는 lubyanka.manifest.json';
+const fixPolicy=key=>`${policyFile}, v1·v2에서 호스트 루트에 없으면 지시 폴더의 gost.json)에서 ${key}를 고친 뒤 같은 명령을 다시 실행하세요. 호스트 루트의 파일은 통합 브랜치에 반영해야 합니다.`;
 
 // The generation of the rules that judge the rest of a ledger's tasks. 5 is the first number written under a format
 // stamp. A ledger issued as 4 (0.12.0 through 0.14.7) is continued, not refused: its judging is the same.
@@ -48,7 +50,7 @@ export function commandArgs(cmd) {
 export function validateCheckOwnership(policy, checks) {
   if (policy.version === 1 || policy.version === 2) return;
   for (const key of ['build','oracle','metrics']) {
-    if (Object.hasOwn(checks,key)) throw refusal('PORTS-OWNERSHIP', 'POLICY', `${key} · 이 검사를 GOST verify_commands에 등록하세요.`, { cause: '이 정책 판본은 checks에 적은 검사를 받지 않습니다.', next: fixPolicy('verify_commands') });
+    if (Object.hasOwn(checks,key)) throw refusal('PORTS-OWNERSHIP', 'POLICY', `${key} · 이 검사를 GOST verify_commands에 등록하세요.`, { cause: '이 정책 판본은 checks에 적은 검사를 받지 않습니다.', next: `지시 폴더의 checks.json에서 build·oracle·metrics를 빼고, 필요한 검사는 ${policyFile})의 verify_commands에 등록해 통합 브랜치에 반영한 뒤 같은 명령을 다시 실행하세요.` });
   }
 }
 

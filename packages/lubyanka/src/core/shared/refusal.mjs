@@ -36,9 +36,12 @@ export function refusal(code, kind, head, options = {}) {
 
 export const isRefusal = error => error instanceof Error && error[marker] === true;
 
+// A text that already says its next step, in one of the forms the package and its children write.
+const saysNext = /(?: · |\. |\n)다음: /u;
+
 // What a child process refused, passed on as it said it: the head is the child's, and no head of ours is put in front.
 export function relayed(text, code) {
-  return Object.assign(new Error(text), { code, [marker]: !/(?: · |\n)다음: /u.test(text) ? undefined : true });
+  return Object.assign(new Error(text), { code, [marker]: !saysNext.test(text) ? undefined : true });
 }
 
 // Any error that is not a refusal (thrown by Node, Git or a not-yet-converted site) keeps its message and gets a next step.
@@ -47,7 +50,7 @@ export function unclassified(error) {
   if (isRefusal(error)) return error;
   const original = error instanceof Error ? error : new Error(String(error));
   const text = String(original.message || original.name || original);
-  if (/(?: · |\n)다음: /u.test(text)) {
+  if (saysNext.test(text)) {
     const kept = Object.assign(new Error(text), { refusalCode: 'UNCLASSIFIED', ...(original.code === undefined ? {} : { code: original.code }), kind: 'ENVIRONMENT', head: text, causeText: text, data: { originalCode: original.code }, [marker]: true });
     kept.cause = original;
     if (original.warnings) kept.warnings = original.warnings;

@@ -3276,7 +3276,9 @@ test('no policy refusal of the SSOT registry or the contract sends the user to l
   }
   // The verify commands and the bindings are keys of the checks.json of the order folder, which is an input, not a policy.
   const ssot=read('src/core/shared/ssot.mjs');
-  for (const code of ['SSOT-VERIFIER-MISSING','SSOT-POLICY-VERIFIER','SSOT-COMMAND']) assert.match(ssot,new RegExp("refusal\\('"+code+"', 'INPUT'.*fixChecks\\(",'u'),code);
+  for (const code of ['SSOT-VERIFIER-MISSING','SSOT-COMMAND']) assert.match(ssot,new RegExp("refusal\\('"+code+"', 'INPUT'.*fixChecks\\(",'u'),code);
+  // The verify commands a policy document names are keys of the policy file: they come from there, whatever checks.json says.
+  assert.match(ssot,/refusal\('SSOT-POLICY-VERIFIER', 'INPUT'.*fixPolicy\('verify_commands'\)/u);
 });
 
 test('a mixed ledger that waits is replaced on its branch by an order that rewrites the quarantined task (decision 83: the section of a quarantined task may change in any way), and reaches finish merge',async t=>{
@@ -5010,4 +5012,59 @@ test('the branch that the closed ledger ends on says which close record it takes
   assert.equal(merged.code,0,merged.out);
   assert.match(merged.out,note,'the merge hook');assert.match(merged.out,said,'the merge hook');
   assert.equal(r.sh('git',['merge-base','--is-ancestor',evidence,'develop'],r.root).code,0);
+});
+
+// Review of the merge 2 (decision 147).
+test('a baseline record that is cut off is refused with one next step, the one that accepts it: the refusal it wraps gives its head only',async t=>{
+  for (const [file,head,flag] of [['integration-tip.json','통합 브랜치 기록','--accept-tip'],['release-tip.json','배포 브랜치 기록','--accept-release-tip'],['remotes.json','원격 기록','--accept-remotes']]) {
+    const r=await providerRepository(t);
+    const path=join(r.root,'.git','lubyanka',file);
+    rmSync(path,{force:true});writeFileSync(path,'{"tips":[');
+    for (const [name,refused] of [['install-hooks',r.cli('install-hooks')],['begin',r.cli('begin',join(r.control,'orders.md'))]]) {
+      assert.notEqual(refused.code,0,file+' '+name);
+      // install-hooks prints the reason twice (in its JSON and on standard error): each line that carries it is checked.
+      const lines=refused.out.split('\n').filter(row=>row.includes('읽을 수 없습니다('));
+      assert.ok(lines.length>0,file+' '+name+'\n'+refused.out);
+      for (const line of lines) {
+        assert.ok(line.includes('읽을 수 없습니다('+head+'을 JSON으로 읽을 수 없습니다.)'),file+' '+name+'\n'+line);
+        assert.equal(line.match(/다음: /gu).length,1,file+' '+name+'\n'+line);
+        assert.ok(line.includes(flag),file+' '+name);
+      }
+    }
+  }
+});
+
+test('a sealed input that changed names two ways, and each of them followed as written reaches the end',async t=>{
+  for (const way of ['replace','close']) {
+    const r=await providerRepository(t);
+    r.setCodex('ok');r.setClaude('ok');
+    assert.equal(r.cli('gosplan','prepare',r.control).code,0);
+    const folder=join(r.root,'.git','lubyanka','gosplan');
+    for (const revision of readdirSync(folder).filter(n=>/^\d{12}$/u.test(n))) {
+      const path=join(folder,revision,'gost.json');
+      chmodSync(path,0o644);writeFileSync(path,readFileSync(path,'utf8')+' ');
+    }
+    const refused=r.cli('execute');
+    assert.equal(refused.code,1,refused.out);
+    assert.match(refused.out,/^봉인한 입력이 변경되었습니다 · gost\.json .* begin부터 verify plan까지 다시 한 뒤 gosplan replace <지시 폴더>를 실행하기/u);
+    const campaign=/lubyanka ledger <Git 루트> close --campaign ([0-9a-f]{12}) --reason "<사유>"/u.exec(refused.out)?.[1];
+    assert.equal(campaign,r.ledger().campaign.slice(0,12),refused.out);
+    const workflow=await import(newWorkflow);
+    const beginAgain=()=>workflow.approveWorkflow(r.root,currentBin,r.env,join(r.control,'orders.md'),join(r.dir,'plan-again.json'));
+    let executed;
+    if (way==='replace') {
+      beginAgain();
+      const replaced=r.cli('gosplan','replace',r.control);
+      assert.equal(replaced.code,0,replaced.out);
+      executed=r.cli('execute');
+    } else {
+      const closed=r.cli('ledger','close','--campaign',campaign,'--reason','the sealed input is damaged');
+      assert.equal(closed.code,0,closed.out);
+      r.git('switch','-q','develop');r.git('switch','-qc','feature/again');
+      beginAgain();
+      executed=r.cli('execute',r.control);
+    }
+    assert.equal(executed.code,0,way+'\n'+executed.out);
+    assert.deepEqual(r.ledger().tasks.map(row=>row.state),['DONE'],way);
+  }
 });

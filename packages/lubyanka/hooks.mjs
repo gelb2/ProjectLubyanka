@@ -7,7 +7,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { command, gitText } from './src/core/shared/lab.mjs';
 import { read as readFormat, stamp } from './src/core/shared/formats.mjs';
-import { acceptIntegrationTip, checkIntegrationTip, checkRemotesRecord, configName, currentRemotes, hash, hookEvidence, integrationRecord, json, lostHookReceipt, lostReleaseRecord, lostRemotesRecord, lostTipRecord, readProject, recordedRemotes, recordReleaseTips, recordRemotes, recordsPresent, releaseBranchOf, releaseRecord, save, stateDir, toolFolderProblems } from './src/core/shared/project.mjs';
+import { acceptIntegrationTip, checkIntegrationTip, checkRemotesRecord, configName, currentRemotes, hash, hookEvidence, integrationRecord, json, lostHookReceipt, lostReleaseRecord, lostRemotesRecord, lostTipRecord, readProject, recordedRemotes, recordReleaseTips, recordRemotes, recordsPresent, releaseBranchOf, releaseRecord, save, stateDir, toolFolderProblems, wrappedHead } from './src/core/shared/project.mjs';
 import { readRegularFile } from './src/core/shared/lifecycle.mjs';
 import { behaviorFolder } from './src/core/shared/pipeline-contract.mjs';
 import { policyFiles, protectedPath } from './src/core/shared/ports.mjs';
@@ -436,7 +436,7 @@ export async function installHooks(root, options = {}) {
     // The accepted-tip record moves only here: by a first install, or by a person naming the commit.
     let record = null, lost = null;
     try { record = await integrationRecord(root); }
-    catch (error) { if (error.code === 'FORMAT_NEWER') throw error; lost = error.message.split('\n')[0]; }
+    catch (error) { if (error.code === 'FORMAT_NEWER') throw error; lost = wrappedHead(error); }
     const known = Array.isArray(record?.tips) ? record.tips : null;
     // A first install has no hook receipt and none of the three records. Anything less is a lost record.
     const first = !known && !lost && !hadHooks && present.length === 0;
@@ -488,7 +488,7 @@ export async function installHooks(root, options = {}) {
     if (release !== config.integrationBranch) {
       let held = null, heldLost = null;
       try { held = await releaseRecord(root); }
-      catch (error) { if (error.code === 'FORMAT_NEWER') throw error; heldLost = error.message.split('\n')[0]; }
+      catch (error) { if (error.code === 'FORMAT_NEWER') throw error; heldLost = wrappedHead(error); }
       if (first || (held && held.branch !== release) || (!held && !releaseTip)) await recordReleaseTips(root, release, releaseTip ? [releaseTip] : []);
       else if (!held) {
         if (acceptReleaseTip === releaseTip) {
@@ -514,7 +514,7 @@ export async function installHooks(root, options = {}) {
     const remotesNow = currentRemotes(root);
     let remotesHeld = null, remotesLost = null;
     try { remotesHeld = await recordedRemotes(root); }
-    catch (error) { if (error.code === 'FORMAT_NEWER') throw error; remotesLost = error.message.split('\n')[0]; }
+    catch (error) { if (error.code === 'FORMAT_NEWER') throw error; remotesLost = wrappedHead(error); }
     const differs = remotesHeld && [...new Set([...Object.keys(remotesHeld), ...Object.keys(remotesNow)])].filter(name => remotesHeld[name] !== remotesNow[name]);
     if (first) await recordRemotes(root);
     else if (!remotesHeld) {
