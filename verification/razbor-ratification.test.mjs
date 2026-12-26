@@ -652,3 +652,52 @@ test('the next step of a record that cannot be checked is to restore the owner r
   const shown=await view(p);
   await assert.rejects(submit(shown,'ratify','',decisionMessage(shown,'ratify','')),error=>error.message.includes('소유 저장소를 되돌린') && !error.message.includes('일지를 고친 주체'));
 });
+
+// Review of the merge (decision 146).
+const narrowing=()=>edit('DELETE',{pointer:'/protected_paths/0',old:'docs/guide.md'});
+
+test('a registered branch that is gone for a moment records nothing: the same signature ratifies once it is back',async(t)=>{
+  const {root,proposals:[proposal],submit,git}=await auditedRepository(t,[edit('ADD',{pointer:'/protected_paths/-',value:'tools/**'})]);
+  const message=decisionMessage(proposal,'ratify','r');
+  git('checkout','-q','--detach');git('branch','-m','develop','elsewhere');
+  await assert.rejects(submit(proposal,'ratify','r',message),error=>/변경안 기록이 서명 대상과 다릅니다/u.test(error.message) && error.message.includes('등록한 브랜치가 없') && error.message.includes('그 브랜치를 되돌린 뒤'));
+  assert.deepEqual(pending((await journal(root)).rows).map(p=>p.id),[proposal.id]);
+  git('branch','-m','elsewhere','develop');
+  assert.equal((await submit(proposal,'ratify','r',message)).status,'RATIFIED');
+});
+
+test('after a rewrite the signature of version 1, or of version 2 over the impact shown before or now, ends as stale',async(t)=>{
+  for (const signedWhat of ['version 1','shown before','shown now']) {
+    const {root,proposals:[proposal],submit,git}=await auditedRepository(t,[narrowing()]);
+    const before=(await status(root)).pending[0];
+    git('-c','user.email=t@example.invalid','-c','user.name=Test','commit','--amend','--allow-empty','-qm','rewritten');
+    const now=(await status(root)).pending[0];
+    assert.notEqual(now.impact.digest,before.impact.digest);
+    const message=signedWhat==='version 1' ? decisionMessage(proposal,'ratify','r') : decisionMessageV2(signedWhat==='shown before' ? before : now,'ratify','r');
+    await assert.rejects(submit(proposal,'ratify','r',decisionMessageV2(proposal,'ratify','r',{class:'adds',digest:before.impact.digest})),/사용자 비준 서명 오류/u);
+    const row=await submit(proposal,'ratify','r',message);
+    assert.equal(row.status,'STALE',signedWhat);
+    assert.equal(row.ref,undefined,signedWhat);
+    assert.equal(git('branch','--list','razbor/*'),'',signedWhat);
+  }
+});
+
+test('a weakening that an earlier version ratified under the version 1 signature is given back for that signature',async(t)=>{
+  const {root,proposals:[proposal],submit,git}=await auditedRepository(t,[narrowing()]);
+  // The row 0.14.8 records: it took the version 1 signature for every class.
+  const recorded={id:proposal.id,event:proposal.event,decision:'ratify',reason:'r',status:'RATIFIED',ref:'refs/heads/razbor/'+proposal.id};
+  await (await journal(root)).append(recorded);
+  const message=decisionMessage(proposal,'ratify','r');
+  assert.deepEqual(await submit(proposal,'ratify','r',message),recorded);
+  await assert.rejects(submit(proposal,'ratify','other',decisionMessage(proposal,'ratify','other')),/약화를 명시한 서명이 필요합니다/u);
+  await assert.rejects(submit(proposal,'ratify','r',message,generateKeyPairSync('ed25519').privateKey),/사용자 비준 서명 오류/u);
+  git('checkout','-q','--detach');git('branch','-m','develop','elsewhere');
+  assert.deepEqual(await submit(proposal,'ratify','r',message),recorded);
+});
+
+test('status says that the registered branch was rewritten and that ratifying ends as stale',async(t)=>{
+  const {root,git}=await auditedRepository(t,[edit('ADD',{pointer:'/protected_paths/-',value:'tools/**'})]);
+  git('-c','user.email=t@example.invalid','-c','user.name=Test','commit','--amend','--allow-empty','-qm','rewritten');
+  const [shown]=(await status(root)).pending;
+  assert.match(shown.unverified.cause,/브랜치가 다시 쓰여.*STALE/u);
+});

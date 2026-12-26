@@ -197,7 +197,7 @@ function sectionProblem(before,after,title) {
 }
 const validUtf8=bytes=>{ try { new TextDecoder('utf-8',{fatal:true}).decode(bytes); return true; } catch { return false; } };
 // The reason a record is not what the owner signed for or what is registered, or undefined. 'not-checkable' is a record whose
-// owner repository is gone or whose Git cannot run.
+// owner repository or registered ref is not there, or whose Git cannot run.
 // A base outside the registered ref's history is a moved ref (develop's stale case), not a record that differs.
 const STALE_BASE='base-not-in-ref-history';
 export function recordDiffers(p,config) {
@@ -211,6 +211,8 @@ export function recordDiffers(p,config) {
     // The owner folder is the root of its own repository: a folder inside another repository (its own .git gone) is not checkable.
     if (ownerText(p.owner,['rev-parse','--show-toplevel'])!==p.owner) return 'not-checkable';
     const tip=ownerText(p.owner,['rev-parse',p.ref]);
+    // No registered ref now (a branch being renamed) says nothing about the base: only a ref that exists can have left it behind.
+    if (tip===undefined) return 'not-checkable';
     if (tip!==p.base && ownerGit(p.owner,['merge-base','--is-ancestor',p.base,p.ref]).status!==0) return STALE_BASE;
     if (ownerText(p.owner,['rev-parse',p.base+':'+p.item.target_path])!==p.blob) return 'blob-differs-from-base';
     if (target.section!==undefined) {
@@ -225,6 +227,10 @@ export function recordDiffers(p,config) {
 }
 export function impactFor(p,config,differs=recordDiffers(p,config)) {
   if (differs) return impactRecord('weakens',[{at:'',kind:differs}]);
+  return objectImpact(p);
+}
+// The impact of a record that does not differ, from the Git object of the target and the content.
+function objectImpact(p) {
   let before;
   try { before=git(p.owner,['cat-file','blob',p.blob]).toString(); } catch { before=undefined; }
   return impactOf(p.item.target_path,before,p.content);
@@ -402,7 +408,8 @@ function explicitRefusal(p,impact) {
 }
 
 const differsCauses={
-  'not-checkable':'등록한 소유 저장소가 없거나 Git을 실행할 수 없어 기록을 대조할 수 없습니다(소유 저장소 없음). 소유 저장소를 되돌리면 다시 대조합니다.',
+  'not-checkable':'등록한 소유 저장소나 등록한 브랜치가 없거나 Git을 실행할 수 없어 기록을 대조할 수 없습니다(소유 저장소 없음 또는 브랜치 없음). 소유 저장소나 브랜치를 되돌리면 다시 대조합니다.',
+  [STALE_BASE]:'등록한 브랜치가 다시 쓰여 기록의 기준 커밋이 그 이력에 없습니다. 비준하면 STALE로 끝나고 아무것도 전달하지 않습니다.',
   'content-not-text':'기록의 본문(content)이 문자열이 아닙니다.',
   'outside-section':'기록의 본문이 등록된 절 밖을 바꾸거나, 등록된 절의 제목·경계를 바꿉니다.',
   'section-unresolved':'기준 커밋의 문서에서 등록된 절을 하나로 찾을 수 없습니다(줄바꿈 꼴, 제목 중복, 절 없음).',
@@ -412,7 +419,7 @@ const differsCause=reason=>differsCauses[reason] ?? '기록이 등록된 감사 
 const differsRefusal=(reason)=>refusal('RAZBOR-RECORD-DIFFERS', 'INTEGRITY', '변경안 기록이 서명 대상과 다릅니다', {
     cause: differsCause(reason),
     next: reason==='not-checkable'
-      ? '소유 저장소를 되돌린 뒤 razbor status로 다시 대조하세요. 되돌릴 수 없으면 이 변경안을 razbor reject로 거절하세요(판 1 서명).'
+      ? '소유 저장소를 되돌린 뒤(등록한 브랜치가 없으면 그 브랜치를 되돌린 뒤) razbor status로 다시 대조하세요. 되돌릴 수 없으면 이 변경안을 razbor reject로 거절하세요(판 1 서명).'
       : ['record-differs-from-fingerprint','content-not-text','section-unresolved'].includes(reason)
         ? '이 변경안을 razbor reject로 거절하세요(판 1 서명). .git/lubyanka/razbor의 일지를 고친 주체를 확인하세요.'
         : '이 변경안을 razbor reject로 거절하세요(판 1 서명). 고친 내용은 감사를 다시 돌려 새 변경안으로 만드세요.',
@@ -460,13 +467,19 @@ export async function decide(root,decision,path) {
     const reason=permit.reason;
     const signed=message=>{ try { return verify(null,Buffer.from(message),config.publicKey,Buffer.from(permit.signature,'base64')); } catch { return false; } };
     if (!p || typeof reason!=='string' || (decision==='reject' && !reason.trim())) throw signatureRefusal();
+    const prior=log.rows.find(r=>r.id===p.id && r.decision);
+    // The same decision and reason again, under the version 1 signature, is given the recorded row: an earlier version
+    // recorded it under that signature, whatever class the proposal has now. Nothing is delivered again.
+    if (prior?.decision===decision && prior.reason===reason && signed(decisionMessage(p,decision,reason))) return prior;
     const differs=decision==='ratify' ? recordDiffers(p,config) : undefined;
     const stale=differs===STALE_BASE;
     if (differs && !stale) throw differsRefusal(differs);
     const impact=decision==='ratify' ? impactFor(p,config) : undefined;
     if (stale) {
-      // The ref moved past the base: nothing is delivered, and the signature is the one the owner saw (version 1 or 2).
-      if (!signed(decisionMessage(p,decision,reason)) && !(reason.trim() && signed(decisionMessageV2(p,decision,reason,impact)))) throw signatureRefusal();
+      // The ref moved past the base: nothing is delivered, and the signature is the one the owner saw: version 1, or
+      // version 2 over the impact status showed before the rewrite or shows now.
+      const version2=seen=>signed(decisionMessageV2(p,decision,reason,seen));
+      if (!signed(decisionMessage(p,decision,reason)) && !(reason.trim() && (version2(impact) || version2(objectImpact(p))))) throw signatureRefusal();
     } else if (impact && explicitClasses.includes(impact.class)) {
       // An explicit class takes the version 2 signature and a reason. The version 1 signature of the same proposal
       // is told apart from a wrong one so that the owner is told what to sign.
@@ -475,7 +488,6 @@ export async function decide(root,decision,path) {
         throw signatureRefusal();
       }
     } else if (!signed(decisionMessage(p,decision,reason))) throw signatureRefusal();
-    const prior=log.rows.find(r=>r.id===p.id && r.decision);
     if (prior) {
       if (prior.decision!==decision || prior.reason!==reason) throw refusal('RAZBOR-DECISION-RECORDED', 'STATE', '이미 다른 결정이 기록되었습니다.', {cause: '그 변경안에는 다른 결정(비준·거부)이나 다른 사유가 이미 기록되어 있습니다.', next: 'razbor <루트> status로 기록된 결정을 확인하세요. 결정은 바꿀 수 없으므로 같은 결정과 사유로만 다시 실행할 수 있습니다.'});
       return prior;
