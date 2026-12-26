@@ -191,14 +191,19 @@ test('경로를 여는 승인은 승인 낱말 뒤에 여는 경로를 빠짐없
   assert.equal(openingApproval('Q1 B\r\napprove NOTES.md',true,one),'Q1 B');
   // Names made of one another, followed by more text, are refused without a long search.
   const nested=Array.from({length:22},(_,i)=>Array(i+1).fill('a.md').join(' '));
-  const began=Date.now();
+  // The work is counted in the CPU time of this process, not in the time on the clock: a loaded machine slows the clock and not the work.
+  // The search takes about 0.7 s of it on a performance core and about 2.8 s on an efficiency core (a machine under load puts the work on either),
+  // so the bound is 5 s: a search ten times as long fails. Without the cap on the states it explores the search still ends, after some forty
+  // seconds, which this bound also fails.
+  const cpu=()=>{ const used=process.cpuUsage(); return (used.user+used.system)/1000; };
+  const began=cpu();
   assert.equal(openingApproval('approve '+nested.join(' ')+'\nadditional text',false,nested),undefined);
   assert.equal(openingApproval('approve '+nested.join(' ')+' x',false,nested),undefined);
-  assert.ok(Date.now()-began<3000,'the search is bounded');
+  assert.ok(cpu()-began<5000,'the search is bounded');
   // A long reply whose approval line is not the last one is refused at once.
-  const long=Date.now();
+  const long=cpu();
   assert.equal(openingApproval(',approve x'.repeat(20000)+'\n'+' '.repeat(200000)+'z',false,one),undefined);
-  assert.ok(Date.now()-long<1000,'earlier lines are not searched');
+  assert.ok(cpu()-long<1000,'earlier lines are not searched');
   assert.equal(openingApproval('Q1 B\n승인 NOTES.md\n\n',true,one),'Q1 B');
 });
 

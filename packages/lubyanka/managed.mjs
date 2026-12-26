@@ -34,11 +34,15 @@ const usage = [
     'lubyanka install-hooks <Git 루트> --accept-remotes --reason <확인한 내용>',
     'lubyanka session-run <Git 루트> <지시 파일> [승인 대기 중인 세션 ID]',
     'lubyanka session-install <Git 루트> [--workspace 세션폴더] [--allow-workflow]',
+    'lubyanka guard-install <Git 루트> [--shared] [--integration <브랜치>] [--release <브랜치>]',
     'lubyanka contract <gost.json> [scope.json]',
     'lubyanka razbor <Git 루트> <configure 설정|status|drain|ratify 서명|reject 서명>',
     'lubyanka intake <Git 루트> <scan 지시폴더|status|approve 답변파일>',
     'lubyanka execute <Git 루트> [지시 폴더]',
     'lubyanka gosplan <Git 루트> <prepare 지시폴더|replace 지시폴더|dispatch|status>',
+    'lubyanka ledger <Git 루트> close (--campaign <campaign> | --task <과업 ID>) --reason <사유> [--evidence <커밋>]...',
+    'lubyanka ledger <Git 루트> close --campaign <campaign> --add-evidence <커밋> [--add-evidence <커밋>]... --reason <사유>',
+    'lubyanka ledger <Git 루트> close --campaign <미뤄 둔 지시의 campaign> --reason <사유> [--evidence <커밋>]...',
     'lubyanka worker <Git 루트> run [격리 시험 설정]',
     'lubyanka <voenpred|politruk|retry|recover> <Git 루트>',
     'lubyanka settle <Git 루트> <offer|integrate|approve 승인파일>',
@@ -110,16 +114,21 @@ async function main() {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
     options: {
-      workspace: { type: 'string' }, 'allow-workflow': { type: 'boolean' },
+      workspace: { type: 'string' }, 'allow-workflow': { type: 'boolean' }, shared: { type: 'boolean' }, integration: { type: 'string' }, release: { type: 'string' },
       resume: { type: 'boolean' }, kind: { type: 'string' },
       'manual-file': { type: 'string' }, 'scenario-file': { type: 'string' },
       'accept-tip': { type: 'string' }, 'accept-release-tip': { type: 'string' }, 'accept-remotes': { type: 'boolean' }, reason: { type: 'string' },
+      campaign: { type: 'string' }, task: { type: 'string' }, evidence: { type: 'string', multiple: true }, 'add-evidence': { type: 'string', multiple: true },
     },
   });
   const [action, path, arg, source, ...extra] = positionals;
-  if (!path || extra.length || (action !== 'session-install' && (values.workspace || values['allow-workflow'])) || (action !== 'begin' && (values.resume || values.kind)) ||
+  // Evidence commits are named only by `--evidence` and `--add-evidence` (repeated for several): a word after them is no commit (decision 134).
+  const closing = action === 'ledger' && arg === 'close';
+  if (!path || extra.length || (closing && source !== undefined) || (action !== 'guard-install' && (values.shared || values.integration !== undefined || values.release !== undefined)) || (action !== 'session-install' && (values.workspace || values['allow-workflow'])) || (action !== 'begin' && (values.resume || values.kind)) ||
       (action !== 'verify' && (values['manual-file'] !== undefined || values['scenario-file'] !== undefined)) ||
-      (action !== 'install-hooks' && (values['accept-tip'] !== undefined || values['accept-release-tip'] !== undefined || values['accept-remotes'] !== undefined || values.reason !== undefined))) {
+      (action !== 'install-hooks' && !closing && values.reason !== undefined) ||
+      (action !== 'install-hooks' && (values['accept-tip'] !== undefined || values['accept-release-tip'] !== undefined || values['accept-remotes'] !== undefined)) ||
+      (!closing && (values.campaign !== undefined || values.task !== undefined || values.evidence !== undefined || values['add-evidence'] !== undefined))) {
     throw refusal('MANAGED-USAGE', 'INPUT', `lubyanka 사용법을 확인하세요.\n${usage.join('\n')}`, {
       cause: SAME, next: '위 사용법에서 명령과 인수를 확인해 같은 명령을 다시 실행하세요.',
     });
@@ -135,9 +144,14 @@ async function main() {
     return report({ status: 'valid', version: policy.version });
   }
   const root = await realpath(path);
+  if (action === 'guard-install' && !arg) return report(await (await import('./src/core/session-guard/install.mjs')).guardInstall(root, { shared: values.shared, integration: values.integration, release: values.release }));
   // Before any task logic: what stands here now is what an earlier version left (decision 35).
   await ensureInventory(root);
   if (action !== 'install-hooks') await ensureConnected(root);
+  if (closing) {
+    const {ledgerClose}=await import('./src/core/control/ledger-close.mjs');
+    return report(await ledgerClose(root,{campaign:values.campaign,task:values.task,reason:values.reason,evidence:values.evidence ?? [],addEvidence:values['add-evidence'] ?? []}));
+  }
   if (action==='session-run' && arg) {
     const {runControlled}=await import('./session-run.mjs');
     return report(await runControlled(root,await readFile(arg,'utf8'),source));

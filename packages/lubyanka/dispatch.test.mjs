@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {orderDependencies,selectTask} from './dispatch.mjs';
+import {closedOutput,finishedTask,orderDependencies,partialSummary,selectTask} from './dispatch.mjs';
 import {overlappingOwedPath} from './src/core/gosplan/owed.mjs';
 import {descriptorPlatform,measurementChannelFor,restingLedger,resumeRun,runningTask,sectionFollows,unmergeableRefusal,workerRan} from './src/core/gosplan/gosplan.mjs';
 import {leaseProcess,ownLease,processStart} from './src/core/control/halt.mjs';
@@ -182,4 +182,21 @@ test('the refusal of an unmergeable branch says "before the worker" only where n
   assert.match(ran,/^이 지시는 이 브랜치로 병합 검증을 통과할 수 없어 다음 워커를 돌리기 전에 멈춥니다 · 원인: 0\.14\.7이 시작한 과업이고/u);
   assert.doesNotMatch(ran,/없어 워커를 돌리기 전에 멈춥니다/u);
   assert.equal(ran.replace('다음 워커를','워커를'),fresh);
+});
+
+// Decision 128: a task the user closed from the command line is finished for admission and is never taken for a run.
+test('a closed task is finished: nothing is selected from the ledger, it is not a resting ledger, and a reservation it still shows is no run',async()=>{
+  const closed={state:'USER_CLOSED',attempt:1,worker:{status:'RUNNING',...ownLease()},closed:{from:'IN_PROGRESS',reason:'by hand'}};
+  assert.equal(finishedTask(closed),true);assert.equal(finishedTask({state:'DONE'}),true);
+  for (const state of ['PENDING','IN_PROGRESS','QUARANTINED','PURGED']) assert.equal(finishedTask({state}),false,state);
+  assert.equal(runningTask(closed),false,'the reservation of this very process, on a closed task, is not a run');
+  assert.equal(runningTask({...closed,state:'IN_PROGRESS'}),true,'the same reservation on an open task is');
+  const plain={tasks:[{id:'TASK-01',state:'DONE'},{id:'TASK-02',...closed}]};
+  assert.equal(selectTask(plain),undefined);
+  assert.equal(await restingLedger(undefined,plain),null);
+  const ordered={...plain,dependencies:{'TASK-01':[],'TASK-02':['TASK-01']},active:undefined};
+  assert.equal(selectTask(ordered),undefined);
+  assert.deepEqual(partialSummary(ordered,{events:[]}).tasks.map(row=>row.state),['DONE','USER_CLOSED']);
+  assert.deepEqual(closedOutput({}),{});
+  assert.equal(closedOutput({closed:{via:'cli',reason:'r',evidence:[],at:'t',version:'0.0.0',tasks:[]}}).closed.note,'명령줄로 정리됨(사용자 확인이 기록되지 않음)');
 });

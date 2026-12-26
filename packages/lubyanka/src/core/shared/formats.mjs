@@ -257,6 +257,25 @@ export const runtimeSeals = Object.freeze([
   Object.freeze({
     since: '0.14.8', through: '0.14.8',
     entry: Object.freeze({
+      macos: Object.freeze({path: 'macos/verify', sha256: '96b4485555f173ddd79b2872f29f39038ee464b3c8890151a48369445c67f470'}),
+      native: Object.freeze({path: 'native/harness', sha256: 'c63a86e94cd62ffb70d292781bdc7386b5888d6b0e4ba5f26e7b14040c7e6e53'}),
+    }),
+    files: Object.freeze([
+      ['native-runtime', 'a352dd06ab294002b0d7affc18c042b576004a2a56987ec53f1eb792db69ed2b'],
+      ['snapshot', '2c45876eb99b3bb9ca5498e17772a2c6632c2299c2e416115ecb77f459d59f51'],
+      ['lab', '8c10244c444d6813d9e3fe7b5b77a7663f7948ec46ded0d6cd840b6f309f16b2'],
+      ['razbor-sandbox', '2b65f4b8d554f1cbe9356bb736e71f157d7e2899e5bce3cf1a7d17cddeebdbfa'],
+      ['provider', '2440bf618347e7592108cd7c4f56e756f59bebeabcf7da4befff7ad4dcb90f74'],
+      ['verify-adapter', '556dea5efcce876d507bf7c55fbd10925ae15db18bb95ed0cf7239ee74ffc503'],
+      ['worker-processes', '044b58fc74e8d9fe8e14d835777d769c5d5f0daef21aa80f88f3f3ea06f696db'],
+      ['macos/razbor', '0055f3de1f4ae41d71005f94f9a124efb92cd39e9184bbe0a0915dd4a9366bfe'],
+      ['native/verify', '658d9660caa64f3f4dcfd4f73bf2397d168f25d4cad913cb61c7c1bf5cc52bb2'],
+      ['native/target', '7e0588e7a8a9d7f2a363fb81b405539f485253dd1b3716e94ebbc05c00811718'],
+    ]),
+  }),
+  Object.freeze({
+    since: '0.14.9', through: '0.14.9',
+    entry: Object.freeze({
       macos: Object.freeze({path: 'macos/verify', sha256: 'e488ed247f5ceedb1a9211ba3579cf26efc00b1261382494ce3b44d1125556c0'}),
       native: Object.freeze({path: 'native/harness', sha256: '8c6e0496b811aa4a88995679d1b18e1183622a0d6618f35c46ee7c9672569609'}),
     }),

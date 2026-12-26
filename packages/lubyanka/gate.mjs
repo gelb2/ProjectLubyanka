@@ -1,6 +1,6 @@
 import {admission,cancelled,withProjectLock} from './src/core/control/halt.mjs';
-import {selectTask} from './dispatch.mjs';
-import {latest as latestLedger, latestOwedOutput} from './gosplan.mjs';
+import {acceptedNote,acceptedOutput,selectTask} from './dispatch.mjs';
+import {latest as latestLedger, latestClosedOutput, latestOwedOutput} from './gosplan.mjs';
 import {settingsRefusal} from './src/core/gosplan/gosplan.mjs';
 import { approvedIntake } from './intake.mjs';
 import { randomUUID } from 'node:crypto';
@@ -19,7 +19,7 @@ import { checkFinishExtension, checkHarness, reportPolicy, verifyReport } from '
 import { auditMethod, methodAuditRegistered } from './method-audit.mjs';
 import { executeScenarioGate, scenarioContract } from './src/core/sharashka/sharashka.mjs';
 import { current, receiptFor, reread } from './plan-authority.mjs';
-import { completedCampaign, endsOrderBranch, sealedPromotion, unauditedBase } from './fallback.mjs';
+import { completedCampaign, endsOrderBranch, refuseEmptyClose, sealedPromotion, unauditedBase } from './fallback.mjs';
 import { selfUpgrade } from './self-upgrade.mjs';
 
 const procedure = 'LUBYANKA-ORACLE.md';
@@ -83,14 +83,21 @@ function isTestedMerge(root, receipt, commit) {
 }
 
 // A work branch starts at the integration tip, or on commits a ledger of this repository settled.
+// A ledger of this repository that was closed from the command line takes commits as evidence afterwards (decision 134).
+async function closeHint(root) {
+  let ledger;
+  try { ledger=await latestLedger(root); } catch { return ''; }
+  return ledger?.closed ? ` 정리한 원장(campaign ${ledger.campaign.slice(0,12)})에 이 커밋들이 그 원장의 일이면 lubyanka ledger <Git 루트> close --campaign ${ledger.campaign.slice(0,12)} --add-evidence <커밋> --reason "<사유>"로 근거를 더하세요.` : '';
+}
+
 async function unauditedMessage(root, found, tip, name) {
   if (found.tooMany) return `작업 브랜치의 밑에 검사받지 않은 커밋이 1000개를 넘습니다 · 통합 브랜치 ${name}(${tip.slice(0,12)}). 다음: 통합 브랜치의 끝에서 작업 브랜치를 새로 만들어 begin부터 시작하세요.`;
   const first=found.commits.at(-1);
   const subject=gitText(root,['show','-s','--format=%s',first]).slice(0,60);
-  return `작업 브랜치의 밑에 검사받지 않은 커밋이 있습니다 · ${found.count}개 · 첫 커밋 ${first.slice(0,12)} ${subject} · 통합 브랜치 ${name}(${tip.slice(0,12)})에 없고 이 저장소의 원장이 정산한 커밋도 아닙니다. 이 커밋들은 예심·검측·감찰을 거치지 않았습니다. 다음: 통합 브랜치의 끝에서 작업 브랜치를 새로 만들어 begin부터 시작하세요. 그 커밋의 변경이 필요하면 그 변경을 지시로 내어 과업으로 만드세요.`;
+  return `작업 브랜치의 밑에 검사받지 않은 커밋이 있습니다 · ${found.count}개 · 첫 커밋 ${first.slice(0,12)} ${subject} · 통합 브랜치 ${name}(${tip.slice(0,12)})에 없고 이 저장소의 원장이 정산한 커밋도 아닙니다. 이 커밋들은 예심·검측·감찰을 거치지 않았습니다. 다음: 통합 브랜치의 끝에서 작업 브랜치를 새로 만들어 begin부터 시작하세요. 그 커밋의 변경이 필요하면 그 변경을 지시로 내어 과업으로 만드세요.${await closeHint(root)}`;
 }
 
-async function startingPoint(root, docs, baseline) {
+async function startingPoint(root, docs, baseline, accepted) {
   const at=head(root);
   if (at===baseline) return {integration:baseline};
   const name=docs.config.integrationBranch;
@@ -107,6 +114,7 @@ async function startingPoint(root, docs, baseline) {
   }
   const found=await unauditedBase(root,at,baseline);
   if (found.count) throw await unauditedRefusal(root,found,baseline,name);
+  accepted?.push(...found.accepted ?? []);
   return {stack:true};
 }
 
@@ -139,11 +147,12 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
     // A resumed task on the same commit keeps what its first start recorded; a task begun by 0.14.7 or
     // earlier has no record and continues.
     const warnings = [];
+    const accepted = [];
     // A task a released version wrote that this code does not list (begun after this code was installed, or its list is lost)
     // is taken over as a task of this code: its start is recorded now by the same rules as a new task (decision 48).
     const takenOver = resume && prior && kind === 'development' && prior.kind === kind && isTakenOverTask(root, prior);
     const base = kind !== 'development' || !baseline ? undefined
-      : resume && prior?.head === head(root) && !takenOver ? prior.base : await startingPoint(root, docs, baseline);
+      : resume && prior?.head === head(root) && !takenOver ? prior.base : await startingPoint(root, docs, baseline, accepted);
     // A branch behind the tip is refused above first: its older settings are fixed by moving the branch.
     // A task the inventory lists (begun by 0.14.7 or earlier) continues with warnings; one it does not list that lacks
     // its base is damaged. A resumed task is a new task id: it is the listed one only where it shows the listed task's
@@ -202,13 +211,13 @@ export async function begin(root, requestFile, { kind = 'development', resume = 
       const paths = await resolveDocuments(root, docs.config.oracle, docs.config.selfCritique, procedure);
       await start(root, paths, reviewPath, new Set(), (name,content)=>oracleIssues(name,content,docs.config.oracleProfile), { quiet: true });
     }
-    const owed = await latestOwedOutput(root);
+    const owed = { ...await latestClosedOutput(root), ...await latestOwedOutput(root) };
     await save(directory, 'task.json', {
       root, task, kind, intakeVersion:kind === 'development' ? 1 : undefined, resumed: resume, instruction, branch: branchName, head: head(root), baseline, base,
       hashes: docs.hashes, reconsiderPhrases:docs.config.reconsiderPhrases ?? [], reviewPath, receipts: {}, previousFailure, recoveryRequired,
     });
     const unguarded = await unguardedWorktrees(root);
-    return { task, instruction, selfCritique: docs.critique, contract: docs.contract, oracle: docs.oracle, unresolved, reviewPath, ...owed, ...(warnings.length ? { warnings } : {}), ...(unguarded.length ? { unguarded } : {}) };
+    return { task, instruction, selfCritique: docs.critique, contract: docs.contract, oracle: docs.oracle, unresolved, reviewPath, ...owed, ...acceptedOutput(accepted), ...(warnings.length ? { warnings } : {}), ...(unguarded.length ? { unguarded } : {}) };
   });
 }
 
@@ -313,7 +322,7 @@ function confirmTreeDocs(root, tree, hashes, merge) {
 async function featureEvidence(root, directory, state, source) {
   const receipt = await receiptFor(directory, state, 'feature');
   if (receipt.tree === treeOf(root,source) && receipt.completedHead === source) {
-    await completedCampaign(root,state,receipt.tree,source);
+    await completedCampaign(root,state,receipt.tree,source,true);
     return;
   }
   if (receipt.tree !== treeOf(root, source) || !isDeepStrictEqual(parentsOf(root, source), [state.head])) {
@@ -331,6 +340,7 @@ async function checkBase(root, state, docs, target) {
   if (damaged) throw damagedFrom(damaged);
   const found=await unauditedBase(root, state.head, target);
   // Past the damage test, a task with no base is one the inventory lists.
+  if (found.accepted?.length) process.stderr.write(acceptedNote(found.accepted) + '\n');
   if (!state.base) {
     process.stderr.write(`${legacyWarning('verify merge')}${found.count ? ' · ' + await unauditedMessage(root, found, target, docs.config.integrationBranch) : ''}\n`);
     return;
@@ -339,7 +349,8 @@ async function checkBase(root, state, docs, target) {
   throw await unauditedRefusal(root, found, target, docs.config.integrationBranch);
 }
 
-async function candidate(root, directory, phase, state, docs, source) {
+// `notes` collects what the closed-ledger check says (the ledger closed by the user, evidence accepted on a close record) so the result carries it too.
+async function candidate(root, directory, phase, state, docs, source, notes = {}) {
   if (!state.plan) throw refusal('GATE-NO-PLAN', 'STATE', 'plan을 완료해야 시험할 수 있습니다.', { cause: SAME, next: 'lubyanka plan <Git 루트> <계획 JSON>으로 계획을 기록한 뒤 verify를 다시 실행하세요.' });
   if (phase === 'plan') {
     if (head(root) !== state.head) throw refusal('GATE-PLAN-HEAD-MOVED', 'STATE', `계획 대상 커밋이 바뀌었습니다. ${reread}`, { cause: SAME, next: resumeNext });
@@ -353,11 +364,14 @@ async function candidate(root, directory, phase, state, docs, source) {
       cause: SAME, next: '격리된 과업은 이 과업 안에서 되돌리지 못합니다. 그 과업의 지시 구간에 줄을 더한 지시로 새 계획 승인을 받은 뒤 이 브랜치에서 lubyanka gosplan <Git 루트> replace <지시 폴더>로 대신 발령하고, verify를 다시 실행하세요.',
     });
   }
+  if (phase === 'feature' && issued?.plan?.task===state.task) refuseEmptyClose(issued);
   if (phase === 'feature') {
     const commit = head(root);
     if (commit !== state.head) {
       const tree = gitText(root,['write-tree']);
-      await completedCampaign(root,state,tree,commit);
+      const done=await completedCampaign(root,state,tree,commit,true);
+      if (done.closed) notes.closed=done.closed;
+      if (done.accepted_evidence) notes.accepted_evidence=done.accepted_evidence;
       return {tree,parent:state.head,completedHead:commit};
     }
     const branch = gitText(root, ['symbolic-ref', '--short', 'HEAD']);
@@ -587,7 +601,8 @@ export async function verify(root, phase, source, { manualFile, scenarioFile, re
     const { state, docs } = await current(root, directory, retireStaleRequest);
     if (state.kind === 'development') await requireHooks(root, directory);
     if (await cancelled(root,state.task)) throw refusal('GATE-CANCELLED', 'STATE', '취소된 과업입니다.', { cause: SAME, next: freshNext });
-    const snapshot = await candidate(root, directory, phase, state, docs, source);
+    const notes = {};
+    const snapshot = await candidate(root, directory, phase, state, docs, source, notes);
     const filename = `evidence-${state.task}-${phase}.json`;
     const evidence = { task: state.task, phase, ...snapshot, checks: [] };
     if (request && phase !== 'feature') throw refusal('GATE-SESSION-PHASE', 'INPUT', '세션 검측 요청은 feature 단계에서만 지원합니다.', { cause: SAME, next: '세션에서는 feature 단계의 검측만 요청하세요. plan·merge는 명령줄의 lubyanka verify <Git 루트> <plan|merge>로 실행하세요.' });
@@ -638,14 +653,14 @@ export async function verify(root, phase, source, { manualFile, scenarioFile, re
       const archived = await archive(root, state.task, filename, await readFile(join(directory, filename)));
       if (evidence.verdict.status !== 'pass') {
         await save(directory, 'task.json', { ...settled, receipts: {}, failed: { task: state.task, phase, filename, evidenceHash } });
-        return { ...evidence.verdict, evidence: join(directory, filename), archive: archived, next: reread };
+        return { ...evidence.verdict, ...notes, evidence: join(directory, filename), archive: archived, next: reread };
       }
       const receipts = { ...state.receipts };
       for (const following of phases.slice(phases.indexOf(phase) + 1)) delete receipts[following];
       receipts[phase] = { ...snapshot, filename, evidenceHash };
       const previousFailure = state.previousFailure?.phase === phase ? undefined : state.previousFailure;
       await save(directory, 'task.json', { ...settled, receipts, previousFailure });
-      return { ...evidence.verdict, evidence: join(directory, filename), archive: archived, tree: snapshot.tree,
+      return { ...evidence.verdict, ...notes, evidence: join(directory, filename), archive: archived, tree: snapshot.tree,
         ...(evidence.planReview?.unlinked?.length ? { unlinkedRequirements: evidence.planReview.unlinked } : {}) };
     });
   });
@@ -935,7 +950,7 @@ export async function guardReferences(root, protectedBranch, text) {
       if (receipt.target !== old || !isTestedMerge(root, receipt, next)) {
         throw refusal('GATE-MERGE-UNVERIFIED', 'STATE', '최신 통합 브랜치와 병합 후보를 함께 샤라시카로 검증하세요.', { cause: SAME, next: mergeNext });
       }
-      await completedCampaign(root,state,receipt.tree,receipt.source);
+      await completedCampaign(root,state,receipt.tree,receipt.source,true);
       await checkBase(root, state, docs, old);
       accepted.push(() => recordIntegrationTips(root,[old,next]));
     } catch (error) {
@@ -1142,6 +1157,7 @@ export async function finish(root, stage, recovered) {
       summary = failed ? result.summary : { stage, tree: result.tree, sharashka: join(directory, result.filename) };
       if (!failed && state.kind === 'development') {
         summary.workflow = await completedCampaign(root,state,result.tree,stage === 'merge' ? result.source : head(root));
+        if (summary.workflow.closed) summary.closed = summary.workflow.closed;
       }
       approved = await documentReport(root, state.reviewPath, true, procedure, (name,content)=>oracleIssues(name,content,docs.config.oracleProfile), { ...summary, report, extension }, review);
       await admission(root,state.task,async ()=>{

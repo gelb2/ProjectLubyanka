@@ -169,13 +169,15 @@ test('the release table: every row is a list of SHA-256 in the order the fingerp
     assert.deepEqual(row.files.map(([label])=>label),identifyLabels);
     for (const [,hex] of row.files) assert.ok(sha(hex));
   }
-  const tag=(()=>{try {return execFileSync('git',['rev-parse','--verify','--quiet','v0.14.7^{commit}'],{cwd:here,encoding:'utf8'}).trim();} catch {return '';}})();
-  if (!tag) return; // a clone without tags cannot check the table against the release
-  const released=label=>createHash('sha256').update(execFileSync('git',['show','v0.14.7:packages/lubyanka/'+pathOf[label]],{cwd:here,maxBuffer:1<<26})).digest('hex');
-  const row=runtimeSeals.find(item=>item.through==='0.14.7');
-  assert.equal(row.entry.macos.sha256,released('macos/verify'));
-  assert.equal(row.entry.native.sha256,released('native/harness'));
-  for (const [path,hex] of row.files) assert.equal(hex,released(path),path);
+  for (const version of ['0.14.7','0.14.8']) {
+    const tag=(()=>{try {return execFileSync('git',['rev-parse','--verify','--quiet','v'+version+'^{commit}'],{cwd:here,encoding:'utf8'}).trim();} catch {return '';}})();
+    if (!tag) continue; // a clone without tags cannot check the table against the release
+    const released=label=>createHash('sha256').update(execFileSync('git',['show','v'+version+':packages/lubyanka/'+pathOf[label]],{cwd:here,maxBuffer:1<<26})).digest('hex');
+    const row=runtimeSeals.find(item=>item.through===version);
+    assert.equal(row.entry.macos.sha256,released('macos/verify'),version);
+    assert.equal(row.entry.native.sha256,released('native/harness'),version);
+    for (const [path,hex] of row.files) assert.equal(hex,released(path),version+' '+path);
+  }
 });
 
 test('a fingerprint a released version sealed is accepted from the table, one that no row gives is not',()=>{

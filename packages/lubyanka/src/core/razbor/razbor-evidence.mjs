@@ -11,7 +11,8 @@ import { lockedPacket } from '../../../worker.mjs';
 import { governs } from '../../../ssot.mjs';
 
 export const auditDir = root => join(controllerDir(root),'..','razbor');
-const terminal = state => ['DONE','QUARANTINED'].includes(state);
+// A task the user closed from the command line is a case of the post-run audit too, once a run of it was locked (decision 134).
+const terminal = task => ['DONE','QUARANTINED'].includes(task.state) || (task.state==='USER_CLOSED' && Boolean(task.lockRevision));
 
 function candidateProof(root, c, scope, files) {
   const entries = changedEntries(root,c.head,c.tree);
@@ -37,7 +38,7 @@ export async function sealRevision(root, ledger, files) {
   const revision = ledger.revision + 1;
   let wake = false;
   for (const task of ledger.tasks) {
-    if (task.razborTerminal || (!task.lockRevision && !terminal(task.state))) continue;
+    if (task.razborTerminal || (!task.lockRevision && !terminal(task))) continue;
     const history = task.razborHistory ??= [];
     const session = task.worker?.session;
     const fresh = session && task.worker.status !== 'RUNNING' && !history.some(e=>e.session === session);
@@ -75,7 +76,7 @@ export async function sealRevision(root, ledger, files) {
       files[filename] = body;
       history.push({revision,filename,digest:hash(body),...(fresh ? {session} : {})});
     }
-    if (terminal(task.state)) {
+    if (terminal(task)) {
       task.razborTerminal = {id:hash(JSON.stringify([ledger.campaign,ledger.inputRevision,ledger.plan?.task,task.id,revision])),
         revision, inputRevision:ledger.inputRevision, campaign:ledger.campaign, plan:ledger.plan?.task};
       wake = true;
@@ -160,6 +161,6 @@ export async function terminalPacket(root, task) {
 
 export function trigger(packet) {
   if (packet.attempts?.some(row=>['RECOVER','REMEASURE'].includes(row.decision))) return 'AUDIT';
-  if (packet.state==='QUARANTINED' || packet.anti_priors.length || packet.dissent.length || packet.governed) return 'AUDIT';
+  if (packet.state==='QUARANTINED' || packet.state==='USER_CLOSED' || packet.anti_priors.length || packet.dissent.length || packet.governed) return 'AUDIT';
   return packet.simple ? 'SKIPPED' : 'UNCLASSIFIED';
 }

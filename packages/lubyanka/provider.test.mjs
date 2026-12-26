@@ -354,21 +354,23 @@ async function supervisedRun(body, wall) {
 
 test('the supervisor tells a model call that did not return from a worker that used its time up over calls that did', async () => {
   // The time ran out while a granted turn had no answer yet: the provider did not answer, so the run waits (no attempt spent).
-  const hung = await supervisedRun("await requestTurn();\nconst t = Date.now(); while (Date.now() - t < 30000) {}", 500);
+  // The run's time is counted from the call, so the worker's start must fit inside it on a loaded machine: the limits are wide, and a worker that
+  // means to use its time up waits for what the grant says is left instead of for a fixed span.
+  const hung = await supervisedRun("await requestTurn();\nconst t = Date.now(); while (Date.now() - t < 60000) {}", 2500);
   assert.equal(hung.error?.code, waitingForProvider, String(hung.error?.message));
   assert.match(hung.error.message, /시도 횟수를 쓰지 않았고/u);
   assert.match(hung.error.message, /한도 시간 안에 돌아오지 않았습니다/u);
   // The turn was answered and the next one was asked for after the time was gone: the worker used its own time up.
-  const spent = await supervisedRun("await requestTurn();\nprocess.send({kind: 'checkpoint', provider: 'codex', changes: []});\nawait new Promise(r => setTimeout(r, 900));\nawait requestTurn();\nprocess.send({kind: 'result', value: {}});", 400);
+  const spent = await supervisedRun("const left = await requestTurn();\nprocess.send({kind: 'checkpoint', provider: 'codex', changes: []});\nawait new Promise(r => setTimeout(r, left + 500));\nawait requestTurn();\nprocess.send({kind: 'result', value: {}});", 2500);
   assert.equal(spent.error?.code, 'WORKER_BUDGET', String(spent.error?.message));
   assert.match(spent.error.message, /^WALL_CLOCK_TIMEOUT/u);
   assert.notEqual(spent.error.code, 'ETIMEDOUT', 'neither is the host\'s fault: no recoverable timeout, no runtime fault');
   // A turn the host's own fixture answers is no model call: the time running out in it is the worker's own.
-  const fixture = await supervisedRun("await requestTurn(false);\nconst t = Date.now(); while (Date.now() - t < 30000) {}", 500);
+  const fixture = await supervisedRun("await requestTurn(false);\nconst t = Date.now(); while (Date.now() - t < 60000) {}", 2500);
   assert.equal(fixture.error?.code, 'WORKER_BUDGET', String(fixture.error?.message));
   // The turn grant says how much time the run has left, so a call can be held to it.
-  const told = await supervisedRun("const remaining = await requestTurn();\nprocess.send({kind: 'result', value: {remaining}});", 5000);
-  assert.ok(told.value.remaining > 3000 && told.value.remaining <= 5000, JSON.stringify(told));
+  const told = await supervisedRun("const remaining = await requestTurn();\nprocess.send({kind: 'result', value: {remaining}});", 30000);
+  assert.ok(told.value.remaining > 10000 && told.value.remaining <= 30000, JSON.stringify(told));
 });
 
 test('three consecutive waits that ended in a call that did not return carry the words the count is made from', () => {

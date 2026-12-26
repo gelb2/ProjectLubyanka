@@ -1,6 +1,6 @@
 {
   "name": "lubyanka-oracle-scaffold",
-  "version": "0.14.7",
+  "version": "0.14.8",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/gelb2/ProjectLubyanka.git",
@@ -59,6 +59,7 @@
     "pipeline.md",
     "sharashka.mjs",
     "hooks.mjs",
+    "guard.mjs",
     "managed.md",
     "*.test.mjs",
     "session-core.cases.mjs",
@@ -68,7 +69,7 @@
     "src/core"
   ],
   "scripts": {
-    "test": "node --test --test-reporter=tap engine.test.mjs inspection.test.mjs method-audit.test.mjs oracle.test.mjs pipeline-contract.test.mjs intake.test.mjs ports.test.mjs dispatch.test.mjs formats.test.mjs provider.test.mjs razbor.test.mjs session-port.test.mjs refusals.test.mjs change.test.mjs policy-impact.test.mjs snapshot.test.mjs",
+    "test": "node --test --test-reporter=tap engine.test.mjs inspection.test.mjs method-audit.test.mjs oracle.test.mjs pipeline-contract.test.mjs intake.test.mjs ports.test.mjs dispatch.test.mjs formats.test.mjs provider.test.mjs razbor.test.mjs session-port.test.mjs refusals.test.mjs change.test.mjs policy-impact.test.mjs session-guard.test.mjs snapshot.test.mjs",
     "test:unit": "node --test --test-reporter=tap engine.test.mjs inspection.test.mjs method-audit.test.mjs oracle.test.mjs pipeline-contract.test.mjs intake.test.mjs ports.test.mjs dispatch.test.mjs formats.test.mjs provider.test.mjs razbor.test.mjs session-port.test.mjs refusals.test.mjs change.test.mjs policy-impact.test.mjs"
   },
   "exports": "./engine.mjs",

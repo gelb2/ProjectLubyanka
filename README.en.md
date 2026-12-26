@@ -43,6 +43,45 @@ Execution runs through four stages—Gosplan intake and dispatch, Sharashka isol
 - [Library implementation plan (Korean)](notes-research/LUBYANKA-SHARASHKA-IMPLEMENTATION-PLAN.md)
 - [Project oracle](lubyanka-oracle.json) · [Project self-critique (Korean)](LUBYANKA-SELF-CRITIQUE.md)
 
+## Outside work that gave us hints
+
+We examined two skills made by Dominic (도미닉, GitHub: Dominic-DK). The source where we first learned about them is "Swift, iOS 방이었지만 요즘은 Ai토크 - 도미닉" (a developer chat room that began as a Swift and iOS room and is now called AI Talk). Both repositories are under the MIT license. We did not place the files of either skill in this repository. We point to them by URL.
+
+### llm-assemble
+
+[llm-assemble](https://github.com/Dominic-DK/llm-assemble) is a skill in which the main-session agent acts as the lead and runs Codex, Claude Code, Gemini CLI, and Antigravity from the command line to divide work among them. It compares file states before and after execution to judge write scope. It gets a review in a fixed format from a model of a different family. On 2026-12-11, we read a version received as an archive file. On 2026-12-16, we read commit dd9c3e1 of the official repository. We compared it against the code of Lubyanka 0.14.7 and 0.14.8. We did not run the tests of that skill.
+
+The following items gave us hints.
+
+- A question that does not change product files is not opened as a task.
+- Reading does not require approval. Only the write scope is enforced. Read approval remains only for private data such as reference values for independent checks.
+- The model assigned to the task runs the existing host tests itself before submission.
+- The format of model responses is enforced with the schema option of the command-line tool.
+- Before starting work, the model and hooks are each actually invoked once.
+- The verdict is returned as a list of defects. The checked files and the unchecked scope are recorded in the log.
+- Documents shared by multiple instructions are finalized first. The instructions are opened in parallel afterward.
+- Antigravity is used as a third model provider.
+- When invoking a model, shell API key environment variables are removed from the child process. This prevents a command-line tool signed in with a subscription from incurring pay-as-you-go charges.
+- A spending cap is set per instruction and per day.
+- The procedure is divided by the type of work. Questions without writes, changes with fixed content, and changes that alter product behavior are handled separately.
+- For each run, the safeguards that were actually applied and the uninspected scope are written to the log.
+- The files that the independent check actually read are verified from the log.
+
+### hyper-goal
+
+[hyper-goal](https://github.com/Dominic-DK/hyper-goal) is a skill that rewrites a one-line request into a goal with a higher standard and executes it. It does not include a feature list. It adds a constraint that requires connecting the entry point to core interactions first. It contains the author's experiment log. Four tasks were each run once under two conditions. It records a counterexample from one of those tasks, where the model spent all its time on foundational work and did not connect the interactive UI. On 2026-12-16, we read commit db693ad. We did not run the tests or scripts of that skill.
+
+The following items gave us hints.
+
+- In an instruction split into multiple tasks, tasks for the entry point and user flow are placed first. Host checks verify that the entry point opens and the core flow works before running partial checks.
+- On a task set with fixed task prompts and check prompts, two versions are run to compare pass rates and attempt counts.
+
+We do not adopt the method of inflating the goal itself. Lubyanka is a tool that enforces the scope of the original instruction. That method increases scope and cost.
+
+### Status
+
+As of 2026-12-16, nothing has been implemented. We decided to include six of the first eight items in the llm-assemble list in upcoming versions. The scope of read approval will be decided again when the approval step is revised. We put the Antigravity provider on hold. The remaining items are under review. Lubyanka has a different premise from the two skills. The two skills trust the main-session agent. Lubyanka does not trust even the main-session agent. Therefore, we do not adopt the enforcement methods of the two skills.
+
 ## Installation and verification
 
 [Install the official npm package](packages/lubyanka/README.en.md#installation) · [Configure a local Codex session (Korean)](packages/lubyanka/managed.md#codex-세션에서-개발-지시-받기)
