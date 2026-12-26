@@ -38,6 +38,8 @@ node verification/release.mjs
 
 `packages/lubyanka/refusals.test.mjs`는 패키지 소스의 오류 생성(`Error`, `TypeError`, `globalThis.Error`, 별칭, 리터럴 throw 등)을 파일별로 세어 `refusals.pending.json`과 견준다. 거부 생성자 `refusal()` 밖의 새 오류 생성을 더하면 실패한다. 파일별 수와 대기 목록 전체의 합은 줄기만 한다. 대기 목록 전체의 합은 746을 넘지 못한다. `LUBYANKA_REFUSALS_UPDATE=1 node --test refusals.test.mjs`는 줄어든 수와 `refusals.snapshot.json`(거부 코드, 종류, 머리말)을 다시 쓴다. 수가 늘면 거부한다.
 
+`verification/refusals-ceiling.mjs`는 풀 리퀘스트 필수 검사(`branch-route.yml`)에서 `refusals.pending.json`을 `origin/develop`의 같은 파일과 견준다. 어느 파일의 수가 `develop`보다 크면 실패한다. 전체 합이 `develop`보다 커도 실패한다. `develop`에 그 파일이 없으면 통과한다. 파일 경로는 실제 경로로 풀어 비교한다.
+
 `release.mjs`는 피드백 회귀 시험을 아홉 묶음(`feedback`, `owed`, `owed-ended`, `amendments`, `intake`, `carry`, `bypass`, `causes`, `audit`)으로 실행한다. 설치한 CLI 경로를 지정하면 각 묶음을 따로 실행한다. 마지막 인자를 생략하면 아홉 묶음을 모두 실행한다. `carry` 묶음은 지침 변경을 승인한 뒤 통합 브랜치에 무관한 수정 커밋이 들어오고 작업 브랜치를 다시 만든 착수에서 정찰이 다시 불리지 않고 예심이 승인 상태로 돌아오는 것을 단정한다. 파일을 추가하는 커밋, 읽기 범위의 파일 변경, 정책이나 설정 변경, 지시 폴더 입력 변경, 취소된 과업에서는 정찰이 다시 불리고 예심이 승인을 기다리는 것을 단정한다.
 
 `bypass` 묶음은 작업 브랜치가 통합 끝이나 정산된 커밋 위에서만 착수되는지 본다. 단계별 설정 대조를 본다. 바닥 아래 원장과 손상된 원장의 거부가 말하는 길로 새 원장이 열리는지 본다. 병합 훅의 밑 확인을 본다. 0.14.7이 시작한 과업을 경고와 함께 이어 가는지도 본다. `causes` 묶음은 워커의 빈 답이 다른 제공자의 둘째 의견으로 가는지 본다. 그 원문을 남기는지 본다. 두 제공자가 모두 바꾸지 않았을 때만 시도 한 번을 쓰는지 본다. 한도 응답 뒤의 전환도 본다. `audit` 묶음은 감찰 입력 한도를 넘는 변경이 나뉘어 감찰되는지 본다. 모든 조각이 통과할 때만 통과하는지도 본다. 설치본 세션 시험에는 `worktree` 모드가 더해졌다. 훅 설치 전과 뒤에 만든 작업 트리에서 훅이 걸리는지 본다.
