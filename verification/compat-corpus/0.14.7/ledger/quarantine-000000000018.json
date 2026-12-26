@@ -1,0 +1,149 @@
+{
+  "version": 1,
+  "portProtocol": 4,
+  "retryVersion": 2,
+  "revision": 18,
+  "inputRevision": 1,
+  "campaign": "131e8ac2524777bbb5a372acdde1e77410755763b3ce95b55b94f082e2d9fd78",
+  "ref": "refs/heads/feature/stuck",
+  "head": "60aa9b9dbbeadf7e8c12c031aa587090fc895230",
+  "originHead": "60aa9b9dbbeadf7e8c12c031aa587090fc895230",
+  "integrationHead": "60aa9b9dbbeadf7e8c12c031aa587090fc895230",
+  "dependencies": {
+    "TASK-01": []
+  },
+  "settlements": [],
+  "plan": {
+    "task": "dd47051b-4a5f-4b54-a78e-6722f91bc366",
+    "head": "60aa9b9dbbeadf7e8c12c031aa587090fc895230",
+    "instruction": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
+    "receipt": "cfa4507628bb9260b7128d5965f44721559984b42e4af4da7a90b7d24c61158a",
+    "intakeSeal": "0537db584fd0a959d6ba0eff6cb3832d9d715d4d4251d51d442022fcde7855aa"
+  },
+  "intakeSeal": "0537db584fd0a959d6ba0eff6cb3832d9d715d4d4251d51d442022fcde7855aa",
+  "digests": {
+    "orders.md": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
+    "gost.json": "ba189cc4e714d4e83e9cc53f36ad2616b4ebfaf0652e4787141434f3673c4907",
+    "scope.json": "89d9dc6d6b77dcf498b48a73be150c69049f2ac0168b840ec1d08be44d67bfe5",
+    "basis.json": "4d8b8709917c0f25ee8eef2e9a71bf3b31848fb54592cbf8437d3a81bad7dbc6",
+    "checks.json": "741d5cf51d9b80d5e8122b71c679161098b815a64fa4c1c460afbf165c9a99e0",
+    "intake.json": "367ba73b510b6efc0fbc9e6c0a057a8d92a2608ecc0a57afd05fec095fb667de",
+    "original.txt": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
+    "clarified_axioms.json": "af0010d295ca4d651e3b4dbddf68916bcf2835a662978ec02046aca71ca93546",
+    "product-documents.json": "899bd18e8eccbcbe4764696bb345755d51e3f622a447b3ef88acf5c2b28cb806"
+  },
+  "tasks": [
+    {
+      "id": "TASK-01",
+      "start": 0,
+      "end": 25,
+      "rawStart": 0,
+      "rawEnd": 25,
+      "requiresApproval": false,
+      "state": "PURGING",
+      "attempt": 3,
+      "rawHash": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
+      "documentPaths": [
+        "docs/behavior/94dc4cf04e35025e250f.md"
+      ],
+      "head": "60aa9b9dbbeadf7e8c12c031aa587090fc895230",
+      "lockHashes": {
+        "raw_order.txt": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
+        "scope.json": "8fe8cf901165f19cd33df0bb6e4fa08331eb52f65cb1de21c425adf0acbf5d14",
+        "gost.json": "ba189cc4e714d4e83e9cc53f36ad2616b4ebfaf0652e4787141434f3673c4907",
+        "protected_hashes.json": "299532b38957bc292e2c99b12b51877914df19366cd5ff8fec7675bf347f5f4e",
+        "baseline.json": "66263e2385b801b4a57647872a252baef67571c70b8c49461919c5ed785bffa8",
+        "interface-handoff.json": "ec1ef03746021f67e2153a73497dd5bed4ac11979652ee9371ed0e5e3deed998",
+        "worker-limits.json": "1ece18f343041c07caa435500cfe09662a8df58f469e0d88d2034f2ecefef81c",
+        "orders.md": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
+        "clarified_axioms.json": "af0010d295ca4d651e3b4dbddf68916bcf2835a662978ec02046aca71ca93546",
+        "anti_priors.json": "31998c29a8e70fa70d765422eaa33bd6c82ebe255e869ea2c416742faba72113",
+        "checks.json": "5cf08a8682e40dc50076b24f6d5af497df3381cbddd4bb4927a2551e196cdc32",
+        "product-documents.json": "9ebf5b7c758c0a9f32d4bdff9a93e0de8c99f757cff4272329b63b241397b4e6",
+        "retry-budget.json": "dc89400c711cda649ac7517e0e5a9d8a7ddcf6f1d57dd8238654f0383c624473"
+      },
+      "token": "cfd962e8-4a0c-42c5-bb2d-65cea1a48a60",
+      "lockRevision": 14,
+      "lockHash": "a318cbd2e702c6ce360df59f700ebce9a97ee1d9b6d4e4ea2cdb6da0db13c2a1",
+      "razborHistory": [
+        {
+          "revision": 2,
+          "filename": "razbor-TASK-01.json",
+          "digest": "e462122b91589a6da77a506d01085373e9872154c33e5e0901a8bf75e56c1d94"
+        },
+        {
+          "revision": 4,
+          "filename": "razbor-TASK-01.json",
+          "digest": "88870d05cc192e6b681dbb17388d2402c5e0851626e524a4a79795f3eac8a55d",
+          "session": "d81a261e-fb5b-4134-97c1-7bc2cc7aeb0d"
+        },
+        {
+          "revision": 5,
+          "filename": "razbor-TASK-01.json",
+          "digest": "c6cf6942153c03f19dc279bf0c49554cc47d052ff641edeaca19eee054c69f6b"
+        },
+        {
+          "revision": 8,
+          "filename": "razbor-TASK-01.json",
+          "digest": "daf60fed115fb80f154d8bb576edae13d6ec0a4f164ccc8ba1772c0a09b7724e"
+        },
+        {
+          "revision": 10,
+          "filename": "razbor-TASK-01.json",
+          "digest": "35ea8112a731cb3dbd50101ba5bb15e8a569d577ca652d65c04d247ea2750d2a",
+          "session": "267aa802-4636-47ae-b35a-53ef88bb30f1"
+        },
+        {
+          "revision": 11,
+          "filename": "razbor-TASK-01.json",
+          "digest": "e2f5386fe61c67c66df6f6c0a151968a929889a56c4aadc80495e4208246f02e"
+        },
+        {
+          "revision": 14,
+          "filename": "razbor-TASK-01.json",
+          "digest": "528d8790f63e6ad3acc53ee8c1e30e3138220d5a3b46d3d5c2e6701baeaf4980"
+        },
+        {
+          "revision": 16,
+          "filename": "razbor-TASK-01.json",
+          "digest": "b3baae6df670737d7ed52d51a2c4ea856188dafdee52168bf3a974dccbee9af0",
+          "session": "cb70164e-7a95-4d18-a0ea-d3161b2fbb10"
+        },
+        {
+          "revision": 17,
+          "filename": "razbor-TASK-01.json",
+          "digest": "a5b6599bc981cb2c2fc0cad6bf3497165f801cde1a6aead083584efdc81f055f"
+        }
+      ],
+      "decisions": [
+        {
+          "revision": 6,
+          "digest": "3cf06fb3e1bd30f4affd8e044584e596264655eb3f0acc6935e7dcab4fefe722",
+          "action": "PURGE"
+        },
+        {
+          "revision": 12,
+          "digest": "708c9777a4694e1c492fab05fc4112c9b3c1e6de123e4f2739436f23efd940de",
+          "action": "PURGE"
+        },
+        {
+          "revision": 18,
+          "digest": "ab48bd620bfb7552fec110807fcaf13a5b7df50a4e7b6fa7e467db2b7af911e8",
+          "action": "PURGE"
+        }
+      ],
+      "preferred": "codex",
+      "priorRecord": {
+        "revision": 18,
+        "digest": "48f6e515089c95e2c2d6a10a6280419d08234e7eb19644587ffca52a4b9f2919"
+      },
+      "obsolete": [
+        "2d03cdaa-8559-45c5-9aa4-8a2bf34d2a83",
+        "f990a235-dba9-4d48-bf77-ebb0779b8050",
+        "796a2428-2bbb-4ca5-9233-93bce0c04da0"
+      ]
+    }
+  ],
+  "invariants": [],
+  "active": "TASK-01"
+}

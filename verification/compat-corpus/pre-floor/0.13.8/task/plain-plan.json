@@ -1,0 +1,163 @@
+{
+  "root": "/fixture/repo",
+  "task": "06438e95-bc80-431a-8bad-0a83289ef92c",
+  "kind": "development",
+  "intakeVersion": 1,
+  "resumed": false,
+  "instruction": "1. Set x.cjs to value 1.\n",
+  "branch": "feature/plain",
+  "head": "fcfe9056725c85b9743310bf06c43b6ac4060435",
+  "baseline": "fcfe9056725c85b9743310bf06c43b6ac4060435",
+  "hashes": {
+    "lubyanka.json": "8eed0aeee35085603bb922f7d76f17c753f9f4d53c9ce4e4ee66c4d3e257f513",
+    "AGENTS.md": "bfcb2a3fd558e3b9d8f199b43c7eddf027f546ba94ef74d2d0149e2dea3469c8",
+    "LUBYANKA-CONTRACT.md": "e668e6f289b93fbf0563f81cd90b80a4b5e2742a2caffa36b6cc7a0c0bd9ebde",
+    "lubyanka-oracle.json": "f754baa0f201b8a4c49facd68489f1c67213c4830f1f72e90d78307fe051ee8a",
+    "LUBYANKA-SELF-CRITIQUE.md": "8480825c0af535f2663727e787dba7f18e5a1d331b85c36e4a99f3d3fbd2bc28"
+  },
+  "reconsiderPhrases": [],
+  "reviewPath": "/fixture/repo/.git/lubyanka/review-06438e95-bc80-431a-8bad-0a83289ef92c.json",
+  "receipts": {
+    "plan": {
+      "tree": "595788d0ab6c2471b0a0ffc480fbd9633d159104",
+      "parent": "fcfe9056725c85b9743310bf06c43b6ac4060435",
+      "filename": "evidence-06438e95-bc80-431a-8bad-0a83289ef92c-plan.json",
+      "evidenceHash": "256178cb877fa8ed898f63130b56400f3f712788b52ebe3f8b6a7d831e58ab21"
+    }
+  },
+  "recoveryRequired": false,
+  "intake": {
+    "status": "approved",
+    "record": {
+      "task": "06438e95-bc80-431a-8bad-0a83289ef92c",
+      "head": "fcfe9056725c85b9743310bf06c43b6ac4060435",
+      "rawHash": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
+      "inputs": {
+        "orders.md": "a81e054eaf469252498de2b5d34102efff837cd5728588002873fc41fc09a53d",
+        "gost.json": "ba189cc4e714d4e83e9cc53f36ad2616b4ebfaf0652e4787141434f3673c4907",
+        "scope.json": "89d9dc6d6b77dcf498b48a73be150c69049f2ac0168b840ec1d08be44d67bfe5",
+        "basis.json": "4d8b8709917c0f25ee8eef2e9a71bf3b31848fb54592cbf8437d3a81bad7dbc6",
+        "checks.json": "b3bba66e6da040f6d8873d31a3e538c8a3037eeed9c2b2fbac6b42277300e97f",
+        "intake.json": "367ba73b510b6efc0fbc9e6c0a057a8d92a2608ecc0a57afd05fec095fb667de"
+      },
+      "mapped": {
+        "orders": "1. Set x.cjs to value 1.\n",
+        "parts": [
+          "1. Set x.cjs to value 1.\n"
+        ]
+      },
+      "draft": {
+        "axes": {
+          "boundary": [],
+          "compatibility": [],
+          "ownership": [],
+          "method": [],
+          "acceptance": [
+            {
+              "id": "CONTRACT",
+              "quote": "1. Set x.cjs to value 1.\n",
+              "uncertainty": "Which independent observation counts?",
+              "question": "Q1"
+            }
+          ]
+        },
+        "questions": [
+          {
+            "id": "Q1",
+            "prompt": "Acceptance evidence?",
+            "A": "Use the pinned host measurement",
+            "B": "Request a new specification"
+          }
+        ],
+        "lazy": false
+      },
+      "documents": {
+        "TASK-01": [
+          {
+            "path": "docs/behavior/94dc4cf04e35025e250f.md",
+            "old_text": "",
+            "new_text": "1. Set x.cjs to value 1.\n",
+            "governs": [
+              "x.cjs"
+            ]
+          }
+        ]
+      },
+      "extraction": 1,
+      "scopeValidation": 2
+    },
+    "digest": "dbd302af3bad369d2e9d06d65da286fc39b6c91d0171d7e699c733d6f8747b38",
+    "decisions": [
+      {
+        "id": "Q1",
+        "value": "Use the pinned host measurement",
+        "selection": "A"
+      }
+    ],
+    "documents": {
+      "TASK-01": [
+        {
+          "path": "docs/behavior/94dc4cf04e35025e250f.md",
+          "old_text": "",
+          "new_text": "1. Set x.cjs to value 1.\n",
+          "governs": [
+            "x.cjs"
+          ]
+        }
+      ]
+    },
+    "seal": "6b4aefb2f04f5fcf0ac9e57e10df45334f8985d72154285480491386b2d1f51f"
+  },
+  "plan": {
+    "instruction": "1. Set x.cjs to value 1.\n",
+    "decisions": [
+      {
+        "id": "CONTRACT",
+        "path": "LUBYANKA-SELF-CRITIQUE.md",
+        "quote": "# 프로젝트 자아비판문",
+        "decision": "Read contract.md",
+        "reason": "Preserve the contract.",
+        "falsifier": "The contract is empty."
+      }
+    ],
+    "intake": {
+      "seal": "6b4aefb2f04f5fcf0ac9e57e10df45334f8985d72154285480491386b2d1f51f",
+      "documents": {
+        "TASK-01": [
+          {
+            "path": "docs/behavior/94dc4cf04e35025e250f.md",
+            "old_text": "",
+            "new_text": "1. Set x.cjs to value 1.\n",
+            "governs": [
+              "x.cjs"
+            ]
+          }
+        ]
+      },
+      "decisions": [
+        {
+          "id": "Q1",
+          "value": "Use the pinned host measurement",
+          "selection": "A"
+        }
+      ],
+      "axes": {
+        "boundary": [],
+        "compatibility": [],
+        "ownership": [],
+        "method": [],
+        "acceptance": [
+          {
+            "id": "CONTRACT",
+            "quote": "1. Set x.cjs to value 1.\n",
+            "uncertainty": "Which independent observation counts?",
+            "question": "Q1"
+          }
+        ]
+      },
+      "orders": [
+        "1. Set x.cjs to value 1.\n"
+      ]
+    }
+  }
+}

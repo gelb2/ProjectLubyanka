@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import { runGit } from './git.mjs';
+import { refusal } from './refusal.mjs';
+const reportDefect = '패키지 결함입니다. 이 문구와 실행한 명령을 함께 보고하세요.';
 
 // Inspection and audit judge what a candidate changed from the tree entries and the stored bytes of the
 // two trees. A diff that Git renders depends on configuration, attributes, drivers and the environment,
@@ -15,7 +17,7 @@ const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 
 function sealed(root, args) {
   const run = runGit(root, args);
-  if (run.status !== 0) throw new Error(run.stderr.toString().trim() || 'Git 실행 실패 · ' + args[0]);
+  if (run.status !== 0) throw refusal('TREE-DELTA-GIT', 'ENVIRONMENT', `${run.stderr.toString().trim() || `Git 실행 실패 · ${args[0]}`}`, { cause: `git ${args[0]}가 종료 코드 ${run.status}로 끝났습니다.`, next: '위 Git 출력의 원인을 해결한 뒤 같은 명령을 다시 실행하세요.' });
   return run.stdout;
 }
 
@@ -26,7 +28,7 @@ export function treeEntries(root, tree) {
     const tab = item.indexOf('\t');
     const match = /^(\d{6}) (blob|commit|tree) ([0-9a-f]{40}|[0-9a-f]{64})$/u.exec(tab < 0 ? '' : item.slice(0, tab));
     const path = Buffer.from(item.slice(tab + 1), 'latin1').toString('utf8');
-    if (!match) throw new Error('후보 트리 항목을 읽을 수 없습니다 · ' + path);
+    if (!match) throw refusal('TREE-DELTA-ENTRY', 'INTERNAL', `후보 트리 항목을 읽을 수 없습니다 · ${path}`, { cause: 'git ls-tree의 출력 형식이 기대와 다릅니다.', next: reportDefect });
     entries.set(path, { mode: match[1], type: match[2], oid: match[3] });
   }
   return entries;

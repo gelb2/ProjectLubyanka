@@ -1,0 +1,10 @@
+{
+ "platform": "macos",
+ "arch": "arm64",
+ "release": "27.0.0",
+ "host": [
+  "0d005c18e095027ca8f9fe1cc1126f767ee4ad7b004f4d6fb781ec4228a7c5d1",
+  "58839ef01b4eef8aac0d2aa8f9d1c074ae45aafe3533965b030672450064acc8",
+  "84ca7f9b83021621e16059a1c7850df72a462d879e8239d566236ca6ddd00953"
+ ]
+}

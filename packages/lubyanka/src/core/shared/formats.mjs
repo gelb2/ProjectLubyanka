@@ -1,6 +1,8 @@
 import {createHash} from 'node:crypto';
 import {packageVersion} from './version.mjs';
 import {floorShapes,identityUpgrade,legacyShapes} from './formats-0.14.mjs';
+import {refusal,SAME} from './refusal.mjs';
+const reportDefect = '패키지 결함입니다. 이 문구와 실행한 명령을 함께 보고하세요.';
 
 // The one place that knows how a record on disk is shaped. Every JSON record the package writes carries
 // {kind, v, by}: what it is, which format of it, and the package version that wrote it. Reading goes
@@ -41,8 +43,8 @@ export const originOf = value => (value && typeof value === 'object' ? origins.g
 // nothing: whether a task or a ledger is older than the stamps is told by the inventory of legacy state (below).
 export const preStamp = 'pre-stamp';
 export function stamp(kind, value, first) {
-  if (!Object.hasOwn(kinds, kind)) throw Error('알 수 없는 기록 종류입니다 · ' + kind);
-  if (!isObject(value)) throw Error('형식 표지는 객체 기록에만 적습니다 · ' + kind);
+  if (!Object.hasOwn(kinds, kind)) throw refusal('FORMATS-STAMP-KIND', 'INTERNAL', `알 수 없는 기록 종류입니다 · ${kind}`, { cause: SAME, next: reportDefect });
+  if (!isObject(value)) throw refusal('FORMATS-STAMP-OBJECT', 'INTERNAL', `형식 표지는 객체 기록에만 적습니다 · ${kind}`, { cause: SAME, next: reportDefect });
   const {stamp, ...rest} = value;
   return {stamp: {kind, v: kinds[kind], by: packageVersion, first: first ?? packageVersion}, ...rest};
 }
@@ -133,7 +135,7 @@ const unknownRefusal = (where, kind, reason) =>
 
 // Returns {value, origin: {v, shape, by}}. The value has no `stamp` key: readers see the shape they always saw.
 export function read(kind, value, where = kind) {
-  if (!Object.hasOwn(kinds, kind)) throw Error('알 수 없는 기록 종류입니다 · ' + kind);
+  if (!Object.hasOwn(kinds, kind)) throw refusal('FORMATS-READ-KIND', 'INTERNAL', `알 수 없는 기록 종류입니다 · ${kind}`, { cause: SAME, next: reportDefect });
   const format = isObject(value) ? value.stamp : undefined;
   if (isStamp(format)) {
     if (format.kind !== kind) {
@@ -166,7 +168,7 @@ export function peek(kind, value, where = kind) {
 export function parse(kind, content, where) {
   let value;
   try { value = JSON.parse(content); }
-  catch { throw Error(where + '을 JSON으로 읽을 수 없습니다.'); }
+  catch { throw refusal('FORMATS-JSON', 'INTEGRITY', `${where}을 JSON으로 읽을 수 없습니다.`, { cause: '기록 파일이 잘렸거나 손상됐습니다. 기록은 바꾸지 않았습니다.', next: '다른 복제본이나 백업에서 그 파일을 되돌린 뒤 같은 명령을 다시 실행하세요.' }); }
   return read(kind, value, where).value;
 }
 
@@ -220,7 +222,7 @@ export const algorithms = Object.freeze({
   select(name, origin, table = algorithms) {
     const v = origin?.v ?? kinds.ledger;
     const rows = table[name];
-    if (!rows?.length) throw Error('알 수 없는 계산법입니다 · ' + name);
+    if (!rows?.length) throw refusal('FORMATS-ALGORITHM', 'INTERNAL', `알 수 없는 계산법입니다 · ${name}`, { cause: SAME, next: reportDefect });
     return rows.filter(row => row.fromV <= v).at(-1).name;
   },
 });
@@ -268,6 +270,25 @@ export const runtimeSeals = Object.freeze([
       ['worker-processes', '044b58fc74e8d9fe8e14d835777d769c5d5f0daef21aa80f88f3f3ea06f696db'],
       ['macos/razbor', '0055f3de1f4ae41d71005f94f9a124efb92cd39e9184bbe0a0915dd4a9366bfe'],
       ['native/verify', '658d9660caa64f3f4dcfd4f73bf2397d168f25d4cad913cb61c7c1bf5cc52bb2'],
+      ['native/target', '7e0588e7a8a9d7f2a363fb81b405539f485253dd1b3716e94ebbc05c00811718'],
+    ]),
+  }),
+  Object.freeze({
+    since: '0.14.9', through: '0.14.9',
+    entry: Object.freeze({
+      macos: Object.freeze({path: 'macos/verify', sha256: 'e488ed247f5ceedb1a9211ba3579cf26efc00b1261382494ce3b44d1125556c0'}),
+      native: Object.freeze({path: 'native/harness', sha256: '8c6e0496b811aa4a88995679d1b18e1183622a0d6618f35c46ee7c9672569609'}),
+    }),
+    files: Object.freeze([
+      ['native-runtime', 'fd916f365f8f0f60de2155d85484a321f9a760ab13eca554b33f59e70997f530'],
+      ['snapshot', '2811b535420aca44dca1df94d375e7d3ae12a2f00235b71125fc7cb927c79336'],
+      ['lab', '5288eb459d9c09db4de3b5b7519e7955606757bda3ccc10d14cb29ec9b6415b4'],
+      ['razbor-sandbox', '2b65f4b8d554f1cbe9356bb736e71f157d7e2899e5bce3cf1a7d17cddeebdbfa'],
+      ['provider', '9e54c7f6e3ede2f5100e44d24ab9fe8519f0b9fff8815df7c3627e4b07c80143'],
+      ['verify-adapter', '545764c00ec7d1aeb0af07e9ac208ea770fa90e422eba779e1ed4ac1031ca355'],
+      ['worker-processes', '044b58fc74e8d9fe8e14d835777d769c5d5f0daef21aa80f88f3f3ea06f696db'],
+      ['macos/razbor', '42be82f4f3ab0caa2f6d5f54cbbfbaa52d9e40e9d79b56536ab1966cda1b95f1'],
+      ['native/verify', '31ce11ee1f319acf4be25aafe9838588ee979ec0687a17976a975432b33b24c5'],
       ['native/target', '7e0588e7a8a9d7f2a363fb81b405539f485253dd1b3716e94ebbc05c00811718'],
     ]),
   }),

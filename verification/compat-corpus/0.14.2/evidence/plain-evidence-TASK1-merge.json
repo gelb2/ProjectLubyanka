@@ -1,0 +1,26 @@
+{
+  "task": "d1f1c32e-68d3-4249-99c8-3415b3d2277c",
+  "phase": "merge",
+  "tree": "abecd34151b2bf62b966faf822ec2d5d239ccecd",
+  "target": "be8088683736f00cdfa88728ef96e45382e31109",
+  "source": "ab7f00ef7415bb2fd7566da97ff6bc4bcd621751",
+  "checks": [
+    {
+      "exitCode": 0,
+      "stdout": "{\"CONTRACT\":true}\n",
+      "stderr": ""
+    }
+  ],
+  "image": "sha256:4f2c5f5e4cdf7df6c697ae92f4a2538eadfd7def54a9cf1c8b86fcae17365e6b",
+  "verdict": {
+    "phase": "merge",
+    "status": "pass",
+    "results": [
+      {
+        "id": "CONTRACT",
+        "status": "pass",
+        "observed": true
+      }
+    ]
+  }
+}

@@ -3,6 +3,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { command as run, gitText } from '../shared/lab.mjs';
 import { discoverBranches, recordFile } from './config.mjs';
+import { SAME, refusal } from '../shared/refusal.mjs';
 
 const quote = text => `'${String(text).replaceAll("'", `'\\''`)}'`;
 // A hook this package wrote ends in its own guard.mjs and one root argument; any other command stays as it is.
@@ -15,19 +16,19 @@ const ours = /(?:lubyanka-oracle-scaffold|\/packages\/lubyanka)\/guard\.mjs' hoo
 export async function guardInstall(root, { shared = false, integration, release } = {}) {
   let top;
   try { top = await realpath(gitText(root, ['rev-parse', '--show-toplevel'])); } catch { top = undefined; }
-  if (top === undefined || top !== await realpath(root)) throw new Error('Git 루트를 지정하세요 · ' + root);
+  if (top === undefined || top !== await realpath(root)) throw refusal('GUARD-INSTALL-ROOT', 'INPUT', `Git 루트를 지정하세요 · ${root}`, { cause: SAME, next: 'git rev-parse --show-toplevel이 알려 주는 저장소 루트를 지정해 lubyanka guard-install <Git 루트>를 다시 실행하세요.' });
   const file = join(root, '.claude', shared ? 'settings.json' : 'settings.local.json');
   const guard = fileURLToPath(new URL('../../../guard.mjs', import.meta.url));
   const node = /^[\w./+-]+$/u.test(process.execPath) ? process.execPath : quote(process.execPath);
   const command = `${node} ${quote(guard)} hook ${quote(root)}`;
   let settings = {};
   try { settings = JSON.parse(await readFile(file, 'utf8')); }
-  catch (error) { if (error.code !== 'ENOENT') throw new Error(`${file}을 읽을 수 없습니다 · ${error.message}`); }
-  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw new Error(`${file}이 객체가 아닙니다.`);
+  catch (error) { if (error.code !== 'ENOENT') throw refusal('GUARD-INSTALL-SETTINGS-READ', 'INPUT', `${file}을 읽을 수 없습니다 · ${error.message}`, { cause: SAME, name: file }); }
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw refusal('GUARD-INSTALL-SETTINGS-OBJECT', 'INPUT', `${file}이 객체가 아닙니다.`, { cause: SAME, name: file });
   if (settings.hooks === undefined) settings.hooks = {};
-  if (!settings.hooks || typeof settings.hooks !== 'object' || Array.isArray(settings.hooks)) throw new Error(`${file}의 hooks가 객체가 아닙니다.`);
+  if (!settings.hooks || typeof settings.hooks !== 'object' || Array.isArray(settings.hooks)) throw refusal('GUARD-INSTALL-HOOKS-OBJECT', 'INPUT', `${file}의 hooks가 객체가 아닙니다.`, { cause: SAME, name: file });
   if (settings.hooks.Stop === undefined) settings.hooks.Stop = [];
-  if (!Array.isArray(settings.hooks.Stop)) throw new Error(`${file}의 hooks.Stop이 배열이 아닙니다.`);
+  if (!Array.isArray(settings.hooks.Stop)) throw refusal('GUARD-INSTALL-STOP-ARRAY', 'INPUT', `${file}의 hooks.Stop이 배열이 아닙니다.`, { cause: SAME, name: file });
   let status = 'installed';
   for (const entry of settings.hooks.Stop) {
     for (const hook of Array.isArray(entry?.hooks) ? entry.hooks : []) {

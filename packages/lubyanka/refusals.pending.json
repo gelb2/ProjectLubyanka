@@ -1,0 +1,29 @@
+{
+  "v": 1,
+  "files": {
+    "adapters/codex/session.mjs": 12,
+    "session-install.mjs": 2,
+    "session-run.mjs": 5,
+    "src/core/control/execute.mjs": 1,
+    "src/core/control/halt.mjs": 1,
+    "src/core/gosplan/dispatch.mjs": 1,
+    "src/core/gosplan/gosplan.mjs": 5,
+    "src/core/gosplan/intake.mjs": 2,
+    "src/core/politruk/politruk.mjs": 8,
+    "src/core/politruk/visual-evidence.mjs": 10,
+    "src/core/razbor/ecn.mjs": 1,
+    "src/core/razbor/razbor-evidence.mjs": 11,
+    "src/core/razbor/razbor.mjs": 1,
+    "src/core/session/device.mjs": 2,
+    "src/core/session/mcp.mjs": 3,
+    "src/core/session/records.mjs": 3,
+    "src/core/session/workflow.mjs": 36,
+    "src/core/sharashka/abort-review.mjs": 2,
+    "src/core/sharashka/leash.mjs": 7,
+    "src/core/sharashka/worker-processes.mjs": 4,
+    "src/core/sharashka/worker-space.mjs": 10,
+    "src/core/sharashka/worker.mjs": 16,
+    "src/core/shared/project.mjs": 6,
+    "src/core/voenpred/voenpred.mjs": 23
+  }
+}

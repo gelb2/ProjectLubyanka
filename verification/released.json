@@ -1,0 +1,54 @@
+{
+ "note": "Versions whose records the compatibility corpus holds. commit and tree are the Git tag commit and the tree of packages/lubyanka the corpus CLI was taken from.",
+ "floor": "0.14.0",
+ "versions": [
+  {
+   "version": "0.14.0",
+   "tag": "v0.14.0",
+   "commit": "6c347a88945af9ed161ebf926d4e5dc76a7513cb",
+   "tree": "4c5a227e7a2670fa99c7b581be5cb310bb29731a"
+  },
+  {
+   "version": "0.14.1",
+   "tag": "v0.14.1",
+   "commit": "942a8df8cfaa025a17e2201e4c7ee4dcde747c14",
+   "tree": "72ea2954ce52a1ace9f780153c45404d41a358e3"
+  },
+  {
+   "version": "0.14.2",
+   "tag": "v0.14.2",
+   "commit": "e616aaa827c40aeb214c2e4217f32bb3362de55f",
+   "tree": "a173a9edfe06be3d43ab151d74edd681d7846498"
+  },
+  {
+   "version": "0.14.3",
+   "tag": "v0.14.3",
+   "commit": "6da5db6d662d2867c82fde3ad3a19800f9efd0a0",
+   "tree": "1dfab50f68c6cb1f605642f961ab8bb4eb01bf88"
+  },
+  {
+   "version": "0.14.4",
+   "tag": "v0.14.4",
+   "commit": "2bbdb3b8fe314346b8a8345a25a7c2d9fa93791d",
+   "tree": "a6774efe48d938a0eea828945577087229fe45a5"
+  },
+  {
+   "version": "0.14.5",
+   "tag": "v0.14.5",
+   "commit": "e181477d76d46f25f7035079f6fa72cc67220209",
+   "tree": "1595863b9b5e1da840c9cf7eb5f2d7c1744fc10f"
+  },
+  {
+   "version": "0.14.6",
+   "tag": "v0.14.6",
+   "commit": "7ba025d620693c08154645bdf772c97f1413b229",
+   "tree": "8e3638ebcfc19dde8633aef4d024d11ac6b7d0c9"
+  },
+  {
+   "version": "0.14.7",
+   "tag": "v0.14.7",
+   "commit": "502ec952589db149aa2476a1391edc1ba7037fb4",
+   "tree": "86b663a59e28db605e3f1cc348e1e8854bf9c203"
+  }
+ ]
+}

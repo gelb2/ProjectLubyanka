@@ -1,0 +1,42 @@
+{
+  "note": "a hook registered without a root or folder carries none",
+  "raw": {
+    "session_id": "01a00000-0000-7000-8000-000000000001",
+    "turn_id": "01a00000-0000-7000-8000-0000000000a1",
+    "transcript_path": null,
+    "cwd": "/work/project",
+    "model": "model-x",
+    "permission_mode": "bypassPermissions",
+    "hook_event_name": "UserPromptSubmit",
+    "prompt": "Hello."
+  },
+  "registration": {},
+  "event": {
+    "port": 1,
+    "product": "codex",
+    "kind": "instruction",
+    "session": {
+      "id": "afc847dc3c5eda957cb63a4c17fbdc5317e783178a1064f5612184287c67ffe2",
+      "native": "01a00000-0000-7000-8000-000000000001",
+      "agent": null
+    },
+    "turn": {
+      "native": "01a00000-0000-7000-8000-0000000000a1"
+    },
+    "cwd": "/work/project",
+    "workspace": null,
+    "roots": [],
+    "profile": "managed",
+    "mode": {
+      "permission": "bypassPermissions"
+    },
+    "instruction": {
+      "text": "Hello.",
+      "origin": "human",
+      "evidence": {
+        "basis": "prompt-event"
+      }
+    }
+  },
+  "outputs": []
+}

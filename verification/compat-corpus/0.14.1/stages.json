@@ -1,0 +1,647 @@
+{
+ "version": "0.14.1",
+ "tag": "v0.14.1",
+ "writtenBy": "the released CLI of this version, run by verification/compat-corpus.mjs",
+ "sealedBy": "0.13.9–0.14.7",
+ "normalised": {
+  "root": "/fixture/repo",
+  "package": "/fixture/package",
+  "node": "/fixture/node",
+  "temp": "/fixture/tmp",
+  "home": "/fixture/home"
+ },
+ "notProduced": [],
+ "samples": [
+  {
+   "file": "task/plain-begin.json",
+   "kind": "task",
+   "scenario": "plain",
+   "stage": "begin",
+   "phase": "착수됨",
+   "sha256": "5060e826cc79e0a4be31eb34bc7398640ad616925e3526bd0fe0fda90028a78f"
+  },
+  {
+   "file": "task/plain-intake-draft.json",
+   "kind": "task",
+   "scenario": "plain",
+   "stage": "intake-draft",
+   "phase": "승인 대기",
+   "sha256": "e3b4d53806d161b6cf265a0a059736d89dd8b29bce669f10a0fc3c40501c890f"
+  },
+  {
+   "file": "task/plain-intake-approved.json",
+   "kind": "task",
+   "scenario": "plain",
+   "stage": "intake-approved",
+   "phase": "승인됨",
+   "sha256": "224ef8d4cb0ddba60a1fb4ef3c275a329eae1996a81b04a7040677ace297e7de"
+  },
+  {
+   "file": "task/plain-plan.json",
+   "kind": "task",
+   "scenario": "plain",
+   "stage": "plan",
+   "phase": "계획됨",
+   "sha256": "c1a595fba204c719036e9818e82623af1c7c9f05f74b3dc6b1b8981b376de599"
+  },
+  {
+   "file": "task/plain-verify-feature.json",
+   "kind": "task",
+   "scenario": "plain",
+   "stage": "verify-feature",
+   "phase": "검증됨",
+   "ledgerRevision": 9,
+   "sha256": "c382b3ef901083663c4b9b6b3feffdcff8d47a136940bef915e3b0b342a339a2"
+  },
+  {
+   "file": "task/plain-finish-feature.json",
+   "kind": "task",
+   "scenario": "plain",
+   "stage": "finish-feature",
+   "phase": "검증됨",
+   "ledgerRevision": 9,
+   "sha256": "773fb381b36f54e95a23da4b021f6cca6f6cc284d2abffe58ddb28045b4f936c"
+  },
+  {
+   "file": "task/plain-verify-merge.json",
+   "kind": "task",
+   "scenario": "plain",
+   "stage": "verify-merge",
+   "phase": "검증됨",
+   "ledgerRevision": 9,
+   "sha256": "5147a529aa678673cdaedb1aab7b25913e2cd84d3c150c26a2412defbbbfe18a"
+  },
+  {
+   "file": "ledger/plain-000000000001.json",
+   "kind": "ledger",
+   "scenario": "plain",
+   "revision": 1,
+   "stages": [
+    "issued"
+   ],
+   "phase": "원장 발령됨",
+   "states": [
+    "PENDING"
+   ],
+   "sha256": "a35b09ad9a1fdbf564fe51f732e2a2a028d76fd8d8bd9e8a203893a8f2428d19"
+  },
+  {
+   "file": "ledger/plain-000000000002.json",
+   "kind": "ledger",
+   "scenario": "plain",
+   "revision": 2,
+   "stages": [
+    "dispatched"
+   ],
+   "phase": "실행 중",
+   "states": [
+    "IN_PROGRESS"
+   ],
+   "sha256": "e0a4df893b5a794579cb9202c921854e1777ba396ed82f8838a4930468d6c9c9"
+  },
+  {
+   "file": "ledger/plain-000000000009.json",
+   "kind": "ledger",
+   "scenario": "plain",
+   "revision": 9,
+   "stages": [
+    "settled",
+    "verify-feature",
+    "finish-feature",
+    "verify-merge"
+   ],
+   "phase": "실행됨",
+   "states": [
+    "DONE"
+   ],
+   "sha256": "743bbfcb64d5594e5b36cd9801dfb03db1311bff20f664cb228be11965da4500"
+  },
+  {
+   "file": "evidence/plain-evidence-TASK1-feature.json",
+   "kind": "evidence",
+   "scenario": "plain",
+   "stage": "end",
+   "sha256": "dd87860100b751ec8edc1a7ceb6bf174a6e6b16cd45077a460d80d01315ef911"
+  },
+  {
+   "file": "evidence/plain-evidence-TASK1-merge.json",
+   "kind": "evidence",
+   "scenario": "plain",
+   "stage": "end",
+   "sha256": "17729d12641acd3a3a8089d01f6af8a21d07f62206dd388ac0000095d6d2211a"
+  },
+  {
+   "file": "evidence/plain-evidence-TASK1-plan.json",
+   "kind": "evidence",
+   "scenario": "plain",
+   "stage": "end",
+   "sha256": "119d818b69a54797c8723f3764f709430c93dbe1fbab8b3712a7c5f1ae7898c7"
+  },
+  {
+   "file": "report/plain-report-1.json",
+   "kind": "report",
+   "scenario": "plain",
+   "stage": "end",
+   "sha256": "aae53a00c711d398c835e96fd54f488fd2c62d03df28baca42ef4024b304088f"
+  },
+  {
+   "file": "review/plain-review-1.json",
+   "kind": "review",
+   "scenario": "plain",
+   "stage": "end",
+   "sha256": "36c64ca69a94a2d4c8850f8642d5c84ef69b08ab3a1b84601b8a05b1ed35d189"
+  },
+  {
+   "file": "hook-receipt/plain-hook-receipt.json",
+   "kind": "hook-receipt",
+   "scenario": "plain",
+   "stage": "end",
+   "sha256": "12c531794ad9739ffe32f14c48cb62905e64a05616654bf50ad5025787b2e726"
+  },
+  {
+   "file": "hook-origin/plain-hook-origin.json",
+   "kind": "hook-origin",
+   "scenario": "plain",
+   "stage": "end",
+   "sha256": "3318c616d70dbd3386ec7cc50c95c3c95e7d09696d8e7f30e58e79eb0a07950b"
+  },
+  {
+   "file": "tips/plain-integration-tip.json",
+   "kind": "tips",
+   "scenario": "plain",
+   "stage": "end",
+   "sha256": "91cd16b6cad2021d7560f49793a80519111ce1c7122b9ea68a45e39d6c192d6a"
+  },
+  {
+   "file": "tips/plain-release-tip.json",
+   "kind": "tips",
+   "scenario": "plain",
+   "stage": "end",
+   "sha256": "212a93f83b96b81478e29958139d2c9ea25e4a1bf237d67d85b478658f143f7d"
+  },
+  {
+   "file": "remotes/plain-remotes.json",
+   "kind": "remotes",
+   "scenario": "plain",
+   "stage": "end",
+   "sha256": "ec2463ab54d07a036323f958126ecc8bdd2db5b40ac66e91170a50bdb0f60157"
+  },
+  {
+   "file": "task/quarantine-begin.json",
+   "kind": "task",
+   "scenario": "quarantine",
+   "stage": "begin",
+   "phase": "착수됨",
+   "sha256": "3fb0b7b4dad84f276a13a5d19c2192655b436017f8ec3f1eb59e311a29917fb1"
+  },
+  {
+   "file": "task/quarantine-intake-draft.json",
+   "kind": "task",
+   "scenario": "quarantine",
+   "stage": "intake-draft",
+   "phase": "승인 대기",
+   "sha256": "8cba0c8cb634c22a683d2227af6d85891588eba84ff294a7579e901663242fac"
+  },
+  {
+   "file": "task/quarantine-intake-approved.json",
+   "kind": "task",
+   "scenario": "quarantine",
+   "stage": "intake-approved",
+   "phase": "승인됨",
+   "sha256": "3038c80b16b5a0770bf1af2b39be71d06756f4a8636559e14cb2f6d4b43086b1"
+  },
+  {
+   "file": "task/quarantine-plan.json",
+   "kind": "task",
+   "scenario": "quarantine",
+   "stage": "plan",
+   "phase": "계획됨",
+   "sha256": "9d6fc9693f4adb8a921d89ea2c5ae42bc7087e4cad1c3c50f27fa54d8c6eceff"
+  },
+  {
+   "file": "ledger/quarantine-000000000001.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 1,
+   "stages": [
+    "issued"
+   ],
+   "phase": "원장 발령됨",
+   "states": [
+    "PENDING"
+   ],
+   "sha256": "d056df7799b6e6a9fa980144224339a7c3825eaf776f1b84c7b7089f39b48a63"
+  },
+  {
+   "file": "ledger/quarantine-000000000002.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 2,
+   "stages": [],
+   "states": [
+    "IN_PROGRESS"
+   ],
+   "sha256": "cc60b95d3673e4a34d2746a85cefb28af529dc299889e7348fb3e53fe506882d"
+  },
+  {
+   "file": "ledger/quarantine-000000000003.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 3,
+   "stages": [],
+   "states": [
+    "IN_PROGRESS"
+   ],
+   "sha256": "4a1890bddca8f9273d65548e2868ac9fa0bd585f51e045fa37aef50a688cc822"
+  },
+  {
+   "file": "ledger/quarantine-000000000004.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 4,
+   "stages": [],
+   "states": [
+    "IN_PROGRESS"
+   ],
+   "sha256": "5e782a08c41e3e91d521a07b6a6fc25041c1b741faf8c84afa3c488b9f89098b"
+  },
+  {
+   "file": "ledger/quarantine-000000000005.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 5,
+   "stages": [],
+   "states": [
+    "IN_PROGRESS"
+   ],
+   "sha256": "b361cfa7b307a6b103fa0144819a5138052e84fb1a23a264c7fe2c86c3b84f1d"
+  },
+  {
+   "file": "ledger/quarantine-000000000006.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 6,
+   "stages": [],
+   "states": [
+    "PURGING"
+   ],
+   "sha256": "09a7118d58f60f007ba6db0ab795c56a5bc006045d1435643fb61e266e5f1084"
+  },
+  {
+   "file": "ledger/quarantine-000000000007.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 7,
+   "stages": [],
+   "states": [
+    "PURGED"
+   ],
+   "sha256": "131fe0da0884294b54292535781d9377e0bdfd311888992f5f8fb3da77c50dc7"
+  },
+  {
+   "file": "ledger/quarantine-000000000008.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 8,
+   "stages": [],
+   "states": [
+    "IN_PROGRESS"
+   ],
+   "sha256": "b8a08cb009eaee94414c2ff7d1004a6990a18188b2d3ac504961a4047c940e39"
+  },
+  {
+   "file": "ledger/quarantine-000000000009.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 9,
+   "stages": [],
+   "states": [
+    "IN_PROGRESS"
+   ],
+   "sha256": "609a2109ecbb46a231da4d795e3ab3c88ca51c6f68d368f46c3ecc7825863e98"
+  },
+  {
+   "file": "ledger/quarantine-000000000010.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 10,
+   "stages": [],
+   "states": [
+    "IN_PROGRESS"
+   ],
+   "sha256": "5f50e99165049a349c14a451b59b35fa2ede52bd669968829c9e04bfd5321f3e"
+  },
+  {
+   "file": "ledger/quarantine-000000000011.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 11,
+   "stages": [],
+   "states": [
+    "IN_PROGRESS"
+   ],
+   "sha256": "75a2445c09d44d8594ecb18238756e25d74ed7854b2b84ec6898e64c6465139a"
+  },
+  {
+   "file": "ledger/quarantine-000000000012.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 12,
+   "stages": [],
+   "states": [
+    "PURGING"
+   ],
+   "sha256": "ff57c9621ec04a96af178904434ed4193b16163f2c22b0eca2fdd8294bc72bc4"
+  },
+  {
+   "file": "ledger/quarantine-000000000013.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 13,
+   "stages": [],
+   "states": [
+    "PURGED"
+   ],
+   "sha256": "daa5c02c7aa4cd97a193da15333705aa649e6d78751b357ef727646a2180a01e"
+  },
+  {
+   "file": "ledger/quarantine-000000000014.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 14,
+   "stages": [],
+   "states": [
+    "IN_PROGRESS"
+   ],
+   "sha256": "563ed751490b0112a5ff49e123c9126e8eabac7d718d00e1dad24d90fac37095"
+  },
+  {
+   "file": "ledger/quarantine-000000000015.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 15,
+   "stages": [],
+   "states": [
+    "IN_PROGRESS"
+   ],
+   "sha256": "cc131b12d04008733b9a75dbac9d63376a86acfb37c5304666d1fe5a36a12fc7"
+  },
+  {
+   "file": "ledger/quarantine-000000000016.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 16,
+   "stages": [],
+   "states": [
+    "IN_PROGRESS"
+   ],
+   "sha256": "315f41ae486479c5891b13b0e7075eb0bd4b7dfd6b4a1f174d348cede2b1561d"
+  },
+  {
+   "file": "ledger/quarantine-000000000017.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 17,
+   "stages": [],
+   "states": [
+    "IN_PROGRESS"
+   ],
+   "sha256": "0d02507c62527541a0d1f5659e4a140c0f2ba2ebe869076eae136a4bf6f33188"
+  },
+  {
+   "file": "ledger/quarantine-000000000018.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 18,
+   "stages": [],
+   "states": [
+    "PURGING"
+   ],
+   "sha256": "07aefad8a36aa46ce0bd3d918f0c51e00975c49d5f90bafb4d09779cc0f0fa0e"
+  },
+  {
+   "file": "ledger/quarantine-000000000019.json",
+   "kind": "ledger",
+   "scenario": "quarantine",
+   "revision": 19,
+   "stages": [
+    "quarantined"
+   ],
+   "phase": "격리됨",
+   "states": [
+    "QUARANTINED"
+   ],
+   "haltProof": true,
+   "sha256": "293aa2f6b54c3854c189c62c4d58c7b7303d1c533f87b311d5dbe975a766d56f"
+  },
+  {
+   "file": "lock/quarantine-000000000014-TASK-01-retry-budget.json",
+   "kind": "lock",
+   "scenario": "quarantine",
+   "lockRevision": 14,
+   "task": "TASK-01",
+   "sha256": "dc89400c711cda649ac7517e0e5a9d8a7ddcf6f1d57dd8238654f0383c624473"
+  },
+  {
+   "file": "journal/quarantine-000000000005-voenpred_report.json",
+   "kind": "journal",
+   "scenario": "quarantine",
+   "revision": 5,
+   "name": "voenpred_report.json",
+   "sha256": "6ae210962a9be28aa6e0e1831fe2fcf63f5850888049c7057660f4494bf8dbd0"
+  },
+  {
+   "file": "journal/quarantine-000000000006-control-event.json",
+   "kind": "journal",
+   "scenario": "quarantine",
+   "revision": 6,
+   "name": "control-event.json",
+   "sha256": "a4f52f94182e779cb3b9ed8ded86361934213525c473655cb2ae8b26d0eed0d8"
+  },
+  {
+   "file": "journal/quarantine-000000000011-voenpred_report.json",
+   "kind": "journal",
+   "scenario": "quarantine",
+   "revision": 11,
+   "name": "voenpred_report.json",
+   "sha256": "34fd9a147990386de20f7091f8e0421a165f39d04e0bdfef1a46188eefdc81ac"
+  },
+  {
+   "file": "journal/quarantine-000000000012-control-event.json",
+   "kind": "journal",
+   "scenario": "quarantine",
+   "revision": 12,
+   "name": "control-event.json",
+   "sha256": "a4183a11cc7de728353ae3e8bbc3b7d0bfcc65763af502aad1db3fff7f1b760a"
+  },
+  {
+   "file": "journal/quarantine-000000000017-voenpred_report.json",
+   "kind": "journal",
+   "scenario": "quarantine",
+   "revision": 17,
+   "name": "voenpred_report.json",
+   "sha256": "0338661616150eca95d5af99399544aea0f57179f957aeb3f694ae605bccc2be"
+  },
+  {
+   "file": "journal/quarantine-000000000018-control-event.json",
+   "kind": "journal",
+   "scenario": "quarantine",
+   "revision": 18,
+   "name": "control-event.json",
+   "sha256": "825918ee7c8171af419ccddba9a597681115f737c5fe49b917fe44b9df1f52ac"
+  },
+  {
+   "file": "evidence/quarantine-evidence-TASK1-plan.json",
+   "kind": "evidence",
+   "scenario": "quarantine",
+   "stage": "end",
+   "sha256": "9af18310ea49674b8225eef9fe4ad2cc023ee1b01ecb1fd69d10ff1aa675f0ed"
+  },
+  {
+   "file": "review/quarantine-review-1.json",
+   "kind": "review",
+   "scenario": "quarantine",
+   "stage": "end",
+   "sha256": "aa3dde1fc78b6033a2e1449d745596edbf2023ed619fe4d87edb603c91324e64"
+  },
+  {
+   "file": "hook-receipt/quarantine-hook-receipt.json",
+   "kind": "hook-receipt",
+   "scenario": "quarantine",
+   "stage": "end",
+   "sha256": "6d3b1eb0a687dcdf0ee21bde147107f93b601ec7f36273cecaf8ab246076c762"
+  },
+  {
+   "file": "tips/quarantine-integration-tip.json",
+   "kind": "tips",
+   "scenario": "quarantine",
+   "stage": "end",
+   "sha256": "2ddfc7fe0c3120c0a905167121b7afcfbc77d445a75090b8ce92fe9ff952ca5b"
+  },
+  {
+   "file": "tips/quarantine-release-tip.json",
+   "kind": "tips",
+   "scenario": "quarantine",
+   "stage": "end",
+   "sha256": "8005e7a2c034f70930f696c03822ccfd95ff23cda4475e696101fc2fee742bed"
+  },
+  {
+   "file": "task/draft-begin.json",
+   "kind": "task",
+   "scenario": "draft",
+   "stage": "begin",
+   "phase": "착수됨",
+   "sha256": "bee5ad9b926c016355f8b76f49185a82a6e8aac96ca4107be12f54f2d5593985"
+  },
+  {
+   "file": "task/draft-intake-draft.json",
+   "kind": "task",
+   "scenario": "draft",
+   "stage": "intake-draft",
+   "phase": "승인 대기",
+   "sha256": "3d34896e30c79616b66bd9a239ac1df12fb806bf07a85c9990b72b4c6eae4b65"
+  },
+  {
+   "file": "task/draft-intake-approved.json",
+   "kind": "task",
+   "scenario": "draft",
+   "stage": "intake-approved",
+   "phase": "승인됨",
+   "sha256": "0802277a09d8ebee5eb5d193ad8b5ccf174cc4bc4b689ca0ac9cc9a65fd0643b"
+  },
+  {
+   "file": "task/draft-plan.json",
+   "kind": "task",
+   "scenario": "draft",
+   "stage": "plan",
+   "phase": "계획됨",
+   "sha256": "df2eccdc970470f97449a539cfb4785d97ad87dfe209c2ea4a209a24c5d36285"
+  },
+  {
+   "file": "task/draft-draft-refused.json",
+   "kind": "task",
+   "scenario": "draft",
+   "stage": "draft-refused",
+   "phase": "계획됨",
+   "sha256": "75e5ae9e45c2c0955d68b9453744c4ca7acf3b2133e01beef38aec5cea7b2848"
+  },
+  {
+   "file": "evidence/draft-evidence-TASK1-plan.json",
+   "kind": "evidence",
+   "scenario": "draft",
+   "stage": "end",
+   "sha256": "b98b1885ee2d9ce9a405697d83ee4a4daa91c7499ff7a06f83b8007bc69c8063"
+  },
+  {
+   "file": "draft-recheck/draft-draft-recheck-1.json",
+   "kind": "draft-recheck",
+   "scenario": "draft",
+   "stage": "end",
+   "sha256": "1cc4a6bf82504e4279b5d3086d4736842b5e25cb64bdc4923ca4ec1050c7c696"
+  },
+  {
+   "file": "review/draft-review-1.json",
+   "kind": "review",
+   "scenario": "draft",
+   "stage": "end",
+   "sha256": "360465061b85b78f9261cb26c1cf2b8d6c9f1eca82a9a6f6667ae066ae43913f"
+  },
+  {
+   "file": "hook-receipt/draft-hook-receipt.json",
+   "kind": "hook-receipt",
+   "scenario": "draft",
+   "stage": "end",
+   "sha256": "977e7d57c0a0f1eedc111554dad5e83481341d94709d57629f511f44957bbea7"
+  },
+  {
+   "file": "tips/draft-integration-tip.json",
+   "kind": "tips",
+   "scenario": "draft",
+   "stage": "end",
+   "sha256": "9f797c63c0c93a95c9dac08644aaa01abc146d38e223c283e8e9051fc7ac3227"
+  },
+  {
+   "file": "tips/draft-release-tip.json",
+   "kind": "tips",
+   "scenario": "draft",
+   "stage": "end",
+   "sha256": "3e643c9f65bba59dc6f955685b9716a415fc06514bf3409170917effcf6514e2"
+  },
+  {
+   "file": "task/cancel-session-begin.json",
+   "kind": "task",
+   "scenario": "cancel",
+   "stage": "session-begin",
+   "phase": "착수됨",
+   "sha256": "1c8dcabaa3df2d7888eff42df9a10552f70c068441ec9e06c4edf80f7c7702ce"
+  },
+  {
+   "file": "cancel/cancel-cancel-1.json",
+   "kind": "cancel",
+   "scenario": "cancel",
+   "stage": "end",
+   "sha256": "b49c21484087e6ea157af5fcb88e23df1647f4eccfdea056a591174f5ec90df3"
+  },
+  {
+   "file": "hook-receipt/cancel-hook-receipt.json",
+   "kind": "hook-receipt",
+   "scenario": "cancel",
+   "stage": "end",
+   "sha256": "63e0f4a7099b58853ddf97ebc6159640d42d692819100e3ede9fd09b2b06eadb"
+  },
+  {
+   "file": "tips/cancel-integration-tip.json",
+   "kind": "tips",
+   "scenario": "cancel",
+   "stage": "end",
+   "sha256": "b19235b4c8f844fee120f929055faa0fb2d15252578f35c54b5e99bb8bd9bf90"
+  },
+  {
+   "file": "tips/cancel-release-tip.json",
+   "kind": "tips",
+   "scenario": "cancel",
+   "stage": "end",
+   "sha256": "099ef12ef34c8248757190ab0fe4651823f526ea310c588e6f6c73067698fd0c"
+  }
+ ]
+}

@@ -9,6 +9,15 @@ import {tmpdir} from 'node:os';
 import {dirname,join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
+// The one place a refusal is asserted: the command failed, the output matches the head (and the cause or next step that is asked for),
+// and it ends in a next step. A refusal that names no next step is a dead end, so the next step is asserted every time.
+function refuses(result,head,reason) {
+  assert.notEqual(result.code,0,result.out);
+  assert.match(result.out,head);
+  if (reason) assert.match(result.out,reason);
+  assert.match(result.out,/(?: · |\n)다음: \S/u,'a refusal names the next step: '+result.out);
+}
+
 const part=process.argv[3];
 assert.ok([undefined,'feedback','owed','owed-ended','amendments','intake','carry','bypass','causes','audit'].includes(part),'Unknown feedback part: '+part);
 const bin=resolve(process.argv[2]);
@@ -746,12 +755,7 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
     return approveWorkflow(p.root,bin,e,join(control,'orders.md'),join(control,'plan.json'),open);
   };
   const branch = name => ok(p.git('switch','-qc',name,'develop'),name);
-  const refused = (pattern,reason,action='prepare') => {
-    const result = run('gosplan',action,control);
-    assert.notEqual(result.code,0,result.out);
-    assert.match(result.out,pattern);
-    if (reason) assert.match(result.out,reason);
-  };
+  const refused = (pattern,reason,action='prepare') => refuses(run('gosplan',action,control),pattern,reason);
   const record = (rev,...parts) => join(p.root,'.git','lubyanka','gosplan',String(rev).padStart(12,'0'),...parts);
   const orderA = mode==='integration-debt' ? 'develop' : 'feature/first';
   const remote = ['settled','continue','moved-replace'].includes(mode) ? trackIntegration(p) : undefined;
@@ -770,13 +774,13 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
   const defer = {campaign:stuck.campaign,reason:'The second order is time-sensitive.'};
   const legacy = /^미완료 원장이 있어 새 지시 묶음을 열 수 없습니다\./u;
   // The head is kept; what follows names the ledger that holds the order back (decision 59): its campaign, branch and state, why it rests, and what to do.
-  const legacyOnly = new RegExp(legacy.source+' 원인: 원장 [0-9a-f]{12}\\(브랜치 feature/first, TASK-01 QUARANTINED\\)가 멈춰 있습니다 · 격리 · 과업 TASK-01 · PURGES_EXHAUSTED\\. 다음: \\(1\\) .*gosplan replace.*\\(2\\) .*defer\\.json','u');
+  const legacyOnly = new RegExp(legacy.source+' · 원인: 원장 [0-9a-f]{12}\\(브랜치 feature/first, TASK-01 QUARANTINED\\)가 멈춰 있습니다 · 격리 · 과업 TASK-01 · PURGES_EXHAUSTED · 다음: \\(1\\) .*gosplan replace.*\\(2\\) .*defer\\.json','u');
   const debtBranch = /미루는 지시의 브랜치에서는 다른 지시를 열 수 없습니다\./u;
   const releaseBranch = /배포 브랜치에서는 열 수 없습니다\./u;
   const cleanBranch = /통합 브랜치의 끝에서 만든 깨끗한 브랜치에서 여세요\./u;
   const overlap = /빚진 과업의 쓰기 경로와 겹칩니다/u;
-  const mustContinue = new RegExp(legacy.source+' 빚진 지시가 있습니다 · '+defer.campaign.slice(0,12)+
-    ' · 그 지시를 이어 가려면 그 지시의 브랜치\\('+orderA+'\\)에서 gosplan replace <지시 폴더>를 실행하고, 미루려면 지시 폴더에 defer\\.json 으로 그 campaign 과 이유를 적으세요$','u');
+  const mustContinue = new RegExp(legacy.source+' · 원인: 빚진 지시가 있습니다 · '+defer.campaign.slice(0,12)+
+    '(?: · .*)? · 다음: 그 지시를 이어 가려면 그 지시의 브랜치\\('+orderA+'\\)에서 gosplan replace <지시 폴더>를 실행하고, 미루려면 지시 폴더에 defer\\.json 으로 그 campaign 과 이유를 적으세요\\.$','su');
   const prepare = () => value('gosplan','prepare',control);
   if (mode==='damaged-original') {
     // The order lost its branch, and its sealed original no longer matches. The reason is named after the
@@ -784,11 +788,11 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
     branch('feature/second');
     ok(p.git('branch','-D',orderA),'A lost its branch');
     staged(second,b);
-    const damaged = /격리된 원문의 지문이 다릅니다\.$/u;
+    const damaged = /격리된 원문의 지문이 다릅니다\.(?: · .*)?$/su;
     withChangedFile(record(stuck.inputRevision,'original.txt'),'Tampered.\n',()=>{
-      refused(/^격리된 원문의 지문이 다릅니다\.$/u);
+      refused(/^격리된 원문의 지문이 다릅니다\.(?: · (?:원인: .*)?다음: .*)?$/su);
       put('defer.json',defer);
-      refused(new RegExp(legacy.source+' 격리된 원문의 지문이 다릅니다\\.$','u'),damaged);
+      refused(new RegExp(legacy.source+' · 원인: 격리된 원문의 지문이 다릅니다\\.(?: · .*)?$','su'),damaged);
       rmSync(join(control,'defer.json'));
     });
     assert.equal(value('gosplan','status').revision,stuck.revision);
@@ -798,7 +802,7 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
     branch('feature/second');
     staged(second,b);
     put('defer.json',defer);
-    refused(new RegExp(legacy.source+' 통합 브랜치나 배포 브랜치에서 발령한 원장은 미룰 수 없습니다\\.$','u'));
+    refused(new RegExp(legacy.source+' · 원인: 통합 브랜치나 배포 브랜치에서 발령한 원장은 미룰 수 없습니다\\.(?: · .*)?$','su'));
     assert.equal(value('gosplan','status').revision,stuck.revision);
     return;
   }
@@ -853,9 +857,9 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
       refused(/^ILLEGAL_HALT/u,undefined,'replace');
     });
     withChangedFile(ledgerPath,JSON.stringify({...pendingA,revision:stuck.revision}),()=>
-      refused(new RegExp(legacy.source+' 실행할 수 있는 과업이 남은 원장은 미룰 수 없습니다 · 원인: 원장 [0-9a-f]{12}의 워커나 감찰이 돌고 있거나 이어 갈 수 있는 상태입니다\\. 다음: 그 브랜치에서 execute로 이어 가거나 실행이 끝나기를 기다린 뒤 다시 하세요\\.$','u')));
+      refused(new RegExp(legacy.source+' · 원인: 실행할 수 있는 과업이 남은 원장은 미룰 수 없습니다 · 원장 [0-9a-f]{12}의 워커나 감찰이 돌고 있거나 이어 갈 수 있는 상태입니다 · 다음: 그 브랜치에서 execute로 이어 가거나 실행이 끝나기를 기다린 뒤 다시 하세요\\.$','su')));
     withChangedFile(ledgerPath,JSON.stringify({...stuck,intakeSeal:undefined}),()=>
-      refused(new RegExp(legacy.source+' 예심 없이 발령한 원장은 미룰 수 없습니다\\.$','u')));
+      refused(new RegExp(legacy.source+' · 원인: 예심 없이 발령한 원장은 미룰 수 없습니다\\.(?: · .*)?$','su')));
     for (const path of [a,'SRC/A.cjs','SRC']) {
       staged(second,path);
       refused(legacy,overlap);
@@ -888,18 +892,18 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
     assert.equal(run('execute').code,2,'B must exhaust its retries');
     const current = value('gosplan','status');
     assert.equal(current.tasks[0].halt_proof?.reason,'PURGES_EXHAUSTED');
-    refused(/^격리 작업에는 변경한 지시와 새 계획 승인이 필요합니다\.$/u,undefined,'replace');
+    refused(/^격리 작업에는 변경한 지시와 새 계획 승인이 필요합니다\.(?: · (?:원인: .*)?다음: .*)?$/su,undefined,'replace');
     branch('feature/third');
     staged(third,c);
     put('defer.json',{campaign:current.campaign,reason:'A second deferral.'});
     refused(legacy,new RegExp('이미 미뤄 둔 지시가 있습니다 · '+defer.campaign.slice(0,12),'u'));
     rmSync(deferPath);
     const unfinishedCarrier = '미뤄 둔 지시를 진 원장이 끝나지 않았습니다 · '+current.campaign.slice(0,12);
-    refused(new RegExp(legacy.source+' '+unfinishedCarrier+'$','u'));
+    refused(new RegExp(legacy.source+' · 원인: '+unfinishedCarrier+'(?: · .*)?$','su'));
     ok(p.git('switch','-q',orderA),'return to A while B is unfinished');
     staged(continued,a);
-    refused(new RegExp(legacy.source+' '+unfinishedCarrier+'$','u'));
-    refused(new RegExp('^기존 작업과 같은 브랜치와 기준에서 재발령하세요\\. '+unfinishedCarrier+'$','u'),undefined,'replace');
+    refused(new RegExp(legacy.source+' · 원인: '+unfinishedCarrier+'(?: · .*)?$','su'));
+    refused(new RegExp('^기존 작업과 같은 브랜치와 기준에서 재발령하세요\\. · 원인: .*'+unfinishedCarrier+'(?: · .*)?$','su'),undefined,'replace');
     ok(p.git('branch','-D','feature/second'),'B lost its branch');
     for (const [name,reason] of [[orderA,debtBranch],['main',releaseBranch]]) {
       ok(p.git('switch','-q',name),name);
@@ -1062,7 +1066,7 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
         assertUnreadable(value('begin',join(control,'orders.md')));
         ok(p.git('switch','-q',orderA),'resume the owed order with a tampered original');
         staged(continued,a);
-        refused(/^격리된 원문의 지문이 다릅니다\.$/u,undefined,'replace');
+        refused(/^격리된 원문의 지문이 다릅니다\.(?: · (?:원인: .*)?다음: .*)?$/su,undefined,'replace');
       });
       withChangedFile(originalPath,undefined,()=>{
         assertUnreadable(value('gosplan','status'));
@@ -1084,11 +1088,11 @@ else { fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringif
       refused(mustContinue);
       put('defer.json',carryDefer);
       withChangedFile(originalPath,'Tampered.\n',()=>
-        refused(new RegExp(legacy.source+' 격리된 원문의 지문이 다릅니다\\.$','u')));
+        refused(new RegExp(legacy.source+' · 원인: 격리된 원문의 지문이 다릅니다\\.(?: · .*)?$','su')));
       const damaged = structuredClone(stuck);
       delete damaged.tasks[0].halt_proof;
       withChangedFile(record(stuck.revision,'ledger.json'),JSON.stringify(damaged),()=>
-        refused(new RegExp(legacy.source+' ILLEGAL_HALT','u')));
+        refused(new RegExp(legacy.source+' · 원인: ILLEGAL_HALT','u')));
       staged(third,a);
       refused(legacy,overlap);
       staged(third,c);
@@ -2101,6 +2105,146 @@ else{fs.writeFileSync(process.argv[process.argv.indexOf('-o')+1],JSON.stringify(
 }
 
 async function testIntake() {
+  { // The host's case: the omitted document is an auto-assigned new file under the behavior folder.
+    for (const mode of ['second-request','never']) {
+      const text='1. Return one from a.cjs.\n';
+      const p=project({order:text,config(c,root) {
+        c.intakeScout.push('no-questions');
+        // The stand-in returns the document on the second request (mode second-request), or when the order names the folder.
+        const keep=mode==='never' ? "p.instruction.includes('docs/behavior/')" : "p.documentsRetry||p.instruction.includes('docs/behavior/')";
+        c.intakeScout[2]=c.intakeScout[2].replace('targets.map(t=>',"targets.filter(t=>"+keep+").map(t=>")
+          .replace("new_text:p.orders[i].trim()+'\\n'","new_text:p.orders[i].trim()+(p.expectedDocuments?' expected '+p.expectedDocuments[id].join(','):' first request')+'\\n'");
+        writeFileSync(join(root,'a.cjs'),'exports.value=()=>0;\n');
+      }});
+      const control=join(p.root,'..','control'); mkdirSync(control);
+      const put=(n,v)=>writeFileSync(join(control,n),typeof v==='string'?v:JSON.stringify(v));
+      const run=(action,...a)=>{ const r=spawnSync(process.execPath,[bin,action,p.root,...a],{cwd:p.root,env,encoding:'utf8'}); return {code:r.status,out:((r.stdout||'')+(r.stderr||'')).trim(),stdout:r.stdout||''}; };
+      put('orders.md',text); put('gost.json',{version:1,method_locks:[],forbidden_shortcuts:[],protected_paths:['contract.md'],visual_tokens:{}}); put('basis.json',{contract:'contract.md'});
+      put('intake.json',{kind:'change'}); put('scope.json',{'TASK-01':{read:[],write:['a.cjs'],snapshots:[],intentional_constraints:[]}});
+      p.git('switch','-qc','feature/omitted-new-document'); ok(run('install-hooks'),'install-hooks');
+      ok(run('begin',join(control,'orders.md')),'begin');
+      const scan=run('intake','scan',control);
+      const succeeded=scanned=>{
+        assert.equal(scanned.code,2,scanned.out.slice(-600));
+        const draft=JSON.parse(scanned.stdout), rows=draft.record.documents['TASK-01'];
+        assert.equal(rows.length,1);
+        assert.ok(rows[0].path.startsWith('docs/behavior/'),rows[0].path);
+        assert.equal(Object.hasOwn(draft.record,'unchangedDocuments'),false);
+        return rows[0];
+      };
+      if (mode==='second-request') {
+        const row=succeeded(scan);
+        assert.ok(row.new_text.includes(' expected '+row.path),'the second request names the path: '+JSON.stringify(row));
+        continue;
+      }
+      assert.equal(scan.code,1,scan.out.slice(-600));
+      const path=/기대 경로: (docs\/behavior\/[^\s,]+\.md)/u.exec(scan.out)?.[1];
+      assert.ok(path,scan.out);
+      const escaped=path.replace(/[./]/gu,'\\$&');
+      assert.match(scan.out,new RegExp('빠진 경로: '+escaped,'u'));
+      assert.match(scan.out,new RegExp('채울 수 없습니다 · '+escaped+' \\(새 문서','u'));
+      assert.match(scan.out,/계속 빠지면 지시 원문에 그 문서의 경로와 쓸 내용을 적으세요.*다음: 정찰이 위 기대 경로마다 변경안을 한 번씩 내도록 지시문을 고치거나, 정찰기를 확인한 뒤 intake scan을 다시 실행하세요/su);
+      // The second step, followed literally: the order names the document and what it says. A scout that then returns it succeeds.
+      put('orders.md',text+'Document the behavior in '+path+': the value is one.\n');
+      ok(run('begin',join(control,'orders.md')),'begin with the document named');
+      assert.ok(succeeded(run('intake','scan',control)).path===path);
+    }
+  }
+  { // A scout that omits one auto-assigned behavior document is asked once more with the expected paths; if it omits it again, the document is filled as unchanged and the user sees it.
+    for (const mode of ['second-request','never']) {
+      const text='1. Return one from a.cjs and one from b.cjs.\n';
+      // The stand-in cannot write outside its sandbox: what it was told is carried in the text of the documents it returns.
+      const p=project({order:text,config(c,root) {
+        c.intakeScout.push('no-questions');
+        const keep=mode==='never' ? 'k<targets.length-1' : 'p.documentsRetry||k<targets.length-1';
+        c.intakeScout[2]=c.intakeScout[2].replace('targets.map(t=>',"targets.filter((t,k)=>"+keep+").map(t=>")
+          .replace("new_text:p.orders[i].trim()+'\\n'","new_text:p.orders[i].trim()+(p.expectedDocuments?' expected '+p.expectedDocuments[id].join(','):' first request')+'\\n'")
+          .replace('console.log(JSON.stringify({axes,',"if("+JSON.stringify(mode)+"==='never'&&p.documentTargets)Object.values(documents)[0].push({path:'stray.md',old_text:'x',new_text:'y'});console.log(JSON.stringify({axes,");
+        writeFileSync(join(root,'a.cjs'),'exports.value=()=>0;\n'); writeFileSync(join(root,'b.cjs'),'exports.value=()=>0;\n');
+        // Registered documents that exist: a new file has no current text to leave unchanged.
+        c.productDocuments=[{path:'a.md',governs:['a.cjs']},{path:'b.md',governs:['b.cjs']}];
+        writeFileSync(join(root,'a.md'),'Value of a.\n'); writeFileSync(join(root,'b.md'),'Value of b.\n');
+      }});
+      const control=join(p.root,'..','control'); mkdirSync(control);
+      const put=(n,v)=>writeFileSync(join(control,n),typeof v==='string'?v:JSON.stringify(v));
+      const run=(action,...a)=>{ const r=spawnSync(process.execPath,[bin,action,p.root,...a],{cwd:p.root,env,encoding:'utf8'}); return {code:r.status,out:((r.stdout||'')+(r.stderr||'')).trim(),stdout:r.stdout||''}; };
+      put('orders.md',text); put('gost.json',{version:1,method_locks:[],forbidden_shortcuts:[],protected_paths:['contract.md'],visual_tokens:{}}); put('basis.json',{contract:'contract.md'});
+      put('intake.json',{kind:'change'}); put('scope.json',{'TASK-01':{read:[],write:['a.cjs','b.cjs'],snapshots:[],intentional_constraints:[]}});
+      p.git('switch','-qc','feature/omitted-document'); ok(run('install-hooks'),'install-hooks');
+      ok(run('begin',join(control,'orders.md')),'begin');
+      const scan=run('intake','scan',control);
+      assert.equal(scan.code,2,'waiting for the user, not refused · '+scan.out.slice(-400));
+      const draft=JSON.parse(scan.stdout);
+      const rows=draft.record.documents['TASK-01'];
+      assert.equal(rows.length,2);
+      // The second request named both expected paths.
+      const expected=rows.map(row=>row.path).join(',');
+      const waiting=(draft.warnings ?? []).join('\n');
+      if (mode==='second-request') {
+        assert.ok(rows.every(row=>row.new_text.includes(' expected '+expected)),'the scout is asked once more with the expected paths: '+JSON.stringify(rows));
+        assert.equal(Object.hasOwn(draft.record,'unchangedDocuments'),false);
+        assert.ok(rows.every(row=>row.old_text!==row.new_text));
+        assert.doesNotMatch(waiting,/바뀌지 않음/u);
+        continue;
+      }
+      assert.ok(rows[0].new_text.includes(' expected '+expected),'the second request is the one that was used');
+      assert.deepEqual(draft.record.unchangedDocuments,{'TASK-01':[rows[1].path]});
+      assert.equal(rows[1].old_text,rows[1].new_text); assert.notEqual(rows[0].old_text,rows[0].new_text);
+      assert.match(waiting,/이 지시로 바뀌지 않음.*TASK-01: /su);
+      assert.match(waiting,/버렸습니다 · stray\.md/u);
+      put('reply.json',{digest:draft.digest,decision:{approveUnassumed:true}});
+      const approved=JSON.parse(ok(run('intake','approve',join(control,'reply.json')),'approved').stdout);
+      assert.deepEqual(approved.unchangedDocuments,draft.record.unchangedDocuments);
+      assert.equal(approved.seal,createHash('sha256').update(JSON.stringify([approved.digest,approved.decisions,approved.documents,
+        {unchangedDocuments:approved.unchangedDocuments}])).digest('hex'));
+    }
+  }
+  { // An answer other than the default scouts the documents again: with a question and a filled document together, the command line
+    // fills the same way, and a different filled list is shown and waited on again, never approved unseen.
+    for (const mode of ['same','drift']) {
+      const text='1. Return one from a.cjs and one from b.cjs.\n';
+      const p=project({order:text,config(c,root) {
+        const keep=mode==='drift' ? "p.phase==='documents'||k<targets.length-1" : 'k<targets.length-1';
+        c.intakeScout[2]=c.intakeScout[2].replace('targets.map(t=>',"targets.filter((t,k)=>"+keep+").map(t=>");
+        writeFileSync(join(root,'a.cjs'),'exports.value=()=>0;\n'); writeFileSync(join(root,'b.cjs'),'exports.value=()=>0;\n');
+        c.productDocuments=[{path:'a.md',governs:['a.cjs']},{path:'b.md',governs:['b.cjs']}];
+        writeFileSync(join(root,'a.md'),'Value of a.\n'); writeFileSync(join(root,'b.md'),'Value of b.\n');
+      }});
+      const control=join(p.root,'..','control'); mkdirSync(control);
+      const put=(n,v)=>writeFileSync(join(control,n),typeof v==='string'?v:JSON.stringify(v));
+      const run=(action,...a)=>{ const r=spawnSync(process.execPath,[bin,action,p.root,...a],{cwd:p.root,env,encoding:'utf8'}); return {code:r.status,out:((r.stdout||'')+(r.stderr||'')).trim(),stdout:r.stdout||''}; };
+      put('orders.md',text); put('gost.json',{version:1,method_locks:[],forbidden_shortcuts:[],protected_paths:['contract.md'],visual_tokens:{}}); put('basis.json',{contract:'contract.md'});
+      put('intake.json',{kind:'change'}); put('scope.json',{'TASK-01':{read:[],write:['a.cjs','b.cjs'],snapshots:[],intentional_constraints:[]}});
+      p.git('switch','-qc','feature/answered-document'); ok(run('install-hooks'),'install-hooks');
+      ok(run('begin',join(control,'orders.md')),'begin');
+      const scan=run('intake','scan',control);
+      assert.equal(scan.code,2,scan.out.slice(-400));
+      const draft=JSON.parse(scan.stdout);
+      assert.deepEqual(draft.record.draft.questions.map(q=>q.id),['Q1']);
+      assert.deepEqual(draft.record.unchangedDocuments,{'TASK-01':['b.md']});
+      put('reply.json',{digest:draft.digest,decision:{answers:{Q1:'B'}}});
+      const answered=run('intake','approve',join(control,'reply.json'));
+      if (mode==='same') {
+        assert.equal(answered.code,0,'the non-default answer is approved: '+answered.out.slice(-600));
+        const approved=JSON.parse(answered.stdout);
+        assert.equal(approved.status,'approved');
+        assert.equal(approved.decisions[0].selection,'B');
+        assert.deepEqual(approved.unchangedDocuments,{'TASK-01':['b.md']});
+        continue;
+      }
+      // The scout now documents b.md: the list the user saw is gone, so the new draft is shown and asks for another approval.
+      assert.equal(answered.code,2,answered.out.slice(-600));
+      const again=JSON.parse(answered.stdout);
+      assert.equal(again.status,'pending'); assert.equal(again.reason,'AMENDMENT_RESCOUTED');
+      assert.equal(Object.hasOwn(again.record,'unchangedDocuments'),false);
+      // The output says which document the user saw as unchanged and the re-scout now rewrites.
+      assert.ok((again.warnings ?? []).some(line=>/이제 정찰이 쓴 변경안으로 바뀝니다 · TASK-01: b\.md/u.test(line)),'the rescouted pending output names b.md: '+JSON.stringify(again.warnings));
+      assert.ok(again.record.documents['TASK-01'].every(row=>row.old_text!==row.new_text));
+      put('reply.json',{digest:again.digest,decision:{answers:{Q1:'B'}}});
+      const sealed=JSON.parse(ok(run('intake','approve',join(control,'reply.json')),'approved after seeing the new list').stdout);
+      assert.equal(sealed.status,'approved'); assert.equal(Object.hasOwn(sealed,'unchangedDocuments'),false);
+    }
+  }
   const hash=text=>createHash('sha256').update(text).digest('hex');
   // The worker instruction without the 0.14.1 sentence about answering with no change (the sentence made empty answers).
   const oldWorker='d56382924c07cf50b9effe0f763a9c06e73351a7f4982b9e051c6e920b0a9d25';

@@ -25,6 +25,7 @@ import {loadState,readState,stateDir} from './src/core/shared/project.mjs';
 import { execute } from './execute.mjs';
 import { hookContext } from './src/core/shared/git.mjs';
 import { ensureInventory } from './src/core/shared/legacy-inventory.mjs';
+import { SAME, refusal, unclassified } from './src/core/shared/refusal.mjs';
 
 const usage = [
     'lubyanka <adopt|audit|install-hooks|session-install> <Git 루트>',
@@ -128,7 +129,9 @@ async function main() {
       (action !== 'install-hooks' && !closing && values.reason !== undefined) ||
       (action !== 'install-hooks' && (values['accept-tip'] !== undefined || values['accept-release-tip'] !== undefined || values['accept-remotes'] !== undefined)) ||
       (!closing && (values.campaign !== undefined || values.task !== undefined || values.evidence !== undefined || values['add-evidence'] !== undefined))) {
-    throw new Error('lubyanka 사용법을 확인하세요.\n' + usage.join('\n'));
+    throw refusal('MANAGED-USAGE', 'INPUT', `lubyanka 사용법을 확인하세요.\n${usage.join('\n')}`, {
+      cause: SAME, next: '위 사용법에서 명령과 인수를 확인해 같은 명령을 다시 실행하세요.',
+    });
   }
   if (action === 'judge' && arg && source) {
     const manifest = json(await readFile(path), '정답지');
@@ -153,7 +156,16 @@ async function main() {
     const {runControlled}=await import('./session-run.mjs');
     return report(await runControlled(root,await readFile(arg,'utf8'),source));
   }
-  if (action === 'razbor') return report(await razbor(root,arg,source));
+  if (action === 'razbor') {
+    const value = await razbor(root,arg,source);
+    // A decision that the busy lock kept from being recorded must not look like a success.
+    if (value?.status === 'busy' && ['configure','ratify','reject'].includes(arg)) {
+      console.error('다른 감사 작업이 진행 중이라 결정을 기록하지 못했습니다. 다시 실행하세요.');
+      report(value);
+      return 2;
+    }
+    return report(value);
+  }
   async function reportTask(value) {
     if (value.state==='QUARANTINED' && value.razbor) {
       const state=await auditStatus(root);
@@ -170,7 +182,10 @@ async function main() {
     const activeTask=async ()=>(await loadState(directory)).task;
     const task=await activeTask();
     return taskExecution(root,task,async ()=>{
-      if (await activeTask()!==task) throw Error('대기 중 승인 과업이 변경됐습니다.');
+      if (await activeTask()!==task) throw refusal('MANAGED-TASK-CHANGED', 'STATE', '대기 중 승인 과업이 변경됐습니다.', {
+        cause: '이 명령이 다른 명령의 잠금을 기다리는 동안 활성 과업이 바뀌었습니다.',
+        next: `lubyanka intake ${path} status로 지금 활성 과업을 확인한 뒤 그 과업에 맞는 명령을 다시 실행하세요.`,
+      });
       process.env.LUBYANKA_ACTIVE_CANCEL_FILE=cancellationPath(root,task);
       if (action === 'execute' && !source) return reportTask(await execute(root,arg));
       if (action === 'worker' && arg === 'run') return report(await worker(root, source));
@@ -189,7 +204,9 @@ async function main() {
       if (action === 'finish' && arg && !source) return finish(root, arg);
       if (action==='gosplan') return report(await gosplan(root,arg,source));
       // Name the arguments this action takes.
-      throw Error('인수를 확인하세요.\n' + usage.filter(row => row.split(' ')[1].split(/[<|>]/u).includes(action)).join('\n'));
+      throw refusal('MANAGED-ARGUMENTS', 'INPUT', `인수를 확인하세요.\n${usage.filter(row => row.split(' ')[1].split(/[<|>]/u).includes(action)).join('\n')}`, {
+        cause: SAME, next: '위 사용법의 인수에 맞춰 같은 명령을 다시 실행하세요.',
+      });
     });
   }
   if (action === 'adopt' && !arg) return report({ ...await adopt(root), session: await installSession(root) });
@@ -209,7 +226,9 @@ async function main() {
     return report(await begin(root,arg,values));
   });
 
-  throw new Error(usage.join('\n'));
+  throw refusal('MANAGED-COMMAND', 'INPUT', `${usage.join('\n')}`, {
+    cause: SAME, next: '위 사용법에 있는 명령으로 다시 실행하세요.',
+  });
 }
 
 function report(value) {
@@ -222,9 +241,10 @@ try {
 } catch (error) {
   if (error.code==='CANCELLED' && error.receipt?.status==='cancelled') process.exitCode=report(error.receipt);
   else {
-    console.error(error.message);
+    const refused = unclassified(error);
+    console.error(refused.message);
     // The warnings of the stages that ran before the refusal.
-    for (const warning of error.warnings ?? []) console.error(warning.startsWith('경고 ·') ? warning : '경고 · ' + warning);
+    for (const warning of refused.warnings ?? []) console.error(warning.startsWith('경고 ·') ? warning : '경고 · ' + warning);
     process.exitCode=1;
   }
 }

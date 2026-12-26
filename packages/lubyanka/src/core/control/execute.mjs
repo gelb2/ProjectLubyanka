@@ -9,6 +9,7 @@ import { voenpred } from '../voenpred/voenpred.mjs';
 import { politruk } from '../politruk/politruk.mjs';
 import {cancelled} from './halt.mjs';
 import { completedCampaign, exhaustionNote, recover, retry, settle } from './fallback.mjs';
+import { refusal } from '../shared/refusal.mjs';
 
 // The warnings of prepare, dispatch and settle (an older task's settings, a forgeable measurement) reach the output.
 export async function execute(root, control) {
@@ -66,11 +67,11 @@ function movedNext(root,ledger,name,found) {
 async function beforeRecovery(root,ledger) {
   const name=branchOf(ledger.ref);
   const tip=command('git',['rev-parse','--verify','--quiet',ledger.ref+'^{commit}'],root);
-  if (tip.status!==0) throw new Error('원장의 브랜치가 없어 실행을 이어 갈 수 없습니다 · 원인: 브랜치 ' + name + '이(가) 이 저장소에 없습니다. 회수 기록을 쓰지 않았습니다 · 다음: ' + missingNext(root,ledger,name));
+  if (tip.status!==0) throw refusal('EXECUTE-LEDGER-BRANCH-MISSING', 'STATE', '원장의 브랜치가 없어 실행을 이어 갈 수 없습니다', { cause: `브랜치 ${name}이(가) 이 저장소에 없습니다. 회수 기록을 쓰지 않았습니다`, next: missingNext(root,ledger,name) });
   const at=command('git',['symbolic-ref','-q','HEAD'],root).stdout.toString().trim();
-  if (at!==ledger.ref) throw new Error('원장의 브랜치에서 실행해야 합니다 · 원인: 지금 작업 브랜치는 ' + (at ? branchOf(at) : '(브랜치 아님)') + '이고 원장은 ' + name + '에 있습니다. 회수 기록을 쓰지 않았습니다 · 다음: git switch ' + name + ' 뒤 execute를 다시 실행하세요.');
+  if (at!==ledger.ref) throw refusal('EXECUTE-LEDGER-BRANCH-AWAY', 'STATE', '원장의 브랜치에서 실행해야 합니다', { cause: `지금 작업 브랜치는 ${at ? branchOf(at) : '(브랜치 아님)'}이고 원장은 ${name}에 있습니다. 회수 기록을 쓰지 않았습니다`, next: 'git switch ' + name + ' 뒤 execute를 다시 실행하세요.' });
   const found=tip.stdout.toString().trim();
-  if (found!==ledger.head) throw new Error('원장의 브랜치 끝이 원장과 다릅니다 · 원인: 브랜치 ' + name + '의 끝 ' + found.slice(0,12) + '이 원장 끝 ' + String(ledger.head).slice(0,12) + '과 다릅니다. 회수 기록을 쓰지 않았습니다 · 다음: ' + movedNext(root,ledger,name,found));
+  if (found!==ledger.head) throw refusal('EXECUTE-LEDGER-BRANCH-MOVED', 'STATE', '원장의 브랜치 끝이 원장과 다릅니다', { cause: `브랜치 ${name}의 끝 ${found.slice(0,12)}이 원장 끝 ${String(ledger.head).slice(0,12)}과 다릅니다. 회수 기록을 쓰지 않았습니다`, next: movedNext(root,ledger,name,found) });
   await approvedPlan(root,ledger);
 }
 
@@ -85,14 +86,14 @@ async function executeLoop(root, control, warnings) {
   let mergeable=false;
   for (;;) {
     const ledger = await latest(root,{repairInvalidStop:true});
-    if (!ledger) throw new Error('먼저 지시 폴더를 지정하세요.');
+    if (!ledger) throw refusal('EXECUTE-NO-ORDERS', 'STATE', '먼저 지시 폴더를 지정하세요.', { cause: '원장이 아직 없습니다.', next: 'lubyanka execute <Git 루트> <지시 폴더>로 지시 폴더를 지정해 다시 실행하세요.' });
     const cancellation=await cancelled(root,ledger.plan?.task);
     if (cancellation) return cancellation;
     const task = selectTask(ledger);
     // A ledger a released version opened is refused, before any worker runs, when its branch cannot pass the merge check (decision 47).
     if (task && task.state!=='QUARANTINED' && !mergeable) {
-      const refusal=await legacyMergeRefusal(root,ledger);
-      if (refusal) throw new Error(refusal);
+      const legacy=await legacyMergeRefusal(root,ledger);
+      if (legacy) throw new Error(legacy);
       mergeable=true;
     }
     if (!task) {
@@ -108,7 +109,7 @@ async function executeLoop(root, control, warnings) {
       }
       const state = await loadState(stateDir(root));
       const tip = command('git',['rev-parse','--verify','--quiet',ledger.ref+'^{commit}'],root);
-      if (tip.status!==0) throw new Error('원장의 브랜치를 읽을 수 없습니다 · 원인: 브랜치 ' + branchOf(ledger.ref) + '이(가) 이 저장소에 없습니다. 다음: ' + missingNext(root,ledger,branchOf(ledger.ref),true));
+      if (tip.status!==0) throw refusal('EXECUTE-LEDGER-BRANCH-UNREADABLE', 'STATE', '원장의 브랜치를 읽을 수 없습니다', { cause: `브랜치 ${branchOf(ledger.ref)}이(가) 이 저장소에 없습니다.`, next: missingNext(root,ledger,branchOf(ledger.ref),true) });
       const head = tip.stdout.toString().trim();
       await completedCampaign(root,state,gitText(root,['rev-parse',head + '^{tree}']),head);
       // An earlier run's post-run audit that no provider could make is told here, with its cause (it is not only in the audit log).
@@ -153,6 +154,6 @@ async function executeLoop(root, control, warnings) {
     } else if (['IN_PROGRESS','VOENPRED_PASS'].includes(task.state)) {
       const result = await retry(root);
       if (result.status === 'pending' && result.state!=='QUARANTINED') return result;
-    } else throw new Error('알 수 없는 원장 상태 · ' + task.state);
+    } else throw refusal('EXECUTE-LEDGER-STATE', 'INTEGRITY', `알 수 없는 원장 상태 · ${task.state}`, { cause: '이 패키지가 모르는 과업 상태가 원장에 있습니다(더 새 패키지의 원장일 수 있습니다).', next: '더 새 패키지로 만든 원장이면 그 패키지로 이어 가세요. 아니면 lubyanka gosplan <Git 루트> status의 출력과 이 문구를 함께 보고하세요.' });
   }
 }

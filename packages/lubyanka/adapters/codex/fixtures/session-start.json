@@ -1,0 +1,17 @@
+{
+  "note": "SessionStart is delivered by the product but the declaration does not take it yet (not registered)",
+  "raw": {
+    "session_id": "01a00000-0000-7000-8000-000000000001",
+    "transcript_path": null,
+    "cwd": "/work/project",
+    "hook_event_name": "SessionStart",
+    "model": "model-x",
+    "permission_mode": "bypassPermissions",
+    "source": "startup"
+  },
+  "registration": {
+    "root": "/work/project",
+    "workspace": "/work/project"
+  },
+  "refused": "지원하지 않는 세션 이벤트입니다."
+}

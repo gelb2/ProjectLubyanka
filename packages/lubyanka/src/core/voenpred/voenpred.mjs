@@ -12,6 +12,7 @@ import { git, gitText, hostLimitsOf, runLab } from '../shared/lab.mjs';
 import { hash, hasText, json } from '../shared/project.mjs';
 import { lockedPacket } from '../sharashka/worker.mjs';
 import { additions, blobBytes, changedEntries, nonTextAt, treeEntries } from '../shared/tree-delta.mjs';
+import { refusal } from '../shared/refusal.mjs';
 
 function changes(root, base, tree) {
   return changedEntries(root, base, tree).map(({path,before,after}) => ({ path, before:before?.mode ?? '000000', after:after?.mode ?? '000000' }));
@@ -252,8 +253,8 @@ export async function voenpred(root) {
   const cancellation=await cancelled(root,ledger?.plan?.task);
   if (cancellation) return cancellation;
   const task = selectTask(ledger);
-  if (task?.state !== 'IN_PROGRESS' || task.worker?.status !== 'PROPOSED' || task.voenpred) throw new Error('검측할 신규 후보가 없습니다.');
-  if (gitText(root,['rev-parse',ledger.ref]) !== task.head) throw new Error('기준 커밋이 이동했습니다.');
+  if (task?.state !== 'IN_PROGRESS' || task.worker?.status !== 'PROPOSED' || task.voenpred) throw refusal('VOENPRED-NO-CANDIDATE', 'STATE', '검측할 신규 후보가 없습니다.', {cause: '검측할 후보를 낸 진행 중인 과업이 없거나 이미 검측했습니다.', next: 'gosplan status로 과업 상태를 확인하고 execute를 실행하세요.'});
+  if (gitText(root,['rev-parse',ledger.ref]) !== task.head) throw refusal('PIPELINE-BASE-MOVED', 'STATE', '기준 커밋이 이동했습니다.', {cause: '이 브랜치의 끝이 원장이 기록한 기준 커밋에서 움직였습니다.', next: '기준 커밋 이동을 되돌려(원장의 브랜치를 원장이 기록한 커밋으로) 같은 명령을 다시 실행하거나, 지금 브랜치 끝에서 같은 지시로 begin부터 다시 시작하세요.'});
   const locked = await lockedPacket(root,task);
   const reports = [];
   for (const candidate of task.worker.candidates)

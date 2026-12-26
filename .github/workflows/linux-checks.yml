@@ -1,0 +1,23 @@
+name: Linux checks
+# Not a required check yet: it becomes required after it has run green (integration plan B8).
+on:
+  pull_request:
+    branches: [main, develop]
+permissions:
+  contents: read
+jobs:
+  linux:
+    name: Linux checks for ${{ github.base_ref }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: git config --global user.name fixture && git config --global user.email fixture@example.invalid
+      - run: npm --prefix packages/lubyanka run test:unit --offline
+      - run: node --test verification/compat-corpus.test.mjs
+      - run: node verification/architecture-boundary.mjs

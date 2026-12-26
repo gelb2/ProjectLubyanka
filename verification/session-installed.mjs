@@ -159,6 +159,53 @@ async function worktreeScenario() {
   assert.equal(await sessionHooks(fresh), undefined);
   console.log('Installed worktrees: guarded before and after install, wrapper repaired, accepted tip moved only by --accept-tip.');
 }
+// The registration 0.14.7 wrote, spelled out here and not produced by the package under test: the hooks and the tool
+// server it names must keep working after the session device was split into a core and an adapter (rule P-6).
+async function deviceCompat() {
+  const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
+  const invoke = 'node ' + quote(entry);
+  const command = invoke + ' hook || exit 2';
+  const block = ['[mcp_servers.lubyanka]', 'command = "/bin/sh"', 'args = ' + JSON.stringify(['-c', 'exec ' + invoke + ' serve']), 'tool_timeout_sec = 3600', 'required = true'].join('\n');
+  const config = 'default_permissions = ":read-only"\n\n' + block + '\n';
+  const row = { hooks: [{ type: 'command', command, statusMessage: 'Lubyanka session' }] };
+  const hooksFile = JSON.stringify({ hooks: { UserPromptSubmit: [row], PreToolUse: [row], Stop: [row] } }, null, 2) + '\n';
+  const dir = join(root, '.codex');
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir);
+  writeFileSync(join(dir, 'config.toml'), config);
+  writeFileSync(join(dir, 'hooks.json'), hooksFile);
+  // Installing over that registration changes nothing, and a fresh install writes the same bytes.
+  run(process.execPath, [bin, 'session-install', root]);
+  assert.equal(readFileSync(join(dir, 'config.toml'), 'utf8'), config);
+  assert.equal(readFileSync(join(dir, 'hooks.json'), 'utf8'), hooksFile);
+  rmSync(dir, { recursive: true });
+  run(process.execPath, [bin, 'session-install', root]);
+  assert.equal(readFileSync(join(dir, 'config.toml'), 'utf8'), config);
+  assert.equal(readFileSync(join(dir, 'hooks.json'), 'utf8'), hooksFile);
+  // The hooks the old registration calls.
+  const id = 'compat-session', session = createHash('sha256').update(id).digest('hex');
+  const fire = (type, fields) => JSON.parse(run('/bin/sh', ['-c', command], JSON.stringify({ hook_event_name: type, cwd: root, session_id: id, ...fields })));
+  const prompt = fire('UserPromptSubmit', { prompt: 'Set greeting.txt to hello.' });
+  assert.equal(prompt.hookSpecificOutput.hookEventName, 'UserPromptSubmit');
+  assert.ok(prompt.hookSpecificOutput.additionalContext.endsWith(' Session: ' + session));
+  assert.equal(JSON.parse(readFileSync(join(root, '.git', 'lubyanka', 'sessions', session, 'prompt.json'))).prompt, 'Set greeting.txt to hello.');
+  const refused = fire('PreToolUse', { tool_name: 'Bash', tool_input: { command: 'ls' } });
+  assert.equal(refused.hookSpecificOutput.permissionDecision, 'deny');
+  assert.match(refused.hookSpecificOutput.permissionDecisionReason, /^이 세션은 루비얀카의 workflow와 inspect 도구로만 일합니다 · Bash · /u);
+  for (const name of ['tool_search', 'request_user_input', 'request_user_input_async', 'mcp__lubyanka__inspect'])
+    assert.deepEqual(fire('PreToolUse', { tool_name: name, tool_input: {} }), {}, name);
+  assert.deepEqual(fire('PreToolUse', { tool_name: 'mcp__lubyanka__workflow', tool_input: { session, action: 'status' } }), {});
+  assert.equal(fire('PreToolUse', { tool_name: 'mcp__lubyanka__workflow', tool_input: { session: 'another', action: 'status' } }).hookSpecificOutput.permissionDecision, 'deny');
+  assert.deepEqual(fire('Stop', {}), {});
+  assert.throws(() => fire('PostToolUse', { tool_name: 'Bash', tool_input: {} }));
+  // The tool server the old registration names.
+  const requests = [{ id: 1, method: 'initialize' }, { id: 2, method: 'tools/list' },
+    { id: 3, method: 'tools/call', params: { name: 'inspect', arguments: { path: 'greeting.txt' } } }].map(r => JSON.stringify({ jsonrpc: '2.0', ...r })).join('\n') + '\n';
+  const answers = run('/bin/sh', ['-c', 'exec ' + invoke + ' serve'], requests).trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(answers[1].result.tools.map(tool => tool.name), ['workflow', 'inspect']);
+  assert.equal(JSON.parse(answers[2].result.content[0].text), 'old\n');
+  console.log('Installed device compatibility: the 0.14.7 registration is written again byte for byte and its hooks and tool server answer as before.');
+}
 async function trial(amendmentReply) {
   temp=realpathSync(mkdtempSync(join(tmpdir(),'lubyanka-session-')));
   root=join(temp,"host's files");
@@ -192,6 +239,12 @@ try {
   if (mode==='amendments' || mode==='carry' || mode==='actions' && amendmentReply==='revised') config.intakeScout[2]=config.intakeScout[2].replace(
     "new_text:t.path===",
     "new_text:t.amend?t.current+(p.phase==='documents'?'Resolved guidance.\\n':'Draft guidance.\\n'):t.path===");
+  // The scout always leaves the existing product document out: the draft fills it as unchanged by the order.
+  if (mode==='unchanged-questions') config.intakeScout[config.intakeScout.length-1]=config.intakeScout.at(-1).replace(
+    'targets.map(t=>({path:t.path','targets.filter(()=>false).map(t=>({path:t.path');
+  // The scan fills the product document as unchanged; the re-scout of the answer then writes a change for it.
+  if (mode==='unchanged-rescouted') config.intakeScout[config.intakeScout.length-1]=config.intakeScout.at(-1).replace(
+    'targets.map(t=>({path:t.path',"targets.filter(()=>p.phase==='documents').map(t=>({path:t.path");
   if (mode==='actions') {
     writeFileSync(join(root,'NOTES.md'),'Fixture notes for the greeting.\n');
     const questions=['mixed','direct','revised'].includes(amendmentReply);
@@ -310,6 +363,10 @@ try {
   }
   if (mode==='worktree') {
     await worktreeScenario();
+    return;
+  }
+  if (mode==='device-compat') {
+    await deviceCompat();
     return;
   }
   run(process.execPath, [bin, 'session-install', root]);
@@ -713,6 +770,53 @@ try {
     assert.deepEqual(approved.open,['NOTES.md']);
     assert.equal(approved.decisions[0].selection,'B');
     console.log('Installed local session: rejected bare and stale amendment approvals and sealed the revised text.');
+    return;
+  }
+  if (mode==='unchanged-questions') {
+    // A question and a filled document are on the same card: the user answers the question as before and the filled
+    // document is sealed with that answer. The filled list is shown with the question, never as a wait of its own.
+    const drafted=workflow('scan',{scope,basis:{contract:'contract.md'}});
+    assert.deepEqual(drafted.record.unchangedDocuments,{'TASK-01':[productDoc]});
+    assert.deepEqual(drafted.record.draft.questions.map(({id})=>id),['Q1']);
+    const asked=await sessionOutcome(root,session);
+    assert.equal(asked.status,'input_required');
+    assert.deepEqual(asked.questions,drafted.record.draft.questions);
+    assert.match(asked.reason,/이 지시로 바뀌지 않음.*TASK-01: GUIDE\.md/u);
+    event('UserPromptSubmit',{prompt:amendmentReply});
+    const approved=workflow('approve');
+    assert.equal(approved.status,'approved');
+    assert.deepEqual(approved.unchangedDocuments ?? approved.record.unchangedDocuments,{'TASK-01':[productDoc]});
+    assert.equal(approved.decisions[0].selection,amendmentReply==='Q1 B' ? 'B' : 'A');
+    assert.deepEqual(approved.documents['TASK-01'].map(({path,old_text,new_text})=>[path,old_text===new_text]),[[productDoc,true]]);
+    console.log('Installed local session: a question and a filled document were answered and sealed together by '+JSON.stringify(amendmentReply)+'.');
+    return;
+  }
+  if (mode==='unchanged-rescouted') {
+    // The user saw the document filled as unchanged and answered Q1 B. The re-scout writes a change for it: the list the
+    // user approved is gone, so the session waits with the new card and the agent cannot approve in the same submission.
+    const drafted=workflow('scan',{scope,basis:{contract:'contract.md'}});
+    assert.deepEqual(drafted.record.unchangedDocuments,{'TASK-01':[productDoc]});
+    assert.deepEqual(drafted.record.draft.questions.map(({id})=>id),['Q1']);
+    event('UserPromptSubmit',{prompt:amendmentReply});
+    const rescouted=workflow('approve');
+    assert.equal(rescouted.status,'pending');
+    assert.equal(rescouted.reason,'AMENDMENT_RESCOUTED');
+    assert.equal(rescouted.record.unchangedDocuments,undefined);
+    assert.ok(rescouted.warnings.some(line=>/이제 정찰이 쓴 변경안으로 바뀝니다.*TASK-01: GUIDE\.md/u.test(line)),'the re-scout result says the document changes');
+    const waiting=await sessionOutcome(root,session);
+    assert.equal(waiting.status,'input_required');
+    assert.match(waiting.reason,/이제 정찰이 쓴 변경안으로 바뀝니다.*TASK-01: GUIDE\.md.*승인이라고 답하세요/u);
+    assert.deepEqual(event('Stop',{}),{});
+    // Neither the agent nor the same answer again seals it; only the user's approval in a later message does.
+    assert.throws(()=>workflow('approve'),/이제 정찰이 쓴 변경안으로 바뀝니다/u);
+    event('UserPromptSubmit',{prompt:amendmentReply});
+    assert.throws(()=>workflow('approve'),/이제 정찰이 쓴 변경안으로 바뀝니다/u);
+    event('UserPromptSubmit',{prompt:'승인'});
+    const approved=workflow('approve');
+    assert.equal(approved.status,'approved');
+    assert.deepEqual(approved.documents['TASK-01'].map(({path,old_text,new_text})=>[path,old_text===new_text]),[[productDoc,false]]);
+    assert.equal(approved.decisions[0].selection,'B');
+    console.log('Installed local session: a re-scout that rewrote a filled document waited for the user.');
     return;
   }
   if (mode==='openings') {
@@ -1192,6 +1296,10 @@ if (mode==='amendments') {
   console.log('Installed local session: amendment prompts sealed explicit answers, defaults and token-only approvals.');
 } else if (mode==='carry') {
   for (const reply of ['session','cli']) await trial(reply);
+} else if (mode==='unchanged-questions') {
+  for (const reply of ['승인','Q1 A','기본값 승인','Q1 B']) await trial(reply);
+} else if (mode==='unchanged-rescouted') {
+  await trial('Q1 B');
 } else if (mode==='actions') {
   for (const reply of ['read','only','mixed','direct','revised','rescanned']) await trial(reply);
   console.log('Installed local session: read tokens, explicit action choices and approval after rescanning.');

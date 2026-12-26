@@ -18,7 +18,11 @@ export function infrastructureAsset(path) {
   if (manifestName.test(basename(path))) return true;
   return /\.(?:mjs|cjs|js|json|sh|ya?ml)$/u.test(path) && image.test(readFileSync(path,'utf8'));
 }
-export function violations(source,file,{adapter=false}={}) {
+// The session device's core and its package-level entry points name no product (rule P-1): the product's event
+// names, input fields, output shape and registration files belong to the adapter folder that translates for it.
+const sessionProduct=/(?:codex|claude|anthropic|openai|UserPromptSubmit|(?:Pre|Post)ToolUse|SubagentStop|SessionStart|ConfigChange|hookSpecificOutput|permissionDecision|additionalContext|systemMessage|stop_hook_active|hooks\.json|config\.toml|settings(?:\.local)?\.json|\.mcp\.json|mcp__)/iu;
+export const sessionCore=local=>/^src\/core\/session\//u.test(local) || ['session.mjs','session-install.mjs','session-run.mjs'].includes(local);
+export function violations(source,file,{adapter=false,session=false}={}) {
   const found=[];
   let ast;
   try { ast=parse(source,{ecmaVersion:'latest',sourceType:'module',locations:true,allowHashBang:true}); }
@@ -52,6 +56,7 @@ export function violations(source,file,{adapter=false}={}) {
     }
     const hostLiteral = node.type!=='Identifier' && text && hostTooling.test(text);
     if ((node.type==='TemplateElement' || (node.type==='Literal' && typeof node.value==='string')) && infrastructureTool.test(text)) found.push(file+':'+node.loc.start.line);
+    if (session && text && sessionProduct.test(text)) found.push(file+':'+node.loc.start.line);
     if (!adapter && text && (hostLiteral || prohibited.test(text) || /(?:^|\/)adapters\/[^/'"+]+\/|(?:^|\/)vendor\//u.test(text))) found.push(file+':'+node.loc.start.line);
     for (const [key,child] of Object.entries(node)) if (key!=='loc') {
       if (Array.isArray(child)) child.forEach(walk); else walk(child);
@@ -80,7 +85,7 @@ export function scan() {
   const targets=[...new Set([...entries,...runtime,...files(join(pkg,'src/core')).filter(path=>extname(path)!=='.md'),...(existsSync(join(root,'src/core'))?files(join(root,'src/core')):[])])];
   return assets.concat(targets.flatMap(path=>{
     if (!['.js','.mjs','.cjs'].includes(extname(path))) return [relative(root,path)+':1 · unregistered source format'];
-    return violations(readFileSync(path,'utf8'),relative(root,path),{adapter:relative(pkg,path).startsWith('adapters/')});
+    return violations(readFileSync(path,'utf8'),relative(root,path),{adapter:relative(pkg,path).startsWith('adapters/'),session:sessionCore(relative(pkg,path))});
   }));
 }
 if (process.argv[1] && fileURLToPath(import.meta.url)===resolve(process.argv[1])) {

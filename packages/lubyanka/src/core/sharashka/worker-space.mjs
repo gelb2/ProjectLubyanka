@@ -6,7 +6,11 @@ import { overlapsGoalReference, pathsOverlap, repoPath } from '../shared/pipelin
 import { ssotVerificationFiles } from '../shared/ssot.mjs';
 import { baseFile } from '../gosplan/gosplan.mjs';
 
-const forbidden = path => /(?:^|\/)(?:\.git(?:\/|$)|\.env(?:\.|$)|\.npmrc$|\.ssh\/|\.codex\/|\.claude\/|lock\/TASK-|razbor-ledger\.jsonl$)/iu.test(path);
+// The paths a worker never sees: credentials, the session settings of the host and the package's own records.
+export const credentialPath = path => /(?:^|\/)(?:\.env(?:\.|$)|\.npmrc$|\.ssh\/)/iu.test(path);
+export const harnessPath = path => /(?:^|\/)(?:\.codex\/|\.claude\/)/iu.test(path);
+export const internalPath = path => /(?:^|\/)(?:\.git(?:\/|$)|lock\/TASK-|razbor-ledger\.jsonl$)/iu.test(path);
+const forbidden = path => credentialPath(path) || harnessPath(path) || internalPath(path);
 const previous = JSON.parse(readFileSync(new URL('../../../migrations/containment-0.8.0.json',import.meta.url),'utf8'));
 const previousDocuments = new RegExp(previous.documents,'iu');
 const previousSuites = new RegExp(previous.suites,'iu');
@@ -29,7 +33,7 @@ const denied=(message='작업 공간 접근 거부')=>Object.assign(Error(messag
 const missing=()=>Object.assign(Error('해당 파일이 작업 공간에 없습니다.'),{code:'ENOENT'});
 const localPath=path=>typeof path==='string' ? posix.normalize(path) : path;
 const pathKey=path=>path.normalize('NFC').toLowerCase();
-const namedKind=path=>previousDocuments.test(path) ? 'document' : previousSuites.test(path) ? 'test' : undefined;
+export const namedKind=path=>previousDocuments.test(path) ? 'document' : previousSuites.test(path) ? 'test' : undefined;
 const protectedReason='정책의 protected_paths에 든 보호 경로입니다';
 const checkReason='독립 검사에 쓰는 자료입니다';
 const namedReadReasons={
@@ -66,6 +70,28 @@ export function applyPatch(text, patch) {
   return result;
 }
 
+// The review commands of the host whose arguments name check files.
+export const hostReviewArgs = host => [...(host.reviewPlan ?? []),...(host.reportReview ?? []),...(host.scenarioReview ?? [])];
+
+// The check files that the arguments of check commands name. A command word such as "test" or "report" is a
+// check file only when a tracked file bears exactly that name. An argument written as a path ("./check",
+// "tools/check.mjs") is one whatever the case of the tracked file. When such an argument names a document or
+// test file that is not there yet, it is a check file before the file exists. A folder of tracked files of that
+// name, in any case, is left alone: closing it would close the files under it, which a task could write before.
+export function checkArgFiles(args,tracked) {
+  const checkFiles=[];
+  const checkArgs=args.filter(arg=>typeof arg==='string').map(arg=>({path:localPath(arg),written:/[./]/u.test(arg)})).filter(arg=>repoPath(arg.path));
+  const exactArgs=new Set(checkArgs.map(arg=>arg.path)), foldedArgs=new Set(checkArgs.filter(arg=>arg.written).map(arg=>pathKey(arg.path)));
+  const folders=new Set();
+  for (const path of tracked) {
+    if (exactArgs.has(path) || foldedArgs.has(pathKey(path))) checkFiles.push(path);
+    for (let parent=path; parent.includes('/');) folders.add(pathKey(parent=parent.slice(0,parent.lastIndexOf('/'))));
+  }
+  for (const {path,written} of checkArgs)
+    if (written && !folders.has(pathKey(path)) && posix.basename(path).includes('.') && (previousDocuments.test(path) || previousSuites.test(path))) checkFiles.push(path);
+  return checkFiles;
+}
+
 function spaceRules(root,tree,scope,locked,policy,allowsProtectedAmendment=()=>false) {
   const rows=git(root,['ls-tree','-r','-z',tree]).toString().split('\0').filter(Boolean);
   const objects=new Map();
@@ -85,22 +111,10 @@ function spaceRules(root,tree,scope,locked,policy,allowsProtectedAmendment=()=>f
   const checkFiles=[...(host.checkSources ?? []),host.oracle,host.selfCritique,host.methodAudit,host.scenarioInventory,
     ...(host.pathCritiques ?? []),...scope.snapshots,config.gate_rules].map(localPath).filter(repoPath);
   const checkArgs=[
-    ...(host.reviewPlan ?? []),...(host.reportReview ?? []),...(host.scenarioReview ?? []),
+    ...hostReviewArgs(host),
     ...(config.oracle?.command ?? []),...(config.metrics?.command ?? []),...Object.values(config.bindings ?? {}).flat()
-  ].filter(arg=>typeof arg==='string').map(arg=>({path:localPath(arg),written:/[./]/u.test(arg)})).filter(arg=>repoPath(arg.path));
-  // A command word such as "test" or "report" is a check file only when a tracked file bears exactly that
-  // name. An argument written as a path ("./check", "tools/check.mjs") is one whatever the case of the
-  // tracked file. When such an argument names a document or test file that is not there yet, it is a check
-  // file before the file exists. A folder of tracked files of that name, in any case, is left alone: closing
-  // it would close the files under it, which a task could write before.
-  const exactArgs=new Set(checkArgs.map(arg=>arg.path)), foldedArgs=new Set(checkArgs.filter(arg=>arg.written).map(arg=>pathKey(arg.path)));
-  const folders=new Set();
-  for (const path of objects.keys()) {
-    if (exactArgs.has(path) || foldedArgs.has(pathKey(path))) checkFiles.push(path);
-    for (let parent=path; parent.includes('/');) folders.add(pathKey(parent=parent.slice(0,parent.lastIndexOf('/'))));
-  }
-  for (const {path,written} of checkArgs)
-    if (written && !folders.has(pathKey(path)) && posix.basename(path).includes('.') && (previousDocuments.test(path) || previousSuites.test(path))) checkFiles.push(path);
+  ];
+  checkFiles.push(...checkArgFiles(checkArgs,objects.keys()));
   const writable=new Set(scope.write);
   const explicit=new Set([...scope.read,...scope.write,...bound]);
   const portable=locked['gost.json'].verify_commands!==undefined;

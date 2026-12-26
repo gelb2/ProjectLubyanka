@@ -1,0 +1,75 @@
+{
+  "note": "Stop as Codex delivers it",
+  "raw": {
+    "session_id": "01a00000-0000-7000-8000-000000000001",
+    "turn_id": "01a00000-0000-7000-8000-0000000000a1",
+    "transcript_path": null,
+    "cwd": "/work/project",
+    "model": "model-x",
+    "permission_mode": "bypassPermissions",
+    "hook_event_name": "Stop",
+    "stop_hook_active": false,
+    "last_assistant_message": "Done."
+  },
+  "registration": {
+    "root": "/work/project",
+    "workspace": "/work/project"
+  },
+  "event": {
+    "port": 1,
+    "product": "codex",
+    "kind": "stop",
+    "session": {
+      "id": "afc847dc3c5eda957cb63a4c17fbdc5317e783178a1064f5612184287c67ffe2",
+      "native": "01a00000-0000-7000-8000-000000000001",
+      "agent": null
+    },
+    "turn": {
+      "native": "01a00000-0000-7000-8000-0000000000a1"
+    },
+    "cwd": "/work/project",
+    "workspace": "/work/project",
+    "roots": [
+      "/work/project"
+    ],
+    "profile": "managed",
+    "mode": {
+      "permission": "bypassPermissions"
+    },
+    "stop": {
+      "continued": false,
+      "lastMessage": "Done.",
+      "pending": {
+        "background": 0,
+        "scheduled": 0
+      }
+    }
+  },
+  "outputs": [
+    {
+      "decision": {
+        "verdict": "hold",
+        "reason": "keep going"
+      },
+      "output": {
+        "decision": "block",
+        "reason": "keep going"
+      }
+    },
+    {
+      "decision": {
+        "verdict": "pass",
+        "notice": "for the user"
+      },
+      "output": {
+        "systemMessage": "for the user"
+      }
+    },
+    {
+      "decision": {
+        "verdict": "pass"
+      },
+      "output": {}
+    }
+  ]
+}

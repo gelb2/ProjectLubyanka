@@ -1,0 +1,27 @@
+{
+  "sessionPort": 1,
+  "id": "codex",
+  "title": "Codex",
+  "legacyEntry": true,
+  "events": {
+    "instruction": true,
+    "tool-before": true,
+    "tool-after": false,
+    "stop": true,
+    "session-start": false,
+    "config-change": false
+  },
+  "deny": { "instruction": "user-only", "tool-before": "model" },
+  "askUser": { "modes": [] },
+  "showsCard": false,
+  "packagePrefix": "mcp__lubyanka__",
+  "tools": [
+    { "name": "Bash", "class": "shell" },
+    { "name": "tool_search", "class": "search", "open": true },
+    { "name": "request_user_input", "class": "ask-user", "open": true },
+    { "name": "request_user_input_async", "class": "ask-user", "open": true }
+  ],
+  "programs": ["codex"],
+  "configPaths": [".codex/hooks.json", ".codex/config.toml"],
+  "headless": true
+}

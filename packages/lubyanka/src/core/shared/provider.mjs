@@ -8,6 +8,7 @@ import { delimiter, isAbsolute } from 'node:path';
 import { mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { refusal, SAME } from './refusal.mjs';
 
 export class Unavailable extends Error {}
 // The code of a worker run that ended waiting for the other provider: no answer was usable and nobody is to blame.
@@ -36,7 +37,10 @@ export const bothCommands = '워커가 쓴 후보는 다른 쪽 제공자가 감
 // The refusal a call ends in when a provider cannot be used and nothing comes back by itself. No attempt is spent.
 export function providerRefusal(provider, error, lead = '모델 호출을 마칠 수 없습니다', again = 'execute를 다시 실행하세요', why = '') {
   const {cause, next} = refusalCause(provider, error);
-  return Object.assign(new Error(lead + ' · 원인: ' + cause + (why ? ' · ' + why : '') + '. 시도 횟수를 쓰지 않았고 워커 탓으로 기록하지 않았습니다. 사용자에게 이 사실을 알려야 합니다. 다음: ' + next + ' ' + again + '.'), {code: refusedByProvider});
+  return Object.assign(refusal('PROVIDER-REFUSED', 'ENVIRONMENT', `${lead}`, {
+    cause: `${cause}${why ? ' · ' + why : ''}. 시도 횟수를 쓰지 않았고 워커 탓으로 기록하지 않았습니다. 사용자에게 이 사실을 알려야 합니다.`,
+    next: next + ' ' + again + '.',
+  }), {code: refusedByProvider});
 }
 // The wait a call ends in when every provider it may use did not answer for a quota, an overload or a timeout.
 // `tried` lists [provider, error] in the order they were asked.
@@ -46,8 +50,10 @@ export function providerWaiting(lead, tried, note = '', again = 'execute를 다�
   lead ??= '모델 호출을 마칠 수 없습니다';
   const said = tried.map(([provider, error]) => provider + '(' + String(error?.message ?? '').split('\n')[0].slice(0, 120) + ')').join(', ');
   const timedOut = tried.length > 0 && tried.every(([, error]) => error?.code === 'ETIMEDOUT');
-  return Object.assign(new Error(lead + ' · 원인: 응답하지 않았습니다 · ' + said + (timedOut ? ' · ' + timedOutWords : '') + (note ? ' · ' + note : '') +
-    '. 시도 횟수를 쓰지 않았고 워커 탓으로 기록하지 않았습니다. 다음: 제공자가 돌아오면 ' + again + '.'), {code: waitingForProvider});
+  return Object.assign(refusal('PROVIDER-WAITING', 'ENVIRONMENT', `${lead}`, {
+    cause: `응답하지 않았습니다 · ${said}${timedOut ? ' · ' + timedOutWords : ''}${note ? ' · ' + note : ''}. 시도 횟수를 쓰지 않았고 워커 탓으로 기록하지 않았습니다`,
+    next: '제공자가 돌아오면 ' + again + '.',
+  }), {code: waitingForProvider});
 }
 // Where a call goes after `provider` was unavailable: the other provider, unless the cause is a login or a command that
 // is not there (a refusal), or the other provider is `not` (the one that wrote what is judged: that is a wait).
@@ -80,12 +86,12 @@ const modelName = /^(?:[A-Za-z0-9][A-Za-z0-9._:\/-]{0,99})?$/u;
 export function providerModelsOf(config) {
   const value = config?.providerModels;
   if (value === undefined) return structuredClone(defaultModels);
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('lubyanka.json의 providerModels는 {"claude":[...],"codex":[...]} 형태의 객체여야 합니다. 다음: 모델 이름 문자열의 배열을 제공자 이름 아래에 적으세요.');
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw refusal('PROVIDER-MODELS-SHAPE', 'POLICY', 'lubyanka.json의 providerModels는 {"claude":[...],"codex":[...]} 형태의 객체여야 합니다.', { cause: SAME, next: '모델 이름 문자열의 배열을 제공자 이름 아래에 적으세요.' });
   const order = structuredClone(defaultModels);
   for (const [name, list] of Object.entries(value)) {
-    if (!Object.hasOwn(defaultModels, name)) throw new Error('lubyanka.json의 providerModels에 알 수 없는 제공자 ' + JSON.stringify(name) + '가 있습니다. claude와 codex만 쓸 수 있습니다. 다음: 통합 브랜치의 lubyanka.json에서 providerModels를 고치거나 지우세요.');
+    if (!Object.hasOwn(defaultModels, name)) throw refusal('PROVIDER-MODELS-NAME', 'POLICY', `lubyanka.json의 providerModels에 알 수 없는 제공자 ${JSON.stringify(name)}가 있습니다. claude와 codex만 쓸 수 있습니다.`, { cause: SAME, next: '통합 브랜치의 lubyanka.json에서 providerModels를 고치거나 지우세요.' });
     if (!Array.isArray(list) || !list.length || !list.every(row => typeof row === 'string' && modelName.test(row)) || new Set(list).size !== list.length) {
-      throw new Error('lubyanka.json의 providerModels.' + name + '는 겹치지 않는 모델 이름 문자열의 비어 있지 않은 배열이어야 합니다(빈 문자열은 명령의 기본 모델, 이름은 영문자·숫자로 시작하고 영문자·숫자와 . _ : / - 만 씁니다). 다음: 통합 브랜치의 lubyanka.json에서 providerModels를 고치거나 지우세요.');
+      throw refusal('PROVIDER-MODELS-LIST', 'POLICY', `lubyanka.json의 providerModels.${name}는 겹치지 않는 모델 이름 문자열의 비어 있지 않은 배열이어야 합니다(빈 문자열은 명령의 기본 모델, 이름은 영문자·숫자로 시작하고 영문자·숫자와 . _ : / - 만 씁니다).`, { cause: SAME, next: '통합 브랜치의 lubyanka.json에서 providerModels를 고치거나 지우세요.' });
     }
     order[name] = [...list];
   }
@@ -177,7 +183,7 @@ const counted = (target, key, value) => { if (Number.isFinite(value)) target[key
 // the candidate a review judges). Every provider out of reach for those causes ends in a wait; a lost login or a missing
 // command ends in a refusal at once (decisions 49 and 51). `lead` names the call in what the user reads.
 export function assign(preferred, invoke, {not, lead = '모델 호출을 마칠 수 없습니다', again, why} = {}) {
-  if (!['codex', 'claude'].includes(preferred)) throw new Error('지원하지 않는 모델 제공자입니다.');
+  if (!['codex', 'claude'].includes(preferred)) throw refusal('PROVIDER-UNSUPPORTED', 'INTERNAL', '지원하지 않는 모델 제공자입니다.', { cause: SAME, next: '패키지 결함입니다. 이 문구와 실행한 명령을 함께 보고하세요.' });
   takeCalls();
   const recorded = result => { const calls = takeCalls(); return calls.length ? { ...result, calls } : result; };
   const answered = provider => { const {value, ...record} = withModels(provider, invoke); return {provider, response: value, executable: providerExecutable(provider), ...record}; };
@@ -249,7 +255,7 @@ export function oneShot(provider, instruction, packet, images = [], isolation, {
         const init = events.find(event=>event.type === 'system' && event.subtype === 'init');
         if (!Array.isArray(init?.tools) || init.tools.length || !Array.isArray(init.mcp_servers) || init.mcp_servers.length ||
             events.some(event=>event.message?.content?.some?.(block=>block.type.includes('tool_use'))) ||
-            envelope.num_turns !== 1 || envelope.permission_denials?.length) throw Error('허용되지 않은 감사 세션 또는 모델 도구 호출입니다.');
+            envelope.num_turns !== 1 || envelope.permission_denials?.length) throw refusal('PROVIDER-AUDIT-SESSION', 'ENVIRONMENT', '허용되지 않은 감사 세션 또는 모델 도구 호출입니다.', { cause: '감사 세션이 도구·MCP 서버를 열었거나 한 번을 넘는 턴을 썼거나 권한 거부가 있었습니다.', next: '같은 명령을 다시 실행하세요. 되풀이되면 제공자 CLI의 설정이 도구를 켜지 않았는지 확인하고 이 문구를 보고하세요.' });
       }
       counted(call, 'input_tokens', envelope.usage?.input_tokens);
       counted(call, 'output_tokens', envelope.usage?.output_tokens);
@@ -260,7 +266,7 @@ export function oneShot(provider, instruction, packet, images = [], isolation, {
     } else {
       const events = run.stdout.trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
       if (events.some(e => e.item && (isolation ? !['reasoning', 'agent_message', 'error'].includes(e.item.type)
-        : /command_execution|mcp_tool_call|web_search|file_change/.test(e.item.type)))) throw new Error('허용되지 않은 모델 도구 호출입니다.');
+        : /command_execution|mcp_tool_call|web_search|file_change/.test(e.item.type)))) throw refusal('PROVIDER-TOOL-CALL', 'ENVIRONMENT', '허용되지 않은 모델 도구 호출입니다.', { cause: '모델 응답의 사건에 명령 실행·도구 호출·웹 검색·파일 변경이 있습니다.', next: '같은 명령을 다시 실행하세요. 되풀이되면 제공자 CLI의 설정이 도구를 켜지 않았는지 확인하고 이 문구를 보고하세요.' });
       const usage = events.findLast(e => e.type === 'turn.completed')?.usage;
       counted(call, 'input_tokens', usage?.input_tokens);
       counted(call, 'output_tokens', usage?.output_tokens);
@@ -271,7 +277,7 @@ export function oneShot(provider, instruction, packet, images = [], isolation, {
     if (typeof response !== 'string' || run.status !== 0) {
       const reason = unavailable(diagnostic);
       if (reason) throw Object.assign(new Unavailable(provider + '/' + reason),{code:'PROVIDER_'+reason.toUpperCase()});
-      throw new Error(provider + ' 실행 실패 (exit ' + run.status + ')');
+      throw refusal('PROVIDER-RUN-FAILED', 'ENVIRONMENT', `${provider} 실행 실패 (exit ${run.status})`, { cause: '제공자 명령이 비정상으로 끝났고 한도·로그인·과부하로 분류되지 않았습니다.', next: `${provider} 명령을 직접 실행해 오류를 확인한 뒤 같은 명령을 다시 실행하세요.` });
     }
     keepReply(provider, response);
     return JSON.parse(response);

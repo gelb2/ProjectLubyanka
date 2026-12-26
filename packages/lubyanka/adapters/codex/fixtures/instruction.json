@@ -1,0 +1,77 @@
+{
+  "note": "UserPromptSubmit as Codex delivers it (shape of the 2026-12 capture, synthetic content)",
+  "raw": {
+    "session_id": "01a00000-0000-7000-8000-000000000001",
+    "turn_id": "01a00000-0000-7000-8000-0000000000a1",
+    "transcript_path": null,
+    "cwd": "/work/project",
+    "model": "model-x",
+    "permission_mode": "bypassPermissions",
+    "hook_event_name": "UserPromptSubmit",
+    "prompt": "Set greeting.txt to hello."
+  },
+  "registration": {
+    "root": "/work/project",
+    "workspace": "/work/project"
+  },
+  "event": {
+    "port": 1,
+    "product": "codex",
+    "kind": "instruction",
+    "session": {
+      "id": "afc847dc3c5eda957cb63a4c17fbdc5317e783178a1064f5612184287c67ffe2",
+      "native": "01a00000-0000-7000-8000-000000000001",
+      "agent": null
+    },
+    "turn": {
+      "native": "01a00000-0000-7000-8000-0000000000a1"
+    },
+    "cwd": "/work/project",
+    "workspace": "/work/project",
+    "roots": [
+      "/work/project"
+    ],
+    "profile": "managed",
+    "mode": {
+      "permission": "bypassPermissions"
+    },
+    "instruction": {
+      "text": "Set greeting.txt to hello.",
+      "origin": "human",
+      "evidence": {
+        "basis": "prompt-event"
+      }
+    }
+  },
+  "outputs": [
+    {
+      "decision": {
+        "verdict": "pass",
+        "context": "ctx text"
+      },
+      "output": {
+        "hookSpecificOutput": {
+          "hookEventName": "UserPromptSubmit",
+          "additionalContext": "ctx text"
+        }
+      }
+    },
+    {
+      "decision": {
+        "verdict": "pass",
+        "context": null
+      },
+      "output": {}
+    },
+    {
+      "decision": {
+        "verdict": "deny",
+        "reason": "to the user"
+      },
+      "output": {
+        "decision": "block",
+        "reason": "to the user"
+      }
+    }
+  ]
+}

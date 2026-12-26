@@ -23,13 +23,14 @@ export function loadPolicy(root) {
   if (list === undefined) return policy;
   if (!Array.isArray(list)) { policy.warnings.push('sessionGuard.claims는 배열이어야 한다.'); return policy; }
   list.forEach((entry, index) => {
+    const ignored = () => { policy.warnings.push(`sessionGuard.claims[${index}] 형식이 틀렸거나 정규식이 ${longestPattern}자를 넘어 무시한다.`); };
+    if (!entry || !kinds.includes(entry.kind) || !Array.isArray(entry.evidence) || !entry.evidence.length ||
+        entry.evidence.some(source => typeof source !== 'string' || !source || source.length > longestPattern) ||
+        (entry.need !== undefined && typeof entry.need !== 'string') || (entry.run !== undefined && typeof entry.run !== 'string')) return ignored();
     try {
-      if (!entry || !kinds.includes(entry.kind) || !Array.isArray(entry.evidence) || !entry.evidence.length ||
-          entry.evidence.some(source => typeof source !== 'string' || !source || source.length > longestPattern) ||
-          (entry.need !== undefined && typeof entry.need !== 'string') || (entry.run !== undefined && typeof entry.run !== 'string')) throw Error('형식');
       policy.claims.set(entry.kind, { evidence: entry.evidence.map(source => new RegExp(source, 'i')),
         need: entry.need ?? `호스트 규칙 ${entry.kind}에 맞는 명령 성공이 없다.`, run: entry.run ?? '호스트 규칙의 증거 명령' });
-    } catch { policy.warnings.push(`sessionGuard.claims[${index}] 형식이 틀렸거나 정규식이 ${longestPattern}자를 넘어 무시한다.`); }
+    } catch { ignored(); }
   });
   return policy;
 }

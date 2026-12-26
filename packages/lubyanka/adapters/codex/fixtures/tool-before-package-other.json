@@ -1,0 +1,51 @@
+{
+  "note": "PreToolUse of another tool of the package's server",
+  "raw": {
+    "session_id": "01a00000-0000-7000-8000-000000000001",
+    "turn_id": "01a00000-0000-7000-8000-0000000000a1",
+    "transcript_path": null,
+    "cwd": "/work/project",
+    "model": "model-x",
+    "permission_mode": "bypassPermissions",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "mcp__lubyanka__extra",
+    "tool_input": {},
+    "tool_use_id": "call-0006"
+  },
+  "registration": {
+    "root": "/work/project",
+    "workspace": "/work/project"
+  },
+  "event": {
+    "port": 1,
+    "product": "codex",
+    "kind": "tool-before",
+    "session": {
+      "id": "afc847dc3c5eda957cb63a4c17fbdc5317e783178a1064f5612184287c67ffe2",
+      "native": "01a00000-0000-7000-8000-000000000001",
+      "agent": null
+    },
+    "turn": {
+      "native": "01a00000-0000-7000-8000-0000000000a1"
+    },
+    "cwd": "/work/project",
+    "workspace": "/work/project",
+    "roots": [
+      "/work/project"
+    ],
+    "profile": "managed",
+    "mode": {
+      "permission": "bypassPermissions"
+    },
+    "tool": {
+      "class": "package",
+      "name": "mcp__lubyanka__extra",
+      "package": {
+        "tool": "device",
+        "args": {}
+      },
+      "call": "call-0006"
+    }
+  },
+  "outputs": []
+}
