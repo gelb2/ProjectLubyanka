@@ -1077,6 +1077,21 @@
         "다른 에이전트 제품의 세션에서는 지시마다의 착수와 정본 전달을 아직 강제하지 못한다(HOST-FEEDBACK-01의 미해결과 같다)",
         "구조 점검은 src/core/session만 보아서 세션 감시의 핵심 코드(src/core/session-guard)에 들어 있는 Claude Code의 훅 답 꼴과 설정 파일 경로를 가리지 않는다. 이 훅 답 꼴과 설정 파일 경로는 다음 세션 단계에서 제품별 어댑터로 옮긴다"
       ]
+    },
+    {
+      "requirementId": "RESEARCH-PERSONA-01",
+      "source": "2026-12-30\nhttps://github.com/Dominic-DK/persona-lightsim -- 이거 분석하고 연구 결과 커밋 해라 그리고 나한테 설명 해봐",
+      "scope": "Dominic-DK/persona-lightsim(main 0eba70fb8a38bc5ea2dfea4a9f1d5dc86fdd2e3a) 코드·스크립트 대조 분석, notes-research/PERSONA-LIGHTSIM-2026-12-30.md 보고서 작성·커밋 및 사용자 설명(세션 판단 기준과 저장소 사실을 구분)",
+      "inputs": "대상 저장소 및 커밋: https://github.com/Dominic-DK/persona-lightsim (main 0eba70fb8a38bc5ea2dfea4a9f1d5dc86fdd2e3a) / README의 주장(가설 사전 고정·표본·합성 응답·하위집단·6개 감사 등)과 실제 스크립트 구현 / 정상 입력 및 누락/불일치 대조 입력 세트",
+      "comparator": "invariant",
+      "expectedOrRule": "보고서(notes-research/PERSONA-LIGHTSIM-2026-12-30.md)와 설명은 저장소 확인 사실과 세션 판단을 명확히 구분해야 한다. main 0eba70fb8a38bc5ea2dfea4a9f1d5dc86fdd2e3a 기준으로 README의 가설 사전 고정·표본·합성 응답·하위집단·6개 감사 주장을 실제 스크립트와 대조하고, 정상 및 누락/불일치 대조 입력 실행에서 종료 코드와 판정 결과를 분리해 기록한다. 합성 응답 기반 분석을 실제 사용자 검증과 명확히 구분하며, 루비얀카 활용 제안과 한계, 근거 링크 및 실행 기록을 포함해 커밋한다.",
+      "requiredEvidence": [
+        "notes-research/PERSONA-LIGHTSIM-2026-12-30.md 파일 및 커밋 기록",
+        "main 0eba70fb8a38bc5ea2dfea4a9f1d5dc86fdd2e3a 기준 README 주장(가설 사전 고정·표본·합성 응답·하위집단·6개 감사)과 실제 스크립트 대조표 및 근거 링크",
+        "정상 입력 vs 누락/불일치 대조 입력 실행 기록(종료 코드와 판정 분리 명시)",
+        "실제 사용자 검증과의 구분 및 저장소 사실과 세션 판단의 구분 명시",
+        "루비얀카 활용 제안과 한계 정리"
+      ]
     }
   ]
 }

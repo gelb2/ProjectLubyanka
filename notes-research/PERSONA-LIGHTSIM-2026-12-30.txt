@@ -1,0 +1,236 @@
+Python 3.12.13
+Using Python 3.12.13 environment at: data/.venv-personas
+Name: pyarrow
+Version: 27.0.0
+test_all_5_skills_present_across_locales_and_leak_free (test_agent_contracts.PersonaAgentContractsTest.test_all_5_skills_present_across_locales_and_leak_free) ... ok
+test_all_8_agents_have_required_frontmatter_depth_and_inherit_model (test_agent_contracts.PersonaAgentContractsTest.test_all_8_agents_have_required_frontmatter_depth_and_inherit_model) ... ok
+test_end_to_end_and_strict_gates (test_monetization_ladder.MonetizationLadderTest.test_end_to_end_and_strict_gates) ... ok
+test_01_local_llm_think_strip_and_json_parse (test_persona_harness_v2.PersonaHarnessV2Test.test_01_local_llm_think_strip_and_json_parse) ... ok
+test_02_guide_linter_rejects_bad_and_passes_clean (test_persona_harness_v2.PersonaHarnessV2Test.test_02_guide_linter_rejects_bad_and_passes_clean) ... ok
+test_03_convergence_detector_catches_templated_responses (test_persona_harness_v2.PersonaHarnessV2Test.test_03_convergence_detector_catches_templated_responses) ... ok
+test_04_hf_subfolder_and_case_insensitive_sampler (test_persona_harness_v2.PersonaHarnessV2Test.test_04_hf_subfolder_and_case_insensitive_sampler) ... ok
+test_05_full_deterministic_v2_e2e_pipeline (test_persona_harness_v2.PersonaHarnessV2Test.test_05_full_deterministic_v2_e2e_pipeline) ... ok
+test_06_strict_missing_uuid_missing_row_duplicate_and_conversion_separation (test_persona_harness_v2.PersonaHarnessV2Test.test_06_strict_missing_uuid_missing_row_duplicate_and_conversion_separation) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 1.226s
+
+OK
+korea: sampled=9 (matched=9,999/9,999, full=False) -> ../n10/korea.jsonl (20KB)
+n=10 exit=0
+korea: sampled=27 (matched=9,999/9,999, full=False) -> ../n30/korea.jsonl (63KB)
+n=30 exit=0
+korea: sampled=60 (matched=9,999/9,999, full=False) -> ../n60/korea.jsonl (141KB)
+n=60 exit=0
+korea: sampled=99 (matched=9,999/9,999, full=False) -> ../n100/korea.jsonl (231KB)
+n=100 exit=0
+korea: sampled=27 (matched=9,999/9,999, full=False) -> ../seed7/korea.jsonl (63KB)
+seed=7 exit=0
+korea: sampled=27 (matched=9,999/9,999, full=False) -> ../seed8/korea.jsonl (63KB)
+seed=8 exit=0
+korea: sampled=27 (matched=9,999/9,999, full=False) -> ../seed7b/korea.jsonl (63KB)
+seed=7b exit=0
+seed7 cmp=0
+[
+  [
+    {
+      "uuid_equal": true,
+      "persona_equal": false
+    },
+    27
+  ]
+]
+quota sampling complete: study=quota, sampled=30, full=False -> ../q/quota.jsonl
+  - all (all): 30/30 from 9,999/9,999 (100.0%)
+quota exit=0
+study initialized: ./check
+=== empty_plan ===
+guide lint: passed=True, questions=3, errors=0
+lint_exit=0
+pass1: valid=27/27 (100.0%), expected=27, missing=0, duplicates=0, errors=0, id_violations=0, divergence_alerts=3, convergence_warn=False, gate=PASS
+adoption: {'yes': 18, 'no': 9}
+payment: {'none': 27}
+  [분포 분기 경보] age_band 축에서 <35 vs 35-54 격차가 28.6%p — 전체 평균만 보면 왜곡됩니다.
+  [분포 분기 경보] sex 축에서 남자 vs 여자 격차가 24.7%p — 전체 평균만 보면 왜곡됩니다.
+  [분포 분기 경보] education_level 축에서 4년제 대학교 vs 2~3년제 전문대학 격차가 60.7%p — 전체 평균만 보면 왜곡됩니다.
+aggregate_exit=0
+{"signal":"SUPPORT_SIGNAL","observed_value":0.6667,"threshold":"< 0.5"}
+audit complete: PASS_WITH_WARNINGS -> ./check/audit/audit_report.json
+audit_exit=0
+["PASS_WITH_WARNINGS",{"sampled_personas":27,"survey_n":27,"idi_count":0,"fgi_count":0},{"pass":true,"checked_refs":27,"survey_missing_count":0,"survey_duplicate_count":0,"error_count":0,"errors":[]}]
+=== base ===
+guide lint: passed=True, questions=3, errors=0
+lint_exit=0
+pass1: valid=27/27 (100.0%), expected=27, missing=0, duplicates=0, errors=0, id_violations=0, divergence_alerts=3, convergence_warn=False, gate=PASS
+adoption: {'yes': 18, 'no': 9}
+payment: {'none': 27}
+  [분포 분기 경보] age_band 축에서 <35 vs 35-54 격차가 28.6%p — 전체 평균만 보면 왜곡됩니다.
+  [분포 분기 경보] sex 축에서 남자 vs 여자 격차가 24.7%p — 전체 평균만 보면 왜곡됩니다.
+  [분포 분기 경보] education_level 축에서 4년제 대학교 vs 2~3년제 전문대학 격차가 60.7%p — 전체 평균만 보면 왜곡됩니다.
+aggregate_exit=0
+{"signal":"SUPPORT_SIGNAL","observed_value":0.6667,"threshold":"< 0.5"}
+audit complete: PASS -> ./check/audit/audit_report.json
+audit_exit=0
+["PASS",{"sampled_personas":27,"survey_n":27,"idi_count":0,"fgi_count":0},{"pass":true,"checked_refs":27,"survey_missing_count":0,"survey_duplicate_count":0,"error_count":0,"errors":[]}]
+=== expected30 ===
+guide lint: passed=True, questions=3, errors=0
+lint_exit=0
+pass1: valid=27/27 (100.0%), expected=30, missing=0, duplicates=0, errors=0, id_violations=0, divergence_alerts=3, convergence_warn=False, gate=FAIL
+adoption: {'yes': 18, 'no': 9}
+payment: {'none': 27}
+  [분포 분기 경보] age_band 축에서 <35 vs 35-54 격차가 28.6%p — 전체 평균만 보면 왜곡됩니다.
+  [분포 분기 경보] sex 축에서 남자 vs 여자 격차가 24.7%p — 전체 평균만 보면 왜곡됩니다.
+  [분포 분기 경보] education_level 축에서 4년제 대학교 vs 2~3년제 전문대학 격차가 60.7%p — 전체 평균만 보면 왜곡됩니다.
+aggregate_exit=1
+{"signal":"SUPPORT_SIGNAL","observed_value":0.6667,"threshold":"< 0.5"}
+audit complete: PASS -> ./check/audit/audit_report.json
+audit_exit=0
+["PASS",{"sampled_personas":27,"survey_n":27,"idi_count":0,"fgi_count":0},{"pass":true,"checked_refs":27,"survey_missing_count":0,"survey_duplicate_count":0,"error_count":0,"errors":[]}]
+=== short ===
+guide lint: passed=True, questions=3, errors=0
+lint_exit=0
+pass1: valid=26/26 (100.0%), expected=27, missing=1, duplicates=0, errors=0, id_violations=0, divergence_alerts=3, convergence_warn=False, gate=FAIL
+adoption: {'yes': 17, 'no': 9}
+payment: {'none': 26}
+  [분포 분기 경보] age_band 축에서 <35 vs 35-54 격차가 28.6%p — 전체 평균만 보면 왜곡됩니다.
+  [분포 분기 경보] sex 축에서 남자 vs 여자 격차가 28.6%p — 전체 평균만 보면 왜곡됩니다.
+  [분포 분기 경보] education_level 축에서 4년제 대학교 vs 2~3년제 전문대학 격차가 60.7%p — 전체 평균만 보면 왜곡됩니다.
+aggregate_exit=1
+{"signal":"SUPPORT_SIGNAL","observed_value":0.6538,"threshold":"< 0.5"}
+audit complete: FAIL -> ./check/audit/audit_report.json
+audit_exit=1
+["FAIL",{"sampled_personas":27,"survey_n":26,"idi_count":0,"fgi_count":0},{"pass":false,"checked_refs":26,"survey_missing_count":1,"survey_duplicate_count":0,"error_count":1,"errors":["SURVEY:pass1: 표본 응답 누락 1건 (idx=26)"]}]
+=== wrong ===
+guide lint: passed=True, questions=3, errors=0
+lint_exit=0
+pass1: valid=26/27 (96.3%), expected=27, missing=1, duplicates=0, errors=1, id_violations=1, divergence_alerts=3, convergence_warn=False, gate=FAIL
+adoption: {'yes': 18, 'no': 8}
+payment: {'none': 26}
+  [분포 분기 경보] age_band 축에서 <35 vs 35-54 격차가 28.6%p — 전체 평균만 보면 왜곡됩니다.
+  [분포 분기 경보] sex 축에서 남자 vs 여자 격차가 20.2%p — 전체 평균만 보면 왜곡됩니다.
+  [분포 분기 경보] education_level 축에서 4년제 대학교 vs 2~3년제 전문대학 격차가 60.7%p — 전체 평균만 보면 왜곡됩니다.
+aggregate_exit=1
+{"signal":"SUPPORT_SIGNAL","observed_value":0.6923,"threshold":"< 0.5"}
+audit complete: FAIL -> ./check/audit/audit_report.json
+audit_exit=1
+["FAIL",{"sampled_personas":27,"survey_n":26,"idi_count":0,"fgi_count":0},{"pass":false,"checked_refs":27,"survey_missing_count":0,"survey_duplicate_count":0,"error_count":2,"errors":["pass1_batch1.jsonl:1 idx=0 uuid 불일치 (got=bad, expected=synthetic-local-000000)","SURVEY:pass1:pass1_batch1.jsonl:1: uuid 불일치 (got=bad, expected=synthetic-local-000000)"]}]
+=== switched ===
+guide lint: passed=True, questions=3, errors=0
+lint_exit=0
+pass1: valid=27/27 (100.0%), expected=27, missing=0, duplicates=0, errors=0, id_violations=0, divergence_alerts=2, convergence_warn=False, gate=PASS
+adoption: {'yes': 18, 'no': 9}
+payment: {'none': 27}
+  [분포 분기 경보] age_band 축에서 55+ vs 35-54 격차가 26.2%p — 전체 평균만 보면 왜곡됩니다.
+  [분포 분기 경보] sex 축에서 남자 vs 여자 격차가 30.0%p — 전체 평균만 보면 왜곡됩니다.
+aggregate_exit=0
+{"signal":"SUPPORT_SIGNAL","observed_value":0.6667,"threshold":"< 0.5"}
+audit complete: PASS -> ./check/audit/audit_report.json
+audit_exit=0
+["PASS",{"sampled_personas":27,"survey_n":27,"idi_count":0,"fgi_count":0},{"pass":true,"checked_refs":27,"survey_missing_count":0,"survey_duplicate_count":0,"error_count":0,"errors":[]}]
+=== absent ===
+guide lint: passed=True, questions=3, errors=0
+lint_exit=0
+pass1: valid=27/27 (100.0%), expected=27, missing=0, duplicates=0, errors=0, id_violations=0, divergence_alerts=3, convergence_warn=False, gate=PASS
+adoption: {'yes': 18, 'no': 9}
+payment: {'none': 27}
+  [분포 분기 경보] age_band 축에서 <35 vs 35-54 격차가 28.6%p — 전체 평균만 보면 왜곡됩니다.
+  [분포 분기 경보] sex 축에서 남자 vs 여자 격차가 24.7%p — 전체 평균만 보면 왜곡됩니다.
+  [분포 분기 경보] education_level 축에서 4년제 대학교 vs 2~3년제 전문대학 격차가 60.7%p — 전체 평균만 보면 왜곡됩니다.
+aggregate_exit=0
+{"signal":"SUPPORT_SIGNAL","observed_value":0.6667,"threshold":"< 0.5"}
+audit complete: PASS -> ./check/audit/audit_report.json
+audit_exit=0
+["PASS",{"sampled_personas":27,"survey_n":27,"idi_count":0,"fgi_count":0},{"pass":true,"checked_refs":0,"survey_missing_count":0,"survey_duplicate_count":0,"error_count":0,"errors":[]}]
+=== changed ===
+guide lint: passed=True, questions=3, errors=0
+lint_exit=0
+pass1: valid=27/27 (100.0%), expected=27, missing=0, duplicates=0, errors=0, id_violations=0, divergence_alerts=3, convergence_warn=False, gate=PASS
+adoption: {'yes': 18, 'no': 9}
+payment: {'none': 27}
+  [분포 분기 경보] age_band 축에서 <35 vs 35-54 격차가 28.6%p — 전체 평균만 보면 왜곡됩니다.
+  [분포 분기 경보] sex 축에서 남자 vs 여자 격차가 24.7%p — 전체 평균만 보면 왜곡됩니다.
+  [분포 분기 경보] education_level 축에서 4년제 대학교 vs 2~3년제 전문대학 격차가 60.7%p — 전체 평균만 보면 왜곡됩니다.
+aggregate_exit=0
+{"signal":"COUNTER_SIGNAL","observed_value":0.6667,"threshold":"< 0.8"}
+audit complete: PASS -> ./check/audit/audit_report.json
+audit_exit=0
+["PASS",{"sampled_personas":27,"survey_n":27,"idi_count":0,"fgi_count":0},{"pass":true,"checked_refs":27,"survey_missing_count":0,"survey_duplicate_count":0,"error_count":0,"errors":[]}]
+pack built: cards=0, evidence=0, hypotheses=1, idi=0, codes=0, fgi=0, fact_checks=0, nodes=3, db=../check.db, export=../check_nodes.json
+build_exit=0
+[
+  {
+    "id": "H1",
+    "statement": "대상 사용자는 문제 상황과 필요한 절차를 사전에 인지하고 있다.",
+    "target_group": "primary",
+    "survey_question_id": "Q1",
+    "idi_probe_id": "P1",
+    "falsify_if": "사전 인지 응답이 50% 미만이면 가설 기각 신호",
+    "metric_rule": {
+      "type": "rate_equals",
+      "field": "adoption",
+      "values": [
+        "yes"
+      ],
+      "falsify_op": "<",
+      "falsify_threshold": 0.8,
+      "subgroup_guard_axis": "age_band"
+    },
+    "signal_eval": {
+      "id": "H1",
+      "statement": "대상 사용자는 문제 상황과 필요한 절차를 사전에 인지하고 있다.",
+      "signal": "COUNTER_SIGNAL",
+      "observed_value": 0.6667,
+      "threshold": "< 0.8",
+      "n": 27,
+      "falsify_if": "사전 인지 응답이 50% 미만이면 가설 기각 신호",
+      "epistemic_label": "합성 응답 신호 · 검증 전 가설"
+    }
+  }
+]
+query_exit=0
+interactive research board rendered -> ./check/research_board.html (27KB)
+render_exit=0
+=== G2 ===
+{"interview_id":"A","persona_idx":0,"persona_uuid":"synthetic-local-000000","quota_segment":"trial","turns":[{"respondent":"price high","codes":[{"quote":"absent"}]}],"stance_summary":{"adoption":"no"}}
+audit complete: FAIL -> ./G2/audit/audit_report.json
+audit_exit=1
+{"key":"G2_quote_grounding","value":{"pass":false,"quote_checks":1,"error_count":1,"errors":["IDI:A 코드 인용문이 발화 원문에 없음: absent"],"ungrounded_assumptions_logged":[]}}
+=== G3 ===
+{"interview_id":"A","persona_idx":0,"persona_uuid":"synthetic-local-000000","quota_segment":"trial","turns":[{"respondent":"price high","codes":[{"quote":"price"}]}],"stance_summary":{"adoption":"no"}}
+audit complete: FAIL -> ./G3/audit/audit_report.json
+audit_exit=1
+{"key":"G3_subgroup_distribution","value":{"pass":false,"divergence_alert_count":3,"alerts":[{"axis":"age_band","metric":"yes_maybe_rate","high_group":"<35 (85.7%, n=7)","low_group":"35-54 (57.1%, n=7)","gap_pct_pt":28.6,"message":"[분포 분기 경보] age_band 축에서 <35 vs 35-54 격차가 28.6%p — 전체 평균만 보면 왜곡됩니다."},{"axis":"sex","metric":"yes_maybe_rate","high_group":"남자 (78.6%, n=14)","low_group":"여자 (53.8%, n=13)","gap_pct_pt":24.7,"message":"[분포 분기 경보] sex 축에서 남자 vs 여자 격차가 24.7%p — 전체 평균만 보면 왜곡됩니다."},{"axis":"education_level","metric":"yes_maybe_rate","high_group":"4년제 대학교 (85.7%, n=7)","low_group":"2~3년제 전문대학 (25.0%, n=4)","gap_pct_pt":60.7,"message":"[분포 분기 경보] education_level 축에서 4년제 대학교 vs 2~3년제 전문대학 격차가 60.7%p — 전체 평균만 보면 왜곡됩니다."}]}}
+=== G4 ===
+{"interview_id":"A","persona_idx":0,"persona_uuid":"synthetic-local-000000","quota_segment":"trial","turns":[{"respondent":"price high","codes":[{"quote":"price"}]}],"stance_summary":{"adoption":"no"}}
+{
+  "interview_id": "B",
+  "persona_idx": 1,
+  "persona_uuid": "synthetic-local-000001",
+  "quota_segment": "trial",
+  "turns": [
+    {
+      "respondent": "price high",
+      "codes": [
+        {
+          "quote": "price"
+        }
+      ]
+    }
+  ],
+  "stance_summary": {
+    "adoption": "no"
+  }
+}
+audit complete: PASS_WITH_WARNINGS -> ./G4/audit/audit_report.json
+audit_exit=0
+{"key":"G4_model_convergence","value":{"pass":false,"warning":true,"idi_mean_jaccard":1.0,"idi_repeated_3grams":[],"fgi_mean_jaccard":0.0,"fgi_repeated_3grams":[],"survey_convergence":{"mean_jaccard":0.0,"max_jaccard":0.0,"repeated_3grams":[],"warning":false,"note":"어휘 다양성 정상 범위"}}}
+=== G5 ===
+{"interview_id":"A","persona_idx":0,"persona_uuid":"synthetic-local-000000","quota_segment":"trial","turns":[{"respondent":"price high","codes":[{"quote":"price"}]}],"stance_summary":{"adoption":"no"}}
+audit complete: PASS -> ./G5/audit/audit_report.json
+audit_exit=0
+{"key":"G5_survey_qual_discrepancy","value":{"pass":true,"discrepancy_count":1,"discrepancies":[{"segment":"trial","survey_yes_maybe_pct":70.0,"idi_yes_maybe_pct":0.0,"gap_pct_pt":70.0,"note":"세그먼트 'trial'에서 설문(70%)과 심층인터뷰(0%) 간 70.0%p 괴리 발견 — 숨은 우려/사회적 바람직성 편향 점검 필요"}],"fgi_conformity_alerts":[]}}
+=== G6 ===
+{"interview_id":"A","persona_idx":0,"persona_uuid":"synthetic-local-000000","quota_segment":"trial","turns":[{"respondent":"price high","codes":[{"quote":"price"}]}],"stance_summary":{"adoption":"no"}}
+audit complete: FAIL -> ./G6/audit/audit_report.json
+audit_exit=1
+{"key":"G6_epistemic_and_factcheck","value":{"pass":false,"fact_check_count":1,"fact_check_status_counts":{"invalid":1},"has_next_real_validations":true,"synthetic_vs_real_conversion_separated":true,"stage2_synthetic_significance_disclaimed":true,"errors":["잘못된 팩트체크 상태: invalid"]}}
