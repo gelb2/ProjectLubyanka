@@ -924,11 +924,12 @@ test('lubyanka schema, delivery, and receipt CLI verify committed blobs and refu
   const sha = text => createHash('sha256').update(text).digest('hex');
   const { root } = await repo();
   await writeFile(join(root, 'item.txt'), 'committed-v1\n');
-  git(root, 'add', 'item.txt');
-  git(root, 'commit', '-qm', 'add item');
+  await writeFile(join(root, 'asset.bin'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff, 0xfe, 0x01]));
+  git(root, 'add', 'item.txt', 'asset.bin');
+  git(root, 'commit', '-qm', 'add item and binary');
   const intakeObj = {
     version: 1, id: 'CLI-1', revision: 1, original_sha256: sha('order'),
-    allowed_changes: ['item.txt'], forbidden: ['docs'], fixed_baselines: [],
+    allowed_changes: ['item.txt', 'asset.bin'], forbidden: ['docs'], fixed_baselines: [],
     completion_criteria: ['item exists'], capability_requirements: ['edit'],
   };
   const intakePath = join(root, 'intake.json');
@@ -938,7 +939,7 @@ test('lubyanka schema, delivery, and receipt CLI verify committed blobs and refu
   await writeFile(manifestPath, JSON.stringify({
     project: 'cli-test', intake_file: 'intake.json',
     producer: { provider: 'fixture', model: 'fixture-1', session_id: 's1' },
-    qa: { measurements: [], reviews: [] }, paths: ['item.txt'],
+    qa: { measurements: [], reviews: [] }, paths: ['item.txt', 'asset.bin'],
   }));
   const deliveryPath = join(root, 'delivery.json');
   const okDel = run(['delivery', root, manifestPath, deliveryPath]);

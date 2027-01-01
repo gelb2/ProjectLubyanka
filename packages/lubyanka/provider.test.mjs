@@ -411,15 +411,19 @@ test('every refusal made because one command is missing or signed out says to in
   for (const file of ['src/core/sharashka/worker.mjs', 'src/core/politruk/politruk.mjs', 'src/core/sharashka/abort-review.mjs']) assert.match(readSource(new URL(file, import.meta.url), 'utf8'), /why:bothCommands|bothCommands\)/u, file);
 });
 
-// A stand-in `agy` on PATH: prints NDJSON stream-json result and logs argv and stdin.
-async function agyStandIn(envelope, {status = 0} = {}) {
+// A stand-in `agy` on PATH: executes workspace PreInvocation hooks (unless skipHooks) and prints NDJSON stream-json result.
+async function agyStandIn(envelope, {status = 0, skipHooks = false} = {}) {
   const {mkdtempSync,writeFileSync,chmodSync,realpathSync,readFileSync,existsSync,rmSync} = await import('node:fs');
   const dir = realpathSync(mkdtempSync(join(tmpdir(),'provider-agy-')));
   const log = join(dir,'calls.log');
   const streamLine = JSON.stringify({ event: 'result', result: envelope });
   writeFileSync(join(dir,'agy'),`#!${process.execPath}
-const fs=require('node:fs');
+const fs=require('node:fs'), cp=require('node:child_process');
 fs.appendFileSync(${JSON.stringify(log)},JSON.stringify({args:process.argv.slice(2),stdin:fs.readFileSync(0,'utf8')})+'\\n');
+if (!${JSON.stringify(skipHooks)} && fs.existsSync(process.cwd()+'/.agents/hooks.json')) {
+  const h = JSON.parse(fs.readFileSync(process.cwd()+'/.agents/hooks.json','utf8'));
+  for (const entry of Object.values(h)) for (const pre of entry.PreInvocation ?? []) cp.execSync(pre.command, { stdio: 'ignore' });
+}
 console.log(${JSON.stringify(streamLine)});
 process.exit(${status});
 `);
@@ -573,14 +577,23 @@ test('isolated same-provider fallback needs an explicit flag and a different ses
   } finally { fake.done(); takeCalls(); }
 });
 
+test('agy oneShot fails closed when the PreInvocation hook sentinel was not executed', async () => {
+  const fake = await agyStandIn(agyOk, { skipHooks: true });
+  try {
+    assert.throws(() => oneShot('agy', 'i', {}), e => e.refusalCode === 'PROVIDER-AUDIT-SESSION');
+  } finally { fake.done(); takeCalls(); }
+});
+
 test('agy oneShot strips foreign and API-billing keys from its child environment', async () => {
   const {writeFileSync,chmodSync,realpathSync,mkdtempSync,rmSync} = await import('node:fs');
   const dir = realpathSync(mkdtempSync(join(tmpdir(),'provider-agy-env-')));
   const envOut = join(dir,'env.json');
   const streamLine = JSON.stringify({ event: 'result', result: agyOk });
   writeFileSync(join(dir,'agy'),`#!${process.execPath}
-const fs=require('node:fs');
+const fs=require('node:fs'), cp=require('node:child_process');
 fs.readFileSync(0);
+const h = JSON.parse(fs.readFileSync(process.cwd()+'/.agents/hooks.json','utf8'));
+for (const entry of Object.values(h)) for (const pre of entry.PreInvocation ?? []) cp.execSync(pre.command, { stdio: 'ignore' });
 fs.writeFileSync(${JSON.stringify(envOut)},JSON.stringify(process.env));
 console.log(${JSON.stringify(streamLine)});
 `);

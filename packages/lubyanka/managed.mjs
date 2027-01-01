@@ -169,8 +169,9 @@ async function main() {
     if (Array.isArray(spec.paths)) {
       for (const rel of spec.paths) {
         const disk = readSafeFile(root, rel, 'paths');
-        const blob = command('git', ['cat-file', 'blob', `${commit}:${rel}`], root);
-        if (blob.status !== 0 || !Buffer.from(blob.stdout).equals(disk)) {
+        const expected = command('git', ['rev-parse', '--verify', '--quiet', `${commit}:${rel}`], root);
+        const actual = command('git', ['hash-object', '--stdin'], root, { input: disk });
+        if (expected.status !== 0 || actual.status !== 0 || expected.stdout.toString().trim() !== actual.stdout.toString().trim()) {
           throw refusal('DELIVERY-DIRTY-PATH', 'STATE', '납품 대상 파일에 미커밋 변경이 있습니다', { cause: `${rel}의 작업 트리 내용이 커밋 ${commit.slice(0, 12)}과 다릅니다.`, next: '납품 대상 파일을 커밋한 뒤 lubyanka delivery를 다시 실행하세요.' });
         }
       }
@@ -188,8 +189,9 @@ async function main() {
     const parsed = json(deliveryBytes, arg);
     for (const file of parsed.files) {
       const disk = readSafeFile(root, file.path, 'files');
-      const blob = command('git', ['cat-file', 'blob', `${receivedCommit}:${file.path}`], root);
-      if (blob.status !== 0 || !Buffer.from(blob.stdout).equals(disk)) {
+      const expected = command('git', ['rev-parse', '--verify', '--quiet', `${receivedCommit}:${file.path}`], root);
+      const actual = command('git', ['hash-object', '--stdin'], root, { input: disk });
+      if (expected.status !== 0 || actual.status !== 0 || expected.stdout.toString().trim() !== actual.stdout.toString().trim()) {
         throw refusal('DELIVERY-DIRTY-PATH', 'STATE', '납품 대상 파일에 미커밋 변경이 있습니다', { cause: `${file.path}의 작업 트리 내용이 커밋 ${receivedCommit.slice(0, 12)}과 다릅니다.`, next: '수신 파일을 커밋한 뒤 lubyanka receipt를 다시 실행하세요.' });
       }
     }

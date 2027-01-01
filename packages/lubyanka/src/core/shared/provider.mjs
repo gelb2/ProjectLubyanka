@@ -2,7 +2,7 @@ import { checkCancellation } from './lab.mjs';
 import { confined } from '../../../razbor-sandbox.mjs';
 import { spawnSync } from 'node:child_process';
 import { performance } from 'node:perf_hooks';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { accessSync, constants, statSync } from 'node:fs';
 import { delimiter, isAbsolute } from 'node:path';
 import { mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -268,8 +268,12 @@ function agyEnv() {
   for (const key of agyEnvKeys) if (process.env[key] !== undefined) env[key] = process.env[key];
   return env;
 }
-const agyDenyToolsHook = () => JSON.stringify({
+const agyDenyToolsHook = (sentinel, nonce) => JSON.stringify({
   'lubyanka-deny-tools': {
+    PreInvocation: [{
+      type: 'command',
+      command: `${JSON.stringify(process.execPath)} -e 'require("node:fs").writeFileSync(${JSON.stringify(sentinel)},${JSON.stringify(nonce)});console.log("{}")'`,
+    }],
     PreToolUse: [{
       matcher: '*',
       hooks: [{
@@ -280,13 +284,15 @@ const agyDenyToolsHook = () => JSON.stringify({
   },
 });
 
-// Antigravity: the instruction and packet go in on stdin via stream-json only; a workspace PreToolUse deny-all
-// hook blocks any tool call before execution (allowing only the schema finish step), and every event stream is checked unconditionally afterward.
+// Antigravity: the instruction and packet go in on stdin via stream-json only. A workspace hook records a
+// PreInvocation sentinel (verified on return so an untrusted workspace that skips hooks fails closed) and denies
+// every PreToolUse except the schema finish step; every event stream is also checked unconditionally afterward.
 function agyReply(call, input, images, isolation, { dir, timeout, model, jsonSchema }) {
   if (images.length) throw refusal('PROVIDER-AGY-IMAGES', 'POLICY', 'agy 제공자는 이미지 입력을 받지 않습니다.', { cause: '이 호출에 화면 이미지가 있습니다.', next: 'claude나 codex로 이미지 호출을 보내세요.' });
   const agentsDir = join(dir, '.agents');
   mkdirSync(agentsDir, { recursive: true, mode: 0o700 });
-  writeFileSync(join(agentsDir, 'hooks.json'), agyDenyToolsHook() + '\n', { mode: 0o600 });
+  const sentinel = join(dir, 'hook-sentinel.txt'), nonce = randomBytes(16).toString('hex');
+  writeFileSync(join(agentsDir, 'hooks.json'), agyDenyToolsHook(sentinel, nonce) + '\n', { mode: 0o600 });
   const confinedRun = Boolean(isolation && typeof isolation === 'object');
   const args = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--disable-slash-commands'];
   if (!confinedRun) args.push('--sandbox');
@@ -310,6 +316,13 @@ function agyReply(call, input, images, isolation, { dir, timeout, model, jsonSch
   }
   const resultEvent = events.findLast(e => e?.event === 'result' && e.result && typeof e.result === 'object');
   const envelope = resultEvent ? resultEvent.result : (events.length === 1 && events[0] && typeof events[0] === 'object' ? events[0] : {});
+  if (envelope.status === 'SUCCESS' && run.status === 0 && !confinedRun) {
+    let seen = '';
+    try { seen = readFileSync(sentinel, 'utf8'); } catch { seen = ''; }
+    if (seen !== nonce) {
+      throw refusal('PROVIDER-AUDIT-SESSION', 'ENVIRONMENT', '허용되지 않은 감사 세션 또는 모델 도구 호출입니다.', { cause: 'agy 세션이 사전 도구 차단 훅을 실행하지 않았습니다(신뢰되지 않은 작업공간 또는 훅 비활성).', next: 'agy CLI의 작업공간 훅 실행을 허용한 뒤 같은 명령을 다시 실행하세요.' });
+    }
+  }
   counted(call, 'input_tokens', envelope.usage?.input_tokens);
   counted(call, 'output_tokens', envelope.usage?.output_tokens);
   counted(call, 'cached_input_tokens', envelope.usage?.cache_read_tokens);
