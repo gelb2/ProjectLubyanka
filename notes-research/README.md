@@ -11,6 +11,7 @@
 - [정답지 전제와 판정 기준 연구](LUBYANKA-SHARASHKA-ORACLE-RESEARCH.md)
 - [HeavyMach 1·2와 MachDefense 시험 사례](SHARASHKA-GAME-VALIDATION-CASES.md)
 - [하네스 개발자 피드백과 루비얀카 원고 대조](HARNESS-FEEDBACK-RESEARCH-2026-12-03.md)
+- [하네스 개발자 피드백 전수 대조와 0.14.x 정체 원인 분석](HARNESS-FEEDBACK-AUDIT-2027-01-01.md)
 - [일관성과 몰입 원리로 본 LLM 통제](CONSISTENCY-COMMITMENT-RESEARCH-2026-12-06.md)
 - [강철 껍질과 서식의 관문](IRON-CAGE-FORM-RESEARCH-2026-12-06.md)
 - [세 연구를 코드로 옮기는 구현 계획](module-plans/RESEARCH-FINDINGS-TO-CODE.md)
