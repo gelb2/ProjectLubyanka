@@ -1,0 +1,32 @@
+{
+  "sessionPort": 1,
+  "id": "claude",
+  "title": "Claude Code",
+  "legacyEntry": false,
+  "events": {
+    "instruction": true,
+    "tool-before": true,
+    "tool-after": false,
+    "stop": true,
+    "session-start": false,
+    "config-change": false
+  },
+  "deny": { "instruction": "user-only", "tool-before": "model" },
+  "askUser": { "modes": ["default"] },
+  "showsCard": false,
+  "packagePrefix": "mcp__lubyanka__",
+  "tools": [
+    { "name": "Bash", "class": "shell" },
+    { "name": "Read", "class": "read" },
+    { "name": "Edit", "class": "edit" },
+    { "name": "MultiEdit", "class": "edit" },
+    { "name": "NotebookEdit", "class": "edit" },
+    { "name": "Write", "class": "edit" },
+    { "name": "Grep", "class": "search" },
+    { "name": "Glob", "class": "search" },
+    { "name": "AskUserQuestion", "class": "ask-user", "open": true }
+  ],
+  "programs": ["claude"],
+  "configPaths": [".claude/settings.local.json", ".mcp.json"],
+  "headless": true
+}

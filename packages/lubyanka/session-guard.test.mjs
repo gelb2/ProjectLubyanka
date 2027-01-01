@@ -914,3 +914,55 @@ test('a stash with untracked files is never offered for the remote; the ordinary
   assert.doesNotMatch(deploy, /ship\.sh|deploy\.sh/u);
   assert.match(deploy, /배포 상태 확인 명령\(배포 도구의 상태·기록 조회, 운영 주소 curl -sI\)을 실행한다/u);
 });
+
+test('lubyanka schema, delivery, and receipt CLI verify committed blobs and refuse dirty or tampered files', async () => {
+  const { createHash } = await import('node:crypto');
+  const { spawnSync } = await import('node:child_process');
+  const { fileURLToPath } = await import('node:url');
+  const cli = fileURLToPath(new URL('./managed.mjs', import.meta.url));
+  const run = args => spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8' });
+  const sha = text => createHash('sha256').update(text).digest('hex');
+  const { root } = await repo();
+  await writeFile(join(root, 'item.txt'), 'committed-v1\n');
+  await writeFile(join(root, 'asset.bin'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff, 0xfe, 0x01]));
+  git(root, 'add', 'item.txt', 'asset.bin');
+  git(root, 'commit', '-qm', 'add item and binary');
+  const intakeObj = {
+    version: 1, id: 'CLI-1', revision: 1, original_sha256: sha('order'),
+    allowed_changes: ['item.txt', 'asset.bin'], forbidden: ['docs'], fixed_baselines: [],
+    completion_criteria: ['item exists'], capability_requirements: ['edit'],
+  };
+  const intakePath = join(root, 'intake.json');
+  await writeFile(intakePath, JSON.stringify(intakeObj));
+  assert.equal(run(['schema', 'order-intake', intakePath]).status, 0);
+  const manifestPath = join(root, 'manifest.json');
+  await writeFile(manifestPath, JSON.stringify({
+    project: 'cli-test', intake_file: 'intake.json',
+    producer: { provider: 'fixture', model: 'fixture-1', session_id: 's1' },
+    qa: { measurements: [], reviews: [] }, paths: ['item.txt', 'asset.bin'],
+  }));
+  const deliveryPath = join(root, 'delivery.json');
+  const okDel = run(['delivery', root, manifestPath, deliveryPath]);
+  assert.equal(okDel.status, 0, okDel.stderr);
+  assert.equal(run(['schema', 'task-delivery', deliveryPath]).status, 0);
+  const receiptPath = join(root, 'receipt.json');
+  const okRec = run(['receipt', root, deliveryPath, 'consumer', receiptPath]);
+  assert.equal(okRec.status, 0, okRec.stderr);
+  assert.equal(run(['schema', 'handoff-receipt', receiptPath]).status, 0);
+  // Dirty working tree file mismatches committed HEAD blob -> both delivery and receipt refuse.
+  await writeFile(join(root, 'item.txt'), 'dirty-uncommitted\n');
+  const dirtyDel = run(['delivery', root, manifestPath, deliveryPath]);
+  assert.notEqual(dirtyDel.status, 0);
+  assert.match(dirtyDel.stderr, /미커밋 변경/u);
+  const dirtyRec = run(['receipt', root, deliveryPath, 'consumer']);
+  assert.notEqual(dirtyRec.status, 0);
+  // Restoring committed bytes lets receipt pass again.
+  await writeFile(join(root, 'item.txt'), 'committed-v1\n');
+  assert.equal(run(['receipt', root, deliveryPath, 'consumer']).status, 0);
+  // With git clean filter (core.autocrlf=true), CRLF working copy of LF-committed text file still matches HEAD via --path.
+  git(root, 'config', 'core.autocrlf', 'true');
+  await writeFile(join(root, 'item.txt'), 'committed-v1\r\n');
+  const crlfDel = run(['delivery', root, manifestPath, deliveryPath]);
+  assert.equal(crlfDel.status, 0, crlfDel.stderr);
+  assert.equal(run(['receipt', root, deliveryPath, 'consumer']).status, 0);
+});

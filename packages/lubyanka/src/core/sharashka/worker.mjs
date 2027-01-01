@@ -14,12 +14,12 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { Worker, parentPort, workerData } from 'node:worker_threads';
-import { baseFile, damagedRecordNext, latest, providerModelsFor, publish, resumeRun, settingsCommit, taskLock } from '../gosplan/gosplan.mjs';
+import { baseFile, damagedRecordNext, latest, providerModelsFor, providerPoolAt, publish, resumeRun, settingsCommit, taskLock } from '../gosplan/gosplan.mjs';
 import { changedDocumentSpan, readProductDocument } from '../gosplan/product-documents.mjs';
 import { runPacket,command, git, gitText, imageId } from '../shared/lab.mjs';
 import { hash, json,stateDir } from '../shared/project.mjs';
 import { runGit } from '../shared/git.mjs';
-import { providerExecutable, assign, oneShot, useProviderModels, withModels, withModelsAsync, otherProvider, takeAnswers, takeCalls, Unavailable, comesBack, providerRefusal, alternateAfter, stopAfter, refusedByProvider, waitingForProvider, bothCommands, timedOutWords } from '../shared/provider.mjs';
+import { providerExecutable, assign, oneShot, providerPoolOf, useProviderModels, withModels, withModelsAsync, otherProvider, takeAnswers, takeCalls, Unavailable, comesBack, providerRefusal, nextFallback, refusedByProvider, waitingForProvider, bothCommands, timedOutWords } from '../shared/provider.mjs';
 import { refusal } from '../shared/refusal.mjs';
 
 const instruction = 'Use the approved edits in product_documents as the behavior specification for this order. Treat passages outside the approved edits as prior context. Only change product files. Implement the original order using only the supplied files. Reply with {"status":"PROPOSED","changes":[{"path":"exact writable path","text":"full new UTF-8 file contents"}],"dissent":""}. Use {"path":"...","remove":true} for deletion or {"path":"...","base64":"..."} for binary data. Use {"status":"ABORT","dissent":"one line"} if impossible. Do not claim that your own work passed.';
@@ -157,8 +157,10 @@ export const outsideScope='OUT_OF_SCOPE';
 // The shortest model call a run still makes (the least `model_timeout` a host may set).
 const minimumCall=1000;
 const firstAssignment='첫 배정을 마칠 수 없습니다';
-async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emptyBasis,second,providerModels}) {
+async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emptyBasis,second,providerModels,providerPool}) {
   useProviderModels({providerModels});
+  const pool = providerPool ? providerPoolOf({providers: providerPool}) : providerPoolOf({});
+  const startProvider = pool.includes(preferred) ? preferred : pool[0];
   const call=modelTimeout ? {timeout:modelTimeout} : undefined;
   const actions=packet.clarified_axioms?.actions;
   const prompt=instruction+(emptyBasisInstruction[emptyBasis] ?? '')+(packet.product_documents?.some(row=>row.amend) ? amendmentInstruction : '');
@@ -174,7 +176,8 @@ async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emp
     keep(first);
     let final=first;
     if (second) {
-      const other=otherProvider(first.provider);
+      const other=otherProvider(first.provider, pool);
+      if (other !== first.provider) {
       takeAnswers(); takeCalls();
       // The second opinion has its own turns and its own wall-clock time, not what the first provider left.
       process.send?.({kind:'second'});
@@ -206,6 +209,7 @@ async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emp
       }
       if (emptyReply(final.response)) keep(final); else takeAnswers();
       final={...final,preferred:first.preferred,calls:[...(first.calls ?? []),...(final.calls ?? [])]};
+      }
     }
     return {...final,emptyAnswers:empties};
   }
@@ -213,7 +217,7 @@ async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emp
     if (fixture) return {provider:'fixture',response:sandbox(root,fixture,packet)};
     takeAnswers();
     const ask=(name,note='')=>{ const {value:r,...record}=withModels(name,()=>oneShot(name,prompt+bound+note,packet,[],undefined,call)); const calls=takeCalls(); return {provider:name,response:r,executable:providerExecutable(name),...record,...(calls.length?{calls}:{})}; };
-    return afterEmpty(assign(preferred,name=>oneShot(name,prompt+bound,packet,[],undefined,call),{lead:firstAssignment,why:bothCommands}),ask);
+    return afterEmpty(assign(startProvider,name=>oneShot(name,prompt+bound,packet,[],undefined,call),{pool,lead:firstAssignment,why:bothCommands}),ask);
   }
   async function drive(provider,note='',via) {
     process.send({kind:'checkpoint',provider,changes:[]});
@@ -273,19 +277,19 @@ async function produce({root,fixture,packet,preferred,workspace,modelTimeout,emp
   takeCalls(); takeAnswers();
   // The next model or provider starts with a fresh budget of turns and time (decision 50).
   const fresh=()=>process.send?.({kind:'second'});
-  const run=async (provider,extra,note)=>{ const {value,...record}=await withModelsAsync(provider,(model,via)=>drive(provider,note,via),undefined,fresh); return {preferred,provider,...extra,response:value,executable:providerExecutable(provider),...record,calls:takeCalls()}; };
+  const run=async (provider,extra,note)=>{ const {value,...record}=await withModelsAsync(provider,(model,via)=>drive(provider,note,via),undefined,fresh); return {preferred:startProvider,provider,...extra,response:value,executable:providerExecutable(provider),...record,calls:takeCalls()}; };
   const ask=(provider,note)=>run(provider,undefined,note);
   let first;
-  try { first=await run(preferred); }
-  catch (error) {
-    if (!(error instanceof Unavailable)) throw error;
-    takeAnswers();
-    const alternate=alternateAfter(preferred,error,{lead:firstAssignment,why:bothCommands});
-    fresh();
-    try { first=await run(alternate,{fallback:error.message}); }
-    catch (second) {
-      if (!(second instanceof Unavailable)) throw second;
-      stopAfter([preferred,error],[alternate,second],{lead:firstAssignment,why:bothCommands});
+  const tried=[];
+  let current=startProvider;
+  for (;;) {
+    try { first=await run(current,tried.length ? {fallback:tried.at(-1)[1].message} : undefined); break; }
+    catch (error) {
+      if (!(error instanceof Unavailable)) throw error;
+      takeAnswers();
+      tried.push([current,error]);
+      current=nextFallback(tried,{pool,lead:firstAssignment,why:bothCommands});
+      fresh();
     }
   }
   // Outside the fallback above: it asks the other provider, and the same one again when the other cannot answer.
@@ -357,8 +361,10 @@ export async function worker(root, fixturePath) {
     const writable=packet.scope.write.filter(path=>!changes.some(row=>row.path===path));
     const emptyBasis=emptyAnswerBasis({writable,declared:declaredDocumentsOnly(locked['scope.json'],locked['clarified_axioms.json'],task.id),fixture:Boolean(fixture)});
     const correcting=Boolean(task.patchTree);
-    const input = { kind:'sharashka', root, fixture, packet, workspace, preferred:task.preferred ?? 'codex', modelTimeout:limits?.model_timeout,
-      emptyBasis, second:!fixture && (!emptyBasis || correcting), providerModels:providerModelsFor(root,ledger) };
+    const providerPool = providerPoolAt(root, settingsAt);
+    const preferred = task.preferred && providerPool.includes(task.preferred) ? task.preferred : providerPool[0];
+    const input = { kind:'sharashka', root, fixture, packet, workspace, preferred, modelTimeout:limits?.model_timeout,
+      emptyBasis, second:!fixture && (!emptyBasis || correcting), providerModels:providerModelsFor(root,ledger), providerPool };
     const {running}=await admission(root,ledger.plan?.task,async ()=>{
       reserved=await publish(root,ledger);
       return {running:Promise.allSettled(Array.from({length:count},(_,index)=>limits

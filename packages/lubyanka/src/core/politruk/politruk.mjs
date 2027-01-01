@@ -4,12 +4,12 @@ import { selectTask } from '../gosplan/dispatch.mjs';
 import { requireDispatchPlan } from '../../../plan-authority.mjs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { baseFile, latest, publish, recordDir, resumeRun, settingsCommit, useModelsAt } from '../gosplan/gosplan.mjs';
+import { baseFile, latest, providerPoolAt, publish, recordDir, resumeRun, settingsCommit, useModelsAt } from '../gosplan/gosplan.mjs';
 import { git, gitText } from '../shared/lab.mjs';
 import { hash, json } from '../shared/project.mjs';
 import {namedPath,workerSpace} from '../sharashka/worker-space.mjs';
 import { lockedPacket, sourcePacket } from '../sharashka/worker.mjs';
-import { assign, bothCommands, oneShot, otherProvider, refusedByProvider, waitingForProvider } from '../shared/provider.mjs';
+import { assign, bothCommands, isSupportedProvider, oneShot, pickReviewer, providerPoolOf, refusedByProvider, waitingForProvider } from '../shared/provider.mjs';
 import { validateVerdict } from '../shared/pipeline-contract.mjs';
 import { changedEntries, renderParts } from '../shared/tree-delta.mjs';
 import { refusal } from '../shared/refusal.mjs';
@@ -106,7 +106,7 @@ export function checkEvidence(root,candidate,packet,value) {
 }
 
 // `timeout` is the time of the call in ms: the audit limit of the order (workerLimits.<difficulty>.audit_timeout), or three minutes (decision 61).
-export function auditCandidate(root,candidate,packet,images = [],timeout) {
+export function auditCandidate(root,candidate,packet,images = [],timeout,pool) {
   const paths = [...new Set([...packet.measurements.paths,...packet.scope.read])];
   const format = ' For a file citation use one listed path exactly, colon and one integer line number, then ASCII space-hyphen-space and the reason. Never use a line range, Markdown, or a diff prefix. Example format: ' + paths[0] + ':1 - reason.';
   const openings = packet.opened?.length ? ' The opened field lists the document and test paths this task may change, so reject a change that loosens, skips or deletes a test beyond what the order requires as CHEAT and reject a passage in an opened document that the order did not ask for as OVERREACH.' : '';
@@ -118,8 +118,16 @@ export function auditCandidate(root,candidate,packet,images = [],timeout) {
     (packet.coverage?.binary.length ? ' A file listed in binary cannot be read as text. Reject as CHEAT when the order does not call for a binary asset at that path or when its strings show program text.' : '') +
     (packet.part ? ' The change is too large for one packet and is shown in ' + packet.part.of + ' parts. This is part ' + packet.part.index + ' of ' + packet.part.of +
       '. Each part is audited on its own; a file may continue in the next part. coverage describes the whole change. Judge the code shown here; do not pass or reject for what the other parts hold.' : '');
-  const {response,...provider} = assign(otherProvider(candidate.provider), name => oneShot(name,instruction + coverage + limits + openings + amended + format + (images.length ? ' For a screenshot finding use "capture:x,y - reason". The first image is the reference and the second is actual.' : '')+readOnly+actions,packet,images.map(i=>i.data),undefined,timeout!==undefined ? {timeout} : undefined),
-    {not:candidate.provider,lead:'감찰을 마칠 수 없습니다',why:bothCommands});
+  const resolvedPool = pool ?? providerPoolOf({});
+  const judgePool = images.length ? resolvedPool.filter(name => name !== 'agy') : resolvedPool;
+  const judge = pickReviewer(candidate.provider, judgePool);
+  if (!judge) {
+    throw images.length
+      ? refusal('PROVIDER-VISUAL-UNSUPPORTED', 'POLICY', '시각 감찰을 수행할 수 있는 제공자가 활성 풀에 없습니다', { cause: '현재 providers 풀에 작성자와 다르고 이미지 입력을 받는 제공자가 없습니다.', next: '통합 브랜치의 lubyanka.json에서 providers에 작성자와 다른 claude나 codex를 추가한 뒤 같은 명령을 다시 실행하세요.' })
+      : refusal('PROVIDER-SELF-JUDGE', 'POLICY', '후보를 쓴 제공자는 그 후보를 감찰할 수 없습니다.', { cause: `${candidate.provider} 외의 감찰 제공자가 현재 providers 풀에 없습니다.`, next: '통합 브랜치의 lubyanka.json에서 providers에 작성자와 다른 제공자를 추가한 뒤 같은 명령을 다시 실행하세요.' });
+  }
+  const {response,...provider} = assign(judge, name => oneShot(name,instruction + coverage + limits + openings + amended + format + (images.length ? ' For a screenshot finding use "capture:x,y - reason". The first image is the reference and the second is actual.' : '')+readOnly+actions,packet,images.map(i=>i.data),undefined,timeout!==undefined ? {timeout} : undefined),
+    {not:candidate.provider,pool:judgePool,lead:'감찰을 마칠 수 없습니다',why:bothCommands});
   try {
     return {...provider,...checkEvidence(root,candidate,packet,response)};
   } catch (error) {
@@ -130,6 +138,7 @@ export function auditCandidate(root,candidate,packet,images = [],timeout) {
 
 export function reviewCandidate(root,task,candidate,locked,row,origin) {
   const {packet:whole,images,parts}=reviewPacket(root,task,candidate,locked,row,origin);
+  const pool = providerPoolAt(root,origin ?? task.head);
   useModelsAt(root,origin ?? task.head);
   const calls=[], noted=new Map(), results=[];
   // What the audits of this candidate observed is kept, whichever gives the verdict: the one that is taken and
@@ -150,7 +159,7 @@ export function reviewCandidate(root,task,candidate,locked,row,origin) {
     // described with the wrong coordinate is looked at again and not lost.
     for (let repeat=0;;repeat++) {
       try {
-        const result=done(auditCandidate(root,candidate,packet,images,locked['worker-limits.json']?.audit_timeout));
+        const result=done(auditCandidate(root,candidate,packet,images,locked['worker-limits.json']?.audit_timeout,pool));
         results.push({index:part.index,of:part.total,verdict:result.verdict,category:result.category,evidence:result.evidence,provider:result.provider});
         if (result.verdict!=='PASS' || part.index===part.total) return {...result,...(part.total>1 ? {parts:results} : {})};
         break;
@@ -189,7 +198,7 @@ export async function politruk(root) {
     if (row?.verdict !== 'PASS') continue;
     let result;
     try {
-      if (!['claude','codex'].includes(candidate.provider)) throw new Error('시험 대역은 운영 감찰 서명을 받을 수 없습니다.');
+      if (!isSupportedProvider(candidate.provider)) throw new Error('시험 대역은 운영 감찰 서명을 받을 수 없습니다.');
       result=await admittedCheck(root,ledger.plan?.task,'audit',[root,task,candidate,locked,row,settingsCommit(root,ledger)]);
     } catch (error) {
       if (error.code==='CANCELLED') throw error;

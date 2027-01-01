@@ -51,4 +51,25 @@ jobs:
       - run: node --test verification/manuscript-inventory.test.mjs verification/vasari-events.test.mjs verification/razbor-ratification.test.mjs verification/release-suites.test.mjs verification/refusals-ceiling.test.mjs
       - run: node --test verification/architecture-boundary.test.mjs
       - run: node --test verification/compat-corpus.test.mjs
-      - run: npm --prefix packages/lubyanka test --offline
+      - run: npm --prefix packages/lubyanka run test:unit --offline
+      - run: npm --prefix packages/lubyanka run test:session-guard --offline
+      - name: Run full snapshot suite when non-research files change or promoting to main
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$BASE_REF" = "main" ] || [ -z "$BASE_SHA" ] || [ -z "$HEAD_SHA" ]; then
+            npm --prefix packages/lubyanka run test:snapshot --offline
+            exit 0
+          fi
+          if ! CHANGED=$(git diff --no-renames --name-only "$BASE_SHA" "$HEAD_SHA"); then
+            npm --prefix packages/lubyanka run test:snapshot --offline
+            exit 0
+          fi
+          NON_DOC=$(printf '%s\n' "$CHANGED" | grep -vE '^(notes-research/|docs/)' | grep -v '^$' || true)
+          if [ -n "$NON_DOC" ]; then
+            npm --prefix packages/lubyanka run test:snapshot --offline
+          else
+            echo "Skipped test:snapshot: only notes-research/ or docs/ files changed."
+          fi

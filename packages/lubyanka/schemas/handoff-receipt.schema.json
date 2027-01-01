@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "handoff-receipt",
+  "description": "A receipt issued by the recipient of a verified delivery.",
+  "type": "object",
+  "required": ["version", "recipient", "received_at", "received_commit", "project", "delivery_sha256", "bundle_sha256"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "const": 1 },
+    "recipient": { "type": "string", "minLength": 1 },
+    "received_at": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$" },
+    "received_commit": { "type": "string", "pattern": "^[0-9a-f]{40,64}$" },
+    "project": { "type": "string", "minLength": 1 },
+    "delivery_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "bundle_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+  }
+}

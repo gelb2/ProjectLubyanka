@@ -8,14 +8,14 @@ import { assessAbort } from '../sharashka/abort-review.mjs';
 import { join } from 'node:path';
 import { readFile, readdir } from 'node:fs/promises';
 
-import { latest, owedOutput, publish, recordDir, controllerDir, resumeRun, settingsGuard, timeoutRefusals as timeoutWaits } from '../gosplan/gosplan.mjs';
+import { latest, owedOutput, providerPoolAt, publish, recordDir, controllerDir, resumeRun, settingsCommit, settingsGuard, timeoutRefusals as timeoutWaits } from '../gosplan/gosplan.mjs';
 import { amendmentPromotionPlan, approvedPlan, rehashAmendments } from '../../../plan-authority.mjs';
 import { command,git,gitText } from '../shared/lab.mjs';
 import { hasWorktreeChanges, hash,stateDir } from '../shared/project.mjs';
 import { lockedPacket, outsideScope } from '../sharashka/worker.mjs';
 import { workerBudget } from '../sharashka/leash.mjs';
 import { signedRows } from '../politruk/politruk.mjs';
-import { otherProvider, refusedByProvider, timedOutWords, waitedWords, waitingForProvider } from '../shared/provider.mjs';
+import { isSupportedProvider, otherProvider, refusedByProvider, timedOutWords, waitedWords, waitingForProvider } from '../shared/provider.mjs';
 
 const providerStops = [waitingForProvider, refusedByProvider];
 import { refusal, SAME } from '../shared/refusal.mjs';
@@ -292,7 +292,11 @@ async function purge(root,ledger,task,previous,prior,preferred,files={},details=
   recordDecision(ledger,task,'PURGE',{prior,...details},files);
   const priors = [...(previous['anti_priors.json'] ?? []),prior];
   const body = JSON.stringify(priors);
-  if (['codex','claude'].includes(preferred)) task.preferred = priors.length>=2 ? otherProvider(preferred) : preferred;
+  const pool = providerPoolAt(root, settingsCommit(root, ledger));
+  if (isSupportedProvider(preferred)) {
+    const base = pool.includes(preferred) ? preferred : pool[0];
+    task.preferred = priors.length >= 2 ? otherProvider(base, pool) : base;
+  }
   task.priorRecord = {revision:ledger.revision+1,digest:hash(body)};
   task.state = 'PURGING';
   task.obsolete = [...new Set([...(task.obsolete ?? []),...(task.retained ?? []),...candidates.map(c=>c.id),...(task.patchRef ? [task.patchRef] : [])])];
@@ -454,7 +458,7 @@ async function checkedCandidate(root,task,final = false) {
   const machine = await signedRows(root,task.voenpred,'voenpred_report.json');
   const semantic = await signedRows(root,task.politruk,'politruk_verdict.json');
   if (!machine.some(matches) || !semantic.some(row=>matches(row) && row.id === candidate.id &&
-      ['codex','claude'].includes(row.provider)) ||
+      isSupportedProvider(row.provider)) ||
       (final && !matches(await signedRows(root,task.mergeCheck,'merge_check.json')))) {
     throw refusal('FALLBACK-NEEDS-SAME-CANDIDATE', 'STATE', '같은 후보의 독립 검측과 감찰 기록이 필요합니다.', { cause: '채택한 후보를 통과시킨 검측·감찰 서명 기록이 없습니다.', next: 'lubyanka execute <Git 루트>로 같은 후보의 검측과 감찰을 끝낸 뒤 다시 실행하세요.' });
   }

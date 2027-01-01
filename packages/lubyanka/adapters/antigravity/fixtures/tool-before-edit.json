@@ -1,0 +1,66 @@
+{
+  "note": "PreToolUse of an edit tool in Antigravity with uppercase Path arg",
+  "raw": {
+    "conversationId": "a9b00000-0000-4000-8000-000000000001",
+    "invocationId": "inv-0002",
+    "cwd": "/work/project",
+    "hookEventName": "PreToolUse",
+    "permissionMode": "default",
+    "toolCall": {
+      "id": "call-edit-1",
+      "name": "edit_file",
+      "args": {
+        "Path": "/work/project/src/app.mjs"
+      }
+    }
+  },
+  "registration": {
+    "root": "/work/project",
+    "workspace": "/work/project"
+  },
+  "event": {
+    "port": 1,
+    "product": "antigravity",
+    "kind": "tool-before",
+    "session": {
+      "id": "e8b9e77a62ff5af02586941d7b3ed8d8d96977b06604048aad86eedf0c136e5f",
+      "native": "a9b00000-0000-4000-8000-000000000001",
+      "agent": null
+    },
+    "turn": {
+      "native": "inv-0002"
+    },
+    "cwd": "/work/project",
+    "workspace": "/work/project",
+    "roots": [
+      "/work/project"
+    ],
+    "profile": "managed",
+    "mode": {
+      "permission": "default"
+    },
+    "tool": {
+      "class": "edit",
+      "name": "edit_file",
+      "call": "call-edit-1"
+    }
+  },
+  "outputs": [
+    {
+      "decision": {
+        "verdict": "pass"
+      },
+      "output": {}
+    },
+    {
+      "decision": {
+        "verdict": "deny",
+        "reason": "locked path"
+      },
+      "output": {
+        "decision": "deny",
+        "reason": "locked path"
+      }
+    }
+  ]
+}

@@ -21,7 +21,7 @@ import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { command, git, gitText, hostLimitsOf, imageId, runLab } from '../shared/lab.mjs';
 import { readRegularFile } from '../shared/lifecycle.mjs';
-import { providerModelsOf, useProviderModels } from '../shared/provider.mjs';
+import { providerModelsOf, providerPoolOf, useProviderModels } from '../shared/provider.mjs';
 import { checkIntegrationTip, configName, hasWorktreeChanges, hash, hasText, integrationTipRecorded, json, loadState, stateDir } from '../shared/project.mjs';
 import { pathsOverlap, repoPath, validateGost, validateScope } from '../shared/pipeline-contract.mjs';
 import { orderPaths, overlappingOwedPath, validateDefer } from './owed.mjs';
@@ -176,6 +176,11 @@ export function providerModelsAt(root, commit) {
   let text;
   try { text = baseFile(root, commit, 'lubyanka.json'); } catch { return providerModelsOf({}); }
   return providerModelsOf(json(text, '기준 설정'));
+}
+export function providerPoolAt(root, commit) {
+  let text;
+  try { text = baseFile(root, commit, 'lubyanka.json'); } catch { return providerPoolOf({}); }
+  return providerPoolOf(json(text, '기준 설정'));
 }
 export const providerModelsFor = (root, ledger) => providerModelsAt(root, settingsCommit(root, ledger));
 export const useModelsAt = (root, commit) => useProviderModels({providerModels: providerModelsAt(root, commit)});

@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { validateReviews } from './politruk.mjs';
 import { antiPrior } from './fallback.mjs';
-import { alternateAfter, assign, bothCommands, comesBack, oneShot, providerModelsOf, refusalCause, refusedByProvider, stopAfter, Unavailable, unavailable, timedOutWords, useProviderModels, waitedWords, waitingForProvider, withModels } from './src/core/shared/provider.mjs';
+import { takeCalls } from './src/core/shared/provider.mjs';
+import { alternateAfter, assign, bothCommands, currentProviderPool, defaultModels, isSupportedProvider, pickReviewer, providerPoolOf, useProviderPool, otherProvider, comesBack, oneShot, providerModelsOf, refusalCause, refusedByProvider, stopAfter, Unavailable, unavailable, timedOutWords, useProviderModels, waitedWords, waitingForProvider, withModels } from './src/core/shared/provider.mjs';
 import { auditCandidate } from './politruk.mjs';
 import { performance } from 'node:perf_hooks';
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -241,8 +242,10 @@ test('a configured codex order passes its model with -m and moves on a quota', a
 });
 
 test('providerModels in lubyanka.json is validated and names the key it refuses', () => {
-  assert.deepEqual(providerModelsOf({}),{claude:['','claude-opus-5-5'],codex:['']});
-  assert.deepEqual(providerModelsOf({providerModels:{claude:['a-1','']}}),{claude:['a-1',''],codex:['']});
+  assert.deepEqual(providerModelsOf({}),{claude:['','claude-opus-5-5'],codex:[''],agy:['']});
+  assert.deepEqual(defaultModels,{claude:['','claude-opus-5-5'],codex:[''],agy:['']});
+  assert.deepEqual(providerModelsOf({providerModels:{claude:['a-1','']}}),{claude:['a-1',''],codex:[''],agy:['']});
+  assert.deepEqual(providerModelsOf({providerModels:{agy:['g-1']}}).agy,['g-1']);
   assert.deepEqual(providerModelsOf({providerModels:{codex:['x','y']}}).claude,['','claude-opus-5-5']);
   for (const bad of [null,[],'claude',{claude:'x'},{claude:[]},{claude:[1]},{claude:['--flag']},{claude:['a','a']},{codex:[null]}]) {
     assert.throws(()=>providerModelsOf({providerModels:bad}),/providerModels/u,JSON.stringify(bad));
@@ -406,4 +409,261 @@ test('every refusal made because one command is missing or signed out says to in
   assert.throws(() => alternateAfter('claude', coded('PROVIDER_QUOTA'), {not:'codex', why:bothCommands}), error => error.code === waitingForProvider && !error.message.includes('나머지 CLI를'));
   // Each call that judges or assigns gives the words.
   for (const file of ['src/core/sharashka/worker.mjs', 'src/core/politruk/politruk.mjs', 'src/core/sharashka/abort-review.mjs']) assert.match(readSource(new URL(file, import.meta.url), 'utf8'), /why:bothCommands|bothCommands\)/u, file);
+});
+
+// A stand-in `agy` on PATH: executes workspace PreInvocation hooks (unless skipHooks) and prints NDJSON stream-json result.
+async function agyStandIn(envelope, {status = 0, skipHooks = false} = {}) {
+  const {mkdtempSync,writeFileSync,chmodSync,realpathSync,readFileSync,existsSync,rmSync} = await import('node:fs');
+  const dir = realpathSync(mkdtempSync(join(tmpdir(),'provider-agy-')));
+  const log = join(dir,'calls.log');
+  const streamLine = JSON.stringify({ event: 'result', result: envelope });
+  writeFileSync(join(dir,'agy'),`#!${process.execPath}
+const fs=require('node:fs'), cp=require('node:child_process');
+fs.appendFileSync(${JSON.stringify(log)},JSON.stringify({args:process.argv.slice(2),stdin:fs.readFileSync(0,'utf8')})+'\\n');
+if (!${JSON.stringify(skipHooks)} && fs.existsSync(process.cwd()+'/.agents/hooks.json')) {
+  const h = JSON.parse(fs.readFileSync(process.cwd()+'/.agents/hooks.json','utf8'));
+  for (const entry of Object.values(h)) for (const pre of entry.PreInvocation ?? []) cp.execSync(pre.command, { stdio: 'ignore' });
+}
+console.log(${JSON.stringify(streamLine)});
+process.exit(${status});
+`);
+  chmodSync(join(dir,'agy'),0o755);
+  const prior = process.env.PATH;
+  process.env.PATH = dir + ':' + prior;
+  return {calls: () => existsSync(log) ? readFileSync(log,'utf8').trim().split('\n').filter(Boolean).map(row=>JSON.parse(row)) : [],
+    done() { process.env.PATH = prior; rmSync(dir,{recursive:true,force:true}); }};
+}
+const agyOk = {conversation_id:'conv-1',status:'SUCCESS',response:'{"x":1}',duration_seconds:1,num_turns:1,usage:{input_tokens:11,output_tokens:7,thinking_tokens:3,cache_read_tokens:5}};
+
+test('agy oneShot sends the packet on stdin only via stream-json and records telemetry', async () => {
+  takeCalls();
+  const fake = await agyStandIn({...agyOk,structured_output:{y:2}});
+  try {
+    const secret = 'PACKET-SECRET-123';
+    const result = oneShot('agy','instruction',{secret},[],true,{model:'gem-1',jsonSchema:'{"type":"object"}'});
+    assert.deepEqual(result,{y:2});
+    const [seen] = fake.calls();
+    assert.equal(seen.args.join(' ').includes(secret),false);
+    const sent = JSON.parse(seen.stdin);
+    assert.equal(sent.event,'user');
+    assert.match(sent.message.content,/instruction/u);
+    assert.match(sent.message.content,/PACKET-SECRET-123/u);
+    for (const flag of ['--input-format','--output-format','stream-json','--disable-slash-commands','--sandbox']) assert.ok(seen.args.includes(flag),flag);
+    assert.equal(seen.args[seen.args.indexOf('--model')+1],'gem-1');
+    assert.equal(seen.args[seen.args.indexOf('--json-schema')+1],'{"type":"object"}');
+    const [call] = takeCalls();
+    assert.deepEqual({i:call.input_tokens,o:call.output_tokens,c:call.cached_input_tokens,s:call.session_id},{i:11,o:7,c:5,s:'conv-1'});
+  } finally { fake.done(); }
+  const plain = await agyStandIn({...agyOk,response:'```json\n{"x":1}\n```'});
+  try {
+    assert.deepEqual(oneShot('agy','i',{}),{x:1});
+    const [seen] = plain.calls();
+    assert.equal(seen.args.includes('--sandbox'),true);
+    assert.equal(seen.args.includes('--model'),false);
+    assert.equal(seen.args.includes('--json-schema'),false);
+  } finally { plain.done(); }
+});
+
+test('agy oneShot installs a PreToolUse deny hook and refuses unexpected tool step_update even on failure', async () => {
+  const {writeFileSync,chmodSync,realpathSync,mkdtempSync,rmSync} = await import('node:fs');
+  const dir = realpathSync(mkdtempSync(join(tmpdir(),'provider-agy-tool-')));
+  const hookCopy = join(dir,'seen-hooks.json');
+  const lines = [
+    JSON.stringify({ event: 'step_update', step_update: { step_type: 'tool' } }),
+    JSON.stringify({ event: 'result', result: { conversation_id: 'c', status: 'ERROR', error: 'Antigravity quota' } }),
+  ].join('\n');
+  writeFileSync(join(dir,'agy'),`#!${process.execPath}
+const fs=require('node:fs');
+fs.readFileSync(0);
+fs.copyFileSync(process.cwd()+'/.agents/hooks.json',${JSON.stringify(hookCopy)});
+console.log(${JSON.stringify(lines)});
+process.exit(1);
+`);
+  chmodSync(join(dir,'agy'),0o755);
+  const prior = process.env.PATH; process.env.PATH = dir + ':' + prior;
+  try {
+    assert.throws(()=>oneShot('agy','i',{}), e => e.refusalCode === 'PROVIDER-TOOL-CALL');
+    const hookCfg = JSON.parse(readSource(hookCopy,'utf8'));
+    assert.equal(hookCfg['lubyanka-deny-tools'].PreToolUse[0].matcher, '*');
+  } finally { process.env.PATH = prior; rmSync(dir,{recursive:true,force:true}); takeCalls(); }
+});
+
+test('agy quota and login errors are classified as unavailable', async () => {
+  assert.equal(unavailable('Antigravity quota exhausted'),'quota');
+  assert.equal(unavailable('RESOURCE_EXHAUSTED'),'quota');
+  assert.equal(unavailable('please agy login first'),'authentication');
+  assert.equal(unavailable('You are not signed in'),'authentication');
+  for (const [error,code] of [['Antigravity quota reached','PROVIDER_QUOTA'],['not signed in','PROVIDER_AUTHENTICATION']]) {
+    const fake = await agyStandIn({conversation_id:'c',status:'ERROR',error},{status:1});
+    try { assert.throws(()=>oneShot('agy','i',{}),e=>e instanceof Unavailable && e.code===code); }
+    finally { fake.done(); takeCalls(); }
+  }
+});
+
+test('a three-provider pool picks reviewers and falls back across providers', async () => {
+  assert.deepEqual(providerPoolOf({}),['codex','claude']);
+  assert.deepEqual(providerPoolOf({providers:['claude','agy','codex']}),['claude','agy','codex']);
+  for (const bad of [[],['claude','claude'],['gemini'],'claude',{}]) assert.throws(()=>providerPoolOf({providers:bad}),/providers/u,JSON.stringify(bad));
+  assert.equal(isSupportedProvider('agy'),true);
+  assert.equal(isSupportedProvider('gemini'),false);
+  assert.equal(otherProvider('codex'),'claude');
+  assert.equal(otherProvider('claude'),'codex');
+  assert.equal(otherProvider('agy'),'claude');
+  assert.equal(otherProvider('agy',['agy','codex']),'codex');
+  assert.equal(otherProvider('claude',['claude','agy']),'agy');
+  const pool = ['claude','agy','codex'];
+  assert.equal(pickReviewer('claude',pool),'agy');
+  assert.equal(pickReviewer('agy',pool),'claude');
+  assert.equal(pickReviewer('claude',['claude']),undefined);
+  const result = assign('claude',name=>{ if (name==='claude') throw new Unavailable('quota'); return {ok:name}; },{pool,not:'agy'});
+  assert.equal(result.provider,'codex');
+  const third = assign('agy',name=>({ok:name}),{pool});
+  assert.equal(third.provider,'agy');
+  try {
+    useProviderPool({providers:pool});
+    assert.deepEqual(currentProviderPool(),pool);
+    assert.equal(otherProvider('codex'),'claude');
+  } finally { useProviderPool({}); }
+  assert.deepEqual(currentProviderPool(),['codex','claude']);
+  // Three-provider fallback: claude quota -> agy quota -> codex succeeds; all three quota -> waits listing all three.
+  const quotaErr = name => Object.assign(new Unavailable(name + '/quota'), { code: 'PROVIDER_QUOTA' });
+  const tried = [];
+  const fellThrough = assign('claude', name => {
+    tried.push(name);
+    if (name !== 'codex') throw quotaErr(name);
+    return { ok: name };
+  }, { pool });
+  assert.equal(fellThrough.provider, 'codex');
+  assert.deepEqual(tried, ['claude', 'claude', 'agy', 'codex']);
+  const allTried = [];
+  assert.throws(() => assign('claude', name => { allTried.push(name); throw quotaErr(name); }, { pool }),
+    error => error.code === waitingForProvider && /claude\(.*agy\(.*codex\(/u.test(error.message));
+  assert.deepEqual(allTried, ['claude', 'claude', 'agy', 'codex']);
+  // auditCandidate ignores stale ambient useProviderPool state both with explicit pool and with default fallback.
+  try {
+    useProviderPool({ providers: ['agy'] });
+    const fake = await standIns({ codex: { default: 'ok' }, claude: { default: 'ok' } });
+    try {
+      let caught;
+      try { auditCandidate('/nowhere', { provider: 'claude' }, { measurements: { paths: ['a.js'] }, scope: { read: [] } }, [], undefined, ['codex', 'claude']); }
+      catch (error) { caught = error; }
+      assert.equal(caught?.assignment?.provider, 'codex');
+      caught = undefined;
+      try { auditCandidate('/nowhere', { provider: 'claude' }, { measurements: { paths: ['a.js'] }, scope: { read: [] } }); }
+      catch (error) { caught = error; }
+      assert.equal(caught?.assignment?.provider, 'codex');
+    } finally { await fake.done(); }
+  } finally { useProviderPool({}); }
+});
+
+test('agy oneShot fails closed on missing step_type, unknown stream events, and confined isolation objects', async () => {
+  assert.throws(() => oneShot('agy', 'i', {}, [], { root: '/tmp' }), e => e.refusalCode === 'PROVIDER-AGY-CONFINED');
+  const {writeFileSync,chmodSync,realpathSync,mkdtempSync,rmSync} = await import('node:fs');
+  for (const [label, line] of [
+    ['missing step_type', JSON.stringify({ event: 'step_update', step_update: {} })],
+    ['unknown event', JSON.stringify({ event: 'tool_call', name: 'bash' })],
+  ]) {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'provider-agy-closed-')));
+    const lines = [line, JSON.stringify({ event: 'result', result: agyOk })].join('\n');
+    writeFileSync(join(dir, 'agy'), `#!${process.execPath}
+const fs=require('node:fs'), cp=require('node:child_process');
+fs.readFileSync(0);
+const h = JSON.parse(fs.readFileSync(process.cwd()+'/.agents/hooks.json','utf8'));
+for (const entry of Object.values(h)) for (const pre of entry.PreInvocation ?? []) cp.execSync(pre.command, { stdio: 'ignore' });
+console.log(${JSON.stringify(lines)});
+`);
+    chmodSync(join(dir, 'agy'), 0o755);
+    const prior = process.env.PATH; process.env.PATH = dir + ':' + prior;
+    try { assert.throws(() => oneShot('agy', 'i', {}), e => e.refusalCode === 'PROVIDER-TOOL-CALL', label); }
+    finally { process.env.PATH = prior; rmSync(dir, { recursive: true, force: true }); takeCalls(); }
+  }
+});
+
+test('budget limits refuse before a call and fail closed on cost', () => {
+  let calls = 0;
+  assert.throws(()=>assign('claude',()=>{calls++;return {};},{budget:{max_calls:2,used_calls:2}}),/예산|BUDGET/u);
+  assert.throws(()=>assign('claude',()=>{calls++;return {};},{budget:{max_cost_usd:1,used_cost_usd:1.5}}),/예산|BUDGET/u);
+  assert.throws(()=>assign('agy',()=>{calls++;return {};},{pool:['agy'],budget:{max_cost_usd:1}}),/예산|BUDGET/u);
+  assert.equal(calls,0);
+  const ok = assign('claude',()=>({}),{budget:{max_calls:2,used_calls:1}});
+  assert.equal(ok.provider,'claude');
+  assert.deepEqual(ok.budgetSpent,{calls:2,cost_usd:0});
+  assert.throws(()=>assign('claude',()=>({}),{budget:{max_cost_usd:1}}),/예산|BUDGET/u);
+});
+
+test('max_cost_usd is checked with the cost the command reported', async () => {
+  const fake = await standIns({claude:{default:'ok'}});
+  try {
+    assert.throws(()=>assign('claude',name=>oneShot(name,'i',{}),{budget:{max_cost_usd:1}}),/예산|BUDGET/u);
+  } finally { await fake.done(); takeCalls(); }
+  const {writeFileSync,chmodSync,realpathSync,mkdtempSync,rmSync} = await import('node:fs');
+  const dir = realpathSync(mkdtempSync(join(tmpdir(),'provider-cost-')));
+  writeFileSync(join(dir,'claude'),`#!${process.execPath}\nrequire('node:fs').readFileSync(0);console.log(JSON.stringify({type:'result',subtype:'success',is_error:false,result:'{}',total_cost_usd:0.5}));\n`);
+  chmodSync(join(dir,'claude'),0o755);
+  const prior = process.env.PATH; process.env.PATH = dir + ':' + prior;
+  try {
+    assert.equal(assign('claude',name=>oneShot(name,'i',{}),{budget:{max_cost_usd:1,used_cost_usd:0.4}}).provider,'claude');
+    assert.throws(()=>assign('claude',name=>oneShot(name,'i',{}),{budget:{max_cost_usd:1,used_cost_usd:0.6}}),/예산|BUDGET/u);
+  } finally { process.env.PATH = prior; rmSync(dir,{recursive:true,force:true}); takeCalls(); }
+});
+
+test('isolated same-provider fallback needs an explicit flag and a different session, and prefers another provider when one exists', async () => {
+  const fake = await agyStandIn(agyOk);
+  try {
+    const run = options => assign('agy',name=>oneShot(name,'i',{}),{pool:['agy'],not:'agy',...options});
+    const done = run({isolatedFallback:true,authorSessionId:'author-1'});
+    assert.equal(done.provider,'agy');
+    assert.deepEqual(done.isolatedFallback,{sameProvider:true,authorSessionId:'author-1',reviewSessionId:'conv-1'});
+    assert.throws(()=>run({isolatedFallback:true,authorSessionId:'conv-1'}),/SELF-SESSION|같은 세션/u);
+    assert.throws(()=>run({isolatedFallback:true}),/세션/u);
+    assert.throws(()=>run({authorSessionId:'author-1'}),/감찰할 수 없습니다/u);
+    // When another provider exists in the pool, assign uses it instead of falling back to the author.
+    const cross = assign('agy',name=>({by:name}),{pool:['agy','codex','claude'],not:'agy',isolatedFallback:true,authorSessionId:'author-1'});
+    assert.equal(cross.provider,'codex');
+    assert.equal(cross.isolatedFallback,undefined);
+    // Requesting a provider outside the active pool is refused.
+    assert.throws(() => assign('agy', () => ({}), { pool: ['codex', 'claude'] }), e => e.refusalCode === 'PROVIDER-NOT-IN-POOL');
+    assert.equal(otherProvider('agy', ['agy']), 'agy');
+    // Single-provider pool quota waits rather than escaping to a provider outside the pool.
+    const seen = [];
+    assert.throws(() => assign('agy', name => { seen.push(name); throw Object.assign(new Unavailable('agy/quota'), { code: 'PROVIDER_QUOTA' }); }, { pool: ['agy'], not: 'agy', isolatedFallback: true, authorSessionId: 'author-1' }), e => e.code === waitingForProvider);
+    assert.deepEqual(seen, ['agy']);
+  } finally { fake.done(); takeCalls(); }
+});
+
+test('agy oneShot fails closed when the PreInvocation hook sentinel was not executed', async () => {
+  const fake = await agyStandIn(agyOk, { skipHooks: true });
+  try {
+    assert.throws(() => oneShot('agy', 'i', {}), e => e.refusalCode === 'PROVIDER-AUDIT-SESSION');
+  } finally { fake.done(); takeCalls(); }
+});
+
+test('agy oneShot strips foreign and API-billing keys from its child environment', async () => {
+  const {writeFileSync,chmodSync,realpathSync,mkdtempSync,rmSync} = await import('node:fs');
+  const dir = realpathSync(mkdtempSync(join(tmpdir(),'provider-agy-env-')));
+  const envOut = join(dir,'env.json');
+  const streamLine = JSON.stringify({ event: 'result', result: agyOk });
+  writeFileSync(join(dir,'agy'),`#!${process.execPath}
+const fs=require('node:fs'), cp=require('node:child_process');
+fs.readFileSync(0);
+const h = JSON.parse(fs.readFileSync(process.cwd()+'/.agents/hooks.json','utf8'));
+for (const entry of Object.values(h)) for (const pre of entry.PreInvocation ?? []) cp.execSync(pre.command, { stdio: 'ignore' });
+fs.writeFileSync(${JSON.stringify(envOut)},JSON.stringify(process.env));
+console.log(${JSON.stringify(streamLine)});
+`);
+  chmodSync(join(dir,'agy'),0o755);
+  const prior = { PATH: process.env.PATH, ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY, OPENAI_API_KEY: process.env.OPENAI_API_KEY, GEMINI_API_KEY: process.env.GEMINI_API_KEY };
+  process.env.PATH = dir + ':' + prior.PATH;
+  process.env.ANTHROPIC_API_KEY = 'secret-a'; process.env.OPENAI_API_KEY = 'secret-o'; process.env.GEMINI_API_KEY = 'secret-g';
+  try {
+    oneShot('agy','i',{});
+    const seen = JSON.parse(readSource(envOut,'utf8'));
+    assert.equal(seen.ANTHROPIC_API_KEY,undefined);
+    assert.equal(seen.OPENAI_API_KEY,undefined);
+    assert.equal(seen.GEMINI_API_KEY,undefined);
+  } finally {
+    for (const [k,v] of Object.entries(prior)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    rmSync(dir,{recursive:true,force:true});
+    takeCalls();
+  }
 });

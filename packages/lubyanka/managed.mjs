@@ -11,7 +11,8 @@ import { parseArgs } from 'node:util';
 import { evaluateOracle } from './engine.mjs';
 import { audit, begin, finish, guardCommit, guardPush, guardReferences, permit, plan, reviewDraft, verify } from './gate.mjs';
 import { ensureConnected, hookDepthVariable, hookLoopMessage, hookWorktree, installHooks, nextHookDepth, previousHookSkipped } from './hooks.mjs';
-import { command } from './src/core/shared/lab.mjs';
+import { command, gitText } from './src/core/shared/lab.mjs';
+import { buildTaskDelivery, loadSchema, readSafeFile, validateAgainstSchema, validateHandoffReceipt, validateOrderIntake, validateTaskDelivery, verifyAndIssueReceipt } from './src/core/shared/schemas.mjs';
 import { adopt, json } from './src/core/shared/project.mjs';
 import { validateGost, validateScope } from './pipeline-contract.mjs';
 import { amendmentKind } from './worker-space.mjs';
@@ -33,9 +34,12 @@ const usage = [
     'lubyanka install-hooks <Git 루트> --accept-release-tip <전체 커밋> --reason <확인한 내용>',
     'lubyanka install-hooks <Git 루트> --accept-remotes --reason <확인한 내용>',
     'lubyanka session-run <Git 루트> <지시 파일> [승인 대기 중인 세션 ID]',
-    'lubyanka session-install <Git 루트> [--workspace 세션폴더] [--allow-workflow]',
+    'lubyanka session-install <Git 루트> [--workspace 세션폴더] [--allow-workflow] [--host 어댑터]',
     'lubyanka guard-install <Git 루트> [--shared] [--integration <브랜치>] [--release <브랜치>]',
     'lubyanka contract <gost.json> [scope.json]',
+    'lubyanka schema <order-intake|task-delivery|handoff-receipt> <JSON 파일>',
+    'lubyanka delivery <Git 루트> <매니페스트 JSON> <출력 JSON>',
+    'lubyanka receipt <Git 루트> <납품 JSON> <수신자> [출력 JSON]',
     'lubyanka razbor <Git 루트> <configure 설정|status|drain|ratify 서명|reject 서명>',
     'lubyanka intake <Git 루트> <scan 지시폴더|status|approve 답변파일>',
     'lubyanka execute <Git 루트> [지시 폴더]',
@@ -114,7 +118,7 @@ async function main() {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
     options: {
-      workspace: { type: 'string' }, 'allow-workflow': { type: 'boolean' }, shared: { type: 'boolean' }, integration: { type: 'string' }, release: { type: 'string' },
+      workspace: { type: 'string' }, 'allow-workflow': { type: 'boolean' }, host: { type: 'string' }, shared: { type: 'boolean' }, integration: { type: 'string' }, release: { type: 'string' },
       resume: { type: 'boolean' }, kind: { type: 'string' },
       'manual-file': { type: 'string' }, 'scenario-file': { type: 'string' },
       'accept-tip': { type: 'string' }, 'accept-release-tip': { type: 'string' }, 'accept-remotes': { type: 'boolean' }, reason: { type: 'string' },
@@ -124,7 +128,7 @@ async function main() {
   const [action, path, arg, source, ...extra] = positionals;
   // Evidence commits are named only by `--evidence` and `--add-evidence` (repeated for several): a word after them is no commit (decision 134).
   const closing = action === 'ledger' && arg === 'close';
-  if (!path || extra.length || (closing && source !== undefined) || (action !== 'guard-install' && (values.shared || values.integration !== undefined || values.release !== undefined)) || (action !== 'session-install' && (values.workspace || values['allow-workflow'])) || (action !== 'begin' && (values.resume || values.kind)) ||
+  if (!path || (action !== 'receipt' && extra.length) || (action === 'receipt' && extra.length > 1) || (closing && source !== undefined) || (action !== 'guard-install' && (values.shared || values.integration !== undefined || values.release !== undefined)) || (action !== 'session-install' && (values.workspace || values['allow-workflow'] || values.host !== undefined)) || (action !== 'begin' && (values.resume || values.kind)) ||
       (action !== 'verify' && (values['manual-file'] !== undefined || values['scenario-file'] !== undefined)) ||
       (action !== 'install-hooks' && !closing && values.reason !== undefined) ||
       (action !== 'install-hooks' && (values['accept-tip'] !== undefined || values['accept-release-tip'] !== undefined || values['accept-remotes'] !== undefined)) ||
@@ -142,6 +146,57 @@ async function main() {
     const policy = validateGost(json(await readFile(path), path));
     if (arg) validateScope(json(await readFile(arg), arg), policy, undefined, amendmentKind);
     return report({ status: 'valid', version: policy.version });
+  }
+  if (action === 'schema') {
+    if (!arg || source) throw refusal('MANAGED-USAGE', 'INPUT', `lubyanka 사용법을 확인하세요.\n${usage.join('\n')}`, { cause: SAME, next: '위 사용법에서 명령과 인수를 확인해 같은 명령을 다시 실행하세요.' });
+    const payload = json(await readFile(arg), arg);
+    if (path === 'order-intake') validateOrderIntake(payload);
+    else if (path === 'task-delivery') validateTaskDelivery(payload);
+    else if (path === 'handoff-receipt') validateHandoffReceipt(payload);
+    else validateAgainstSchema(loadSchema(path), payload, path);
+    return report({ status: 'valid', schema: path });
+  }
+  if (action === 'delivery') {
+    if (!arg || !source) throw refusal('MANAGED-USAGE', 'INPUT', `lubyanka 사용법을 확인하세요.\n${usage.join('\n')}`, { cause: SAME, next: '위 사용법에서 명령과 인수를 확인해 같은 명령을 다시 실행하세요.' });
+    const root = await realpath(path);
+    const spec = json(await readFile(arg), arg);
+    const intakeValue = spec.intake_file ? json(readSafeFile(root, spec.intake_file, 'intake_file'), spec.intake_file) : spec.intake;
+    if (!intakeValue) throw refusal('DELIVERY-INTAKE-MISSING', 'INPUT', '납품 명세에 intake가 없습니다', { cause: '매니페스트에 intake_file도 intake 객체도 없습니다.', next: '매니페스트에 intake_file 또는 intake를 적은 뒤 같은 명령을 다시 실행하세요.' });
+    const commit = spec.commit ?? gitText(root, ['rev-parse', 'HEAD']);
+    if (typeof commit !== 'string' || !/^[0-9a-f]{40,64}$/u.test(commit) || command('git', ['rev-parse', '--verify', '--quiet', `${commit}^{commit}`], root).status !== 0) {
+      throw refusal('DELIVERY-COMMIT-MISSING', 'INPUT', '납품 커밋을 저장소에서 찾을 수 없습니다', { cause: `커밋 ${String(commit)}이 올바른 해시가 아니거나 저장소에 없습니다.`, next: '저장소에 존재하는 40~64자 커밋 해시를 지정하거나 HEAD에서 lubyanka delivery를 다시 실행하세요.' });
+    }
+    if (Array.isArray(spec.paths)) {
+      for (const rel of spec.paths) {
+        const disk = readSafeFile(root, rel, 'paths');
+        const expected = command('git', ['rev-parse', '--verify', '--quiet', `${commit}:${rel}`], root);
+        const actual = command('git', ['hash-object', `--path=${rel}`, '--stdin'], root, { input: disk });
+        if (expected.status !== 0 || actual.status !== 0 || expected.stdout.toString().trim() !== actual.stdout.toString().trim()) {
+          throw refusal('DELIVERY-DIRTY-PATH', 'STATE', '납품 대상 파일에 미커밋 변경이 있습니다', { cause: `${rel}의 작업 트리 내용이 커밋 ${commit.slice(0, 12)}과 다릅니다.`, next: '납품 대상 파일을 커밋한 뒤 lubyanka delivery를 다시 실행하세요.' });
+        }
+      }
+    }
+    const delivery = buildTaskDelivery({ root, project: spec.project, intake: intakeValue, producer: spec.producer, qa: spec.qa, paths: spec.paths, commit });
+    await writeFile(source, JSON.stringify(delivery, null, 2) + '\n');
+    return report(delivery);
+  }
+  if (action === 'receipt') {
+    if (!arg || !source) throw refusal('MANAGED-USAGE', 'INPUT', `lubyanka 사용법을 확인하세요.\n${usage.join('\n')}`, { cause: SAME, next: '위 사용법에서 명령과 인수를 확인해 같은 명령을 다시 실행하세요.' });
+    const root = await realpath(path);
+    const deliveryBytes = await readFile(arg);
+    const receivedCommit = gitText(root, ['rev-parse', 'HEAD']);
+    const receipt = verifyAndIssueReceipt({ root, deliveryBytes, recipient: source, receivedCommit });
+    const parsed = json(deliveryBytes, arg);
+    for (const file of parsed.files) {
+      const disk = readSafeFile(root, file.path, 'files');
+      const expected = command('git', ['rev-parse', '--verify', '--quiet', `${receivedCommit}:${file.path}`], root);
+      const actual = command('git', ['hash-object', `--path=${file.path}`, '--stdin'], root, { input: disk });
+      if (expected.status !== 0 || actual.status !== 0 || expected.stdout.toString().trim() !== actual.stdout.toString().trim()) {
+        throw refusal('DELIVERY-DIRTY-PATH', 'STATE', '납품 대상 파일에 미커밋 변경이 있습니다', { cause: `${file.path}의 작업 트리 내용이 커밋 ${receivedCommit.slice(0, 12)}과 다릅니다.`, next: '수신 파일을 커밋한 뒤 lubyanka receipt를 다시 실행하세요.' });
+      }
+    }
+    if (extra[0]) await writeFile(extra[0], JSON.stringify(receipt, null, 2) + '\n');
+    return report(receipt);
   }
   const root = await realpath(path);
   if (action === 'guard-install' && !arg) return report(await (await import('./src/core/session-guard/install.mjs')).guardInstall(root, { shared: values.shared, integration: values.integration, release: values.release }));
@@ -210,7 +265,7 @@ async function main() {
     });
   }
   if (action === 'adopt' && !arg) return report({ ...await adopt(root), session: await installSession(root) });
-  if (action === 'session-install' && !arg) return report(await installSession(root,values.workspace,values['allow-workflow']));
+  if (action === 'session-install' && !arg) return report(await installSession(root,values.workspace,values['allow-workflow'],values.host));
   if (action === 'audit' && !arg) return report(await audit(root));
   if (action === 'install-hooks' && !arg) {
     const installed = await installHooks(root, { acceptTip: values['accept-tip'], acceptReleaseTip: values['accept-release-tip'], acceptRemotes: values['accept-remotes'], reason: values.reason });
