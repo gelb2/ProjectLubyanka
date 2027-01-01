@@ -959,4 +959,10 @@ test('lubyanka schema, delivery, and receipt CLI verify committed blobs and refu
   // Restoring committed bytes lets receipt pass again.
   await writeFile(join(root, 'item.txt'), 'committed-v1\n');
   assert.equal(run(['receipt', root, deliveryPath, 'consumer']).status, 0);
+  // With git clean filter (core.autocrlf=true), CRLF working copy of LF-committed text file still matches HEAD via --path.
+  git(root, 'config', 'core.autocrlf', 'true');
+  await writeFile(join(root, 'item.txt'), 'committed-v1\r\n');
+  const crlfDel = run(['delivery', root, manifestPath, deliveryPath]);
+  assert.equal(crlfDel.status, 0, crlfDel.stderr);
+  assert.equal(run(['receipt', root, deliveryPath, 'consumer']).status, 0);
 });

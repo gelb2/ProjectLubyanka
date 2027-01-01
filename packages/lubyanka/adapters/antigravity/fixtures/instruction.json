@@ -34,9 +34,9 @@
     },
     "instruction": {
       "text": "Set greeting.txt to hello.",
-      "origin": "human",
+      "origin": "notice",
       "evidence": {
-        "basis": "prompt-event"
+        "basis": "invocation-event"
       }
     }
   },

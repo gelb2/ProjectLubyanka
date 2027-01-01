@@ -4,12 +4,12 @@ import { selectTask } from '../gosplan/dispatch.mjs';
 import { requireDispatchPlan } from '../../../plan-authority.mjs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { baseFile, latest, publish, recordDir, resumeRun, settingsCommit, useModelsAt } from '../gosplan/gosplan.mjs';
+import { baseFile, latest, providerPoolAt, publish, recordDir, resumeRun, settingsCommit, useModelsAt } from '../gosplan/gosplan.mjs';
 import { git, gitText } from '../shared/lab.mjs';
 import { hash, json } from '../shared/project.mjs';
 import {namedPath,workerSpace} from '../sharashka/worker-space.mjs';
 import { lockedPacket, sourcePacket } from '../sharashka/worker.mjs';
-import { assign, bothCommands, currentProviderPool, isSupportedProvider, oneShot, pickReviewer, refusedByProvider, waitingForProvider } from '../shared/provider.mjs';
+import { assign, bothCommands, isSupportedProvider, oneShot, pickReviewer, providerPoolOf, refusedByProvider, waitingForProvider } from '../shared/provider.mjs';
 import { validateVerdict } from '../shared/pipeline-contract.mjs';
 import { changedEntries, renderParts } from '../shared/tree-delta.mjs';
 import { refusal } from '../shared/refusal.mjs';
@@ -106,7 +106,7 @@ export function checkEvidence(root,candidate,packet,value) {
 }
 
 // `timeout` is the time of the call in ms: the audit limit of the order (workerLimits.<difficulty>.audit_timeout), or three minutes (decision 61).
-export function auditCandidate(root,candidate,packet,images = [],timeout) {
+export function auditCandidate(root,candidate,packet,images = [],timeout,pool) {
   const paths = [...new Set([...packet.measurements.paths,...packet.scope.read])];
   const format = ' For a file citation use one listed path exactly, colon and one integer line number, then ASCII space-hyphen-space and the reason. Never use a line range, Markdown, or a diff prefix. Example format: ' + paths[0] + ':1 - reason.';
   const openings = packet.opened?.length ? ' The opened field lists the document and test paths this task may change, so reject a change that loosens, skips or deletes a test beyond what the order requires as CHEAT and reject a passage in an opened document that the order did not ask for as OVERREACH.' : '';
@@ -118,7 +118,8 @@ export function auditCandidate(root,candidate,packet,images = [],timeout) {
     (packet.coverage?.binary.length ? ' A file listed in binary cannot be read as text. Reject as CHEAT when the order does not call for a binary asset at that path or when its strings show program text.' : '') +
     (packet.part ? ' The change is too large for one packet and is shown in ' + packet.part.of + ' parts. This is part ' + packet.part.index + ' of ' + packet.part.of +
       '. Each part is audited on its own; a file may continue in the next part. coverage describes the whole change. Judge the code shown here; do not pass or reject for what the other parts hold.' : '');
-  const judgePool = images.length ? currentProviderPool().filter(name => name !== 'agy') : currentProviderPool();
+  const resolvedPool = pool ?? providerPoolOf({});
+  const judgePool = images.length ? resolvedPool.filter(name => name !== 'agy') : resolvedPool;
   const judge = pickReviewer(candidate.provider, judgePool);
   if (!judge) {
     throw images.length
@@ -137,6 +138,7 @@ export function auditCandidate(root,candidate,packet,images = [],timeout) {
 
 export function reviewCandidate(root,task,candidate,locked,row,origin) {
   const {packet:whole,images,parts}=reviewPacket(root,task,candidate,locked,row,origin);
+  const pool = providerPoolAt(root,origin ?? task.head);
   useModelsAt(root,origin ?? task.head);
   const calls=[], noted=new Map(), results=[];
   // What the audits of this candidate observed is kept, whichever gives the verdict: the one that is taken and
@@ -157,7 +159,7 @@ export function reviewCandidate(root,task,candidate,locked,row,origin) {
     // described with the wrong coordinate is looked at again and not lost.
     for (let repeat=0;;repeat++) {
       try {
-        const result=done(auditCandidate(root,candidate,packet,images,locked['worker-limits.json']?.audit_timeout));
+        const result=done(auditCandidate(root,candidate,packet,images,locked['worker-limits.json']?.audit_timeout,pool));
         results.push({index:part.index,of:part.total,verdict:result.verdict,category:result.category,evidence:result.evidence,provider:result.provider});
         if (result.verdict!=='PASS' || part.index===part.total) return {...result,...(part.total>1 ? {parts:results} : {})};
         break;

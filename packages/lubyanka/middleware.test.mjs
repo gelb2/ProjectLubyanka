@@ -165,7 +165,40 @@ test('antigravity install merges under the lubyanka key idempotently', () => san
   assert.equal(await readFile(join(dir, '.agents/hooks.json'), 'utf8'), before);
 }));
 
-test('antigravity install refuses the user-global folders', () => sandbox(async (dir) => {
+test('claude install honors allowWorkflow and refuses conflicting deny rules', () => sandbox(async (dir) => {
+  await mkdir(join(dir, '.claude'));
+  await writeFile(join(dir, '.claude/settings.local.json'), JSON.stringify({ permissions: { allow: ['Read'] } }));
+  await claude.install({ roots: [dir], workspace: dir, allowWorkflow: false });
+  assert.deepEqual((await readJson(join(dir, '.claude/settings.local.json'))).permissions.allow, ['Read']);
+  await claude.install({ roots: [dir], workspace: dir, allowWorkflow: true });
+  await claude.install({ roots: [dir], workspace: dir, allowWorkflow: true });
+  assert.deepEqual((await readJson(join(dir, '.claude/settings.local.json'))).permissions.allow, ['Read', 'mcp__lubyanka__workflow']);
+  await writeFile(join(dir, '.claude/settings.local.json'), JSON.stringify({ permissions: { deny: ['mcp__lubyanka__workflow'] } }));
+  await assert.rejects(claude.install({ roots: [dir], workspace: dir, allowWorkflow: true }), (error) => isRefusal(error) && error.refusalCode === 'SESSION-INSTALL-CONFLICT');
+}));
+
+test('antigravity toEvent preserves run_command Cwd and treats PreInvocation conservatively as notice', () => {
+  const base = { conversationId: 'conv-1', invocationId: 'inv-1', cwd: '/other/root', hookEventName: 'PreToolUse' };
+  const abs = antigravity.toEvent({ ...base, toolCall: { id: 't1', name: 'run_command', args: { CommandLine: 'git push', Cwd: '/work/protected' } } }, { root: '/work/protected', workspace: '/work/protected' });
+  assert.equal(abs.cwd, '/work/protected');
+  assert.equal(abs.tool.shell.cwd, '/work/protected');
+  const rel = antigravity.toEvent({ ...base, cwd: '/work/protected', toolCall: { id: 't2', name: 'run_command', args: { CommandLine: 'rm a', Cwd: 'sub' } } });
+  assert.equal(rel.cwd, '/work/protected/sub');
+  assert.equal(rel.tool.shell.cwd, '/work/protected/sub');
+  for (const badCwd of [123, '   ', 'a\0b']) {
+    assert.throws(() => antigravity.toEvent({ ...base, toolCall: { id: 't3', name: 'run_command', args: { CommandLine: 'ls', Cwd: badCwd } } }), (error) => isRefusal(error) && error.refusalCode === 'SESSION-TOOL-CWD');
+  }
+  const inst = antigravity.toEvent({ conversationId: 'conv-1', cwd: '/work/protected', hookEventName: 'PreInvocation', lastUserInput: 'approve' });
+  assert.equal(inst.instruction.origin, 'notice');
+  assert.equal(inst.instruction.evidence.basis, 'invocation-event');
+  const sub = antigravity.toEvent({ conversationId: 'conv-2', parentConversationId: 'conv-1', cwd: '/work/protected', hookEventName: 'PreInvocation', lastUserInput: 'brief' });
+  assert.equal(sub.session.agent.id, 'conv-1');
+  assert.equal(sub.instruction.origin, 'notice');
+  assert.equal(sub.instruction.evidence.basis, 'agent-event');
+});
+
+test('antigravity install refuses allowWorkflow and the user-global folders', () => sandbox(async (dir) => {
+  await assert.rejects(antigravity.install({ roots: [dir], workspace: dir, allowWorkflow: true }), (error) => isRefusal(error) && error.refusalCode === 'SESSION-INSTALL-WORKFLOW');
   const saved = process.env.HOME;
   process.env.HOME = dir;
   try { await assert.rejects(antigravity.install({ roots: [dir], workspace: dir }), (error) => error.refusalCode === 'SESSION-INSTALL-GLOBAL'); }

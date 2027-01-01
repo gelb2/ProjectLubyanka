@@ -44,7 +44,8 @@
       "name": "run_command",
       "shell": {
         "command": "ls",
-        "background": false
+        "background": false,
+        "cwd": "/work/project"
       },
       "call": "call-0001"
     }

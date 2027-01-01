@@ -8,7 +8,7 @@ import { assessAbort } from '../sharashka/abort-review.mjs';
 import { join } from 'node:path';
 import { readFile, readdir } from 'node:fs/promises';
 
-import { latest, owedOutput, publish, recordDir, controllerDir, resumeRun, settingsGuard, timeoutRefusals as timeoutWaits } from '../gosplan/gosplan.mjs';
+import { latest, owedOutput, providerPoolAt, publish, recordDir, controllerDir, resumeRun, settingsCommit, settingsGuard, timeoutRefusals as timeoutWaits } from '../gosplan/gosplan.mjs';
 import { amendmentPromotionPlan, approvedPlan, rehashAmendments } from '../../../plan-authority.mjs';
 import { command,git,gitText } from '../shared/lab.mjs';
 import { hasWorktreeChanges, hash,stateDir } from '../shared/project.mjs';
@@ -292,7 +292,11 @@ async function purge(root,ledger,task,previous,prior,preferred,files={},details=
   recordDecision(ledger,task,'PURGE',{prior,...details},files);
   const priors = [...(previous['anti_priors.json'] ?? []),prior];
   const body = JSON.stringify(priors);
-  if (isSupportedProvider(preferred)) task.preferred = priors.length>=2 ? otherProvider(preferred) : preferred;
+  const pool = providerPoolAt(root, settingsCommit(root, ledger));
+  if (isSupportedProvider(preferred)) {
+    const base = pool.includes(preferred) ? preferred : pool[0];
+    task.preferred = priors.length >= 2 ? otherProvider(base, pool) : base;
+  }
   task.priorRecord = {revision:ledger.revision+1,digest:hash(body)};
   task.state = 'PURGING';
   task.obsolete = [...new Set([...(task.obsolete ?? []),...(task.retained ?? []),...candidates.map(c=>c.id),...(task.patchRef ? [task.patchRef] : [])])];

@@ -22,15 +22,32 @@ export function toEvent(raw, registration = {}) {
   const kind = kinds[eventName(raw)];
   if (!kind || declaration.events[kind] !== true)
     throw refusal('SESSION-EVENT-UNSUPPORTED', 'INPUT', '지원하지 않는 세션 이벤트입니다.', { cause: SAME, next: 'PreInvocation, PreToolUse, Stop 가운데 하나만 등록하세요.' });
+  const agentId = raw.agentId ?? raw.agent_id ?? raw.parentConversationId;
+  const baseCwd = raw.cwd ?? registration.workspace ?? registration.root;
+  let effectiveCwd = baseCwd;
+  let shellCwd;
+  if (kind === 'tool-before' && raw.toolCall?.name === 'run_command') {
+    const rawCwd = raw.toolCall?.args?.Cwd;
+    if (rawCwd !== undefined && rawCwd !== '') {
+      if (typeof rawCwd !== 'string' || !rawCwd.trim() || rawCwd.includes('\0'))
+        throw refusal('SESSION-TOOL-CWD', 'INPUT', '도구 실행 작업 폴더(Cwd) 형식이 올바르지 않습니다.', { cause: SAME, next: 'run_command의 Cwd에 유효한 폴더 경로를 지정하세요.' });
+      shellCwd = isAbsolute(rawCwd) ? resolve(rawCwd) : baseCwd ? resolve(baseCwd, rawCwd) : undefined;
+      if (!shellCwd)
+        throw refusal('SESSION-TOOL-CWD', 'INPUT', '도구 실행 작업 폴더(Cwd) 형식이 올바르지 않습니다.', { cause: SAME, next: 'run_command의 Cwd에 절대 경로를 지정하거나 훅 입력에 cwd를 포함하세요.' });
+      effectiveCwd = shellCwd;
+    }
+  }
   const event = {
     port: 1, product: declaration.id, kind,
-    session: { id: sha256(native), native, agent: null },
+    session: { id: sha256(native), native, agent: agentId ? { id: String(agentId), type: raw.agentType ?? raw.agent_type ?? null } : null },
     turn: { native: raw.invocationId ?? null },
-    cwd: raw.cwd ?? registration.workspace ?? registration.root, workspace: registration.workspace ?? null, roots: registration.root ? [registration.root] : [],
+    cwd: effectiveCwd, workspace: registration.workspace ?? null, roots: registration.root ? [registration.root] : [],
     profile: 'managed', mode: { permission: raw.permissionMode ?? null },
   };
+  // Antigravity PreInvocation fires before every model call and does not carry a verified human-vs-subagent marker,
+  // so instructions are reported conservatively as 'notice' rather than claiming direct human prompt authority.
   if (kind === 'instruction')
-    event.instruction = { text: raw.lastUserInput, origin: 'human', evidence: { basis: 'prompt-event' } };
+    event.instruction = { text: raw.lastUserInput, origin: 'notice', evidence: { basis: agentId ? 'agent-event' : 'invocation-event' } };
   if (kind === 'tool-before') {
     const name = raw.toolCall?.name, args = raw.toolCall?.args;
     const input = name === 'run_command'
@@ -38,7 +55,9 @@ export function toEvent(raw, registration = {}) {
       : ['read_file', 'write_file', 'edit_file'].includes(name) && args && typeof args === 'object'
         ? { ...args, ...(typeof args.Path === 'string' ? { path: args.Path, file_path: args.Path } : {}) }
         : args;
-    event.tool = { ...classify(declaration, name, input), call: raw.toolCall?.id ?? null };
+    const classified = classify(declaration, name, input);
+    if (shellCwd && classified.shell) classified.shell = { ...classified.shell, cwd: shellCwd };
+    event.tool = { ...classified, call: raw.toolCall?.id ?? null };
   }
   if (kind === 'stop')
     event.stop = { continued: raw.continuationActive === true, lastMessage: raw.lastAssistantMessage ?? null, pending: { background: raw.fullyIdle === false ? 1 : 0, scheduled: 0 } };
@@ -108,7 +127,9 @@ function render(root, workspace, prior) {
 }
 
 // Registers the hooks under the `lubyanka` key of the session folder's `.agents/hooks.json`, keeping what is there.
-export async function install({ roots: [root], workspace, receipt = {} }) {
+export async function install({ roots: [root], workspace, allowWorkflow = false, receipt = {} }) {
+  if (allowWorkflow)
+    throw refusal('SESSION-INSTALL-WORKFLOW', 'POLICY', 'antigravity 어댑터는 --allow-workflow를 지원하지 않습니다.', { cause: SAME, next: '--allow-workflow 없이 --host antigravity로 다시 실행하세요.' });
   const dir = await projectDir(workspace);
   const path = join(dir, 'hooks.json');
   const prior = await existing(path);

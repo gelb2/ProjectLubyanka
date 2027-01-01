@@ -75,7 +75,7 @@ const parse = (file, text) => {
 };
 const conflict = (cause, next) => refusal('SESSION-INSTALL-CONFLICT', 'INPUT', '기존 세션 등록 경로가 다릅니다.', { cause, next });
 
-function render(root, workspace, settingsFile, mcpFile) {
+function render(root, workspace, allowWorkflow, settingsFile, mcpFile) {
   const local = relative(workspace, self);
   const projectInstall = workspace === root && !isAbsolute(local) && !local.startsWith('../');
   const program = (path, rel) => (projectInstall ? '"$(git rev-parse --show-toplevel)"/' + quote(rel) : quote(path));
@@ -90,6 +90,19 @@ function render(root, workspace, settingsFile, mcpFile) {
       throw conflict('기존 세션 등록 경로가 다릅니다.', '.claude/settings.local.json에서 statusMessage가 "' + marker + '"인 항목을 지운 뒤 다시 실행하세요.');
     rows.push({ ...(event === 'PreToolUse' ? { matcher: '*' } : {}), hooks: [{ type: 'command', command: hookCommand, statusMessage: marker }] });
   }
+  if (allowWorkflow) {
+    if (settings.permissions !== undefined && (!settings.permissions || typeof settings.permissions !== 'object' || Array.isArray(settings.permissions)))
+      throw refusal('SESSION-INSTALL-CONFIG', 'INPUT', '세션 설정을 읽을 수 없습니다', { cause: '.claude/settings.local.json의 permissions가 객체가 아닙니다.', next: '.claude/settings.local.json의 permissions를 객체로 고친 뒤 같은 명령을 다시 실행하세요.' });
+    const permissions = (settings.permissions ??= {});
+    if (permissions.deny !== undefined && !Array.isArray(permissions.deny))
+      throw refusal('SESSION-INSTALL-CONFIG', 'INPUT', '세션 설정을 읽을 수 없습니다', { cause: '.claude/settings.local.json의 permissions.deny가 배열이 아닙니다.', next: '.claude/settings.local.json의 permissions.deny를 배열로 고친 뒤 같은 명령을 다시 실행하세요.' });
+    if (permissions.deny?.some((entry) => entry === 'mcp__lubyanka__workflow' || entry === 'mcp__lubyanka__*'))
+      throw conflict('프로젝트가 지정한 기존 workflow 거부 정책과 충돌합니다.', '.claude/settings.local.json의 permissions.deny에서 mcp__lubyanka__workflow 항목을 확인하세요.');
+    if (permissions.allow !== undefined && !Array.isArray(permissions.allow))
+      throw refusal('SESSION-INSTALL-CONFIG', 'INPUT', '세션 설정을 읽을 수 없습니다', { cause: '.claude/settings.local.json의 permissions.allow가 배열이 아닙니다.', next: '.claude/settings.local.json의 permissions.allow를 배열로 고친 뒤 같은 명령을 다시 실행하세요.' });
+    const allow = (permissions.allow ??= []);
+    if (!allow.includes('mcp__lubyanka__workflow')) allow.push('mcp__lubyanka__workflow');
+  }
   const mcp = parse('.mcp.json', mcpFile.text);
   mcp.mcpServers ??= {};
   const server = { command: '/bin/sh', args: ['-c', serveCommand] };
@@ -101,12 +114,12 @@ function render(root, workspace, settingsFile, mcpFile) {
 
 // Registers the hooks in the session folder's `.claude/settings.local.json` and the tool server in its `.mcp.json`,
 // keeping what is there. `receipt` is what the package kept from an earlier install.
-export async function install({ roots: [root], workspace, receipt = {} }) {
+export async function install({ roots: [root], workspace, allowWorkflow = false, receipt = {} }) {
   const dir = await projectDir(workspace);
   const settingsPath = join(dir, 'settings.local.json');
   const mcpPath = join(workspace, '.mcp.json');
   const [settings, mcp] = [await existing(settingsPath), await existing(mcpPath)];
-  const contents = render(root, workspace, settings, mcp);
+  const contents = render(root, workspace, allowWorkflow, settings, mcp);
   const paths = declaration.configPaths.slice().sort();
   const previous = [settings, mcp];
   const generated = {};

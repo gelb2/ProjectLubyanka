@@ -500,7 +500,7 @@ test('agy quota and login errors are classified as unavailable', async () => {
   }
 });
 
-test('a three-provider pool picks reviewers and falls back across providers', () => {
+test('a three-provider pool picks reviewers and falls back across providers', async () => {
   assert.deepEqual(providerPoolOf({}),['codex','claude']);
   assert.deepEqual(providerPoolOf({providers:['claude','agy','codex']}),['claude','agy','codex']);
   for (const bad of [[],['claude','claude'],['gemini'],'claude',{}]) assert.throws(()=>providerPoolOf({providers:bad}),/providers/u,JSON.stringify(bad));
@@ -509,6 +509,8 @@ test('a three-provider pool picks reviewers and falls back across providers', ()
   assert.equal(otherProvider('codex'),'claude');
   assert.equal(otherProvider('claude'),'codex');
   assert.equal(otherProvider('agy'),'claude');
+  assert.equal(otherProvider('agy',['agy','codex']),'codex');
+  assert.equal(otherProvider('claude',['claude','agy']),'agy');
   const pool = ['claude','agy','codex'];
   assert.equal(pickReviewer('claude',pool),'agy');
   assert.equal(pickReviewer('agy',pool),'claude');
@@ -523,6 +525,58 @@ test('a three-provider pool picks reviewers and falls back across providers', ()
     assert.equal(otherProvider('codex'),'claude');
   } finally { useProviderPool({}); }
   assert.deepEqual(currentProviderPool(),['codex','claude']);
+  // Three-provider fallback: claude quota -> agy quota -> codex succeeds; all three quota -> waits listing all three.
+  const quotaErr = name => Object.assign(new Unavailable(name + '/quota'), { code: 'PROVIDER_QUOTA' });
+  const tried = [];
+  const fellThrough = assign('claude', name => {
+    tried.push(name);
+    if (name !== 'codex') throw quotaErr(name);
+    return { ok: name };
+  }, { pool });
+  assert.equal(fellThrough.provider, 'codex');
+  assert.deepEqual(tried, ['claude', 'claude', 'agy', 'codex']);
+  const allTried = [];
+  assert.throws(() => assign('claude', name => { allTried.push(name); throw quotaErr(name); }, { pool }),
+    error => error.code === waitingForProvider && /claude\(.*agy\(.*codex\(/u.test(error.message));
+  assert.deepEqual(allTried, ['claude', 'claude', 'agy', 'codex']);
+  // auditCandidate ignores stale ambient useProviderPool state both with explicit pool and with default fallback.
+  try {
+    useProviderPool({ providers: ['agy'] });
+    const fake = await standIns({ codex: { default: 'ok' }, claude: { default: 'ok' } });
+    try {
+      let caught;
+      try { auditCandidate('/nowhere', { provider: 'claude' }, { measurements: { paths: ['a.js'] }, scope: { read: [] } }, [], undefined, ['codex', 'claude']); }
+      catch (error) { caught = error; }
+      assert.equal(caught?.assignment?.provider, 'codex');
+      caught = undefined;
+      try { auditCandidate('/nowhere', { provider: 'claude' }, { measurements: { paths: ['a.js'] }, scope: { read: [] } }); }
+      catch (error) { caught = error; }
+      assert.equal(caught?.assignment?.provider, 'codex');
+    } finally { await fake.done(); }
+  } finally { useProviderPool({}); }
+});
+
+test('agy oneShot fails closed on missing step_type, unknown stream events, and confined isolation objects', async () => {
+  assert.throws(() => oneShot('agy', 'i', {}, [], { root: '/tmp' }), e => e.refusalCode === 'PROVIDER-AGY-CONFINED');
+  const {writeFileSync,chmodSync,realpathSync,mkdtempSync,rmSync} = await import('node:fs');
+  for (const [label, line] of [
+    ['missing step_type', JSON.stringify({ event: 'step_update', step_update: {} })],
+    ['unknown event', JSON.stringify({ event: 'tool_call', name: 'bash' })],
+  ]) {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'provider-agy-closed-')));
+    const lines = [line, JSON.stringify({ event: 'result', result: agyOk })].join('\n');
+    writeFileSync(join(dir, 'agy'), `#!${process.execPath}
+const fs=require('node:fs'), cp=require('node:child_process');
+fs.readFileSync(0);
+const h = JSON.parse(fs.readFileSync(process.cwd()+'/.agents/hooks.json','utf8'));
+for (const entry of Object.values(h)) for (const pre of entry.PreInvocation ?? []) cp.execSync(pre.command, { stdio: 'ignore' });
+console.log(${JSON.stringify(lines)});
+`);
+    chmodSync(join(dir, 'agy'), 0o755);
+    const prior = process.env.PATH; process.env.PATH = dir + ':' + prior;
+    try { assert.throws(() => oneShot('agy', 'i', {}), e => e.refusalCode === 'PROVIDER-TOOL-CALL', label); }
+    finally { process.env.PATH = prior; rmSync(dir, { recursive: true, force: true }); takeCalls(); }
+  }
 });
 
 test('budget limits refuse before a call and fail closed on cost', () => {
