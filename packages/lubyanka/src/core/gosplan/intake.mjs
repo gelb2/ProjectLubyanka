@@ -16,7 +16,7 @@ import { approvalOf, archiveFor, basisOf, carriedRecord, carryVersion, eligible,
 import { amendmentKind, askedReads, askedWrites, workerSpace } from '../sharashka/worker-space.mjs';
 import { lockedPacket } from '../sharashka/worker.mjs';
 import { validateGost, validateScope } from '../shared/pipeline-contract.mjs';
-import { assign, oneShot, providerModelsOf, useProviderModels } from '../shared/provider.mjs';
+import { assign, currentProviderPool, oneShot, providerModelsOf, providerPoolOf, useProviderModels, useProviderPool } from '../shared/provider.mjs';
 import { refusal, SAME } from '../shared/refusal.mjs';
 
 const axes = ['boundary','compatibility','ownership','method','acceptance'];
@@ -209,11 +209,12 @@ function scout(root,config,prompt,packet) {
     if (result.exitCode!==0) throw refusal('INTAKE-SCOUT-RUN', 'ENVIRONMENT', '읽기 전용 정찰기 실행 실패', {cause: '정찰 명령이 0이 아닌 값으로 끝났습니다.', next: '통합 브랜치 설정의 intakeScout 명령을 직접 실행해 실패 원인을 고친 뒤 같은 명령을 다시 실행하세요.'});
     return json(result.stdout,'정찰기 출력');
   }
+  useProviderPool(config);
   useProviderModels(config);
-  return assign('codex',provider=>oneShot(provider,prompt,packet),{lead:'정찰을 마칠 수 없습니다',again:'같은 명령을 다시 실행하세요'}).response;
+  return assign(currentProviderPool()[0],provider=>oneShot(provider,prompt,packet),{lead:'정찰을 마칠 수 없습니다',again:'같은 명령을 다시 실행하세요'}).response;
 }
 
-const askDocuments=(prompt,packet)=>assign('codex',provider=>oneShot(provider,prompt,packet),
+const askDocuments=(prompt,packet)=>assign(currentProviderPool()[0],provider=>oneShot(provider,prompt,packet),
   {lead:'문서 초안을 마칠 수 없습니다',again:'같은 명령을 다시 실행하세요'}).response.documents;
 
 async function markAppliedAmendments(root,targets) {
@@ -308,6 +309,7 @@ async function makeDraft(root,state,control,attempt) {
   }
   const ownerConfig=json(baseFile(root,state.baseline,'lubyanka.json'),'기준 설정');
   providerModelsOf(ownerConfig);
+  useProviderPool(ownerConfig);
   const paths=new Set(), writes=new Set();
   for (const [index,key] of keys.entries()) {
     const scope = validateScope(scopes[key],policy,mapped.parts[index],path=>amendmentKind(path,ownerConfig.contract));
@@ -639,8 +641,9 @@ export async function intake(root, action, path) {
         const askedAgain=async(prompt,data,retry)=>{
           const sent=retry ? {...packet,...data} : packet;
           const response=scout(root,config,prompt,sent);
+          useProviderPool(config);
           useProviderModels(config);
-          return response.documents ?? assign('codex',provider=>oneShot(provider,prompt,sent),
+          return response.documents ?? assign(currentProviderPool()[0],provider=>oneShot(provider,prompt,sent),
             {lead:'문서 초안을 마칠 수 없습니다',again:'같은 명령을 다시 실행하세요'}).response.documents;
         };
         const asked=await documentProposal(targets,await askedAgain(documentPrompt),{

@@ -1,0 +1,62 @@
+{
+  "note": "PreToolUse of the package's own workflow tool",
+  "raw": {
+    "session_id": "c1a00000-0000-4000-8000-000000000001",
+    "transcript_path": "/work/transcript.jsonl",
+    "cwd": "/work/project",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "mcp__lubyanka__workflow",
+    "tool_input": {
+      "session": "afc847dc3c5eda957cb63a4c17fbdc5317e783178a1064f5612184287c67ffe2",
+      "action": "status"
+    },
+    "tool_use_id": "toolu_02"
+  },
+  "registration": {
+    "root": "/work/project",
+    "workspace": "/work/project"
+  },
+  "event": {
+    "port": 1,
+    "product": "claude",
+    "kind": "tool-before",
+    "session": {
+      "id": "9f8a375c81beeec7c3f1cec6901efc842821e198191e9284af3e955a64c9a6ee",
+      "native": "c1a00000-0000-4000-8000-000000000001",
+      "agent": null
+    },
+    "turn": {
+      "native": null
+    },
+    "cwd": "/work/project",
+    "workspace": "/work/project",
+    "roots": [
+      "/work/project"
+    ],
+    "profile": "managed",
+    "mode": {
+      "permission": "default"
+    },
+    "tool": {
+      "class": "package",
+      "name": "mcp__lubyanka__workflow",
+      "package": {
+        "tool": "workflow",
+        "args": {
+          "session": "afc847dc3c5eda957cb63a4c17fbdc5317e783178a1064f5612184287c67ffe2",
+          "action": "status"
+        }
+      },
+      "call": "toolu_02"
+    }
+  },
+  "outputs": [
+    {
+      "decision": {
+        "verdict": "pass"
+      },
+      "output": {}
+    }
+  ]
+}

@@ -1,0 +1,73 @@
+{
+  "note": "Stop as Claude Code delivers it",
+  "raw": {
+    "session_id": "c1a00000-0000-4000-8000-000000000001",
+    "transcript_path": "/work/transcript.jsonl",
+    "cwd": "/work/project",
+    "permission_mode": "default",
+    "hook_event_name": "Stop",
+    "stop_hook_active": false
+  },
+  "registration": {
+    "root": "/work/project",
+    "workspace": "/work/project"
+  },
+  "event": {
+    "port": 1,
+    "product": "claude",
+    "kind": "stop",
+    "session": {
+      "id": "9f8a375c81beeec7c3f1cec6901efc842821e198191e9284af3e955a64c9a6ee",
+      "native": "c1a00000-0000-4000-8000-000000000001",
+      "agent": null
+    },
+    "turn": {
+      "native": null
+    },
+    "cwd": "/work/project",
+    "workspace": "/work/project",
+    "roots": [
+      "/work/project"
+    ],
+    "profile": "managed",
+    "mode": {
+      "permission": "default"
+    },
+    "stop": {
+      "continued": false,
+      "lastMessage": null,
+      "pending": {
+        "background": 0,
+        "scheduled": 0
+      }
+    }
+  },
+  "outputs": [
+    {
+      "decision": {
+        "verdict": "pass"
+      },
+      "output": {}
+    },
+    {
+      "decision": {
+        "verdict": "hold",
+        "reason": "unfinished"
+      },
+      "output": {
+        "decision": "block",
+        "reason": "unfinished"
+      }
+    },
+    {
+      "decision": {
+        "verdict": "deny",
+        "reason": "no"
+      },
+      "output": {
+        "decision": "block",
+        "reason": "no"
+      }
+    }
+  ]
+}

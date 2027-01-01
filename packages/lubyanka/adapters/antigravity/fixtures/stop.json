@@ -1,0 +1,73 @@
+{
+  "note": "Stop as Antigravity delivers it",
+  "raw": {
+    "conversationId": "a9b00000-0000-4000-8000-000000000001",
+    "invocationId": "inv-0001",
+    "cwd": "/work/project",
+    "hookEventName": "Stop",
+    "continuationActive": false,
+    "fullyIdle": false
+  },
+  "registration": {
+    "root": "/work/project",
+    "workspace": "/work/project"
+  },
+  "event": {
+    "port": 1,
+    "product": "antigravity",
+    "kind": "stop",
+    "session": {
+      "id": "e8b9e77a62ff5af02586941d7b3ed8d8d96977b06604048aad86eedf0c136e5f",
+      "native": "a9b00000-0000-4000-8000-000000000001",
+      "agent": null
+    },
+    "turn": {
+      "native": "inv-0001"
+    },
+    "cwd": "/work/project",
+    "workspace": "/work/project",
+    "roots": [
+      "/work/project"
+    ],
+    "profile": "managed",
+    "mode": {
+      "permission": null
+    },
+    "stop": {
+      "continued": false,
+      "lastMessage": null,
+      "pending": {
+        "background": 1,
+        "scheduled": 0
+      }
+    }
+  },
+  "outputs": [
+    {
+      "decision": {
+        "verdict": "pass"
+      },
+      "output": {}
+    },
+    {
+      "decision": {
+        "verdict": "hold",
+        "reason": "unfinished"
+      },
+      "output": {
+        "decision": "continue",
+        "reason": "unfinished"
+      }
+    },
+    {
+      "decision": {
+        "verdict": "deny",
+        "reason": "blocked"
+      },
+      "output": {
+        "decision": "continue",
+        "reason": "blocked"
+      }
+    }
+  ]
+}

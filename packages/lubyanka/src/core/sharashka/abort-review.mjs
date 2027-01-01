@@ -5,7 +5,8 @@ import { gitText, hostLimitsOf, runLab } from '../shared/lab.mjs';
 import { repoPath } from '../shared/pipeline-contract.mjs';
 import { hasText } from '../shared/project.mjs';
 import { hostAnalysis, sourceImports } from '../../../source-analysis.mjs';
-import { assign, bothCommands, oneShot, otherProvider } from '../shared/provider.mjs';
+import { assign, bothCommands, currentProviderPool, isSupportedProvider, oneShot, pickReviewer } from '../shared/provider.mjs';
+import { refusal } from '../shared/refusal.mjs';
 import { workerScope, workerSpace } from './worker-space.mjs';
 
 const reasons = new Set(['TYPE_IMPOSSIBLE','MISSING_DEPENDENCY','AXIOM_CONFLICT','UNDER_SCOPED']);
@@ -76,8 +77,10 @@ export function assessAbort(root,ledger,task,locked,claim,provider) {
   const checks=hostAnalysis(root,settingsCommit(root,ledger),'abortProof',{...packet,tree:task.head});
   if (checks!==undefined) packet.independentProof=checks;
   const instruction=abortInstruction(locked['clarified_axioms.json'].actions);
-  const preferred=provider==='claude' ? 'codex' : otherProvider('codex');
   useModelsFor(root,ledger);
+  const pool = currentProviderPool();
+  const preferred = isSupportedProvider(provider) ? pickReviewer(provider, pool) : (pool.includes('claude') ? 'claude' : pool[0]);
+  if (!preferred) throw refusal('PROVIDER-SELF-JUDGE', 'POLICY', '후보를 쓴 제공자는 그 후보를 감찰할 수 없습니다.', { cause: `${provider} 외의 감찰 제공자가 현재 providers 풀에 없습니다.`, next: '통합 브랜치의 lubyanka.json에서 providers에 작성자와 다른 제공자를 추가한 뒤 같은 명령을 다시 실행하세요.' });
   const {response,...assignment}=assign(preferred,name=>oneShot(name,instruction,packet,[],undefined,locked['worker-limits.json']?.audit_timeout!==undefined ? {timeout:locked['worker-limits.json'].audit_timeout} : undefined),{not:provider,lead:'실행 불가 심사를 마칠 수 없습니다',why:bothCommands});
   if (Object.keys(response ?? {}).sort().join(',')!=='coord,evidence,verdict' || !['VALID_ABORT','FAKE_ABORT'].includes(response.verdict) ||
       response.coord!==claim.blocking_coord || !line(response.evidence) || response.verdict==='VALID_ABORT' && coord.missing) throw Error('항명 감찰의 좌표·판정·근거가 유효하지 않습니다.');

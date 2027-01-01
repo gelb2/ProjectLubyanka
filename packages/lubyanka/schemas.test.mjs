@@ -11,7 +11,7 @@ import {
 const hex = char => char.repeat(64);
 const intake = () => ({
   version: 1, id: 'ORDER-1', revision: 1, original_sha256: hex('a'),
-  allowed_changes: ['src/a.txt'], forbidden: ['docs'], fixed_baselines: [{ path: 'base.txt', sha256: hex('b') }],
+  allowed_changes: ['src', 'b.txt'], forbidden: ['docs'], fixed_baselines: [{ path: 'base.txt', sha256: hex('b') }],
   completion_criteria: ['tests pass'], capability_requirements: ['node'],
 });
 const refused = (fn, code) => assert.throws(fn, error => error.refusalCode === code, code);
@@ -83,13 +83,23 @@ test('delivery and receipt schemas: positive and negative', () => {
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('builder rejects traversal, symlinks and missing files', () => {
+test('builder rejects traversal, symlinks, out-of-scope, forbidden, empty allowed_changes, and missing files', () => {
   const root = workspace();
   try {
+    mkdirSync(join(root, 'docs'));
+    writeFileSync(join(root, 'docs/secret.md'), 'nope');
+    writeFileSync(join(root, 'extra.txt'), 'out');
     symlinkSync(join(root, 'b.txt'), join(root, 'link.txt'));
     symlinkSync(join(root, 'src'), join(root, 'linkdir'));
-    const build = path => () => buildTaskDelivery({ root, project: 'p', intake: intake(), intakeBytes: '{}', producer, qa, paths: [path], clock });
+    const allAllowed = { ...intake(), allowed_changes: ['b.txt', 'src', 'link.txt', 'linkdir', 'missing.txt'] };
+    const build = (path, order = allAllowed) => () => buildTaskDelivery({ root, project: 'p', intake: order, producer, qa, paths: [path], clock });
     refused(build('../x'), 'CONTRACT-PATH-UNSAFE');
+    refused(build('docs/secret.md', intake()), 'DELIVERY-PATH-FORBIDDEN');
+    refused(build('DOCS/secret.md', intake()), 'DELIVERY-PATH-FORBIDDEN');
+    refused(build('extra.txt', intake()), 'DELIVERY-PATH-OUTSIDE-SCOPE');
+    refused(build('b.txt', { ...intake(), allowed_changes: [] }), 'DELIVERY-PATH-OUTSIDE-SCOPE');
+    refused(() => buildTaskDelivery({ root, project: 'p', intake: intake(), producer, qa, paths: [], clock }), 'DELIVERY-PATHS-INVALID');
+    refused(() => buildTaskDelivery({ root, project: 'p', intake: intake(), producer, qa, paths: null, clock }), 'DELIVERY-PATHS-INVALID');
     refused(build('link.txt'), 'DELIVERY-FILE-UNSAFE');
     refused(build('linkdir/a.txt'), 'DELIVERY-FILE-UNSAFE');
     refused(build('missing.txt'), 'DELIVERY-FILE-UNSAFE');
@@ -104,14 +114,19 @@ test('bundle hash is order independent and canonicalJson sorts keys', () => {
   assert.equal(canonicalJson({ b: [1, { d: 1, c: 2 }], a: 'x' }), '{"a":"x","b":[1,{"c":2,"d":1}]}');
 });
 
-test('deterministic build -> receipt roundtrip, and tamper detection', () => {
+test('deterministic build -> receipt roundtrip, canonical intake hash, and tamper detection', () => {
   const root = workspace();
   try {
-    const args = { root, project: 'p', intake: intake(), intakeBytes: Buffer.from('{}'), producer, qa, paths: ['b.txt', 'src/a.txt'], commit: 'd'.repeat(40), clock };
+    const order = intake();
+    const reordered = Object.fromEntries(Object.entries(order).reverse());
+    const args = { root, project: 'p', intake: order, producer, qa, paths: ['b.txt', 'src/a.txt'], commit: 'd'.repeat(40), clock };
     const delivery = buildTaskDelivery(args);
-    assert.equal(canonicalJson(delivery), canonicalJson(buildTaskDelivery(args)));
+    assert.equal(canonicalJson(delivery), canonicalJson(buildTaskDelivery({ ...args, intake: reordered })));
+    assert.equal(delivery.intake.canonical_sha256, sha256Bytes(Buffer.from(canonicalJson(order))));
     assert.deepEqual(delivery.files.map(f => f.path), ['b.txt', 'src/a.txt']);
     assert.equal(delivery.produced_at, '2027-01-01T00:00:00.000Z');
+    refused(() => validateTaskDelivery({ ...delivery, files: [delivery.files[0], delivery.files[0]] }), 'DELIVERY-DUPLICATE-PATH');
+    refused(() => validateTaskDelivery({ ...delivery, files: [{ ...delivery.files[0], path: '../escape.txt' }] }), 'CONTRACT-PATH-UNSAFE');
     const deliveryBytes = Buffer.from(JSON.stringify(delivery));
     const issue = () => verifyAndIssueReceipt({ root, deliveryBytes, recipient: 'me', receivedCommit: 'e'.repeat(40), clock });
     const receipt = issue();

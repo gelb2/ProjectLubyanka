@@ -1,0 +1,68 @@
+{
+  "note": "PreToolUse of an edit tool in Claude Code",
+  "raw": {
+    "session_id": "c1a00000-0000-4000-8000-000000000001",
+    "turn_id": "turn-edit-1",
+    "transcript_path": null,
+    "cwd": "/work/project",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "MultiEdit",
+    "tool_input": {
+      "file_path": "/work/project/src/app.mjs"
+    },
+    "tool_use_id": "toolu_edit_1"
+  },
+  "registration": {
+    "root": "/work/project",
+    "workspace": "/work/project"
+  },
+  "event": {
+    "port": 1,
+    "product": "claude",
+    "kind": "tool-before",
+    "session": {
+      "id": "9f8a375c81beeec7c3f1cec6901efc842821e198191e9284af3e955a64c9a6ee",
+      "native": "c1a00000-0000-4000-8000-000000000001",
+      "agent": null
+    },
+    "turn": {
+      "native": "turn-edit-1"
+    },
+    "cwd": "/work/project",
+    "workspace": "/work/project",
+    "roots": [
+      "/work/project"
+    ],
+    "profile": "managed",
+    "mode": {
+      "permission": "default"
+    },
+    "tool": {
+      "class": "edit",
+      "name": "MultiEdit",
+      "call": "toolu_edit_1"
+    }
+  },
+  "outputs": [
+    {
+      "decision": {
+        "verdict": "pass"
+      },
+      "output": {}
+    },
+    {
+      "decision": {
+        "verdict": "deny",
+        "reason": "locked path"
+      },
+      "output": {
+        "hookSpecificOutput": {
+          "hookEventName": "PreToolUse",
+          "permissionDecision": "deny",
+          "permissionDecisionReason": "locked path"
+        }
+      }
+    }
+  ]
+}

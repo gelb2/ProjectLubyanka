@@ -11,7 +11,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const adapters = declaredAdapters(here);
 
 test('every declared adapter names its folder, takes the port version and ships fixtures', () => {
-  assert.ok(adapters.length >= 1);
+  assert.deepEqual(adapters.map(({ id }) => id), ['antigravity', 'claude', 'codex']);
   for (const { id, dir, declaration } of adapters) {
     assert.equal(declaration.sessionPort, 1, id);
     assert.equal(typeof declaration.events, 'object', id);
@@ -41,9 +41,10 @@ for (const adapter of adapters) {
   }
   test(adapter.id + ' · an event without a session id, or of a kind it does not take, is refused', () => {
     const raw = JSON.parse(readFileSync(join(dir, 'stop.json'), 'utf8')).raw;
-    const { session_id: _, ...anonymous } = raw;
+    const { session_id: _a, conversationId: _b, ...anonymous } = raw;
     assert.throws(() => mod.toEvent(anonymous), /세션 식별자가 없습니다/u);
-    assert.throws(() => mod.toEvent({ ...raw, hook_event_name: 'NoSuchEvent' }), /지원하지 않는 세션 이벤트입니다/u);
+    const nameKey = 'hookEventName' in raw ? 'hookEventName' : 'hook_event_name';
+    assert.throws(() => mod.toEvent({ ...raw, [nameKey]: 'NoSuchEvent' }), /지원하지 않는 세션 이벤트입니다/u);
   });
 }
 

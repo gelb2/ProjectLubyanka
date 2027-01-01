@@ -5,7 +5,7 @@ import { performance } from 'node:perf_hooks';
 import { createHash } from 'node:crypto';
 import { accessSync, constants, statSync } from 'node:fs';
 import { delimiter, isAbsolute } from 'node:path';
-import { mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { refusal, SAME } from './refusal.mjs';
@@ -57,11 +57,12 @@ export function providerWaiting(lead, tried, note = '', again = 'execute를 다�
 }
 // Where a call goes after `provider` was unavailable: the other provider, unless the cause is a login or a command that
 // is not there (a refusal), or the other provider is `not` (the one that wrote what is judged: that is a wait).
-export function alternateAfter(provider, error, {not, lead, again, why} = {}) {
+export function alternateAfter(provider, error, {not, lead, again, why, pool = currentProviderPool()} = {}) {
   if (refusesToMove(error)) throw providerRefusal(provider, error, lead, again, why);
-  const alternate = otherProvider(provider);
-  if (alternate !== not) return alternate;
-  if (holdsOn(error)) throw providerWaiting(lead, [[provider, error]], (error?.afterWait ? provider + '는 한도 뒤 다음 모델을 명령이 거부했고 ' : '') + alternate + '는 후보를 쓴 제공자라 맡을 수 없습니다', again);
+  const alternate = pool.find(name => name !== provider && name !== not);
+  if (alternate !== undefined) return alternate;
+  const authorInPool = not !== undefined && pool.includes(not) && not !== provider;
+  if (holdsOn(error)) throw providerWaiting(lead, [[provider, error]], authorInPool ? (error?.afterWait ? provider + '는 한도 뒤 다음 모델을 명령이 거부했고 ' : '') + not + '는 후보를 쓴 제공자라 맡을 수 없습니다' : '', again);
   throw providerRefusal(provider, error, lead, again, why);
 }
 // What ends a call when the other provider did not answer either.
@@ -81,7 +82,23 @@ export function waitedWords(since, now = Date.now()) {
 // The model order of each provider: the names passed to its command in turn, '' being the model the command itself
 // chooses. A quota or an overload moves a call to the next name of the same provider with the same input; the host
 // may replace an order with `providerModels` in its lubyanka.json. No attempt is spent by a move (decision 46).
-const defaultModels = {claude: ['', 'claude-opus-5-5'], codex: ['']};
+export const supportedProviders = Object.freeze(['claude', 'codex', 'agy']);
+export const isSupportedProvider = name => supportedProviders.includes(name);
+export const defaultModels = {claude: ['', 'claude-opus-5-5'], codex: [''], agy: ['']};
+const defaultPool = Object.freeze(['codex', 'claude']);
+// The providers a call may move between. The default keeps the two-provider behavior; a host may list up to all three.
+export function providerPoolOf(config) {
+  const value = config?.providers;
+  if (value === undefined) return [...defaultPool];
+  if (!Array.isArray(value) || !value.length || new Set(value).size !== value.length || !value.every(isSupportedProvider)) {
+    throw refusal('PROVIDER-POOL-SHAPE', 'POLICY', 'lubyanka.json의 providers는 겹치지 않는 제공자 이름(claude, codex, agy)의 비어 있지 않은 배열이어야 합니다.', { cause: SAME, next: '통합 브랜치의 lubyanka.json에서 providers를 고치거나 지우세요.' });
+  }
+  return [...value];
+}
+let activePool = [...defaultPool];
+export function useProviderPool(config) { activePool = providerPoolOf(config); return [...activePool]; }
+export const currentProviderPool = () => [...activePool];
+export const pickReviewer = (author, pool = currentProviderPool()) => pool.find(name => name !== author);
 const modelName = /^(?:[A-Za-z0-9][A-Za-z0-9._:\/-]{0,99})?$/u;
 export function providerModelsOf(config) {
   const value = config?.providerModels;
@@ -89,7 +106,7 @@ export function providerModelsOf(config) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw refusal('PROVIDER-MODELS-SHAPE', 'POLICY', 'lubyanka.json의 providerModels는 {"claude":[...],"codex":[...]} 형태의 객체여야 합니다.', { cause: SAME, next: '모델 이름 문자열의 배열을 제공자 이름 아래에 적으세요.' });
   const order = structuredClone(defaultModels);
   for (const [name, list] of Object.entries(value)) {
-    if (!Object.hasOwn(defaultModels, name)) throw refusal('PROVIDER-MODELS-NAME', 'POLICY', `lubyanka.json의 providerModels에 알 수 없는 제공자 ${JSON.stringify(name)}가 있습니다. claude와 codex만 쓸 수 있습니다.`, { cause: SAME, next: '통합 브랜치의 lubyanka.json에서 providerModels를 고치거나 지우세요.' });
+    if (!Object.hasOwn(defaultModels, name)) throw refusal('PROVIDER-MODELS-NAME', 'POLICY', `lubyanka.json의 providerModels에 알 수 없는 제공자 ${JSON.stringify(name)}가 있습니다. claude, codex, agy만 쓸 수 있습니다.`, { cause: SAME, next: '통합 브랜치의 lubyanka.json에서 providerModels를 고치거나 지우세요.' });
     if (!Array.isArray(list) || !list.length || !list.every(row => typeof row === 'string' && modelName.test(row)) || new Set(list).size !== list.length) {
       throw refusal('PROVIDER-MODELS-LIST', 'POLICY', `lubyanka.json의 providerModels.${name}는 겹치지 않는 모델 이름 문자열의 비어 있지 않은 배열이어야 합니다(빈 문자열은 명령의 기본 모델, 이름은 영문자·숫자로 시작하고 영문자·숫자와 . _ : / - 만 씁니다).`, { cause: SAME, next: '통합 브랜치의 lubyanka.json에서 providerModels를 고치거나 지우세요.' });
     }
@@ -148,7 +165,10 @@ export async function withModelsAsync(provider, invoke, models, onMove) {
     catch (error) { if (!(error instanceof Unavailable) || !walk.failed(error)) throw endOfWalk(error, walk); onMove?.(); }
   }
 }
-export const otherProvider = name => name === 'codex' ? 'claude' : 'codex';
+export function otherProvider(name, pool = currentProviderPool()) {
+  if (name === 'agy' && pool.includes('claude')) return 'claude';
+  return pickReviewer(name, pool) ?? pool[0];
+}
 
 // The ledger records which file answered as a provider. A substitute on PATH has another path and digest.
 const executables = new Map();
@@ -182,37 +202,141 @@ const counted = (target, key, value) => { if (Number.isFinite(value)) target[key
 // A quota, an overload or a timeout moves the call to the other provider, unless that one is `not` (the provider that wrote
 // the candidate a review judges). Every provider out of reach for those causes ends in a wait; a lost login or a missing
 // command ends in a refusal at once (decisions 49 and 51). `lead` names the call in what the user reads.
-export function assign(preferred, invoke, {not, lead = '모델 호출을 마칠 수 없습니다', again, why} = {}) {
-  if (!['codex', 'claude'].includes(preferred)) throw refusal('PROVIDER-UNSUPPORTED', 'INTERNAL', '지원하지 않는 모델 제공자입니다.', { cause: SAME, next: '패키지 결함입니다. 이 문구와 실행한 명령을 함께 보고하세요.' });
+export function assign(preferred, invoke, {not, lead = '모델 호출을 마칠 수 없습니다', again, why, pool = currentProviderPool(), budget, isolatedFallback, authorSessionId} = {}) {
+  if (!isSupportedProvider(preferred)) throw refusal('PROVIDER-UNSUPPORTED', 'INTERNAL', '지원하지 않는 모델 제공자입니다.', { cause: SAME, next: '패키지 결함입니다. 이 문구와 실행한 명령을 함께 보고하세요.' });
+  if (!pool.includes(preferred)) throw refusal('PROVIDER-NOT-IN-POOL', 'POLICY', '요청한 제공자가 활성 풀에 없습니다.', { cause: `${preferred}는 현재 providers 풀(${pool.join(', ')})에 없습니다.`, next: '통합 브랜치의 lubyanka.json에서 providers에 해당 제공자를 추가한 뒤 같은 명령을 다시 실행하세요.' });
+  const members = pool;
+  const alone = isolatedFallback === true && not !== undefined && !members.some(name => name !== not);
+  if (alone && (typeof authorSessionId !== 'string' || !authorSessionId)) throw refusal('PROVIDER-AUTHOR-SESSION', 'POLICY', '같은 제공자의 격리 감찰에는 후보를 쓴 세션의 ID가 필요합니다.', { cause: 'isolatedFallback이 켜졌지만 authorSessionId가 비어 있습니다.', next: '후보를 쓴 세션의 ID를 authorSessionId로 넘기세요.' });
+  let start = preferred;
+  if (not !== undefined && preferred === not && !alone) {
+    start = members.find(name => name !== not);
+    if (start === undefined) throw refusal('PROVIDER-SELF-JUDGE', 'POLICY', '후보를 쓴 제공자는 그 후보를 감찰할 수 없습니다.', { cause: `${not}만 쓸 수 있고 isolatedFallback이 꺼져 있습니다.`, next: '통합 브랜치의 lubyanka.json에서 providers에 작성자와 다른 제공자를 추가한 뒤 같은 명령을 다시 실행하세요.' });
+  }
   takeCalls();
-  const recorded = result => { const calls = takeCalls(); return calls.length ? { ...result, calls } : result; };
-  const answered = provider => { const {value, ...record} = withModels(provider, invoke); return {provider, response: value, executable: providerExecutable(provider), ...record}; };
+  const spent = {calls: budget?.used_calls ?? 0, cost: budget?.used_cost_usd ?? 0};
+  const overBudget = cause => refusal('PROVIDER-BUDGET-EXCEEDED', 'POLICY', '모델 호출 예산을 넘었습니다.', { cause, next: '예산 한도를 올리거나 다음 실행에서 다시 시도하세요.' });
+  const reportsCost = new Set(['claude']);
+  const guarded = (name, model) => {
+    if (budget?.max_calls !== undefined && spent.calls >= budget.max_calls) throw overBudget(`호출 ${spent.calls}회가 한도 ${budget.max_calls}회에 닿았습니다.`);
+    if (budget?.max_cost_usd !== undefined && spent.cost >= budget.max_cost_usd) throw overBudget(`누적 비용 ${spent.cost}달러가 한도 ${budget.max_cost_usd}달러에 이미 닿았습니다.`);
+    if (budget?.max_cost_usd !== undefined && !reportsCost.has(name)) throw overBudget(`${name}은 비용을 보고하지 않아 max_cost_usd 한도 ${budget.max_cost_usd}달러를 지킬 수 없습니다.`);
+    spent.calls++;
+    const before = finished.length;
+    const value = invoke(name, model);
+    if (budget?.max_cost_usd !== undefined) {
+      const cost = finished.length > before ? finished.at(-1).cost_usd : undefined;
+      if (!Number.isFinite(cost)) throw overBudget(`${name}이 비용을 보고하지 않아 한도 ${budget.max_cost_usd}달러를 지킬 수 없습니다.`);
+      spent.cost += cost;
+      if (spent.cost > budget.max_cost_usd) throw overBudget(`비용 ${spent.cost}달러가 한도 ${budget.max_cost_usd}달러를 넘었습니다.`);
+    }
+    return value;
+  };
+  const recorded = result => {
+    const calls = takeCalls();
+    const done = { ...result, ...(calls.length ? { calls } : {}), ...(budget ? { budgetSpent: { calls: spent.calls, cost_usd: spent.cost } } : {}) };
+    if (!alone || done.provider !== preferred) return done;
+    const reviewSessionId = calls.findLast(call => typeof call.session_id === 'string' && call.session_id)?.session_id;
+    if (!reviewSessionId || reviewSessionId === authorSessionId) throw refusal('PROVIDER-SELF-SESSION', 'POLICY', '후보를 쓴 세션이 같은 세션에서 감찰할 수 없습니다.', { cause: `${reviewSessionId ? '감찰 세션 ID가 작성 세션 ID와 같습니다.' : '감찰 세션 ID를 확인할 수 없습니다.'}`, next: '새 세션에서 감찰을 다시 실행하세요.' });
+    return { ...done, isolatedFallback: { sameProvider: true, authorSessionId, reviewSessionId } };
+  };
+  const answered = provider => { const {value, ...record} = withModels(provider, guarded); return {provider, response: value, executable: providerExecutable(provider), ...record}; };
   try {
-    return recorded({ preferred, ...answered(preferred) });
+    return recorded({ preferred: start, ...answered(start) });
   } catch (error) {
     if (!(error instanceof Unavailable)) throw error;
-    const alternate = alternateAfter(preferred, error, {not, lead, again, why});
-    try { return recorded({ preferred, fallback: error.message, ...answered(alternate) }); }
+    const alternate = alternateAfter(start, error, {not, lead, again, why, pool});
+    try { return recorded({ preferred: start, fallback: error.message, ...answered(alternate) }); }
     catch (second) {
       if (!(second instanceof Unavailable)) throw second;
-      return stopAfter([preferred, error], [alternate, second], {lead, again, why});
+      return stopAfter([start, error], [alternate, second], {lead, again, why});
     }
   }
 }
 
 export function unavailable(reason) {
   if (/(?:unknown|invalid|unsupported|unrecognized|no such) model|model[^.\n]{0,80}(?:not found|does not exist|not available|isn't available|not supported)|issue with the selected model/i.test(reason)) return 'model';
-  if (/rate.limit|quota|usage.limit|out of extra usage|hit your (?:\d+[- ]hour|session|weekly|monthly(?: spend)?) limit/i.test(reason)) return 'quota';
-  if (/not logged in|login required|unauthorized|authentication failed|invalid.*token|please run.*login/i.test(reason)) return 'authentication';
+  if (/antigravity quota|resource_exhausted|rate.limit|quota|usage.limit|out of extra usage|hit your (?:\d+[- ]hour|session|weekly|monthly(?: spend)?) limit/i.test(reason)) return 'quota';
+  if (/not logged in|login required|unauthorized|authentication failed|invalid.*token|please run.*login|agy login|not signed in/i.test(reason)) return 'authentication';
   if (/connection refused|connection reset|connection failed|workspace routing discovery failed|could not connect|service unavailable|server overloaded|stream disconnected|unable to connect|\b(?:502|503|504)\b/i.test(reason)) return 'service';
 }
 
-export function oneShot(provider, instruction, packet, images = [], isolation, { timeout = 180000, model = ambient?.model, moved = ambient?.moved } = {}) {
+// Allowlisted environment for agy: drops foreign, XDG, and API-billing keys so only the local CLI session runs.
+const agyEnvKeys = ['PATH', 'HOME', 'TMPDIR', 'USER', 'LOGNAME', 'LANG', 'LC_ALL', 'SSL_CERT_FILE', 'NO_COLOR', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY'];
+function agyEnv() {
+  const env = {};
+  for (const key of agyEnvKeys) if (process.env[key] !== undefined) env[key] = process.env[key];
+  return env;
+}
+const agyDenyToolsHook = () => JSON.stringify({
+  'lubyanka-deny-tools': {
+    PreToolUse: [{
+      matcher: '*',
+      hooks: [{
+        type: 'command',
+        command: `${JSON.stringify(process.execPath)} -e 'const d=JSON.parse(require("node:fs").readFileSync(0,"utf8"));console.log(JSON.stringify(d.toolCall&&d.toolCall.name==="finish"?{decision:"allow"}:{decision:"deny",reason:"oneShot disallows tools"}))'`,
+      }],
+    }],
+  },
+});
+
+// Antigravity: the instruction and packet go in on stdin via stream-json only; a workspace PreToolUse deny-all
+// hook blocks any tool call before execution (allowing only the schema finish step), and every event stream is checked unconditionally afterward.
+function agyReply(call, input, images, isolation, { dir, timeout, model, jsonSchema }) {
+  if (images.length) throw refusal('PROVIDER-AGY-IMAGES', 'POLICY', 'agy 제공자는 이미지 입력을 받지 않습니다.', { cause: '이 호출에 화면 이미지가 있습니다.', next: 'claude나 codex로 이미지 호출을 보내세요.' });
+  const agentsDir = join(dir, '.agents');
+  mkdirSync(agentsDir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(agentsDir, 'hooks.json'), agyDenyToolsHook() + '\n', { mode: 0o600 });
+  const confinedRun = Boolean(isolation && typeof isolation === 'object');
+  const args = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--disable-slash-commands'];
+  if (!confinedRun) args.push('--sandbox');
+  if (model) args.push('--model', model);
+  if (jsonSchema) args.push('--json-schema', typeof jsonSchema === 'string' ? jsonSchema : JSON.stringify(jsonSchema));
+  const payload = JSON.stringify({ event: 'user', message: { content: input } }) + '\n';
+  const options = { cwd: dir, input: payload, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, timeout, killSignal: 'SIGKILL', env: agyEnv() };
+  checkCancellation();
+  const run = confinedRun ? confined('agy', args, options, isolation) : spawnSync('agy', args, options);
+  if (['ENOENT', 'EACCES', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH'].includes(run.error?.code)) throw Object.assign(new Unavailable('agy/' + run.error.code), {code: run.error.code});
+  if (run.error) throw run.error;
+  const events = [];
+  for (const line of run.stdout.trim().split('\n').filter(Boolean)) {
+    try { events.push(JSON.parse(line)); } catch { /* ignore non-JSON diagnostic lines */ }
+  }
+  const allowedSteps = new Set(['user_input', 'agent_response', 'thinking', 'finish']);
+  if (events.some(e => e?.event === 'step_update' && e.step_update?.step_type && !allowedSteps.has(e.step_update.step_type))) {
+    throw isolation
+      ? refusal('PROVIDER-AUDIT-SESSION', 'ENVIRONMENT', '허용되지 않은 감사 세션 또는 모델 도구 호출입니다.', { cause: '감사 세션이 허용되지 않은 도구를 실행했습니다.', next: '같은 명령을 다시 실행하세요. 되풀이되면 제공자 CLI의 설정이 도구를 켜지 않았는지 확인하고 이 문구를 보고하세요.' })
+      : refusal('PROVIDER-TOOL-CALL', 'ENVIRONMENT', '허용되지 않은 모델 도구 호출입니다.', { cause: '모델 응답의 사건에 명령 실행·도구 호출·웹 검색·파일 변경이 있습니다.', next: '같은 명령을 다시 실행하세요. 되풀이되면 제공자 CLI의 설정이 도구를 켜지 않았는지 확인하고 이 문구를 보고하세요.' });
+  }
+  const resultEvent = events.findLast(e => e?.event === 'result' && e.result && typeof e.result === 'object');
+  const envelope = resultEvent ? resultEvent.result : (events.length === 1 && events[0] && typeof events[0] === 'object' ? events[0] : {});
+  counted(call, 'input_tokens', envelope.usage?.input_tokens);
+  counted(call, 'output_tokens', envelope.usage?.output_tokens);
+  counted(call, 'cached_input_tokens', envelope.usage?.cache_read_tokens);
+  if (typeof envelope.conversation_id === 'string' && envelope.conversation_id) call.session_id = envelope.conversation_id;
+  const provider = 'agy';
+  let response, diagnostic = '';
+  if (envelope.status === 'SUCCESS' && run.status === 0) {
+    if (envelope.structured_output !== undefined && envelope.structured_output !== null) response = typeof envelope.structured_output === 'string' ? envelope.structured_output : JSON.stringify(envelope.structured_output);
+    else if (typeof envelope.response === 'string') response = envelope.response.trim().replace(/^```(?:json)?[ \t]*\n([\s\S]*?)\n?```$/u, '$1');
+  } else diagnostic = String(envelope.error || (run.status === 0 ? envelope.response : '') || run.stderr || '');
+  if (typeof response !== 'string') {
+    const reason = unavailable(diagnostic);
+    if (reason) throw Object.assign(new Unavailable('agy/' + reason), {code: 'PROVIDER_' + reason.toUpperCase()});
+    throw refusal('PROVIDER-RUN-FAILED', 'ENVIRONMENT', `${provider} 실행 실패 (exit ${run.status})`, { cause: '제공자 명령이 비정상으로 끝났고 한도·로그인·과부하로 분류되지 않았습니다.', next: `${provider} 명령을 직접 실행해 오류를 확인한 뒤 같은 명령을 다시 실행하세요.` });
+  }
+  keepReply('agy', response);
+  try { return JSON.parse(response); }
+  catch { throw refusal('PROVIDER-BAD-JSON', 'ENVIRONMENT', '제공자 응답이 JSON이 아닙니다', { cause: 'agy가 반환한 본문을 JSON으로 읽을 수 없습니다.', next: '같은 명령을 다시 실행하세요.' }); }
+}
+
+export function oneShot(provider, instruction, packet, images = [], isolation, { timeout = 180000, model = ambient?.model, moved = ambient?.moved, jsonSchema } = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'lubyanka-model-')));
   const output = join(dir, 'reply.json');
   let input = instruction + '\nReturn a single JSON object without Markdown. Do not invoke tools.\n' + JSON.stringify(packet);
   const call = { provider, model: model || 'default', ...(moved ? { movedFrom: moved.from, moveReason: moved.reason } : {}) }, started = performance.now();
   try {
+    if (provider === 'agy') return agyReply(call, input, images, isolation, { dir, timeout, model, jsonSchema });
     const disabled = ['shell_tool', 'unified_exec', 'apps', 'multi_agent', 'memories', 'skill_search', 'hooks', 'plugins'];
     if (isolation) disabled.push('code_mode_host', 'browser_use', 'computer_use', 'image_generation', 'view_image',
       'multi_agent_v2', 'remote_plugin', 'goals', 'tool_suggest', 'sleep_tool', 'shell_snapshot', 'workspace_dependencies');

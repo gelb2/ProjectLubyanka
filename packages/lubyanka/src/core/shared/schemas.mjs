@@ -145,7 +145,14 @@ export function validateOrderIntake(value) {
 }
 
 export function validateTaskDelivery(value) {
-  return validateAgainstSchema(loadSchema('task-delivery'), value, 'task-delivery');
+  validateAgainstSchema(loadSchema('task-delivery'), value, 'task-delivery');
+  const seen = new Set();
+  for (const file of value.files) {
+    const rel = safeRelative(file.path, 'files');
+    if (seen.has(rel)) throw refusal('DELIVERY-DUPLICATE-PATH', 'INPUT', '납품 파일 목록에 중복 경로가 있습니다', { cause: `files에 ${rel}가 두 번 있습니다.`, next: 'files 목록에서 겹치는 경로를 지운 뒤 같은 명령을 다시 실행하세요.' });
+    seen.add(rel);
+  }
+  return value;
 }
 
 export function validateHandoffReceipt(value) {
@@ -160,7 +167,7 @@ export function computeBundleSha256(files) {
 }
 
 // Reads one file that must be a real file (no link at any level) inside root.
-function readRealFile(root, path, label) {
+export function readSafeFile(root, path, label) {
   const rel = safeRelative(path, label);
   const full = join(root, ...rel.split('/'));
   const unsafe = cause => refusal('DELIVERY-FILE-UNSAFE', 'INPUT', '납품 파일이 안전한 일반 파일이 아닙니다', { cause: `${label}의 ${rel}: ${cause}`, next: '경로가 루트 안의 링크 없는 일반 파일을 가리키게 고친 뒤 같은 명령을 다시 실행하세요.' });
@@ -178,17 +185,38 @@ const stamp = clock => {
   return (now instanceof Date ? now : new Date(now)).toISOString();
 };
 
-export function buildTaskDelivery({ root, project, intake, intakeBytes, producer, qa, paths, commit, clock = () => new Date() }) {
+const normLower = value => value.normalize('NFC').toLowerCase().replace(/\/$/u, '');
+const overlapsForbidden = (path, blocked) => {
+  const a = normLower(path), b = normLower(blocked);
+  return a === b || a.startsWith(b + '/') || b.startsWith(a + '/') || pathsOverlap(path, blocked);
+};
+const withinAllowed = (path, allowed) => {
+  const norm = value => value.normalize('NFC').replace(/\/$/u, '');
+  const p = norm(path);
+  return allowed.some(entry => { const a = norm(entry); return p === a || p.startsWith(a + '/'); });
+};
+
+export function buildTaskDelivery({ root, project, intake, producer, qa, paths, commit, clock = () => new Date() }) {
   validateOrderIntake(intake);
-  const files = [...paths].sort().map(path => {
-    const bytes = readRealFile(root, path, 'paths');
+  if (!Array.isArray(paths) || !paths.length) throw refusal('DELIVERY-PATHS-INVALID', 'INPUT', '납품 파일 경로 목록이 비어 있거나 배열이 아닙니다', { cause: 'paths는 하나 이상의 상대 경로를 담은 배열이어야 합니다.', next: 'paths에 납품할 상대 경로를 하나 이상 넣어 다시 실행하세요.' });
+  const normalized = paths.map(path => safeRelative(path, 'paths'));
+  for (const rel of normalized) {
+    if (intake.forbidden.some(blocked => overlapsForbidden(rel, blocked))) {
+      throw refusal('DELIVERY-PATH-FORBIDDEN', 'INPUT', '금지 경로의 파일은 납품할 수 없습니다', { cause: `paths의 ${rel}가 intake.forbidden과 겹칩니다.`, next: '금지 경로 파일을 paths에서 뺀 뒤 같은 명령을 다시 실행하세요.' });
+    }
+    if (!withinAllowed(rel, intake.allowed_changes)) {
+      throw refusal('DELIVERY-PATH-OUTSIDE-SCOPE', 'INPUT', '허용 범위 밖의 파일은 납품할 수 없습니다', { cause: `paths의 ${rel}가 intake.allowed_changes 밖에 있습니다.`, next: 'intake.allowed_changes 안의 경로만 paths에 넣어 다시 실행하세요.' });
+    }
+  }
+  const files = [...normalized].sort().map(path => {
+    const bytes = readSafeFile(root, path, 'paths');
     return { path, bytes: bytes.length, sha256: sha256Bytes(bytes) };
   });
   const delivery = {
     version: 1,
     project,
     produced_at: stamp(clock),
-    intake: { id: intake.id, revision: intake.revision, original_sha256: intake.original_sha256, canonical_sha256: sha256Bytes(intakeBytes) },
+    intake: { id: intake.id, revision: intake.revision, original_sha256: intake.original_sha256, canonical_sha256: sha256Bytes(Buffer.from(canonicalJson(intake))) },
     producer,
     qa,
     files,
@@ -206,7 +234,7 @@ export function verifyAndIssueReceipt({ root, deliveryBytes, recipient, received
   validateTaskDelivery(delivery);
   if (computeBundleSha256(delivery.files) !== delivery.bundle_sha256) throw refusal('DELIVERY-BUNDLE-MISMATCH', 'INTEGRITY', '납품 묶음 해시가 파일 목록과 다릅니다', { cause: 'bundle_sha256이 files 목록으로 계산한 값과 다릅니다.', next: '납품 기록을 다시 만든 뒤 같은 명령을 다시 실행하세요.' });
   for (const file of delivery.files) {
-    const bytes = readRealFile(root, file.path, 'files');
+    const bytes = readSafeFile(root, file.path, 'files');
     if (bytes.length !== file.bytes || sha256Bytes(bytes) !== file.sha256) throw refusal('DELIVERY-FILE-MISMATCH', 'INTEGRITY', '납품 파일이 기록과 다릅니다', { cause: `${file.path}의 크기나 해시가 납품 기록과 다릅니다.`, next: '파일을 납품 때의 내용으로 되돌리거나 납품 기록을 다시 만든 뒤 같은 명령을 다시 실행하세요.' });
   }
   const receipt = {

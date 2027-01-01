@@ -1,0 +1,84 @@
+{
+  "note": "PreToolUse of the host shell tool",
+  "raw": {
+    "session_id": "c1a00000-0000-4000-8000-000000000001",
+    "transcript_path": "/work/transcript.jsonl",
+    "cwd": "/work/project",
+    "permission_mode": "default",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "ls"
+    },
+    "tool_use_id": "toolu_01"
+  },
+  "registration": {
+    "root": "/work/project",
+    "workspace": "/work/project"
+  },
+  "event": {
+    "port": 1,
+    "product": "claude",
+    "kind": "tool-before",
+    "session": {
+      "id": "9f8a375c81beeec7c3f1cec6901efc842821e198191e9284af3e955a64c9a6ee",
+      "native": "c1a00000-0000-4000-8000-000000000001",
+      "agent": null
+    },
+    "turn": {
+      "native": null
+    },
+    "cwd": "/work/project",
+    "workspace": "/work/project",
+    "roots": [
+      "/work/project"
+    ],
+    "profile": "managed",
+    "mode": {
+      "permission": "default"
+    },
+    "tool": {
+      "class": "shell",
+      "name": "Bash",
+      "shell": {
+        "command": "ls",
+        "background": false
+      },
+      "call": "toolu_01"
+    }
+  },
+  "outputs": [
+    {
+      "decision": {
+        "verdict": "pass"
+      },
+      "output": {}
+    },
+    {
+      "decision": {
+        "verdict": "deny",
+        "reason": "not here"
+      },
+      "output": {
+        "hookSpecificOutput": {
+          "hookEventName": "PreToolUse",
+          "permissionDecision": "deny",
+          "permissionDecisionReason": "not here"
+        }
+      }
+    },
+    {
+      "decision": {
+        "verdict": "ask-user",
+        "reason": "run it?"
+      },
+      "output": {
+        "hookSpecificOutput": {
+          "hookEventName": "PreToolUse",
+          "permissionDecision": "ask",
+          "permissionDecisionReason": "run it?"
+        }
+      }
+    }
+  ]
+}

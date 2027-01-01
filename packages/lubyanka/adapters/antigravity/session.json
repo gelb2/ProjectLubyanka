@@ -1,0 +1,28 @@
+{
+  "sessionPort": 1,
+  "id": "antigravity",
+  "title": "Antigravity",
+  "legacyEntry": false,
+  "events": {
+    "instruction": true,
+    "tool-before": true,
+    "tool-after": false,
+    "stop": true,
+    "session-start": false,
+    "config-change": false
+  },
+  "deny": { "instruction": "user-only", "tool-before": "model" },
+  "askUser": { "modes": ["default", "auto"] },
+  "showsCard": false,
+  "packagePrefix": "mcp__lubyanka__",
+  "tools": [
+    { "name": "run_command", "class": "shell" },
+    { "name": "read_file", "class": "read" },
+    { "name": "write_file", "class": "edit" },
+    { "name": "edit_file", "class": "edit" },
+    { "name": "ask_question", "class": "ask-user", "open": true }
+  ],
+  "programs": ["agy"],
+  "configPaths": [".agents/hooks.json"],
+  "headless": true
+}

@@ -1,0 +1,98 @@
+{
+  "note": "PreInvocation as Antigravity delivers it (protojson camelCase, synthetic content)",
+  "raw": {
+    "conversationId": "a9b00000-0000-4000-8000-000000000001",
+    "invocationId": "inv-0001",
+    "cwd": "/work/project",
+    "hookEventName": "PreInvocation",
+    "lastUserInput": "Set greeting.txt to hello."
+  },
+  "registration": {
+    "root": "/work/project",
+    "workspace": "/work/project"
+  },
+  "event": {
+    "port": 1,
+    "product": "antigravity",
+    "kind": "instruction",
+    "session": {
+      "id": "e8b9e77a62ff5af02586941d7b3ed8d8d96977b06604048aad86eedf0c136e5f",
+      "native": "a9b00000-0000-4000-8000-000000000001",
+      "agent": null
+    },
+    "turn": {
+      "native": "inv-0001"
+    },
+    "cwd": "/work/project",
+    "workspace": "/work/project",
+    "roots": [
+      "/work/project"
+    ],
+    "profile": "managed",
+    "mode": {
+      "permission": null
+    },
+    "instruction": {
+      "text": "Set greeting.txt to hello.",
+      "origin": "human",
+      "evidence": {
+        "basis": "prompt-event"
+      }
+    }
+  },
+  "outputs": [
+    {
+      "decision": {
+        "verdict": "pass"
+      },
+      "output": {}
+    },
+    {
+      "decision": {
+        "verdict": "deny",
+        "reason": "not now"
+      },
+      "output": {
+        "injectSteps": [
+          {
+            "errorMessage": {
+              "userMessage": "not now"
+            }
+          }
+        ],
+        "terminationBehavior": "terminate"
+      }
+    },
+    {
+      "decision": {
+        "verdict": "hold",
+        "reason": "wait"
+      },
+      "output": {
+        "injectSteps": [
+          {
+            "errorMessage": {
+              "userMessage": "wait"
+            }
+          }
+        ],
+        "terminationBehavior": "terminate"
+      }
+    },
+    {
+      "decision": {
+        "verdict": "pass",
+        "context": "Use the plan."
+      },
+      "output": {
+        "injectSteps": [
+          {
+            "systemMessage": {
+              "systemMessage": "Use the plan."
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
